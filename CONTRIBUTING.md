@@ -71,4 +71,4 @@ sequenceDiagram
 1. **Modificações Especulativas São Proibidas:** Não adicione código para cenários hipotéticos sem testes reais.
 2. **Proibição de Rotatividade de Estilo (*Style Churn*):** Não reformate blocos de código não relacionados à sua modificação.
 3. **Soluções Cirúrgicas:** Prefira implementações diretas e localizadas.
-4. **Convenção de Commits:** Utilize Conventional Commits em português (`feat:`, `fix:`, `perf:`, `docs:`, `test:`, `chore:`).
+4. **Convenção de Commits:** Utilize Conventional Commits em português do Brasil(`feat:`, `fix:`, `perf:`, `docs:`, `test:`, `chore:`).
