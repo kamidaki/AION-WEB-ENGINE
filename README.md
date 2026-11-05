@@ -207,6 +207,8 @@ O executável inclui suporte ao motor `GitHubUpdater`, que consulta lançamentos
 | **UI Customizada** | [`docs/distribution/ui-custom/README.md`](docs/distribution/ui-custom/README.md) | Pacote de interface `z_UI_WebPort.pak`. |
 | **Testes** | [`docs/testing/TESTING.md`](docs/testing/TESTING.md) | Suíte de testes automatizados (68 testes). |
 | **Releases** | [`docs/releases/RELEASE_PROCESS.md`](docs/releases/RELEASE_PROCESS.md) | Fluxo oficial de versionamento e publicação. |
+| **Rede & Cloudflare** | [`docs/networking/CLOUDFLARE.md`](docs/networking/CLOUDFLARE.md) | Ingress com túneis Argo e proteção WAF. |
+| **Perfis & Idiomas** | [`docs/profiles/COMPATIBILITY_PROFILES.md`](docs/profiles/COMPATIBILITY_PROFILES.md) | Compatibilidade de clientes e parâmetros de idioma. |
 | **Governança** | [`docs/governance/GOVERNANCE.md`](docs/governance/GOVERNANCE.md) | Regras da comunidade e Discord. |
 
 ---

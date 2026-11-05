@@ -17,11 +17,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT = path.dirname(__dirname);
 
+let defaultPkgVersion = '1.0.0';
+try {
+  const pkgPath = path.join(DEFAULT_ROOT, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+    if (pkg.version) defaultPkgVersion = pkg.version;
+  }
+} catch {}
+
 export class GitHubUpdater extends EventEmitter {
   constructor(options = {}) {
     super();
     this.rootDir = options.rootDir || DEFAULT_ROOT;
-    this.currentVersion = options.currentVersion || '5.0.0';
+    this.currentVersion = options.currentVersion || defaultPkgVersion;
     this.updatesDir = appDataManager.getPath('updates');
     this.stagingDir = path.join(this.updatesDir, 'staging');
     this.backupDir = path.join(this.updatesDir, 'backup');

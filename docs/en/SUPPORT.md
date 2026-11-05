@@ -18,18 +18,17 @@
 > **This repository is NOT a continuous commercial development environment and provides ZERO technical support of any kind.**
 
 <p align="center">
-  <img src="../../assets/svg/divider.svg" alt="Divider" width="100%" />
+  <img src="../../public/assets/svg/divider.svg" alt="Divider" width="100%" />
 </p>
 
 ## 1. Repository Request Triage Flow
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'primaryColor': '#0f172a', 'primaryTextColor': '#f8fafc', 'primaryBorderColor': '#ef4444', 'lineColor': '#38bdf8'}}}%%
 flowchart LR
     User["User / Researcher"] --> Ask{"What is the purpose<br/>of your inquiry?"}
     Ask -->|"Asking for help installing, configuring<br/>emulator, client, or tunnel"| Close1["CLOSED IMMEDIATELY<br/>Zero support is provided (AS-IS)"]
     Ask -->|"Requesting .pak, .dll<br/>or game client files"| Close2["IMMEDIATE BAN<br/>BYOC / Copyright Policy Violation"]
-    Ask -->|"Submitting tested Pull Request (6/6)<br/>with Client/Emulator version"| Review["TECHNICAL AUDIT<br/>Maintainer Review + Discord Unlock"]
+    Ask -->|"Submitting tested Pull Request (npm test)<br/>preserving core architecture"| Review["TECHNICAL AUDIT<br/>Maintainer Review + Discord Unlock"]
 ```
 
 ---
@@ -37,10 +36,10 @@ flowchart LR
 ## 2. What Does NOT Receive Support (No Exceptions)
 
 Do not open Issues, Pull Requests, or messages asking for assistance with:
-1. **Local Installation & Configuration:** Questions on installing Node.js, Python, Rust, Apache, Cloudflare, or editing `aioncloud.properties`.
-2. **Acquiring or Configuring Clients & Emulators:** We never supply Aion client files (`.pak`, `bin64`, `.dll`) and provide zero support for compiling, starting, or configuring Java/C++ emulators.
+1. **Local Installation & Configuration:** Questions on installing Node.js, Python, Rust, Cloudflare, or editing `.env`.
+2. **Acquiring or Configuring Clients & Emulators:** We never supply Aion client files (`.pak`, `bin64`, `.dll`) and provide zero support for compiling, starting, or configuring third-party emulators.
 3. **Third-Party Environment Errors:** Firewall port blocks, WebGL 2.0 graphics driver issues, or modified client incompatibilities.
-4. **Feature Requests or Release Timelines (Roadmaps):** This project has no SLA and no commitment to continuous maintenance.
+4. **Feature Requests or Specific Emulator Forks:** We do not adapt the Browser Port architecture to single-user emulators.
 
 ---
 
@@ -50,10 +49,10 @@ All architecture and operational procedures are thoroughly documented for indepe
 
 | Research Topic | Português Brasil (Padrão) | English (Optional) |
 | :--- | :---: | :---: |
-| **System & WebAssembly Architecture** | [`docs/development/ARCHITECTURE.md`](../development/ARCHITECTURE.md) | [`docs/en/development/ARCHITECTURE.md`](./development/ARCHITECTURE.md) |
-| **Local Deployment & Reverse Proxy Guide** | [`docs/installation/INSTALLATION.md`](../installation/INSTALLATION.md) | [`docs/en/installation/INSTALLATION.md`](./installation/INSTALLATION.md) |
-| **Configuration (`aioncloud.properties` & Cloudflare)** | [`docs/installation/CONFIGURATION.md`](../installation/CONFIGURATION.md) | [`docs/en/installation/CONFIGURATION.md`](./installation/CONFIGURATION.md) |
-| **Development, Wasm Subsystems & E2E Tests** | [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md) | [`docs/en/development/DEVELOPMENT.md`](./development/DEVELOPMENT.md) |
+| **System Architecture** | [`docs/architecture/ARCHITECTURE.md`](../architecture/ARCHITECTURE.md) | [`docs/en/development/ARCHITECTURE.md`](./development/ARCHITECTURE.md) |
+| **Local Deployment Guide** | [`docs/installation/INSTALLATION.md`](../installation/INSTALLATION.md) | [`docs/en/installation/INSTALLATION.md`](./installation/INSTALLATION.md) |
+| **Configuration (`.env` & Cloudflare)** | [`docs/installation/CONFIGURATION.md`](../installation/CONFIGURATION.md) | [`docs/en/installation/CONFIGURATION.md`](./installation/CONFIGURATION.md) |
+| **Development & E2E Tests** | [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md) | [`docs/en/development/DEVELOPMENT.md`](./development/DEVELOPMENT.md) |
 | **Explicit Contribution & PR Rules** | [`CONTRIBUTING.md`](../../CONTRIBUTING.md) | [`docs/en/CONTRIBUTING.md`](./CONTRIBUTING.md) |
 
 ---
@@ -61,7 +60,7 @@ All architecture and operational procedures are thoroughly documented for indepe
 ## 4. Discord Community & Unlock Rule
 
 <p align="center">
-  <img src="../../assets/svg/discord-gate.svg" alt="Discord Access Governance" width="100%" />
+  <img src="../../public/assets/svg/discord-gate.svg" alt="Discord Access Governance" width="100%" />
 </p>
 
 > [!IMPORTANT]

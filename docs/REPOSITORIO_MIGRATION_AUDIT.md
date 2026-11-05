@@ -3,16 +3,16 @@
 
 **Data da Auditoria:** 05 de Novembro de 2026  
 **Repositório Oficial:** `https://github.com/kamidaki/AION-WEB-ENGINE`  
-**Origem das Configurações Legadas:** `D:\GameForge\Aion Classic - Cloud Port`  
-**Novo Projeto Oficial (Destino):** `D:\AION CLASSIC - BROWSER PORT`  
-**Repositório do Emulador / version.dll:** `D:\AION CLASSIC 5.0 - EMULADOR`  
-**Local do Backup Pré-Migração:** `D:\MIGRATION_BACKUP_20261105`
+**Origem das Configurações Legadas:** `Aion Classic - Cloud Port`  
+**Novo Projeto Oficial (Destino):** `AION CLASSIC - BROWSER PORT`  
+**Repositório do Emulador / version.dll:** `AION CLASSIC 5.0 - EMULADOR`  
+**Local do Backup Pré-Migração:** `MIGRATION_BACKUP_20261105`
 
 ---
 
 ## 1. Auditoria Comparativa dos Projetos
 
-### 1.1 Projeto Antigo (`D:\GameForge\Aion Classic - Cloud Port`)
+### 1.1 Projeto Antigo (`Aion Classic - Cloud Port`)
 - **Git & GitHub:**
   - Remote: `https://github.com/kamidaki/AION-WEB-ENGINE.git`
   - Branch principal: `main` (commit `731e97f673b01000b613c075353f45ebe5017a22`)
@@ -35,7 +35,7 @@
   - Executável legado `Aion Game Cloud.exe`.
   - Arquivos obsoletos de compilação Emscripten e testes Wasm.
 
-### 1.2 Novo Projeto (`D:\AION CLASSIC - BROWSER PORT`)
+### 1.2 Novo Projeto (`AION CLASSIC - BROWSER PORT`)
 - **Arquitetura Atual:**
   - Motor Node.js de alta performance (`server/AionHostEngine.js`, `server/AppDataManager.js`, `server/ConfigManager.js`, `server/GeoIPService.js`, `server/GitHubUpdater.js`).
   - Launcher portátil nativo em Rust (`launcher/`, compilando para `Aion Web Port.exe` com eframe/egui).
@@ -46,7 +46,7 @@
 - **Pendências Identificadas na Raiz:**
   - Acúmulo de arquivos `.md` avulsos de planejamento, relatórios temporários e tarefas concluídas na raiz do projeto.
   - Ausência de `.git` inicializado e ausência de `.github` consolidado no novo diretório.
-  - `.env` na raiz continha caminhos locais da máquina de desenvolvimento (`D:\GameForge\aionclassic`) e segredos locais.
+  - `.env` na raiz continha caminhos locais da máquina de desenvolvimento e segredos locais.
   - `GitHubUpdater.js` estava configurado de forma incompleta (chamava apenas `/releases/latest` sem filtragem pelo prefixo oficial `webport-v*` e sem ignorar prereleases).
   - Falta do pacote customizado de UI autorizado (`z_UI_WebPort.pak`) em `docs/distribution/ui-custom/`.
   - Ausência de screenshots reais da aplicação compilada para o README.
@@ -68,7 +68,7 @@
 | `GitHubUpdater.js` | Novo | **Aprimorar** | Configurar repositório `kamidaki/AION-WEB-ENGINE`, filtro exclusivo de tags `webport-v*`, ignorar prereleases e validação de integridade. |
 | `.env.example` | Novo | **Padronizar** | Variáveis genéricas e seguras, livres de dados de infraestrutura privada ou caminhos locais. |
 | `README.md` | Ambos | **Reconstruir Integralmente** | README profissional, em conformidade com BYOC, contendo screenshots reais das interfaces em funcionamento. |
-| `version.dll` no Emulador | `D:\AION CLASSIC 5.0 - EMULADOR` | **Sincronizar & Push** | Atualizar documentação e confirmar implementação do modo WebPort sem sobrescrever histórico do emulador. |
+| `version.dll` no Emulador | `AION CLASSIC 5.0 - EMULADOR` | **Sincronizar & Push** | Atualizar documentação e confirmar implementação do modo WebPort sem sobrescrever histórico do emulador. |
 
 ---
 
@@ -84,7 +84,7 @@ A substituição do branch remoto `main` e a remoção das tags/releases legadas
 
 ## 4. Cronograma de Execução
 
-1. **Backup Concluído:** Backup dos metadados salvo em `D:\MIGRATION_BACKUP_20261105`.
+1. **Backup Concluído:** Backup dos metadados salvo em `MIGRATION_BACKUP_20261105`.
 2. **Fase 1:** Migração de `.github`, governança e inicialização do novo Git com remote oficial.
 3. **Fase 2:** Reorganização e higienização estrutural de `docs/` e remoção de arquivos avulsos da raiz.
 4. **Fase 3 & 4:** Consolidação BYOC e elaboração de manuais de compatibilidade Java/C++.

@@ -4,12 +4,12 @@
 // Authorizes only requests originating from Aion Web, protects against Layer 7 DDoS, and enforces rate limits.
 
 const CONFIG = {
-  CLIENT_INTEGRITY_TOKEN: 'aion_lost_academy_secure_v5',
+  CLIENT_INTEGRITY_TOKEN: 'GENERATE_SECURE_TOKEN_HERE',
   MAX_REQUESTS_PER_MINUTE: 120,
   API_BURST_LIMIT_PER_10S: 25,
   ALLOWED_ORIGINS: [
-    'https://aion.aionlostacademy.com',
-    'https://www.aionlostacademy.com',
+    'https://game.example.com',
+    'https://admin-game.example.com',
     'http://localhost:3000',
     'http://127.0.0.1:3000'
   ]

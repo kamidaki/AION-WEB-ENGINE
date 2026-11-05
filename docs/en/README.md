@@ -1,11 +1,11 @@
-# AION WEB ENGINE — Multi-Version Cloud Port & WebAssembly Runtime
+# AION WEB ENGINE — Official Browser Port & Web Runtime
 
 <p align="center">
-  <img src="../../assets/icons/logo-512x512.png" alt="AION WEB ENGINE Logo 512x512" width="180" height="180" />
+  <img src="../../public/assets/icons/logo-512x512.png" alt="AION WEB ENGINE Logo 512x512" width="180" height="180" />
 </p>
 
 <p align="center">
-  <img src="../../assets/svg/hero-banner.svg" alt="AION WEB ENGINE Animated Banner" width="100%" />
+  <img src="../../public/assets/svg/hero-banner.svg" alt="AION WEB ENGINE Animated Banner" width="100%" />
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 > This project is provided strictly **as-is**, exclusively for **testing, software preservation, and technical interoperability study**. No installation, compilation, emulator setup, or troubleshooting support is provided. See [`SUPPORT.md`](./SUPPORT.md).
 
 <p align="center">
-  <img src="../../assets/svg/divider.svg" alt="Divider" width="100%" />
+  <img src="../../public/assets/svg/divider.svg" alt="Divider" width="100%" />
 </p>
 
 ## Documentation
@@ -40,25 +40,23 @@
   - [Contributing Guidelines](./CONTRIBUTING.md) *(Root PT-BR: [`CONTRIBUTING.md`](../../CONTRIBUTING.md))*
   - [Code of Conduct](./CODE_OF_CONDUCT.md) *(Root PT-BR: [`CODE_OF_CONDUCT.md`](../../CODE_OF_CONDUCT.md))*
   - [Support Policy](./SUPPORT.md) *(Root PT-BR: [`SUPPORT.md`](../../SUPPORT.md))*
-  - [Governance & GitHub Hardening](./development/GOVERNANCE.md) *(PT-BR Default: [`docs/development/GOVERNANCE.md`](../development/GOVERNANCE.md))*
+  - [Governance & Community Rules](./development/GOVERNANCE.md) *(PT-BR Default: [`docs/governance/GOVERNANCE.md`](../governance/GOVERNANCE.md))*
 - **Architecture & Development (`docs/en/development/`)**
-  - [System Architecture](./development/ARCHITECTURE.md) *(PT-BR Default: [`docs/development/ARCHITECTURE.md`](../development/ARCHITECTURE.md))*
+  - [System Architecture](./development/ARCHITECTURE.md) *(PT-BR Default: [`docs/architecture/ARCHITECTURE.md`](../architecture/ARCHITECTURE.md))*
   - [Technical Context & Development](./development/DEVELOPMENT.md) *(PT-BR Default: [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md))*
-  - [Client Profiles & SHA-256 Fingerprints](./development/CLIENT_PROFILES.md) *(PT-BR Default: [`docs/development/CLIENT_PROFILES.md`](../development/CLIENT_PROFILES.md))*
-  - [Instance Management & Process Isolation](./development/INSTANCE_MANAGEMENT.md) *(PT-BR Default: [`docs/development/INSTANCE_MANAGEMENT.md`](../development/INSTANCE_MANAGEMENT.md))*
-  - [Monitoring, Telemetry & Fibonacci Radar](./development/MONITORING.md) *(PT-BR Default: [`docs/development/MONITORING.md`](../development/MONITORING.md))*
-  - [WebAssembly Subsystem Portability Matrix](./development/PORTABILITY_STATUS.md) *(PT-BR Default: [`docs/development/PORTABILITY_STATUS.md`](../development/PORTABILITY_STATUS.md))*
-  - [PE32+ Binary Auditing & Reverse Engineering](./development/RESEARCH_AND_REVERSE_ENGINEERING.md) *(PT-BR Default: [`docs/development/RESEARCH_AND_REVERSE_ENGINEERING.md`](../development/RESEARCH_AND_REVERSE_ENGINEERING.md))*
-  - [Automated E2E Test Suite (`6/6 PASSED`)](./development/TESTING.md) *(PT-BR Default: [`docs/development/TESTING.md`](../development/TESTING.md))*
+  - [Client Profiles & Compatibility](./development/CLIENT_PROFILES.md) *(PT-BR Default: [`docs/profiles/COMPATIBILITY_PROFILES.md`](../profiles/COMPATIBILITY_PROFILES.md))*
+  - [Instance Management & Process Isolation](./development/INSTANCE_MANAGEMENT.md) *(PT-BR Default: [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md))*
+  - [Monitoring & Telemetry](./development/MONITORING.md) *(PT-BR Default: [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md))*
+  - [Automated E2E Test Suite (`68/68 PASSED`)](./development/TESTING.md) *(PT-BR Default: [`docs/testing/TESTING.md`](../testing/TESTING.md))*
 - **Installation, Configuration & Changelog (`docs/en/installation/`)**
   - [Installation & Reverse Proxy Guide](./installation/INSTALLATION.md) *(PT-BR Default: [`docs/installation/INSTALLATION.md`](../installation/INSTALLATION.md))*
-  - [Centralized Configuration & Cloudflare Edge](./installation/CONFIGURATION.md) *(PT-BR Default: [`docs/installation/CONFIGURATION.md`](../installation/CONFIGURATION.md))*
-  - [Architectural Changelog](./CHANGELOG.md) *(PT-BR Default: [`docs/CHANGELOG.md`](../CHANGELOG.md))*
+  - [Configuration & Environment Variables](./installation/CONFIGURATION.md) *(PT-BR Default: [`docs/installation/CONFIGURATION.md`](../installation/CONFIGURATION.md))*
+  - [Architectural Changelog](./CHANGELOG.md) *(PT-BR Default: [`docs/releases/CHANGELOG.md`](../releases/CHANGELOG.md))*
 
 <p align="center">
-  <img src="../../assets/svg/telemetry-gauges.svg" alt="Readiness & Telemetry Gauges" width="100%" />
+  <img src="../../public/assets/svg/telemetry-gauges.svg" alt="Readiness & Telemetry Gauges" width="100%" />
 </p>
 
 <p align="center">
-  <img src="../../assets/svg/pipeline-flow.svg" alt="AION WEB ENGINE Pipeline" width="100%" />
+  <img src="../../public/assets/svg/pipeline-flow.svg" alt="AION WEB ENGINE Pipeline" width="100%" />
 </p>

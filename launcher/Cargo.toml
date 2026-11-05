@@ -1,9 +1,9 @@
 [package]
 name = "aion_web_port"
-version = "5.0.0"
+version = "1.0.0"
 edition = "2021"
 authors = ["Lost Academy Group"]
-description = "Aion Classic 5.0 — Web Port Server & Admin Dashboard"
+description = "AION WEB ENGINE — Browser Port Server & Admin Dashboard Launcher"
 
 [[bin]]
 name = "aion_web_port"
@@ -16,7 +16,7 @@ sysinfo = "0.31"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 webbrowser = "1.2"
-image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] }
 
 [build-dependencies]
 winres = "0.1"

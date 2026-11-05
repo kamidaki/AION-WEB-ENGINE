@@ -180,6 +180,7 @@ struct AionDashboardApp {
     tray_menu_ids: TrayMenuIds,
     card_texture: Option<TextureHandle>,
     _log_scroll_to_bottom: bool,
+    frame_count: u32,
 }
 
 struct TrayMenuIds {
@@ -237,7 +238,7 @@ impl AionDashboardApp {
             network_rx_kbps: 0.0,
             _network_tx_kbps: 0.0,
             logs: vec![
-                format!("[{}] [NFO] Aion Classic 5.0 Web Port Launcher inicializado.", chrono_time()),
+                format!("[{}] [NFO] AION WEB ENGINE Launcher inicializado.", chrono_time()),
                 format!("[{}] [NFO] Modo Standby: aguardando ativacao manual pelo Toggle.", chrono_time()),
             ],
         }));
@@ -357,6 +358,7 @@ impl AionDashboardApp {
             tray_menu_ids,
             card_texture,
             _log_scroll_to_bottom: true,
+            frame_count: 0,
         };
 
         // Requirement 2: Manual start strictly enforced.
@@ -402,7 +404,7 @@ impl AionDashboardApp {
 
         let tray = match TrayIconBuilder::new()
             .with_menu(Box::new(tray_menu))
-            .with_tooltip("Aion Classic 5.0 — Web Port Dashboard")
+            .with_tooltip("AION WEB ENGINE — Browser Port Dashboard")
             .with_icon(icon)
             .build()
         {
@@ -611,6 +613,31 @@ impl AionDashboardApp {
 
 impl eframe::App for AionDashboardApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame_count = self.frame_count.saturating_add(1);
+
+        for event in &ctx.input(|i| i.raw.events.clone()) {
+            if let egui::Event::Screenshot { image, .. } = event {
+                let w = image.width() as u32;
+                let h = image.height() as u32;
+                let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+                for p in &image.pixels {
+                    rgba.extend_from_slice(&p.to_array());
+                }
+                let target = Path::new(&self.root_dir).join("docs").join("assets").join("screenshots").join("launcher_gui.png");
+                if let Err(e) = image::save_buffer(&target, &rgba, w, h, image::ExtendedColorType::Rgba8) {
+                    eprintln!("Failed to save screenshot: {:?}", e);
+                } else {
+                    println!("[SCREENSHOT_SAVED] Saved authentic screenshot to {:?}", target);
+                }
+                self.exit_confirmed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+
+        if std::env::var("AION_LAUNCHER_SCREENSHOT").is_ok() && self.frame_count == 10 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+        }
+
         // Exit confirmation enforcement
         if ctx.input(|i| i.viewport().close_requested()) {
             if !self.exit_confirmed {
@@ -680,9 +707,9 @@ impl eframe::App for AionDashboardApp {
                                 );
                                 ui.add_space(4.0);
                                 ui.label(
-                                    RichText::new("5.0")
+                                    RichText::new("Web Port")
                                         .font(egui::FontId::proportional(20.0))
-                                        .color(gold_bright)
+                                        .color(cyan_neon)
                                         .strong(),
                                 );
                             }).response;
@@ -813,12 +840,14 @@ impl eframe::App for AionDashboardApp {
 
                             // RIGHT COLUMN: 2x2 Telemetry Cards Grid
                             cols[1].vertical(|ui| {
+                                let col_w = ui.available_width();
+                                let card_w = (col_w - 12.0) / 2.0;
+                                let card_h = 94.0;
+
                                 egui::Grid::new("metrics_2x2_grid")
                                     .num_columns(2)
                                     .spacing([12.0, 12.0])
                                     .show(ui, |ui| {
-                                        let card_w = (ui.available_width() - 12.0) / 2.0;
-                                        let card_h = 94.0;
 
                                         // 1. CPU Usage Card (Cyan)
                                         render_metric_card(
@@ -1181,15 +1210,33 @@ fn render_metric_card(
 }
 
 fn load_texture_from_file(ctx: &egui::Context, path: &Path, name: &str) -> Option<TextureHandle> {
-    if let Ok(bytes) = std::fs::read(path) {
-        if let Ok(image) = image::load_from_memory(&bytes) {
-            let rgba = image.to_rgba8();
-            let (width, height) = rgba.dimensions();
-            let color_image = ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba.into_raw());
-            return Some(ctx.load_texture(name, color_image, TextureOptions::LINEAR));
+    let resolved_path = if path.exists() {
+        path.to_path_buf()
+    } else {
+        let fallback = PathBuf::from("D:\\AION CLASSIC - BROWSER PORT\\public\\assets\\artwork\\classic_5_0_eu_card.png");
+        if fallback.exists() { fallback } else { path.to_path_buf() }
+    };
+
+    match std::fs::read(&resolved_path) {
+        Ok(bytes) => {
+            match image::load_from_memory(&bytes).or_else(|_| image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)) {
+                Ok(img) => {
+                    let rgba = img.to_rgba8();
+                    let (width, height) = rgba.dimensions();
+                    let color_image = ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba.into_raw());
+                    Some(ctx.load_texture(name, color_image, TextureOptions::LINEAR))
+                }
+                Err(e) => {
+                    eprintln!("[TEXTURE] Failed to decode image {:?}: {:?}", resolved_path, e);
+                    None
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("[TEXTURE] Failed to read {:?}: {:?}", resolved_path, e);
+            None
         }
     }
-    None
 }
 
 fn load_icon_or_fallback(path: &Path) -> Icon {
@@ -1344,7 +1391,7 @@ fn main() -> Result<(), eframe::Error> {
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top()
-        .with_title("Aion Classic 5.0 — Web Port Dashboard");
+        .with_title("AION WEB ENGINE — Browser Port Dashboard");
 
     if let Some(ic) = egui_icon {
         viewport = viewport.with_icon(ic);
@@ -1356,7 +1403,7 @@ fn main() -> Result<(), eframe::Error> {
     };
 
     eframe::run_native(
-        "Aion Classic 5.0 — Web Port Dashboard",
+        "AION WEB ENGINE — Browser Port Dashboard",
         native_options,
         Box::new(|cc| Ok(Box::new(AionDashboardApp::new(cc)))),
     )

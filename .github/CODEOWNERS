@@ -3,11 +3,11 @@
 # All changes require explicit review and approval from the repository owner.
 # ==============================================================================
 * @kamidaki
-/aioncloud.properties @kamidaki
-/server/ @kamidaki
-/manager/ @kamidaki
-/src/ @kamidaki
-/web/ @kamidaki
-/config/ @kamidaki
-/tests/ @kamidaki
 /.github/ @kamidaki
+/.env.example @kamidaki
+/cloudflare/ @kamidaki
+/docs/ @kamidaki
+/launcher/ @kamidaki
+/public/ @kamidaki
+/server/ @kamidaki
+/tests/ @kamidaki
