@@ -116,6 +116,9 @@ export class SceneServer {
   }
 
   tick() {
+    if (this.clients.size === 0) {
+      return;
+    }
     this.frameSequence++;
     this.simulationTime += 0.0333;
 

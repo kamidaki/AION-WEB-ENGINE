@@ -117,6 +117,12 @@ class AionApp {
       const isFocused = document.hasFocus ? document.hasFocus() : true;
       const shouldMute = !isVisible || !isFocused || this.isAfk;
 
+      if (!isVisible && this.scene) {
+        this.scene.pauseRendering();
+      } else if (isVisible && !this.isAfk && this.scene) {
+        this.scene.resumeRendering();
+      }
+
       this.audioMutedByFocus = shouldMute;
 
       this.audioElements.forEach(el => {

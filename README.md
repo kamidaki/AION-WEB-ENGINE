@@ -54,7 +54,7 @@ Acesso direto via navegador moderno com suporte a aceleração por hardware, sem
 ---
 
 ### 2.2 Launcher Portátil GUI (Rust / egui)
-Executável administrativo nativo compilado em Rust para orquestração da infraestrutura local:
+Executável administrativo nativo compilado em Rust para orquestração da infraestrutura local, implementado com estrita conformidade ao [Manual de Identidade Visual (`DESIGN_SYSTEM_VISUAL.md`)](DESIGN_SYSTEM_VISUAL.md):
 
 <p align="center">
   <img src="docs/assets/screenshots/launcher_gui.png" alt="Launcher GUI do Aion Web Port" width="90%" />
@@ -199,6 +199,7 @@ O executável inclui suporte ao motor `GitHubUpdater`, que consulta lançamentos
 | Categoria | Documento | Finalidade |
 | :--- | :--- | :--- |
 | **Arquitetura** | [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) | Detalhamento do motor e renderizador. |
+| **Design System** | [`DESIGN_SYSTEM_VISUAL.md`](DESIGN_SYSTEM_VISUAL.md) | Manual oficial e permanente de identidade visual e UI (Dark Obsidian Glassmorphism). |
 | **Instalação** | [`docs/installation/INSTALLATION.md`](docs/installation/INSTALLATION.md) | Guia completo de primeiro setup. |
 | **Configuração** | [`docs/installation/CONFIGURATION.md`](docs/installation/CONFIGURATION.md) | Dicionário de todas as variáveis do `.env`. |
 | **Integração Web** | [`docs/integration/EXISTING_WEBSITE.md`](docs/integration/EXISTING_WEBSITE.md) | Guia passo a passo com Cloudflare Proxy. |

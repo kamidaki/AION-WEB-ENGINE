@@ -411,6 +411,9 @@ export class SessionManager {
   }
 
   reapExpiredSessions() {
+    if (this.activeSessions.size === 0 && this.queueTickets.size === 0) {
+      return;
+    }
     const now = Date.now();
     let freed = false;
 

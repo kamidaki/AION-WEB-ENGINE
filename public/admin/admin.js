@@ -449,8 +449,16 @@ class AdminDashboard {
 
   startTelemetryLoop() {
     this.fetchTelemetry();
-    setInterval(() => this.fetchTelemetry(), 2000);
-    setInterval(() => this.fetchLogs(), 2000);
+    setInterval(() => {
+      if (!document.hidden) {
+        this.fetchTelemetry();
+      }
+    }, 2000);
+    setInterval(() => {
+      if (!document.hidden && this.activeTab === 'tab-logs') {
+        this.fetchLogs();
+      }
+    }, 2000);
   }
 }
 

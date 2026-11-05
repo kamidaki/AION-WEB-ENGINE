@@ -31,6 +31,7 @@ export class AionHostEngine {
     this.fallbackFramePath = path.join(ROOT_DIR, 'public', 'assets', 'loading', 'loading_login.png');
 
     // Process tracking
+    this.gameLaunched = false;
     this.lastProcessCheck = 0;
     this.cachedProcess = { running: false };
     this.gamePid = null;
@@ -82,21 +83,28 @@ export class AionHostEngine {
    * Checks whether Aion.bin is actively running on the host OS.
    */
   checkProcess(force = false) {
+    if (!this.gameLaunched && !force) {
+      this.cachedProcess = { running: false };
+      return this.cachedProcess;
+    }
+
     const now = Date.now();
-    if (!force && (now - this.lastProcessCheck < 1500)) {
+    if (!force && (now - this.lastProcessCheck < 3000)) {
       return this.cachedProcess;
     }
 
     try {
-      const output = execSync('cmd /c "tasklist /fi \"imagename eq aion.bin\" /nh"', {
+      const output = execSync('tasklist /fi "imagename eq aion.bin" /nh', {
         encoding: 'utf-8',
         stdio: ['pipe', 'pipe', 'ignore'],
-        timeout: 2000
+        timeout: 1500,
+        windowsHide: true
       }).trim();
 
       if (output && output.toLowerCase().includes('aion.bin')) {
         const parts = output.split(/\s+/);
         this.gamePid = parts[1];
+        this.gameLaunched = true;
         this.cachedProcess = {
           running: true,
           pid: parts[1],
@@ -105,6 +113,7 @@ export class AionHostEngine {
       } else {
         this.cachedProcess = { running: false };
         this.gamePid = null;
+        this.gameLaunched = false;
       }
     } catch {
       this.cachedProcess = { running: false };
@@ -377,6 +386,9 @@ export class AionHostEngine {
       } catch {}
       this.captureWorker = null;
     }
+    this.gameLaunched = false;
+    this.gamePid = null;
+    this.cachedProcess = { running: false };
     // Cleanly terminate Aion.bin process if running
     try {
       execSync('cmd /c "taskkill /f /im aion.bin /t"', { stdio: 'ignore' });

@@ -58,3 +58,10 @@ flowchart TB
 
 ### 2.3 Camada Nativa (`version.dll` + `Aion.bin`)
 - **Modo `-webPort`:** Criação da janela do jogo fora da área visível (`-32000, -32000`, `SW_HIDE`), supressão de chamadas destrutivas a `ExitProcess` em logouts individuais e captura contínua de frame buffer para telemetria administrativa.
+
+### 2.4 Launcher Desktop & Painel Nativo (Rust / egui)
+- **Orquestração Local Desacoplada (`Aion Web Port.exe`):** Binário nativo compilado em Rust com framework gráfico de retenção imediata `egui` (via `eframe`), responsável por iniciar/encerrar o servidor Node.js, ler arquivos de configuração e expor métricas operacionais sem sobrecarga ao sistema.
+- **Eficiência de Recursos e Telemetria Restrita:** Eliminação completa de polling quando inativo (~0% CPU). A coleta de telemetria consome estritamente o PID do processo orquestrado e filhos em vez de varrer a tabela global de processos do Windows (`sysinfo`).
+- **Sistema de Arraste Nativo:** Captura contínua de ponteiro em regiões seguras da barra de título através de comandos nativos do viewport (`egui::ViewportCommand::StartDrag`), preservando a responsividade de controles interativos e comportamentos padrão de janela (duplo clique para maximizar/restaurar).
+- **Design System Obsidian Glassmorphism:** Implementação visual estrita fundamentada no padrão permanente fixado em [`DESIGN_SYSTEM_VISUAL.md`](../../DESIGN_SYSTEM_VISUAL.md), com zero emojis, iconografia vetorial pura renderizada via GPU, paleta escura cinematográfica e localização integral em Português do Brasil (PT-BR).
+
