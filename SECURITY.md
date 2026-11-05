@@ -63,6 +63,6 @@ flowchart TD
 ## 4. Reporte Responsável de Vulnerabilidades
 
 Se você identificar qualquer vulnerabilidade de segurança:
-1. **NÃO crie uma Issue pública.**
+1. **NÃO crie uma Issue pública. (Desativado por padrão)**
 2. Envie um e-mail confidencial para `databranfuture@gmail.com` ou reporte através do canal privado de Security Advisories do GitHub.
 3. Inclua detalhes técnicos, código de reprodução e ambiente utilizado.
