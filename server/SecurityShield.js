@@ -12,10 +12,27 @@ export class SecurityShield {
     this.wsMessageCounts = new Map(); // socketId -> { count, resetTime }
     this.activeConnections = new Map(); // ip -> active sockets count
     
-    // Periodic cleanup of stale tracking data every 60s
-    this.cleanupInterval = setInterval(() => this._cleanup(), 60000);
-    if (this.cleanupInterval.unref) {
-      this.cleanupInterval.unref();
+    // Demand-driven cleanup interval (0% CPU idle: only runs when tracked records exist)
+    this.cleanupInterval = null;
+  }
+
+  _ensureCleanup() {
+    const hasItems = this.blockedIps.size > 0 || this.requestCounts.size > 0;
+    if (hasItems && !this.cleanupInterval) {
+      this.cleanupInterval = setInterval(() => this._cleanup(), 60000);
+      if (this.cleanupInterval.unref) {
+        this.cleanupInterval.unref();
+      }
+    } else if (!hasItems && this.cleanupInterval) {
+      clearInterval(this.cleanupInterval);
+      this.cleanupInterval = null;
+    }
+  }
+
+  dispose() {
+    if (this.cleanupInterval) {
+      clearInterval(this.cleanupInterval);
+      this.cleanupInterval = null;
     }
   }
 
@@ -50,6 +67,7 @@ export class SecurityShield {
         this.requestCounts.set(ip, filtered);
       }
     }
+    this._ensureCleanup();
   }
 
   /**
@@ -87,10 +105,12 @@ export class SecurityShield {
     if (timestamps.length >= this.maxRequestsPerMinute) {
       // Exceeded limit: apply temporary progressive block
       this.blockedIps.set(ip, now + this.blockDurationMs);
+      this._ensureCleanup();
       return false;
     }
 
     timestamps.push(now);
+    this._ensureCleanup();
     return true;
   }
 

@@ -27,10 +27,27 @@ export class SessionManager {
     // Map of ticketId -> QueueTicket (Active reservations holding a slot)
     this.promotedTickets = new Map();
 
-    // Start background reaper to clean up abandoned sessions and expired reservations
-    this.reaperInterval = setInterval(() => this.reapExpiredSessions(), 2000);
-    if (this.reaperInterval.unref) {
-      this.reaperInterval.unref();
+    // Demand-driven reaper interval (0% CPU idle: only runs when sessions or queue exist)
+    this.reaperInterval = null;
+  }
+
+  _ensureReaper() {
+    const hasItems = this.activeSessions.size > 0 || this.queueTickets.size > 0 || this.promotedTickets.size > 0;
+    if (hasItems && !this.reaperInterval) {
+      this.reaperInterval = setInterval(() => this.reapExpiredSessions(), 2000);
+      if (this.reaperInterval.unref) {
+        this.reaperInterval.unref();
+      }
+    } else if (!hasItems && this.reaperInterval) {
+      clearInterval(this.reaperInterval);
+      this.reaperInterval = null;
+    }
+  }
+
+  dispose() {
+    if (this.reaperInterval) {
+      clearInterval(this.reaperInterval);
+      this.reaperInterval = null;
     }
   }
 
@@ -166,6 +183,7 @@ export class SessionManager {
     this.activeSessions.set(accountId, session);
     this.sessionToAccount.set(sessionId, accountId);
     devAccounts.add(accountId);
+    this._ensureReaper();
 
     if (isClaimingValidTicket) {
       this.promotedTickets.delete(claimingTicketId);
@@ -215,6 +233,7 @@ export class SessionManager {
 
     this.waitingQueue.push(ticket);
     this.queueTickets.set(ticketId, ticket);
+    this._ensureReaper();
 
     const position = this.waitingQueue.length;
     return {
@@ -305,6 +324,7 @@ export class SessionManager {
       if (wasPromoted) {
         this._promoteNextInQueue();
       }
+      this._ensureReaper();
     }
     return { ok: true };
   }
@@ -397,6 +417,7 @@ export class SessionManager {
       }
       this.activeSessions.delete(accountId);
       this.sessionToAccount.delete(sessionId);
+      this._ensureReaper();
     }
   }
 
@@ -411,7 +432,8 @@ export class SessionManager {
   }
 
   reapExpiredSessions() {
-    if (this.activeSessions.size === 0 && this.queueTickets.size === 0) {
+    if (this.activeSessions.size === 0 && this.queueTickets.size === 0 && this.promotedTickets.size === 0) {
+      this._ensureReaper();
       return;
     }
     const now = Date.now();

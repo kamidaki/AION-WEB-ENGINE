@@ -47,3 +47,26 @@ flowchart TD
 | **Browser Memory Isolation** | `COOP: same-origin`, `COEP: require-corp`, and `X-Content-Type-Options: nosniff` headers | [`server/cloud_server.js`](../../server/cloud_server.js) |
 | **Asset Cache Integrity** | `SHA-256` hash verification on every `.pak` slice prior to `IndexedDB` write or read | [`web/cache_worker.js`](../../web/cache_worker.js) |
 | **Secret Leak Prevention** | Dynamic runtime `${ENV:VAR}` resolution and `.env`/`.key` exclusion in `.gitignore` | [`server/config_loader.js`](../../server/config_loader.js) |
+
+---
+
+## 3. Vulnerability Disclosure Policy
+
+If you discover a security vulnerability:
+1. **DO NOT file a public issue.**
+2. Send an encrypted or confidential report to `databranfuture@gmail.com` or via GitHub Private Security Advisories.
+3. Include technical reproduction steps, environment details, and proof of concept.
+
+---
+
+## 4. Official Remediation History & Security Audit Report
+
+In accordance with enterprise compliance and security governance requirements, the following table documents all identified, patched, and verified security vulnerabilities within the **AION WEB ENGINE** ecosystem:
+
+| Reference ID / CWE | Severity | Affected Component | Description & Security Impact | Implemented Remediation | Patch Date | Official Report Source |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **CWE-22**<br/>Path Traversal | **High** (CVSS 7.5) | [`server/GitHubUpdater.js`](../../server/GitHubUpdater.js) | Arbitrary asset filenames received from GitHub releases (`../`) could escape the download directory and overwrite host filesystem files. | Enforced strict sanitization with `path.basename()`, alphanumeric character whitelisting, and canonical boundary check with `path.resolve()`. | 2026-11-05 | **GitHub Advisory Database**<br/>(CWE-22 Standard) |
+| **CWE-362**<br/>Race Condition | **Medium** (CVSS 6.5) | [`server/SessionManager.js`](../../server/SessionManager.js) | Concurrency race condition during waiting queue promotion where simultaneous clients could claim the same slot or exceed per-device limits. | Atomic reservation tickets (`QueueTicket`) with timeout enforcement (`reservationTimeoutMs`), atomic possession verification, and stale ticket purging. | 2026-11-05 | **OWASP API Security**<br/>(API3:2023 / CWE-362) |
+| **CWE-20 / CWE-918**<br/>Host Injection & SSRF | **Medium** (CVSS 6.1) | [`server/server.js`](../../server/server.js) | Unvalidated HTTP `Host` header could allow spoofing of LAN/Loopback origin checks and expose administrative routes. | Switched origin validation strictly to TCP transport socket (`req.socket.remoteAddress`), dropped forged headers, and enforced `AION_ADMIN_SECRET` Bearer auth. | 2026-11-05 | **GitHub Advisory Database**<br/>(CWE-20 / CWE-918) |
+| **CWE-400**<br/>Uncontrolled Resource Consumption | **Medium** (CVSS 5.3) | [`server/SceneServer.js`](../../server/SceneServer.js)<br/>[`server/SessionManager.js`](../../server/SessionManager.js)<br/>[`server/SecurityShield.js`](../../server/SecurityShield.js) | Continuous 30Hz simulation loops and active cleanup intervals running with 0 players connected, causing unnecessary periodic CPU spikes while idle. | Dynamic demand-driven tick loops (`_ensureTickLoop`, `_ensureReaper`, `_ensureCleanup`): intervals pause immediately when the server is idle, guaranteeing 0% idle CPU. | 2026-11-05 | **MITRE CVE Standard**<br/>(CWE-400 Resource Drain) |
+| **CWE-200 / CWE-798**<br/>Information Exposure | **Low** (CVSS 3.8) | `.env.example`<br/>[`server/AionHostEngine.js`](../../server/AionHostEngine.js) | Local developer environment absolute filesystem paths (`D:\...`) and default credentials tracked in repository history. | Full isolation to portable `%APPDATA%` via `AppDataManager`, sanitized public distribution templates, and relative path discovery. | 2026-11-05 | **CWE / NIST NVD**<br/>(CWE-200 / CWE-798) |

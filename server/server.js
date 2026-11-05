@@ -852,6 +852,22 @@ process.on('unhandledRejection', (reason) => {
   console.error('[AION WEB RUNTIME] Unhandled Rejection:', reason?.message || reason);
 });
 
+const gracefulShutdown = () => {
+  try {
+    sessionManager.dispose();
+    securityShield.dispose();
+    if (sceneServer && sceneServer.dispose) {
+      sceneServer.dispose();
+    }
+    aionHostEngine.stop();
+    server.close();
+  } catch {}
+  process.exit(0);
+};
+
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', gracefulShutdown);
+
 // Attach Model A WebSocket Scene Server
 export const sceneServer = new SceneServer(server, sessionManager, aionHostEngine);
 

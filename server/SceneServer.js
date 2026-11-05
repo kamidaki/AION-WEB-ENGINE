@@ -18,11 +18,8 @@ export class SceneServer {
       console.warn('[SceneServer] WebSocketServer error:', err?.message || err);
     });
 
-    // Authoritative 30 Hz simulation tick loop
-    this.tickInterval = setInterval(() => this.tick(), 1000 / 30);
-    if (this.tickInterval.unref) {
-      this.tickInterval.unref();
-    }
+    // Dynamic simulation tick loop: runs only when clients are actively connected (0% idle CPU)
+    this.tickInterval = null;
   }
 
   setHostEngine(hostEngine) {
@@ -55,6 +52,7 @@ export class SceneServer {
     };
 
     this.clients.set(ws, clientState);
+    this._ensureTickLoop();
 
     // Initial handshake packet
     ws.send(JSON.stringify({
@@ -81,11 +79,33 @@ export class SceneServer {
 
     ws.on('close', () => {
       this.clients.delete(ws);
+      this._ensureTickLoop();
     });
 
     ws.on('error', () => {
       this.clients.delete(ws);
+      this._ensureTickLoop();
     });
+  }
+
+  _ensureTickLoop() {
+    if (this.clients.size > 0 && !this.tickInterval) {
+      this.tickInterval = setInterval(() => this.tick(), 1000 / 30);
+      if (this.tickInterval.unref) {
+        this.tickInterval.unref();
+      }
+    } else if (this.clients.size === 0 && this.tickInterval) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = null;
+    }
+  }
+
+  dispose() {
+    if (this.tickInterval) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = null;
+    }
+    this.clients.clear();
   }
 
   handleClientMessage(clientState, msg) {
