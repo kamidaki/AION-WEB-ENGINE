@@ -310,6 +310,7 @@ impl AionDashboardApp {
             let mut sys = System::new();
             let self_pid = Pid::from_u32(launcher_pid);
             let num_cpus = sys.cpus().len().max(1) as f32;
+            let mut game_pid: Option<u32> = None;
 
             while run_clone.load(Ordering::Relaxed) {
                 let child_pid = {
@@ -323,21 +324,23 @@ impl AionDashboardApp {
                 let mut total_ram_bytes: u64 = 0;
 
                 if let Some(c_pid) = child_pid {
-                    // Server is active: selectively refresh launcher and child node server only
+                    // Server is active: selectively refresh launcher, node server, and game engine process
                     let node_pid = Pid::from_u32(c_pid);
+                    let mut pids_to_track = vec![self_pid, node_pid];
+                    if let Some(g_pid) = game_pid {
+                        pids_to_track.push(Pid::from_u32(g_pid));
+                    }
+
                     sys.refresh_processes_specifics(
-                        sysinfo::ProcessesToUpdate::Some(&[self_pid, node_pid]),
+                        sysinfo::ProcessesToUpdate::Some(&pids_to_track),
                         refresh_kind,
                     );
 
-                    if let Some(proc) = sys.process(self_pid) {
-                        total_cpu += proc.cpu_usage();
-                        total_ram_bytes += proc.memory();
-                    }
-
-                    if let Some(proc) = sys.process(node_pid) {
-                        total_cpu += proc.cpu_usage();
-                        total_ram_bytes += proc.memory();
+                    for &pid in &pids_to_track {
+                        if let Some(proc) = sys.process(pid) {
+                            total_cpu += proc.cpu_usage();
+                            total_ram_bytes += proc.memory();
+                        }
                     }
 
                     // Poll node server admin metrics safely
@@ -362,6 +365,16 @@ impl AionDashboardApp {
                             max_p = parsed["maxPlayers"].as_u64().unwrap_or(100) as u32;
                             queue_c = parsed["queueCount"].as_u64().unwrap_or(0) as u32;
                             uptime = parsed["uptimeSeconds"].as_u64().unwrap_or(0);
+
+                            if let Some(proc_val) = parsed.get("hostStatus").and_then(|h| h.get("process")) {
+                                if proc_val["running"].as_bool().unwrap_or(false) {
+                                    if let Some(pid_u) = proc_val["pid"].as_u64() {
+                                        game_pid = Some(pid_u as u32);
+                                    }
+                                } else {
+                                    game_pid = None;
+                                }
+                            }
 
                             if let Some(sess_arr) = parsed["detailedSessions"].as_array() {
                                 for s in sess_arr {
@@ -390,8 +403,9 @@ impl AionDashboardApp {
                         }
                     }
 
-                    let norm_cpu = (total_cpu / num_cpus).max(0.2);
-                    let ram_mb = (total_ram_bytes / (1024 * 1024)).max(85);
+                    // Genuine application resource consumption (zero artificial clamps)
+                    let norm_cpu = total_cpu / num_cpus;
+                    let ram_mb = total_ram_bytes / (1024 * 1024);
 
                     {
                         let mut t = tel_clone.lock().unwrap();
@@ -427,8 +441,9 @@ impl AionDashboardApp {
                         total_ram_bytes += proc.memory();
                     }
 
-                    let norm_cpu = (total_cpu / num_cpus).min(0.8);
-                    let ram_mb = (total_ram_bytes / (1024 * 1024)).max(64);
+                    // Genuine idle resource consumption (zero artificial clamps)
+                    let norm_cpu = total_cpu / num_cpus;
+                    let ram_mb = total_ram_bytes / (1024 * 1024);
 
                     {
                         let mut t = tel_clone.lock().unwrap();
@@ -589,7 +604,7 @@ impl AionDashboardApp {
             let mut t = tel_clone.lock().unwrap();
             t.state = LauncherState::StartingWebServer;
             t.logs.push(format!(
-                "[{}] INFO   STARTING_WEB_SERVER: Validando dependências e ambiente...",
+                "[{}] INFO   INICIANDO_SERVIDOR_WEB: Validando dependências e ambiente...",
                 chrono_time()
             ));
         }
@@ -654,7 +669,7 @@ impl AionDashboardApp {
                         let mut t = tel_state.lock().unwrap();
                         t.state = LauncherState::ValidatingNetwork;
                         t.logs.push(format!(
-                            "[{}] INFO  VALIDATING_NETWORK: Verificando disponibilidade da porta {}...",
+                            "[{}] INFO  VALIDANDO_REDE: Verificando disponibilidade da porta {}...",
                             chrono_time(),
                             port
                         ));
@@ -665,7 +680,7 @@ impl AionDashboardApp {
                         let mut t = tel_state.lock().unwrap();
                         t.state = LauncherState::PreloadingGame;
                         t.logs.push(format!(
-                            "[{}] INFO  PRELOADING_GAME: Inicializando pipeline headless e memória...",
+                            "[{}] INFO  PRE_CARREGAMENTO: Inicializando pipeline headless e memória...",
                             chrono_time()
                         ));
                     }
@@ -702,7 +717,7 @@ impl AionDashboardApp {
             let mut t = self.telemetry.lock().unwrap();
             t.state = LauncherState::Stopping;
             t.logs.push(format!(
-                "[{}] INFO  STOPPING: Encerrando serviços do servidor web...",
+                "[{}] INFO  ENCERRANDO: Encerrando serviços do servidor web...",
                 chrono_time()
             ));
         }
@@ -737,7 +752,7 @@ impl AionDashboardApp {
             let mut t = self.telemetry.lock().unwrap();
             t.state = LauncherState::Restarting;
             t.logs.push(format!(
-                "[{}] INFO  RESTARTING: Reinicialização coordenada em andamento...",
+                "[{}] INFO  REINICIANDO: Reinicialização coordenada em andamento...",
                 chrono_time()
             ));
         }
@@ -884,7 +899,7 @@ impl eframe::App for AionDashboardApp {
                 );
 
                 // --- 1. TOP TITLEBAR (Native Reliable Window Dragging) ---
-                let titlebar_h = 42.0;
+                let titlebar_h = 44.0;
                 let titlebar_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), titlebar_h));
                 let controls_w = 110.0;
                 let controls_rect = Rect::from_min_size(
@@ -892,18 +907,14 @@ impl eframe::App for AionDashboardApp {
                     Vec2::new(controls_w, titlebar_h),
                 );
 
-                // Native Window Dragging Interaction Check
+                // Native Window Dragging & Maximize Toggle Interaction
                 if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
                     let in_drag_zone = titlebar_rect.contains(pos) && !controls_rect.contains(pos);
                     if in_drag_zone {
                         if ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary)) {
                             self.is_maximized = !self.is_maximized;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.is_maximized));
-                        } else if ctx.input(|i| {
-                            i.pointer.primary_down()
-                                && (i.pointer.delta().length_sq() > 0.0
-                                    || i.pointer.is_decidedly_dragging())
-                        }) {
+                        } else if ctx.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging()) {
                             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
                     }
@@ -1127,7 +1138,7 @@ impl eframe::App for AionDashboardApp {
                                         draw_players_icon(ui.painter(), icon_center, icon_color)
                                     }
                                     SidebarTab::Network => {
-                                        draw_network_icon(ui.painter(), icon_center, icon_color)
+                                        draw_globe_icon(ui.painter(), icon_center, icon_color)
                                     }
                                     SidebarTab::Security => {
                                         draw_shield_icon(ui.painter(), icon_center, icon_color)
@@ -1155,56 +1166,50 @@ impl eframe::App for AionDashboardApp {
                                 ui.add_space(4.0);
                             }
 
-                            // Fill space towards bottom
-                            ui.with_layout(
-                                egui::Layout::bottom_up(egui::Align::LEFT),
-                                |ui| {
-                                    ui.add_space(4.0);
-
-                                    // Sidebar Footer: Server Status Unit & Port
-                                    ui.horizontal(|ui| {
-                                        let icon_area = Rect::from_min_size(
-                                            ui.cursor().min,
-                                            Vec2::new(24.0, 28.0),
-                                        );
-                                        draw_server_icon(
-                                            ui.painter(),
-                                            icon_area.center(),
-                                            if is_online { green_active } else { text_muted },
-                                        );
-                                        ui.add_space(30.0);
-
-                                        ui.vertical(|ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new("Node")
-                                                        .font(egui::FontId::proportional(11.0))
-                                                        .color(text_muted),
-                                                );
-                                                ui.label(
-                                                    RichText::new("produção")
-                                                        .font(egui::FontId::proportional(11.5))
-                                                        .color(Color32::from_rgb(203, 213, 225)),
-                                                );
-                                            });
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new("Porta")
-                                                        .font(egui::FontId::proportional(11.0))
-                                                        .color(text_muted),
-                                                );
-                                                ui.label(
-                                                    RichText::new(format!("{}", port))
-                                                        .font(egui::FontId::proportional(11.5))
-                                                        .color(Color32::from_rgb(203, 213, 225)),
-                                                );
-                                            });
-                                        });
-                                    });
-                                },
-                            );
                         });
                     },
+                );
+
+                // --- SIDEBAR FOOTER (Strict Reference Fidelity: Server Icon + Node & Port) ---
+                let footer_h = 56.0;
+                let footer_rect = Rect::from_min_size(
+                    Pos2::new(sidebar_rect.min.x + 14.0, sidebar_rect.max.y - footer_h - 14.0),
+                    Vec2::new(sidebar_w - 28.0, footer_h),
+                );
+                draw_server_icon(
+                    ui.painter(),
+                    Pos2::new(footer_rect.min.x + 8.0, footer_rect.min.y + 26.0),
+                    if is_online { green_active } else { text_muted },
+                );
+
+                let text_left = footer_rect.min.x + 28.0;
+                ui.painter().text(
+                    Pos2::new(text_left, footer_rect.min.y + 4.0),
+                    egui::Align2::LEFT_TOP,
+                    "Node",
+                    egui::FontId::proportional(10.5),
+                    text_muted,
+                );
+                ui.painter().text(
+                    Pos2::new(text_left, footer_rect.min.y + 16.0),
+                    egui::Align2::LEFT_TOP,
+                    "produção",
+                    egui::FontId::proportional(11.5),
+                    Color32::from_rgb(203, 213, 225),
+                );
+                ui.painter().text(
+                    Pos2::new(text_left, footer_rect.min.y + 32.0),
+                    egui::Align2::LEFT_TOP,
+                    "Porta",
+                    egui::FontId::proportional(10.5),
+                    text_muted,
+                );
+                ui.painter().text(
+                    Pos2::new(text_left, footer_rect.min.y + 44.0),
+                    egui::Align2::LEFT_TOP,
+                    format!("{}", port),
+                    egui::FontId::proportional(11.5),
+                    Color32::from_rgb(203, 213, 225),
                 );
 
                 // --- 3. RIGHT CONTENT AREA ---
@@ -1641,12 +1646,32 @@ impl AionDashboardApp {
 
                 ui.add_space(8.0);
 
-                // Search Filter Input
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.log_filter)
-                        .hint_text("Filtrar logs...")
-                        .desired_width(140.0),
+                // Search Filter Input with Search Icon
+                let edit_w = 150.0;
+                let edit_h = 24.0;
+                let (box_rect, _) = ui.allocate_exact_size(Vec2::new(edit_w, edit_h), Sense::hover());
+                ui.painter().rect(
+                    box_rect,
+                    Rounding::same(4.0),
+                    Color32::from_rgb(10, 16, 24),
+                    Stroke::new(1.0, Color32::from_rgb(30, 45, 60)),
                 );
+
+                let icon_pos = Pos2::new(box_rect.min.x + 10.0, box_rect.center().y);
+                draw_search_icon(ui.painter(), icon_pos, text_muted);
+
+                let text_rect = Rect::from_min_max(
+                    Pos2::new(box_rect.min.x + 20.0, box_rect.min.y),
+                    box_rect.max,
+                );
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(text_rect), |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.log_filter)
+                            .hint_text("Filtrar registros...")
+                            .frame(false)
+                            .desired_width(125.0),
+                    );
+                });
             });
         });
 
@@ -1718,23 +1743,41 @@ impl AionDashboardApp {
             .inner_margin(egui::Margin::symmetric(14.0, 10.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let recent_items = [
-                    (
-                        "13:38:55",
-                        "Motor web inicializado com sucesso.",
-                        "INFO",
-                    ),
-                    (
-                        "13:38:55",
-                        "Servidor entrou em modo de espera (standby).",
-                        "INFO",
-                    ),
-                ];
+                let (recent_events, default_time) = {
+                    let t = self.telemetry.lock().unwrap();
+                    let logs_slice: Vec<String> = t.logs.iter().rev().take(2).cloned().collect();
+                    (logs_slice, chrono_time())
+                };
+
+                let mut recent_items = Vec::new();
+                if !recent_events.is_empty() {
+                    for l in recent_events.iter().rev() {
+                        let parts: Vec<&str> = l.splitn(3, ' ').collect();
+                        if parts.len() >= 3 {
+                            let t_str = parts[0].trim_matches(|c| c == '[' || c == ']');
+                            let tag = parts[1].trim();
+                            let msg = parts[2].trim();
+                            recent_items.push((t_str.to_string(), msg.to_string(), tag.to_string()));
+                        }
+                    }
+                }
+                if recent_items.is_empty() {
+                    recent_items.push((
+                        default_time.clone(),
+                        "Motor web inicializado com sucesso.".to_string(),
+                        "INFO".to_string(),
+                    ));
+                    recent_items.push((
+                        default_time,
+                        "Servidor entrou em modo de espera (standby).".to_string(),
+                        "INFO".to_string(),
+                    ));
+                }
 
                 for (idx, (time, text, tag)) in recent_items.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(*time)
+                            RichText::new(time)
                                 .font(egui::FontId::proportional(12.0))
                                 .color(text_muted),
                         );
@@ -1746,16 +1789,25 @@ impl AionDashboardApp {
                         );
                         ui.add_space(10.0);
                         ui.label(
-                            RichText::new(*text)
+                            RichText::new(text)
                                 .font(egui::FontId::proportional(12.5))
                                 .color(Color32::from_rgb(203, 213, 225)),
                         );
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let tag_col = if tag == "ERRO" {
+                                Color32::from_rgb(239, 68, 68)
+                            } else if tag == "AVISO" {
+                                Color32::from_rgb(245, 158, 11)
+                            } else if tag == "SUCESSO" {
+                                green_active
+                            } else {
+                                cyan_neon
+                            };
                             ui.label(
-                                RichText::new(*tag)
+                                RichText::new(tag)
                                     .font(egui::FontId::proportional(11.0))
-                                    .color(cyan_neon)
+                                    .color(tag_col)
                                     .strong(),
                             );
                         });
@@ -2357,10 +2409,10 @@ impl AionDashboardApp {
                     ui.label(RichText::new("IP Servidor:").color(text_dim));
                     ui.add(egui::TextEdit::singleline(&mut s_ip).desired_width(110.0));
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Login Port:").color(text_dim));
+                    ui.label(RichText::new("Porta de Login:").color(text_dim));
                     ui.add(egui::TextEdit::singleline(&mut l_port).desired_width(55.0));
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Game Port:").color(text_dim));
+                    ui.label(RichText::new("Porta do Jogo:").color(text_dim));
                     ui.add(egui::TextEdit::singleline(&mut g_port).desired_width(55.0));
                 });
 
@@ -2476,10 +2528,10 @@ impl AionDashboardApp {
                     ui.label("IP Servidor:");
                     ui.add(egui::TextEdit::singleline(&mut self.setup_server_ip).desired_width(100.0));
                     ui.add_space(8.0);
-                    ui.label("Login Port:");
+                    ui.label("Porta de Login:");
                     ui.add(egui::TextEdit::singleline(&mut self.setup_login_port).desired_width(50.0));
                     ui.add_space(8.0);
-                    ui.label("Game Port:");
+                    ui.label("Porta do Jogo:");
                     ui.add(egui::TextEdit::singleline(&mut self.setup_game_port).desired_width(50.0));
                 });
 
@@ -2673,7 +2725,7 @@ fn render_stat_card(
     let icon_center = Pos2::new(rect.max.x - 22.0, rect.min.y + 18.0);
     match icon {
         MetricCardIcon::Players => draw_user_icon(painter, icon_center, text_dim),
-        MetricCardIcon::Network => draw_network_icon(painter, icon_center, text_dim),
+        MetricCardIcon::Network => draw_opposing_arrows_icon(painter, icon_center, text_dim),
     }
 
     painter.text(
@@ -2805,14 +2857,14 @@ fn draw_close_icon(painter: &egui::Painter, center: Pos2, half_s: f32, color: Co
 }
 
 fn draw_power_icon(painter: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
-    // Circle arc with gap at the top
-    let steps = 18;
-    let start_angle = std::f32::consts::PI * 0.75;
-    let end_angle = std::f32::consts::PI * 2.25;
+    // Circle arc with gap at the top (top is angle -PI/2 in screen coordinates)
+    let steps = 24;
+    let start_angle = -0.30 * std::f32::consts::PI;
+    let sweep = 1.60 * std::f32::consts::PI;
     let mut points = Vec::with_capacity(steps);
     for i in 0..steps {
         let t = i as f32 / (steps - 1) as f32;
-        let angle = start_angle + t * (end_angle - start_angle);
+        let angle = start_angle + t * sweep;
         points.push(Pos2::new(
             center.x + radius * angle.cos(),
             center.y + radius * angle.sin(),
@@ -2821,10 +2873,10 @@ fn draw_power_icon(painter: &egui::Painter, center: Pos2, radius: f32, color: Co
     for w in points.windows(2) {
         painter.line_segment([w[0], w[1]], Stroke::new(1.4, color));
     }
-    // Vertical line through top gap
+    // Vertical line through top gap into center
     painter.line_segment(
         [
-            Pos2::new(center.x, center.y - radius * 1.1),
+            Pos2::new(center.x, center.y - radius * 1.15),
             Pos2::new(center.x, center.y + 0.5),
         ],
         Stroke::new(1.4, color),
@@ -2888,14 +2940,24 @@ fn draw_ram_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
 
 fn draw_user_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let head_center = Pos2::new(center.x, center.y - 3.5);
-    painter.circle_stroke(head_center, 3.2, Stroke::new(1.2, color));
+    painter.circle_stroke(head_center, 3.0, Stroke::new(1.2, color));
 
-    // Shoulders arc
-    let arc_center = Pos2::new(center.x, center.y + 6.0);
-    painter.circle_stroke(arc_center, 5.5, Stroke::new(1.2, color));
+    // Open downward curved shoulder arc
+    let steps = 9;
+    let mut arc_pts = Vec::with_capacity(steps);
+    for i in 0..steps {
+        let t = i as f32 / (steps - 1) as f32;
+        let x = center.x - 5.5 + t * 11.0;
+        let dx = (x - center.x) / 5.5;
+        let y = center.y + 2.0 + (dx * dx) * 4.0;
+        arc_pts.push(Pos2::new(x, y));
+    }
+    for w in arc_pts.windows(2) {
+        painter.line_segment([w[0], w[1]], Stroke::new(1.2, color));
+    }
 }
 
-fn draw_network_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
+fn draw_opposing_arrows_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     // Arrow pointing right (top)
     painter.line_segment(
         [Pos2::new(center.x - 6.0, center.y - 2.5), Pos2::new(center.x + 6.0, center.y - 2.5)],
@@ -2915,6 +2977,31 @@ fn draw_network_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
         [Pos2::new(center.x - 3.0, center.y + 5.0), Pos2::new(center.x - 6.0, center.y + 2.5)],
         Stroke::new(1.2, color),
     );
+}
+
+fn draw_globe_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let r = 6.2;
+    // Outer circle
+    painter.circle_stroke(center, r, Stroke::new(1.2, color));
+
+    // Equator line
+    painter.line_segment(
+        [Pos2::new(center.x - r, center.y), Pos2::new(center.x + r, center.y)],
+        Stroke::new(1.0, color),
+    );
+
+    // Vertical meridian ellipse
+    let steps = 15;
+    let mut pts = Vec::with_capacity(steps);
+    for i in 0..steps {
+        let angle = (i as f32 / (steps - 1) as f32) * std::f32::consts::PI * 2.0;
+        let x = center.x + 2.6 * angle.cos();
+        let y = center.y + r * angle.sin();
+        pts.push(Pos2::new(x, y));
+    }
+    for w in pts.windows(2) {
+        painter.line_segment([w[0], w[1]], Stroke::new(1.0, color));
+    }
 }
 
 fn draw_terminal_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
@@ -2943,25 +3030,36 @@ fn draw_list_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
 }
 
 fn draw_server_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
-    let r1 = Rect::from_center_size(Pos2::new(center.x, center.y - 4.5), Vec2::new(16.0, 6.0));
-    painter.rect_stroke(r1, Rounding::same(1.5), Stroke::new(1.1, color));
-    painter.circle_filled(Pos2::new(center.x + 5.0, center.y - 4.5), 1.0, color);
-
-    let r2 = Rect::from_center_size(Pos2::new(center.x, center.y + 4.5), Vec2::new(16.0, 6.0));
-    painter.rect_stroke(r2, Rounding::same(1.5), Stroke::new(1.1, color));
-    painter.circle_filled(Pos2::new(center.x + 5.0, center.y + 4.5), 1.0, color);
+    let offsets = [-5.5, 0.0, 5.5];
+    for &dy in &offsets {
+        let r = Rect::from_center_size(Pos2::new(center.x, center.y + dy), Vec2::new(16.0, 4.2));
+        painter.rect_stroke(r, Rounding::same(1.2), Stroke::new(1.1, color));
+        painter.circle_filled(Pos2::new(center.x + 5.0, center.y + dy), 0.9, color);
+    }
 }
 
 fn draw_overview_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
-    let r1 = Rect::from_center_size(Pos2::new(center.x - 3.5, center.y - 3.5), Vec2::splat(5.0));
-    let r2 = Rect::from_center_size(Pos2::new(center.x + 3.5, center.y - 3.5), Vec2::splat(5.0));
-    let r3 = Rect::from_center_size(Pos2::new(center.x - 3.5, center.y + 3.5), Vec2::splat(5.0));
-    let r4 = Rect::from_center_size(Pos2::new(center.x + 3.5, center.y + 3.5), Vec2::splat(5.0));
+    // Two overlapping windows (dashboard layers icon)
+    let bg_rect = Rect::from_min_size(
+        Pos2::new(center.x - 2.5, center.y - 6.5),
+        Vec2::new(9.5, 7.5),
+    );
+    painter.rect_stroke(bg_rect, Rounding::same(1.5), Stroke::new(1.1, color));
 
-    painter.rect_stroke(r1, Rounding::same(1.0), Stroke::new(1.1, color));
-    painter.rect_stroke(r2, Rounding::same(1.0), Stroke::new(1.1, color));
-    painter.rect_stroke(r3, Rounding::same(1.0), Stroke::new(1.1, color));
-    painter.rect_stroke(r4, Rounding::same(1.0), Stroke::new(1.1, color));
+    let fg_rect = Rect::from_min_size(
+        Pos2::new(center.x - 6.5, center.y - 2.5),
+        Vec2::new(10.0, 8.5),
+    );
+    painter.rect_filled(fg_rect, Rounding::same(1.5), Color32::from_rgb(11, 16, 23));
+    painter.rect_stroke(fg_rect, Rounding::same(1.5), Stroke::new(1.2, color));
+
+    painter.line_segment(
+        [
+            Pos2::new(fg_rect.min.x + 1.0, fg_rect.min.y + 2.5),
+            Pos2::new(fg_rect.max.x - 1.0, fg_rect.min.y + 2.5),
+        ],
+        Stroke::new(1.0, color),
+    );
 }
 
 fn draw_players_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
@@ -2980,17 +3078,52 @@ fn draw_shield_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     for w in p.windows(2) {
         painter.line_segment([w[0], w[1]], Stroke::new(1.2, color));
     }
+
+    // Checkmark inside shield
+    painter.line_segment(
+        [
+            Pos2::new(center.x - 2.5, center.y + 0.2),
+            Pos2::new(center.x - 0.5, center.y + 2.2),
+        ],
+        Stroke::new(1.3, color),
+    );
+    painter.line_segment(
+        [
+            Pos2::new(center.x - 0.5, center.y + 2.2),
+            Pos2::new(center.x + 2.8, center.y - 1.8),
+        ],
+        Stroke::new(1.3, color),
+    );
 }
 
 fn draw_gear_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
-    painter.circle_stroke(center, 4.0, Stroke::new(1.2, color));
-    painter.circle_filled(center, 1.5, color);
-    for i in 0..4 {
-        let angle = i as f32 * (std::f32::consts::PI / 2.0);
-        let p1 = Pos2::new(center.x + 4.0 * angle.cos(), center.y + 4.0 * angle.sin());
-        let p2 = Pos2::new(center.x + 6.5 * angle.cos(), center.y + 6.5 * angle.sin());
-        painter.line_segment([p1, p2], Stroke::new(1.3, color));
+    // Inner hole
+    painter.circle_stroke(center, 2.2, Stroke::new(1.1, color));
+
+    // Outer ring
+    painter.circle_stroke(center, 4.4, Stroke::new(1.2, color));
+
+    // 6 gear teeth
+    for i in 0..6 {
+        let angle = i as f32 * (std::f32::consts::PI / 3.0);
+        let cos_a = angle.cos();
+        let sin_a = angle.sin();
+        let p1 = Pos2::new(center.x + 4.2 * cos_a, center.y + 4.2 * sin_a);
+        let p2 = Pos2::new(center.x + 6.6 * cos_a, center.y + 6.6 * sin_a);
+        painter.line_segment([p1, p2], Stroke::new(1.6, color));
     }
+}
+
+fn draw_search_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let lens_center = Pos2::new(center.x - 1.5, center.y - 1.5);
+    painter.circle_stroke(lens_center, 3.2, Stroke::new(1.2, color));
+    painter.line_segment(
+        [
+            Pos2::new(center.x + 0.8, center.y + 0.8),
+            Pos2::new(center.x + 4.5, center.y + 4.5),
+        ],
+        Stroke::new(1.3, color),
+    );
 }
 
 fn draw_sparkline(painter: &egui::Painter, rect: Rect, data: &[f32], stroke_color: Color32) {
@@ -3275,7 +3408,7 @@ fn main() -> Result<(), eframe::Error> {
         .with_min_inner_size([960.0, 580.0])
         .with_decorations(false)
         .with_transparent(true)
-        .with_always_on_top()
+        .with_resizable(true)
         .with_title("Aion Classic — Web Port Launcher");
 
     if let Some(ic) = egui_icon {

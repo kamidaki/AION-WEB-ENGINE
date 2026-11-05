@@ -81,8 +81,8 @@ O launcher do **Aion Classic Web Port** adota uma estética **Dark Cinematic Obs
 ## 5. Anatomia e Especificação dos Componentes
 
 ### 5.1 Barra Superior e Interação de Janela
-- **Arrasto Nativo Confiável**: A barra superior (altura de 42px) é uma região nativa de arrasto da janela pelo sistema operacional. Ao clicar e mover em áreas desprovidas de controles interativos, o evento `StartDrag` é despachado nativamente ao Windows.
-- **Duplo Clique**: Alterna entre maximização e restauração do tamanho original da janela.
+- **Arrasto Nativo Confiável**: A barra superior (altura de 44px) é a região nativa primária de arrasto da janela pelo sistema operacional. Ao clicar e arrastar em áreas desprovidas de controles interativos, o evento `StartDrag` é despachado confiavelmente ao Windows via `is_decidedly_dragging()`.
+- **Duplo Clique**: Alterna entre maximização e restauração do tamanho original da janela, sem interferência de jitter de ponteiro.
 - **Logo Oficial**: Exibição do emblema oficial prateado do Aion Classic (`public/assets/logo.png`) em proporção 18x18px, seguido pelo texto estilizado `AION CLASSIC / WEB PORT`.
 - **Controles de Janela**:
   - Minimizar (`—`): linha vetorial de 1.3px de espessura, ação de minimizar para a barra de tarefas.
@@ -94,27 +94,33 @@ O launcher do **Aion Classic Web Port** adota uma estética **Dark Cinematic Obs
 - Fundo escuro contínuo (`#0b1017`) com divisor vertical sutil (`#162230`) à direita.
 - **Item Ativo**: Fundo realçado (`rgba(12, 28, 42, 240)`), barra de destaque vertical em ciano (`#00e5ff`, largura 3px) no extremo esquerdo, ícone em ciano e texto em branco destacado.
 - **Item Inativo**: Fundo transparente, ícone e texto em cinza atenuado (`#94a3b8`), com realce sutil ao passar o cursor (*hover*).
-- **Rodapé da Barra Lateral**: Unidade servidora com indicador de estado, mostrando `Node produção` e `Porta 3000`.
+- **Especificação de Ícones da Barra Lateral**:
+  - **Visão Geral**: Duas janelas/camadas sobrepostas (*layers/dashboard*).
+  - **Jogadores**: Silhueta humana com cabeça circular e arco de ombros aberto descendente.
+  - **Rede**: Globo terrestre esférico aramado com linha do equador e elipse de meridiano.
+  - **Segurança**: Escudo clássico com marca de verificação (*checkmark* `✓`) interna.
+  - **Configurações**: Engrenagem mecânica com furo central e 6 dentes radiais.
+- **Rodapé da Barra Lateral**: Unidade servidora de 3 gavetas com LED de status e identificação empilhada: `Node` / `produção` e `Porta` / `3000`.
 
 ### 5.3 Card Hero (Controle do Servidor)
 - Fundo texturizado com a arte das ruínas clássicas com obelisco ciano brilhante (`hero_card_backdrop.png`).
 - Borda sutil de 1px com canto arredondado de 12px.
 - Título em caixa alta com serifa clássica `AION CLASSIC`.
-- Botão primário estilizado de vidro escuro translúcido com ícone de energia vetorial ciano/verde:
+- Botão primário estilizado de vidro escuro translúcido com ícone de energia vetorial ciano/verde (arco com abertura no topo e barra vertical centrada):
   - Estado Parado: `[ (⏻) Iniciar servidor ]`
   - Estado Transição: `[ (⏻) Iniciando... ]`
   - Estado Ativo: `[ (⏻) Parar servidor ]`
 - Texto de suporte operacional inferior: `O servidor está parado no momento` ou `O servidor está ativo e operacional`.
 
 ### 5.4 Grid de Métricas 2x2
-1. **Uso de CPU**: Ícone de chip vetorial, valor em ciano (ex: `0.8%`), seguido por gráfico de onda (*sparkline*) suave em ciano com preenchimento gradiente.
-2. **Memória**: Ícone de módulo RAM vetorial, valor em ciano (ex: `79 MB`), seguido por barra de progresso horizontal fina em trilho escurecido.
-3. **Jogadores Online**: Ícone de usuário vetorial, valor em ciano (ex: `0`), seguido por linha de acento horizontal ciano.
-4. **Tráfego de Rede**: Ícone de setas opostas vetorial, valor em ciano (ex: `0.0 KB/s`), seguido por linha de acento horizontal ciano.
+1. **Uso de CPU**: Ícone de chip vetorial com pinos, valor em ciano (medido genuinamente sem clamping artificial), seguido por gráfico de onda (*sparkline*) suave em ciano.
+2. **Memória**: Ícone de módulo RAM vetorial com divisores, valor em ciano (consumo real em MB), seguido por barra de progresso horizontal fina em trilho escurecido.
+3. **Jogadores Online**: Ícone de usuário vetorial, valor em ciano (sessões conectadas em tempo real), seguido por linha de acento horizontal ciano.
+4. **Tráfego de Rede**: Ícone vetorial de setas horizontais opostas (`⇄`), valor em ciano (ex: `0.0 KB/s`), seguido por linha de acento horizontal ciano.
 
 ### 5.5 Console de Execução e Atividade Recente
-- **Console de Execução**: Ícone `>_`, título, campo de busca `Filtrar logs...` e botão `Limpar`. Fundo `#06090e`, tipografia monospace limpa, com timestamps formatados em cinza atenuado (`17:50:21`), tags em ciano (`INFO`), verde (`SUCESSO`), âmbar (`AVISO`) ou vermelho (`ERRO`), e mensagens em cinza claro legível.
-- **Atividade Recente**: Ícone de lista, título, link de navegação `Ver tudo >`. Lista com marcadores em formato de ponto esférico ciano e tags de categoria no extremo direito.
+- **Console de Execução**: Ícone `>_`, título, caixa de busca arredondada com ícone de lupa vetorial e placeholder `Filtrar registros...`, botão `Limpar`. Fundo `#06090e`, tipografia monospace limpa, com timestamps formatados em cinza atenuado (`18:36:54`), tags em ciano (`INFO`), verde (`SUCESSO`), âmbar (`AVISO`) ou vermelho (`ERRO`), e mensagens em cinza claro legível.
+- **Atividade Recente**: Ícone de lista, título, link de navegação `Ver tudo >`. Lista com marcadores dinâmicos circulares em ciano exibindo os eventos mais recentes do servidor e tags de severidade à direita.
 
 ---
 
@@ -125,7 +131,7 @@ O launcher do **Aion Classic Web Port** adota uma estética **Dark Cinematic Obs
 3. **É PROIBIDO o uso de caixas de formulário HTML retangulares cinzas genéricas**: Controles de entrada devem ter fundos escuros translúcidos, cantos arredondados sutis e bordas refinadas.
 4. **É PROIBIDO manter textos de interface em inglês**: Qualquer texto visível ao usuário deve estar 100% em Português do Brasil natural e correto.
 5. **É PROIBIDO alterar proporções ou composição**: A relação espacial entre sidebar, hero card, grade de métricas e console é fixa e autorizada.
-6. **É PROIBIDO exibir métricas globais do sistema operacional**: CPU e RAM apresentados devem refletir rigorosamente o consumo do aplicativo Aion Classic Web Port (Launcher + processos filhos).
+6. **É PROIBIDO exibir métricas globais do sistema operacional ou dados forçados artificialmente**: CPU e RAM apresentados devem refletir rigorosamente o consumo do aplicativo Aion Classic Web Port (Launcher + processos filhos Node.js e Aion.bin), sendo expressamente proibido qualquer mascaramento artificial por clamp (`.min()` ou `.max()`).
 
 ---
 
