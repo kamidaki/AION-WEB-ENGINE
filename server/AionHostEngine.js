@@ -1,0 +1,407 @@
+// server/AionHostEngine.js
+// Aion Classic 5.0 — Host Game Process & Native Engine Bridge
+// Controls authentic Aion.bin lifecycle, Windows Job Object coupling, headless execution, and frame streaming.
+
+import { exec, execSync, spawn } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
+import net from 'node:net';
+import { fileURLToPath } from 'node:url';
+import logger from './Logger.js';
+
+import configManager from './ConfigManager.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.dirname(__dirname);
+
+export class AionHostEngine {
+  constructor(options = {}) {
+    this.clientPath = options.clientPath || configManager.get('AION_CLIENT_PATH') || '';
+    this.startCommand = options.startCommand || configManager.get('AION_BIN_START_COMMAND') ||
+      'set PATHEXT=%PATHEXT%;.BIN && start "" bin64\\Aion.bin -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort';
+    this.serverIp = options.serverIp || configManager.get('AION_SERVER_IP', '127.0.0.1');
+    this.loginPort = parseInt(options.loginPort || configManager.get('AION_LOGIN_PORT', '2106'), 10);
+    this.gamePort = parseInt(options.gamePort || configManager.get('AION_GAME_PORT', '7778'), 10);
+
+    this.nativeScriptsDir = path.join(__dirname, 'native');
+    this.launchScript = path.join(this.nativeScriptsDir, 'launch_game.py');
+    this.captureScript = path.join(this.nativeScriptsDir, 'window_capture.py');
+    this.inputScript = path.join(this.nativeScriptsDir, 'window_input.py');
+    this.fallbackFramePath = path.join(ROOT_DIR, 'public', 'assets', 'loading', 'loading_login.png');
+
+    // Process tracking
+    this.lastProcessCheck = 0;
+    this.cachedProcess = { running: false };
+    this.gamePid = null;
+
+    // Frame capture cache & coalescing
+    this.captureWorker = null;
+    this.inputWorker = null;
+    this.isCapturing = false;
+    this.pendingWaiters = [];
+    this.lastCachedFrame = null;
+    this.lastCachedFrameTime = 0;
+    this.fallbackFrameBuffer = null;
+
+    this._loadFallbackFrame();
+  }
+
+  getClientPath() {
+    return this.clientPath || configManager.get('AION_CLIENT_PATH') || '';
+  }
+
+  getServerIp() {
+    return this.serverIp || configManager.get('AION_SERVER_IP', '127.0.0.1');
+  }
+
+  getLoginPort() {
+    return parseInt(this.loginPort || configManager.get('AION_LOGIN_PORT', '2106'), 10);
+  }
+
+  getGamePort() {
+    return parseInt(this.gamePort || configManager.get('AION_GAME_PORT', '7778'), 10);
+  }
+
+  getStartCommand() {
+    return this.startCommand || configManager.get('AION_BIN_START_COMMAND') ||
+      'set PATHEXT=%PATHEXT%;.BIN && start "" bin64\\Aion.bin -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort';
+  }
+
+  _loadFallbackFrame() {
+    try {
+      if (fs.existsSync(this.fallbackFramePath)) {
+        this.fallbackFrameBuffer = fs.readFileSync(this.fallbackFramePath);
+      }
+    } catch (e) {
+      console.warn('[AionHostEngine] Could not load fallback frame:', e.message);
+    }
+  }
+
+  /**
+   * Checks whether Aion.bin is actively running on the host OS.
+   */
+  checkProcess(force = false) {
+    const now = Date.now();
+    if (!force && (now - this.lastProcessCheck < 1500)) {
+      return this.cachedProcess;
+    }
+
+    try {
+      const output = execSync('cmd /c "tasklist /fi \"imagename eq aion.bin\" /nh"', {
+        encoding: 'utf-8',
+        stdio: ['pipe', 'pipe', 'ignore'],
+        timeout: 2000
+      }).trim();
+
+      if (output && output.toLowerCase().includes('aion.bin')) {
+        const parts = output.split(/\s+/);
+        this.gamePid = parts[1];
+        this.cachedProcess = {
+          running: true,
+          pid: parts[1],
+          memory: `${parts[parts.length - 2]} ${parts[parts.length - 1]}`
+        };
+      } else {
+        this.cachedProcess = { running: false };
+        this.gamePid = null;
+      }
+    } catch {
+      this.cachedProcess = { running: false };
+    }
+
+    this.lastProcessCheck = now;
+    return this.cachedProcess;
+  }
+
+  async checkEmulator() {
+    return {
+      autonomous: true,
+      managedByGame: true,
+      host: this.getServerIp(),
+      loginPort: this.getLoginPort(),
+      gamePort: this.getGamePort()
+    };
+  }
+
+  /**
+   * Launches Aion Classic via coupled native Python launcher using Windows Job Objects and silent headless mode.
+   */
+  async launchGame(headless = true) {
+    const activeClientPath = this.getClientPath();
+    if (!activeClientPath || !fs.existsSync(activeClientPath)) {
+      return {
+        success: false,
+        error: 'AION_CLIENT_PATH_MISSING',
+        message: 'Aion client path is not configured or directory does not exist. Please configure it in Setup Assistant.'
+      };
+    }
+
+    const proc = this.checkProcess(true);
+    if (proc.running) {
+      return { success: true, alreadyRunning: true, process: proc };
+    }
+
+    logger.logEvent('GAME_STARTED', {
+      clientPath: activeClientPath,
+      mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT'
+    });
+
+    return new Promise((resolve) => {
+      exec(`python "${this.launchScript}" "${activeClientPath}" ${headless ? '' : '--desktop'}`, {
+        cwd: activeClientPath,
+        timeout: 5000
+      }, (err, stdout) => {
+        if (err) {
+          console.warn('[AionHostEngine] Python launcher error, using fallback:', err.message);
+          // Fallback execution
+          const child = exec(`cmd /c "cd /d ${activeClientPath} && ${this.getStartCommand()}"`, {
+            cwd: activeClientPath,
+            stdio: 'ignore'
+          });
+          child?.unref?.();
+        }
+
+        setTimeout(() => {
+          const updated = this.checkProcess(true);
+          resolve({
+            success: true,
+            launched: true,
+            clientPath: activeClientPath,
+            process: updated
+          });
+        }, 1000);
+      });
+    });
+  }
+
+  _ensureCaptureWorker() {
+    if (this.captureWorker && !this.captureWorker.killed && this.captureWorker.exitCode === null) {
+      return this.captureWorker;
+    }
+
+    try {
+      this.captureWorker = spawn('python', [this.captureScript, '--daemon', '--fps=60'], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true
+      });
+      if (this.captureWorker.unref) {
+        this.captureWorker.unref();
+      }
+
+      let buffer = Buffer.alloc(0);
+      this.captureWorker.stdout.on('data', (chunk) => {
+        buffer = Buffer.concat([buffer, chunk]);
+        while (buffer.length >= 4) {
+          const frameLen = buffer.readUInt32BE(0);
+          if (buffer.length < 4 + frameLen) {
+            break;
+          }
+          const frameData = buffer.subarray(4, 4 + frameLen);
+          if (frameData.length > 100 && frameData[0] === 0xff && frameData[1] === 0xd8) {
+            this.lastCachedFrame = frameData;
+            this.lastCachedFrameTime = Date.now();
+          }
+          buffer = buffer.subarray(4 + frameLen);
+        }
+      });
+
+      this.captureWorker.on('error', (err) => {
+        console.warn('[AionHostEngine] Capture worker notice:', err.message);
+        this.captureWorker = null;
+      });
+
+      this.captureWorker.on('exit', () => {
+        this.captureWorker = null;
+      });
+
+      return this.captureWorker;
+    } catch (e) {
+      console.warn('[AionHostEngine] Failed to spawn capture worker:', e.message);
+      return null;
+    }
+  }
+
+  /**
+   * Captures the live frame from the authentic Aion game window or shared memory.
+   * Frame capture runs purely on-demand to protect server CPU in idle.
+   */
+  captureFrame() {
+    this._ensureCaptureWorker();
+
+    const now = Date.now();
+    // Return cached frame if fresher than 2500ms
+    if (this.lastCachedFrame && (now - this.lastCachedFrameTime) < 2500) {
+      return Promise.resolve(this.lastCachedFrame);
+    }
+
+    return new Promise((resolve) => {
+      this.pendingWaiters.push(resolve);
+      if (this.isCapturing) return;
+
+      this.isCapturing = true;
+
+      exec(`python "${this.captureScript}"`, {
+        encoding: 'buffer',
+        maxBuffer: 12 * 1024 * 1024,
+        timeout: 2500
+      }, (err, stdout) => {
+        this.isCapturing = false;
+        let validFrame = null;
+
+        if (!err && stdout && stdout.length > 100 && stdout[0] === 0xff && stdout[1] === 0xd8) {
+          validFrame = stdout;
+          this.lastCachedFrame = stdout;
+          this.lastCachedFrameTime = Date.now();
+        } else if (this.fallbackFrameBuffer) {
+          validFrame = this.fallbackFrameBuffer;
+        }
+
+        const waiters = this.pendingWaiters;
+        this.pendingWaiters = [];
+        for (const waiter of waiters) {
+          waiter(validFrame);
+        }
+      });
+    });
+  }
+
+  _ensureInputWorker() {
+    if (this.inputWorker && !this.inputWorker.killed && this.inputWorker.exitCode === null) {
+      return this.inputWorker;
+    }
+
+    try {
+      this.inputWorker = spawn('python', [this.inputScript, '--daemon'], {
+        stdio: ['pipe', 'ignore', 'ignore'],
+        windowsHide: true
+      });
+      if (this.inputWorker.unref) {
+        this.inputWorker.unref();
+      }
+
+      this.inputWorker.on('error', (err) => {
+        console.warn('[AionHostEngine] Input worker error:', err.message);
+        this.inputWorker = null;
+      });
+
+      this.inputWorker.on('exit', () => {
+        this.inputWorker = null;
+      });
+
+      return this.inputWorker;
+    } catch (e) {
+      console.warn('[AionHostEngine] Failed to spawn input daemon:', e.message);
+      return null;
+    }
+  }
+
+  dispatchInput(eventPacket) {
+    if (!eventPacket || typeof eventPacket !== 'object') return false;
+
+    try {
+      const worker = this._ensureInputWorker();
+      if (worker && worker.stdin && worker.stdin.writable) {
+        worker.stdin.write(JSON.stringify(eventPacket) + '\n');
+        return true;
+      }
+
+      const payload = JSON.stringify(eventPacket);
+      const proc = spawn('python', [this.inputScript, payload], {
+        stdio: 'ignore',
+        windowsHide: true
+      });
+      proc.unref();
+      return true;
+    } catch (e) {
+      console.warn('[AionHostEngine] Input dispatch error:', e.message);
+      return false;
+    }
+  }
+
+  async performLogin(username, password) {
+    if (!username || !password) {
+      throw new Error('Username and password credentials are required for login.');
+    }
+    return new Promise((resolve) => {
+      const packet = { type: 'login', username, password };
+      this.dispatchInput(packet);
+      setTimeout(() => {
+        resolve({ ok: true, username, status: 'CREDENTIALS_DISPATCHED' });
+      }, 500);
+    });
+  }
+
+  async restartGame() {
+    logger.logEvent('GAME_STOPPED', { reason: 'HOST_RESTART' });
+    try {
+      execSync('cmd /c "taskkill /f /im aion.bin /t"', { stdio: 'ignore' });
+    } catch {}
+
+    this.lastCachedFrame = null;
+    this.lastCachedFrameTime = 0;
+    this.cachedProcess = { running: false };
+
+    if (this.captureWorker) {
+      try { this.captureWorker.kill(); } catch {}
+      this.captureWorker = null;
+    }
+    if (this.inputWorker) {
+      try { this.inputWorker.kill(); } catch {}
+      this.inputWorker = null;
+    }
+
+    await new Promise(r => setTimeout(r, 1200));
+    const launchResult = await this.launchGame();
+    return {
+      success: true,
+      restarted: true,
+      message: 'Aion.bin restarted. Fresh client initialization active.',
+      launchResult
+    };
+  }
+
+  stop() {
+    logger.logEvent('GAME_STOPPED', { reason: 'SERVER_SHUTDOWN' });
+    if (this.inputWorker) {
+      try {
+        if (this.inputWorker.stdin) this.inputWorker.stdin.destroy();
+        this.inputWorker.kill();
+      } catch {}
+      this.inputWorker = null;
+    }
+    if (this.captureWorker) {
+      try {
+        if (this.captureWorker.stdout) this.captureWorker.stdout.destroy();
+        this.captureWorker.kill();
+      } catch {}
+      this.captureWorker = null;
+    }
+    // Cleanly terminate Aion.bin process if running
+    try {
+      execSync('cmd /c "taskkill /f /im aion.bin /t"', { stdio: 'ignore' });
+    } catch {}
+  }
+
+  async getStatus() {
+    const proc = this.checkProcess();
+    const emulator = await this.checkEmulator();
+
+    return {
+      ok: true,
+      mode: 'HOST_GAME_ENGINE_WEB_PORT',
+      clientPath: this.getClientPath(),
+      process: proc,
+      emulator,
+      dualPlayable: {
+        browser: 'http://localhost:3000',
+        nativeWindows: 'bin64\\Aion.bin (Start x64 - INGLÊS.bat)'
+      },
+      renderBackends: ['WebGPU', 'WebGL 2', 'WebGL 1'],
+      streaming: 'Model A Hybrid Scene & IRenderer Frame Presentation'
+    };
+  }
+}
+
+export const aionHostEngine = new AionHostEngine();
+export default aionHostEngine;

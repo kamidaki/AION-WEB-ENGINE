@@ -1,0 +1,58 @@
+# HISTÓRICO DE MUDANÇAS (CHANGELOG)
+## Aion Classic 5.0 — Registro de Atualizações e Reconstrução AAA
+**Lost Academy Group — Engenharia de Software Comercial**
+
+---
+
+## [5.0.0-AAA] — Novembro de 2026
+
+### Reconstrucao Visual e Design GUI (Fase 1)
+- **Fidelidade Visual Completa:** Reconstrucao integral da interface com base na referencia oficial (`public/assets/aion_web_port_dashboard_design.jpg`).
+- **Glassmorphism Profissional:** Fundo em obsidian fosco com ~70% de translucidez, backdrop-blur nativo, cantos arredondados (raio 16px) e borda chanfrada em degrade dourado/ciano.
+- **Card Autentico do Servidor:** Integracao da arte autentica `classic_5_0_eu_card.png` renderizada diretamente em textura GPU via egui/image crate.
+- **Pill Toggle Switch:** Botao de controle tatil estilizado ("Server Active" com LED verde neon e "Server Stopped" com LED cinza) sobreposto ao card de arte.
+- **Remocao de Titulos Redundantes:** Eliminadas frases repetitivas (*"Clientless Web Runtime"*, *"Lost Academy Group"*).
+- **Proibicao Estrita de Emojis:** Interface 100% limpa com icones vetoriais e tipografia moderna.
+
+### Maquina de Estados e Inicializacao Segura (Fase 2)
+- **Correcao do Bug de Autoinicializacao:** O Launcher agora abre exclusivamente a interface grafica, sem disparar o servidor ou o jogo ate que o Toggle seja ativado pelo usuario.
+- **Maquina de Estados Finita:** Implementados os estados `STOPPED`, `STARTING_WEB_SERVER`, `VALIDATING_NETWORK`, `STARTING_CLOUDFLARE`, `PRELOADING_GAME`, `READY`, `RESTARTING`, `STOPPING`, `ERROR`.
+- **Configuracoes Independentes de Arranque:** Adicionadas `AUTO_START_APPLICATION` e `AUTO_START_WEB_SERVER`.
+
+### Governanca de Jogadores e Fila de Espera (Fase 3)
+- **Fila de Espera FIFO (`MAX_PLAYERS`):** Ao atingir a capacidade maxima, novos acessos entram em fila ordenada com estimativa de tempo e posicao.
+- **Promocao Atomica com Reserva:** Jogadores da fila sao promovidos automaticamente com janela de reserva de 30 segundos ao surgir vaga.
+- **Limite por Dispositivo (`MAX_SESSIONS_PER_DEVICE`):** Controle rigoroso permitindo ate N abas por computador fisico, sem interferir na autenticacao do GameServer.
+- **Identificacao Tecnica Nao Invasiva:** Heuristicas seguras de IP efetivo, User-Agent, navegador, SO e hashes SHA-256 anonimos.
+
+### GeoIP e Controle Geografico de Acesso (Fase 4)
+- **Portabilidade do Emulador:** Modulo `GeoIPService.js` portado de `GeoIPFilterService.java`, com busca binaria de faixas CIDR.
+- **Brasil por Padrao:** Configuracao inicial autoriza exclusivamente o Brasil (`GEOIP_ALLOWED_COUNTRIES=BR`) e rede local (`LAN`).
+- **Precedencia de Regras:** Whitelist > Blacklist > GeoIP Country Filter > Unknown Country Policy.
+- **Isolamento LAN vs Cloudflare:** Toggle `EXTERNAL_ACCESS_ENABLED` para restringir trafego somente a LAN quando desativado.
+
+### Seguranca Multicamadas e Mitigacao de Ataques (Fase 5)
+- **Sliding-Window Rate Limiter:** Limite de 240 req/min por IP com banimento progressivo de 300 segundos.
+- **Protecao de WebSocket:** Limite de 60 mensagens por segundo por socket, dropando pacotes de flood com codigo 1008.
+- **Mitigacao de DNS Rebinding e Intermediarios:** Validacao estrita de cabecalho `Host` e aceitacao de `CF-Connecting-IP` apenas de CIDRs Cloudflare confiaveis.
+- **Eliminacao de Refletores NTP/UDP:** Nenhuma porta UDP desnecessaria exposta na rede.
+
+### Monitoramento Real de Recursos e Meta 0% CPU (Fases 6, 7 e 8)
+- **Monitoramento Estrito da Arvore de Processos:** Metricas de CPU e RAM calculadas exclusivamente sobre `Aion Web Port.exe`, `node.exe`, `Aion.bin` e `python.exe`, eliminando a exibicao erronea do consumo do computador inteiro.
+- **0% de CPU em Idle:** Eliminacao de repinturas continuas a 30 FPS no launcher; uso de `request_repaint_after` adaptativo (1000ms em idle, 200ms ativo) e polling de 1500ms.
+- **Logs Operacionais Estruturados:** Emissao em tempo real com IDs correlacionados (`[PLAYER_CONNECTED]`, `[QUEUE_ENTERED]`, etc.) gravados em `logs/aion_web_port.log`.
+
+### Dashboard Web Expandido e Stream TV (Fases 9 e 10)
+- **Dock Navbar Superior Centralizada:** Acesso via navegador (`http://localhost:3000/admin`) com 10 modulos: Overview, Players, Stream TV, Queue, Network, Security, Processes, Analytics, Logs, Settings.
+- **Stream TV On-Demand:** Grade de jogadores (10 por linha, 5 colunas) com preview adaptativo leve (1-10 FPS) e expansao em alta definicao (ate 30 FPS em 1080p).
+- **Protecao da Jogabilidade:** Transmissao consome 0% de CPU quando o painel esta fechado; suspensao automatica se houver sobrecarga do host.
+
+### Zero-Downtime Restart e Hot Reload (Fases 11 e 15)
+- **Reinicializacao Segura sem Queda:** Health check na nova instancia antes do switch atomico, com rollback automatico em caso de falha.
+- **Hot Reload Dinamico do `.env`:** Parametros de GeoIP, limites de jogadores, rate limits e firewall aplicados instantaneamente em runtime via `fs.watch`.
+
+### Supressao de Janela do Aion e Windows Job Objects (Fases 13 e 14)
+- **Correcao da Janela Grafica com `-webPort`:** Implementada interceptacao nativa Win32 em C++ na `version.dll` (`zzCreateWindowExA/W`, `zzShowWindow`, `zzSetWindowPos`) e no DirectX 9 (`zzCreateDevice` com `Windowed = TRUE`), redirecionando a viewport para coordenadas offscreen `(-32000, -32000)` e suprimindo `SW_SHOW`, enquanto `zzPresent` continua alimentando a memoria compartilhada a 120 FPS sem abrir janelas no monitor do servidor.
+- **Reserva Atomica e Anti-Theft na Fila FIFO:** Adicionado controle rigoroso com `promotedTickets` no `SessionManager`, impedindo que novos jogadores sem ticket roubem a vaga de um jogador promovido durante a janela de reserva de 30 segundos.
+- **Calculo Real de CPU da Arvore de Processos:** Metricas operacionais em `/api/admin/metrics` calculadas via delta de microssegundos com `process.cpuUsage()` e `process.hrtime()`, eliminando valores simulados.
+- **Windows Job Objects (`Local\AionWebPortJobGroup`):** Flag `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` garante terminacao coordenada no fechamento pelo Tray Icon, impedindo processos zumbis ou orfaos.

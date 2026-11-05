@@ -1,0 +1,78 @@
+AION WEB ENGINE — LICENÇA DE PESQUISA EDUCACIONAL E NÃO COMERCIAL (CLEAN-ROOM / BYOC)
+AION WEB ENGINE — NON-COMMERCIAL EDUCATIONAL & INTEROPERABILITY RESEARCH LICENSE
+
+Copyright (c) 2026 AION WEB ENGINE Contributors (@kamidaki)
+Todos os direitos reservados sobre o código de adaptação e ferramentas de interoperabilidade.
+All rights reserved over the clean-room adaptation code and interoperability tooling.
+
+================================================================================
+PARTE I — TERMOS EM PORTUGUÊS BRASIL (VERSÃO OFICIAL PADRÃO)
+================================================================================
+
+1. ESCOPO E FINALIDADE ESTRITAMENTE EDUCACIONAL / NÃO COMERCIAL
+   A permissão de visualização, estudo, execução local e contribuição técnica para
+   este software e seus arquivos de documentação ("Software") é concedida de forma
+   gratuita exclusivamente para fins de estudo acadêmico, preservação digital de
+   software e pesquisa de interoperabilidade técnica (WebAssembly / WebGL 2.0),
+   sujeita às seguintes condições inegociáveis:
+
+   a) PROIBIÇÃO COMERCIAL ABSOLUTA: É terminantemente proibido utilizar, copiar,
+      modificar, integrar, hospedar ou distribuir este Software, total ou
+      parcialmente, para fins comerciais, vendas, licenciamentos pagos, cobrança
+      de acesso, sistemas de doação vinculada, lojas virtuais (Cash Shop) ou
+      qualquer forma de monetização direta ou indireta.
+
+   b) POLÍTICA BRING YOUR OWN CLIENT (BYOC) E ZERO ATIVOS PROPRIETÁRIOS: Este
+      repositório não contém nem distribui arquivos .pak, texturas, áudios ou
+      binários proprietários (Aion.bin, Game.dll, CrySystem.dll) de terceiros.
+      É proibida a redistribuição deste Software empacotado junto a ativos
+      protegidos por direitos autorais da NCSoft Corporation, Gameforge 4D GmbH
+      ou Crytek GmbH.
+
+   c) PRESERVAÇÃO DE AVISOS LEGAIS: Este aviso de direitos autorais, a cláusula
+      de isenção total de suporte e as referências aos documentos em docs/legal/
+      devem ser mantidos intactos em todas as cópias ou bifurcações (forks).
+
+2. FORNECIMENTO "COMO É" (AS-IS) E AUSÊNCIA TOTAL DE SUPORTE TÉCNICO
+   O SOFTWARE É FORNECIDO ESTRITAMENTE "COMO É" (AS-IS), SEM GARANTIA DE QUALQUER
+   ESPÉCIE, EXPRESSA OU IMPLÍCITA, INCLUINDO, MAS NÃO SE LIMITANDO ÀS GARANTIAS
+   DE ADEQUAÇÃO A UMA FINALIDADE ESPECÍFICA E NÃO VIOLAÇÃO. NENHUM SUPORTE TÉCNICO,
+   AJUDA DE INSTALAÇÃO, CONFIGURAÇÃO OU MANUTENÇÃO CONTÍNUA SERÁ CONCEDIDA PELOS
+   AUTORES OU MANTENEDORES. EM NENHUMA HIPÓTESE OS AUTORES SERÃO RESPONSÁVEIS POR
+   QUAISQUER REIVINDICAÇÕES, DANOS OU OUTRAS RESPONSABILIDADES DECORRENTES DO USO
+   OU DA INCAPACIDADE DE USO DO SOFTWARE.
+
+================================================================================
+PART II — ENGLISH TERMS (OPTIONAL INTERNATIONAL REFERENCE)
+================================================================================
+
+1. STRICTLY EDUCATIONAL & NON-COMMERCIAL INTEROPERABILITY SCOPE
+   Permission to view, study, execute locally, and contribute technically to this
+   software and associated documentation files (the "Software") is granted free
+   of charge exclusively for academic study, digital software preservation, and
+   technical interoperability research (WebAssembly / WebGL 2.0), subject to the
+   following non-negotiable conditions:
+
+   a) STRICT COMMERCIAL PROHIBITION: You may not use, copy, modify, merge, host,
+      or distribute this Software, in whole or in part, for any commercial
+      purpose, paid licensing, paid access, monetized servers, cash shops, or any
+      form of direct or indirect financial exploitation.
+
+   b) BRING YOUR OWN CLIENT (BYOC) & ZERO PROPRIETARY ASSETS: This repository
+      contains and distributes zero third-party .pak archives, textures, audio,
+      or proprietary binaries (Aion.bin, Game.dll, CrySystem.dll). Redistributing
+      this Software bundled with copyrighted assets owned by NCSoft Corporation,
+      Gameforge 4D GmbH, or Crytek GmbH is strictly prohibited.
+
+   c) PRESERVATION OF LEGAL NOTICES: The above copyright notice, the zero-support
+      disclaimer, and links to docs/legal/ must be retained in all copies or
+      forks of the Software.
+
+2. "AS-IS" PROVISION & COMPLETE ABSENCE OF TECHNICAL SUPPORT
+   THE SOFTWARE IS PROVIDED STRICTLY "AS-IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF FITNESS FOR
+   A PARTICULAR PURPOSE AND NONINFRINGEMENT. NO TECHNICAL SUPPORT, INSTALLATION
+   ASSISTANCE, CONFIGURATION HELP, OR CONTINUOUS MAINTENANCE WILL BE PROVIDED BY
+   THE AUTHORS OR MAINTAINERS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY
+   CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH
+   THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

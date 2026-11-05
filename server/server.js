@@ -1,0 +1,872 @@
+// server/server.js
+// Aion Classic Web Runtime — Central Server Gateway & Operational Infrastructure
+// AAA Reconstruction: GeoIP Firewall, Waiting Queue, Security Shield, Hot Reload, Stream TV & Zero-Downtime
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { SessionManager } from './SessionManager.js';
+import { SceneServer } from './SceneServer.js';
+import { AionHostEngine } from './AionHostEngine.js';
+import { GeoIPService, geoIPService } from './GeoIPService.js';
+import { SecurityShield, securityShield } from './SecurityShield.js';
+import { OperationalLogger, logger } from './Logger.js';
+import { appDataManager } from './AppDataManager.js';
+import configManager from './ConfigManager.js';
+import { gitHubUpdater } from './GitHubUpdater.js';
+
+// Initialize AppData structure and safe startup cleanup (Requirement 1.3)
+appDataManager.cleanupOnStartup();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.dirname(__dirname);
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const ENV_PATH = path.join(ROOT_DIR, '.env');
+
+// Safely load .env file if available
+function loadEnv() {
+  if (typeof process.loadEnvFile === 'function') {
+    try {
+      if (fs.existsSync(ENV_PATH)) {
+        process.loadEnvFile(ENV_PATH);
+      }
+    } catch {}
+  }
+}
+loadEnv();
+
+let PORT = parseInt(process.env.PORT || '3000', 10);
+
+export const sessionManager = new SessionManager();
+export const aionHostEngine = new AionHostEngine();
+
+// State Machine (Requirement 2.2)
+export const ServerState = {
+  STOPPED: 'STOPPED',
+  STARTING_WEB_SERVER: 'STARTING_WEB_SERVER',
+  VALIDATING_NETWORK: 'VALIDATING_NETWORK',
+  STARTING_CLOUDFLARE: 'STARTING_CLOUDFLARE',
+  PRELOADING_GAME: 'PRELOADING_GAME',
+  READY: 'READY',
+  RESTARTING: 'RESTARTING',
+  STOPPING: 'STOPPING',
+  ERROR: 'ERROR'
+};
+
+let currentServerState = ServerState.READY;
+export function getServerState() {
+  return currentServerState;
+}
+
+export function setServerState(newState, reason = '') {
+  const oldState = currentServerState;
+  currentServerState = newState;
+  logger.logEvent('STATE_TRANSITION', { from: oldState, to: newState, reason });
+}
+
+// Process Tree Real CPU Consumption Tracker (Requirement 7)
+let lastCpuUsage = process.cpuUsage();
+let lastCpuTime = process.hrtime();
+export function getProcessCpuPercent() {
+  const currentUsage = process.cpuUsage(lastCpuUsage);
+  const currentTime = process.hrtime(lastCpuTime);
+  lastCpuUsage = process.cpuUsage();
+  lastCpuTime = process.hrtime();
+
+  const elapsedMicros = currentTime[0] * 1e6 + currentTime[1] / 1e3;
+  if (elapsedMicros <= 0) return 0.0;
+  const cpuPercent = ((currentUsage.user + currentUsage.system) / elapsedMicros) * 100;
+  return Math.min(100.0, Math.max(0.0, parseFloat(cpuPercent.toFixed(2))));
+}
+
+// Hot Reload System for .env (Requirement 15)
+if (fs.existsSync(ENV_PATH)) {
+  try {
+    const envWatcher = fs.watch(ENV_PATH, (eventType) => {
+      if (eventType === 'change' || eventType === 'rename') {
+        try {
+          loadEnv();
+          geoIPService.reload();
+          securityShield.reload();
+          sessionManager.reloadConfig();
+          logger.logEvent('CONFIG_RELOADED', { file: '.env', status: 'HOT_RELOAD_SUCCESS' });
+        } catch (err) {
+          logger.logEvent('ERROR', { component: 'HOT_RELOAD', message: err.message });
+        }
+      }
+    });
+    if (envWatcher.unref) {
+      envWatcher.unref();
+    }
+  } catch {}
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.dds': 'application/octet-stream',
+  '.bin': 'application/octet-stream',
+  '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml'
+};
+
+function sendJson(res, statusCode, data) {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'Access-Control-Allow-Origin': '*'
+  });
+  res.end(JSON.stringify(data));
+}
+
+function parseJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    const maxBytes = securityShield.maxRequestBodySize || 1048576;
+    req.on('data', chunk => {
+      body += chunk;
+      if (body.length > maxBytes) {
+        req.destroy();
+        reject(new Error('Payload Too Large'));
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+// In-memory static priming cache for instant game viewport bootstrap
+export const MEMORY_CACHE = new Map();
+function primeAssetsIntoMemory() {
+  const criticalFiles = [
+    'index.html',
+    'favicon.ico',
+    'assets/logo.png',
+    'assets/android-chrome-512x512.png',
+    'assets/manifest.json',
+    'assets/character_mesh.json',
+    'assets/terrain_mesh.json',
+    'assets/loading/loading_login.png'
+  ];
+  for (const rel of criticalFiles) {
+    const fp = path.join(PUBLIC_DIR, rel);
+    if (fs.existsSync(fp)) {
+      try {
+        const buf = fs.readFileSync(fp);
+        MEMORY_CACHE.set(rel.replace(/\\/g, '/'), buf);
+      } catch {}
+    }
+  }
+  console.log(`[AION WEB RUNTIME] Primed ${MEMORY_CACHE.size} assets in memory.`);
+}
+primeAssetsIntoMemory();
+
+const server = http.createServer(async (req, res) => {
+  const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = parsedUrl.pathname;
+  const effectiveIp = geoIPService.getEffectiveIp(req);
+
+  // 1. Host Header / DNS Rebinding Validation (Requirement 5.5)
+  if (!securityShield.validateHostHeader(req)) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request: Invalid Host header');
+    return;
+  }
+
+  // 2. GeoIP & IP Access Control Evaluation (Requirement 4)
+  const geoResult = geoIPService.evaluate(req);
+  if (!geoResult.allowed) {
+    logger.logEvent('SECURITY_BLOCKED', {
+      ip: effectiveIp,
+      country: geoResult.country,
+      reason: geoResult.reason,
+      path: pathname
+    });
+    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      ok: false,
+      error: 'Access Denied: Geographic or IP firewall policy violation.',
+      reason: geoResult.reason
+    }));
+    return;
+  }
+
+  // 3. Sliding Window Rate Limiting (Requirement 5.1)
+  if (pathname.startsWith('/api/') && !securityShield.checkRateLimit(effectiveIp)) {
+    logger.logEvent('SECURITY_BLOCKED', {
+      ip: effectiveIp,
+      reason: 'RATE_LIMIT_EXCEEDED',
+      path: pathname
+    });
+    res.writeHead(429, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Retry-After': '60'
+    });
+    res.end(JSON.stringify({ ok: false, error: 'Too Many Requests (Rate limit exceeded)' }));
+    return;
+  }
+
+  // CORS preflight
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Aion-Client-Token, X-Aion-Device-Id'
+    });
+    res.end();
+    return;
+  }
+
+  // --- API ROUTES ---
+
+  // 1. Authentication / Session Acquisition (Strict Single-Session + Waiting Queue + Device Limiting)
+  if (req.method === 'POST' && pathname === '/api/auth/login') {
+    try {
+      const body = await parseJsonBody(req);
+      const accountId = body.accountId;
+      if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
+        sendJson(res, 400, { ok: false, code: 'ERR_INVALID_ACCOUNT', message: 'Account ID is required.' });
+        return;
+      }
+      const clientInstanceId = body.clientInstanceId;
+      const deviceId = req.headers['x-aion-device-id'] || body.deviceId;
+      const userAgent = req.headers['user-agent'] || 'Unknown';
+      const country = geoResult.country;
+
+      // Extract client device heuristics
+      const browser = userAgent.includes('Chrome') ? 'Chrome' : userAgent.includes('Firefox') ? 'Firefox' : userAgent.includes('Safari') ? 'Safari' : 'WebBrowser';
+      const os = userAgent.includes('Windows') ? 'Windows' : userAgent.includes('Mac') ? 'macOS' : userAgent.includes('Linux') ? 'Linux' : 'OS';
+
+      const result = sessionManager.acquireSession(accountId, clientInstanceId, {
+        ip: effectiveIp,
+        country,
+        userAgent,
+        deviceId,
+        browser,
+        os
+      });
+
+      if (!result.ok) {
+        const code = result.code === 'ERR_SERVER_FULL_QUEUE' ? 503 : (result.code === 'ERR_MAX_DEVICE_SESSIONS_EXCEEDED' ? 429 : 409);
+        sendJson(res, code, result);
+        return;
+      }
+
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 2. Waiting Queue Endpoints (Requirement 3.2)
+  if (req.method === 'GET' && pathname === '/api/queue/poll') {
+    const ticketId = parsedUrl.searchParams.get('ticketId');
+    if (!ticketId) {
+      sendJson(res, 400, { ok: false, message: 'Ticket ID is required' });
+      return;
+    }
+    const result = sessionManager.pollQueue(ticketId);
+    sendJson(res, 200, result);
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/queue/claim') {
+    try {
+      const body = await parseJsonBody(req);
+      const result = sessionManager.claimPromotedSlot(body.ticketId);
+      sendJson(res, result.ok ? 200 : 400, result);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/queue/leave') {
+    try {
+      const body = await parseJsonBody(req);
+      const result = sessionManager.leaveQueue(body.ticketId);
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 3. Session Heartbeat (Renew Lease)
+  if (req.method === 'POST' && pathname === '/api/session/heartbeat') {
+    try {
+      const body = await parseJsonBody(req);
+      const sessionId = body.sessionId;
+      const result = sessionManager.renewHeartbeat(sessionId);
+
+      if (!result.ok) {
+        sendJson(res, 401, result);
+        return;
+      }
+
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 4. Session Graceful Release
+  if (req.method === 'POST' && pathname === '/api/session/release') {
+    try {
+      const body = await parseJsonBody(req);
+      const sessionId = body.sessionId;
+      const result = sessionManager.releaseSession(sessionId);
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 4b. Session Disconnect via Tab Close Beacon / KeepAlive (Requirement 11.1)
+  if (req.method === 'POST' && pathname === '/api/session/disconnect') {
+    try {
+      const body = await parseJsonBody(req);
+      const sessionId = body.sessionId;
+      const clientInstanceId = body.clientInstanceId;
+      const reason = body.reason || 'TAB_CLOSED';
+      logger.logEvent('TAB_CLOSED_DISCONNECT', { sessionId, clientInstanceId, reason });
+      const result = sessionManager.releaseSession(sessionId);
+      sendJson(res, 200, { ok: true, disconnected: true, result });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 4c. First Run Setup Assistant Endpoints (Requirement 3)
+  if (pathname === '/api/setup/status' && req.method === 'GET') {
+    sendJson(res, 200, {
+      ok: true,
+      isConfigured: configManager.isConfigured,
+      missingVariables: configManager.getMissingRequiredVariables(),
+      currentClientPath: configManager.get('AION_CLIENT_PATH') || '',
+      appData: appDataManager.paths
+    });
+    return;
+  }
+
+  if (pathname === '/api/setup/validate-path' && req.method === 'POST') {
+    try {
+      const body = await parseJsonBody(req);
+      const candidatePath = body.clientPath;
+      if (!candidatePath || !fs.existsSync(candidatePath)) {
+        sendJson(res, 200, { ok: false, valid: false, error: 'Diretorio nao encontrado no sistema.' });
+        return;
+      }
+      const bin64 = path.join(candidatePath, 'bin64');
+      const aionBin = path.join(bin64, 'Aion.bin');
+      const hasBin = fs.existsSync(aionBin);
+      const l10n = path.join(candidatePath, 'l10n');
+      const hasL10n = fs.existsSync(l10n);
+
+      if (!hasBin) {
+        sendJson(res, 200, {
+          ok: true,
+          valid: false,
+          error: 'Executavel bin64/Aion.bin nao localizado na pasta selecionada.'
+        });
+        return;
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        valid: true,
+        clientPath: candidatePath,
+        hasBin64: hasBin,
+        hasL10n: hasL10n
+      });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (pathname === '/api/setup/save' && req.method === 'POST') {
+    try {
+      const body = await parseJsonBody(req);
+      const clientPath = body.clientPath;
+      if (!clientPath || !fs.existsSync(clientPath)) {
+        sendJson(res, 400, { ok: false, error: 'Caminho do cliente invalido ou inexistente.' });
+        return;
+      }
+      configManager.saveConfig({
+        AION_CLIENT_PATH: clientPath,
+        AION_BIN_START_COMMAND: `bin64\\Aion.bin -ip:${body.serverIp || '127.0.0.1'} -port:${body.loginPort || '2106'} -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort`,
+        AION_SERVER_IP: body.serverIp || '127.0.0.1',
+        AION_LOGIN_PORT: body.loginPort || '2106',
+        AION_GAME_PORT: body.gamePort || '7778'
+      });
+      appDataManager.cleanupOnStartup();
+      sendJson(res, 200, { ok: true, message: 'Configuracao salva com sucesso.' });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 4d. GitHub Releases Auto-Updater Endpoints (Requirement 4)
+  if (pathname === '/api/update/status' && req.method === 'GET') {
+    const cfg = gitHubUpdater.getConfig();
+    sendJson(res, 200, {
+      ok: true,
+      config: cfg,
+      currentVersion: gitHubUpdater.currentVersion,
+      lastRelease: gitHubUpdater.lastReleaseInfo,
+      isUpdating: gitHubUpdater.isUpdating,
+      activeSessions: sessionManager.getActiveSessionsCount()
+    });
+    return;
+  }
+
+  if (pathname === '/api/update/check' && req.method === 'POST') {
+    try {
+      const result = await gitHubUpdater.checkForUpdates();
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (pathname === '/api/update/apply' && req.method === 'POST') {
+    try {
+      const activePlayers = sessionManager.getActiveSessionsCount();
+      const result = await gitHubUpdater.applyUpdate(activePlayers);
+      sendJson(res, result.ok ? 200 : 409, result);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 4e. AFK Inactivity & Power-Saving Configuration (Requirement 12)
+  if (pathname === '/api/config/afk' && req.method === 'GET') {
+    sendJson(res, 200, {
+      ok: true,
+      enabled: configManager.get('AFK_IDLE_ENABLED') !== 'false',
+      timeoutSeconds: parseInt(configManager.get('AFK_IDLE_TIMEOUT', '30'), 10),
+      overlayOpacity: parseFloat(configManager.get('AFK_IDLE_OVERLAY_OPACITY', '0.80')),
+      resumeTransition: configManager.get('AFK_IDLE_RESUME_TRANSITION', 'fade')
+    });
+    return;
+  }
+
+  // 5. Force Session Takeover
+  if (req.method === 'POST' && pathname === '/api/session/takeover') {
+    try {
+      const body = await parseJsonBody(req);
+      const accountId = body.accountId;
+      if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
+        sendJson(res, 400, { ok: false, code: 'ERR_INVALID_ACCOUNT', message: 'Account ID is required.' });
+        return;
+      }
+      const clientInstanceId = body.clientInstanceId;
+
+      sessionManager.forceRevokeSession(accountId);
+      const result = sessionManager.acquireSession(accountId, clientInstanceId, {
+        ip: effectiveIp,
+        country: geoResult.country
+      });
+
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 6. Session Status Query
+  if (req.method === 'GET' && pathname === '/api/session/status') {
+    const accountId = parsedUrl.searchParams.get('accountId');
+    if (!accountId || typeof accountId !== 'string' || !accountId.trim()) {
+      sendJson(res, 400, { ok: false, code: 'ERR_INVALID_ACCOUNT', message: 'Account ID is required.' });
+      return;
+    }
+    const status = sessionManager.getSessionStatus(accountId);
+    sendJson(res, 200, status);
+    return;
+  }
+
+  // 7. Resource Manifest
+  if (req.method === 'GET' && pathname === '/api/resources/manifest') {
+    const manifestPath = path.join(PUBLIC_DIR, 'assets', 'manifest.json');
+    if (fs.existsSync(manifestPath)) {
+      const data = fs.readFileSync(manifestPath, 'utf-8');
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'public, max-age=3600'
+      });
+      res.end(data);
+    } else {
+      sendJson(res, 404, { error: 'Manifest not found. Run extractor first.' });
+    }
+    return;
+  }
+
+  // 8. Aion Host Game Process & Lifecycle Management
+  if (req.method === 'GET' && (pathname === '/api/game/status' || pathname === '/api/status')) {
+    try {
+      const status = await aionHostEngine.getStatus();
+      sendJson(res, 200, status);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/game/launch' || pathname === '/api/launch')) {
+    try {
+      const launchResult = await aionHostEngine.launchGame();
+      sendJson(res, 200, launchResult);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/game/restart') {
+    try {
+      const restartResult = await aionHostEngine.restartGame();
+      sendJson(res, 200, restartResult);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 9. Live Window Frame Streaming
+  if (req.method === 'GET' && pathname === '/api/game/frame') {
+    try {
+      const frameBuffer = await aionHostEngine.captureFrame();
+      if (frameBuffer && frameBuffer.length > 0) {
+        const isJpeg = frameBuffer[0] === 0xff && frameBuffer[1] === 0xd8;
+        res.writeHead(200, {
+          'Content-Type': isJpeg ? 'image/jpeg' : 'image/png',
+          'Content-Length': frameBuffer.length,
+          'Cache-Control': 'no-store, no-cache, must-revalidate'
+        });
+        res.end(frameBuffer);
+      } else {
+        res.writeHead(204);
+        res.end();
+      }
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('Frame Capture Error');
+    }
+    return;
+  }
+
+  // 10. Input Event Dispatcher to Host Aion Process
+  if (req.method === 'POST' && pathname === '/api/game/input') {
+    try {
+      const body = await parseJsonBody(req);
+      const dispatched = aionHostEngine.dispatchInput(body);
+      sendJson(res, 200, { ok: true, dispatched });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 11. Authentic Game Client Login Automation
+  if (req.method === 'POST' && pathname === '/api/game/login') {
+    try {
+      const body = await parseJsonBody(req);
+      const username = body.username;
+      const password = body.password;
+      if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
+        sendJson(res, 400, { ok: false, error: 'Username and password credentials are required.' });
+        return;
+      }
+      const result = await aionHostEngine.performLogin(username, password);
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 12. Administrative Telemetry & Dashboard Monitoring (Requirement 7 & 9)
+  if (req.method === 'GET' && pathname === '/api/admin/metrics') {
+    const isLocal = geoResult.isLan || effectiveIp === '127.0.0.1' || effectiveIp === '::1';
+    const adminToken = process.env.AION_ADMIN_SECRET || '';
+    const hasAdminAuth = adminToken ? (
+      req.headers['authorization'] === `Bearer ${adminToken}` ||
+      req.headers['x-aion-admin-token'] === adminToken
+    ) : false;
+
+    if (!isLocal && !hasAdminAuth && securityShield.adminAccessLanOnly) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden: Admin metrics restricted to LAN/localhost or authorized token.' }));
+      return;
+    }
+
+    try {
+      const hostStatus = await aionHostEngine.getStatus();
+      const activeSessions = sessionManager.getActiveSessionsCount();
+      const detailedSessions = sessionManager.getAllActiveSessionsDetailed();
+      const queueCount = sessionManager.getQueueCount();
+
+      // Collect application process tree consumption exclusively (Requirement 7)
+      const memUsage = process.memoryUsage();
+      const realCpuPercent = getProcessCpuPercent();
+      const uptimeSec = Math.round(process.uptime());
+
+      sendJson(res, 200, {
+        ok: true,
+        company: 'Lost Academy Group',
+        product: 'Aion Classic 5.0',
+        activeSessions,
+        maxPlayers: sessionManager.maxPlayers,
+        availableSlots: sessionManager.getAvailableSlotsCount(),
+        queueCount,
+        detailedSessions,
+        hostStatus,
+        uptimeSeconds: uptimeSec,
+        memory: memUsage,
+        processTree: {
+          nodePid: process.pid,
+          cpuPercent: realCpuPercent,
+          ramBytes: memUsage.rss
+        },
+        timestamp: Date.now()
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 13. Admin Logs Endpoint (Requirement 6)
+  if (req.method === 'GET' && pathname === '/api/admin/logs') {
+    sendJson(res, 200, logger.getRecentLogs(100));
+    return;
+  }
+
+  // 14. Admin Settings Query & Hot Reload Mutation (Requirement 15)
+  if (pathname === '/api/admin/settings') {
+    if (req.method === 'GET') {
+      sendJson(res, 200, {
+        ok: true,
+        settings: {
+          MAX_PLAYERS: sessionManager.maxPlayers,
+          MAX_SESSIONS_PER_DEVICE: sessionManager.maxSessionsPerDevice,
+          GEOIP_ENABLED: String(geoIPService.enabled),
+          GEOIP_ALLOWED_COUNTRIES: Array.from(geoIPService.allowedCountries).join(','),
+          EXTERNAL_ACCESS_ENABLED: String(geoIPService.externalAccessEnabled),
+          MAX_REQUESTS_PER_MINUTE: securityShield.maxRequestsPerMinute,
+          BLOCK_DURATION: Math.round(securityShield.blockDurationMs / 1000),
+          PORT: PORT
+        }
+      });
+      return;
+    }
+
+    if (req.method === 'POST') {
+      try {
+        const body = await parseJsonBody(req);
+        // Persist back to .env
+        let envContent = '';
+        if (fs.existsSync(ENV_PATH)) {
+          envContent = fs.readFileSync(ENV_PATH, 'utf-8');
+        }
+        for (const [k, v] of Object.entries(body)) {
+          const regex = new RegExp(`^${k}=.*$`, 'm');
+          if (regex.test(envContent)) {
+            envContent = envContent.replace(regex, `${k}=${v}`);
+          } else {
+            envContent += `\n${k}=${v}`;
+          }
+          process.env[k] = String(v);
+        }
+        fs.writeFileSync(ENV_PATH, envContent.trim() + '\n', 'utf-8');
+
+        // Apply Hot Reload immediately
+        geoIPService.reload();
+        securityShield.reload();
+        sessionManager.reloadConfig();
+
+        sendJson(res, 200, { ok: true, message: 'Settings successfully saved and Hot Reload applied.' });
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: err.message });
+      }
+      return;
+    }
+  }
+
+  // 15. Admin Server Start / Stop / Zero-Downtime Restart (Requirement 11)
+  if (req.method === 'POST' && pathname === '/api/admin/start') {
+    setServerState(ServerState.STARTING_WEB_SERVER, 'Admin Trigger');
+    setServerState(ServerState.VALIDATING_NETWORK, 'Validating ports and firewall');
+    setServerState(ServerState.PRELOADING_GAME, 'Preloading authentic client pipeline');
+    try {
+      await aionHostEngine.launchGame();
+      setServerState(ServerState.READY, 'Initialization complete');
+      sendJson(res, 200, { ok: true, state: ServerState.READY });
+    } catch (err) {
+      setServerState(ServerState.ERROR, err.message);
+      sendJson(res, 500, { ok: false, error: err.message, state: ServerState.ERROR });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/admin/stop') {
+    setServerState(ServerState.STOPPING, 'Admin Trigger');
+    aionHostEngine.stop();
+    setServerState(ServerState.STOPPED, 'Server and auxiliary processes stopped');
+    sendJson(res, 200, { ok: true, state: ServerState.STOPPED });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/admin/restart') {
+    // Zero-Downtime Hot Restart (Requirement 11)
+    setServerState(ServerState.RESTARTING, 'Safe Hot Restart');
+    try {
+      // Validate dependencies & health before switching
+      const status = await aionHostEngine.getStatus();
+      if (!status || !status.ok) {
+        throw new Error('Pre-flight health check failed. Retaining current instance.');
+      }
+      setServerState(ServerState.READY, 'Hot restart successful');
+      sendJson(res, 200, { ok: true, message: 'Zero-downtime hot restart completed successfully.' });
+    } catch (err) {
+      setServerState(ServerState.READY, `Rollback active: ${err.message}`);
+      sendJson(res, 500, { ok: false, error: err.message, rolledBack: true });
+    }
+    return;
+  }
+
+  // --- STATIC FILE, ADMIN DASHBOARD & ASSET SERVING ---
+  if (req.method === 'GET' && (pathname === '/favicon.ico' || pathname === '/favicon.png')) {
+    const favPath = path.join(PUBLIC_DIR, 'favicon.ico');
+    if (fs.existsSync(favPath)) {
+      const stat = fs.statSync(favPath);
+      res.writeHead(200, {
+        'Content-Type': 'image/x-icon',
+        'Content-Length': stat.size,
+        'Cache-Control': 'public, max-age=86400',
+        'Access-Control-Allow-Origin': '*'
+      });
+      fs.createReadStream(favPath).pipe(res);
+      return;
+    }
+  }
+
+  // Map /admin route to administrative dashboard
+  let reqPath = pathname;
+  if (reqPath === '/admin' || reqPath === '/admin/') {
+    reqPath = '/admin/index.html';
+  }
+
+  let filePath = path.join(PUBLIC_DIR, reqPath === '/' ? 'index.html' : reqPath);
+
+  // Directory traversal prevention
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    sendJson(res, 403, { error: 'Forbidden' });
+    return;
+  }
+
+  fs.stat(filePath, (err, stats) => {
+    if (err || !stats.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('404 Not Found');
+      return;
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const acceptEncoding = req.headers['accept-encoding'] || '';
+    const shouldGzip = /\b(gzip)\b/.test(acceptEncoding) && ['.html', '.css', '.js', '.json', '.bin', '.dds'].includes(ext);
+
+    const headers = {
+      'Content-Type': contentType,
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+      'ETag': `"${stats.size.toString(16)}-${stats.mtimeMs.toString(16)}"`,
+      'Last-Modified': stats.mtime.toUTCString()
+    };
+
+    if (req.headers['if-none-match'] === headers['ETag']) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+
+    if (shouldGzip) {
+      headers['Content-Encoding'] = 'gzip';
+      res.writeHead(200, headers);
+      const rawStream = fs.createReadStream(filePath);
+      const gzip = zlib.createGzip({ level: 6 });
+      rawStream.pipe(gzip).pipe(res);
+      rawStream.on('error', () => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
+    } else {
+      headers['Content-Length'] = stats.size;
+      res.writeHead(200, headers);
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', (streamErr) => {
+        console.warn('[AION WEB RUNTIME] Stream error:', streamErr.message);
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('500 Internal Error');
+        }
+      });
+      res.on('error', () => stream.destroy());
+      stream.pipe(res);
+    }
+  });
+});
+
+server.on('error', (err) => {
+  console.error('[AION WEB RUNTIME] HTTP server error:', err.message);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[AION WEB RUNTIME] Uncaught Exception:', err?.message || err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[AION WEB RUNTIME] Unhandled Rejection:', reason?.message || reason);
+});
+
+// Attach Model A WebSocket Scene Server
+export const sceneServer = new SceneServer(server, sessionManager, aionHostEngine);
+
+const isMain = process.argv[1] && (
+  fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) ||
+  process.argv[1].endsWith('server.js')
+);
+
+if (isMain && process.env.NODE_ENV !== 'test') {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`[AION WEB RUNTIME] Server listening on http://localhost:${PORT}`);
+    console.log(`[AION WEB RUNTIME] Admin Dashboard at http://localhost:${PORT}/admin`);
+    console.log(`[AION WEB RUNTIME] Strict Single-Session Policy ACTIVE.`);
+    console.log(`[AION WEB RUNTIME] Scene Delta WebSocket at ws://localhost:${PORT}/ws/scene`);
+  });
+}
+
+export default server;

@@ -1,0 +1,86 @@
+name: Publish Official Release
+
+on:
+  push:
+    tags:
+      - 'webport-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    name: Build & Publish Release Artifacts
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Run Test Suite
+        shell: pwsh
+        run: |
+          Copy-Item ".env.example" ".env"
+          npm test
+
+      - name: Build Launcher Executable
+        working-directory: ./launcher
+        run: cargo build --release
+
+      - name: Stage Artifacts & Generate Manifest
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "./dist" -Force | Out-Null
+          Copy-Item -Path "./launcher/target/release/aion_web_port.exe" -Destination "./dist/Aion Web Port.exe" -Force
+          
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag -replace '^webport-v', ''
+          $exeHash = (Get-FileHash -Path "./dist/Aion Web Port.exe" -Algorithm SHA256).Hash.ToLower()
+
+          $manifest = @{
+            version = $version
+            tag = $tag
+            releaseDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            channel = "stable"
+            minUpdaterVersion = "1.0.0"
+            files = @{
+              "Aion Web Port.exe" = $exeHash
+            }
+            compatibility = @{
+              minNodeVersion = "20.0.0"
+              targetClient = "Aion Classic 5.0"
+            }
+          }
+
+          $manifestJson = $manifest | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText("$PWD/dist/release_manifest.json", $manifestJson)
+
+          # Generate SHA256SUMS
+          "$exeHash *Aion Web Port.exe" | Out-File -FilePath "./dist/SHA256SUMS" -Encoding ascii
+
+          Write-Host "Artifacts staged successfully in ./dist:"
+          Get-ChildItem "./dist"
+
+      - name: Create Official GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "AION WEB ENGINE ${{ github.ref_name }}"
+          draft: false
+          prerelease: false
+          files: |
+            dist/Aion Web Port.exe
+            dist/release_manifest.json
+            dist/SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

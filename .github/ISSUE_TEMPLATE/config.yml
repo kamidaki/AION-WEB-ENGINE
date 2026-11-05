@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Política de Zero Suporte Técnico (SUPPORT.md)"
+    url: "https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/SUPPORT.md"
+    about: "AVISO: Nenhum suporte técnico, ajuda de instalação ou configuração é concedido. O projeto é fornecido COMO É (AS-IS) exclusivamente para estudos."
+  - name: "Guia de Contribuição e Regras Explícitas de Pull Request (CONTRIBUTING.md)"
+    url: "https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CONTRIBUTING.md"
+    about: "Consulte as 10 Regras Explícitas antes de submeter qualquer Pull Request (exige testes 6/6 PASSED, versão do Client/Emulador e Discord-User)."
+  - name: "Comunidade Oficial no Discord (Acesso de Chat Liberado via PR)"
+    url: "https://discord.gg/Sjdrsg3gcb"
+    about: "Servidor oficial do Discord (canais de bate-papo bloqueados para digitação até aprovação de contribuição técnica real via Pull Request)."

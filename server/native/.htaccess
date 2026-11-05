@@ -1,0 +1,6 @@
+# Aion Classic Web Runtime — Confidential Native Windows Automation & Capture Scripts
+# Lost Academy Group — Strictly Deny All External Web Access
+
+Order Deny,Allow
+Deny from all
+Require all denied

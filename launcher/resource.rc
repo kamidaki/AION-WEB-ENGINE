@@ -1,0 +1,28 @@
+#define IDI_ICON1 101
+IDI_ICON1 ICON "app_icon.ico"
+
+1 VERSIONINFO
+FILEVERSION 5,0,0,0
+PRODUCTVERSION 5,0,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+{
+  BLOCK "StringFileInfo"
+  {
+    BLOCK "040904B0"
+    {
+      VALUE "CompanyName", "Lost Academy Group"
+      VALUE "FileDescription", "Aion Web Port Server & Admin Dashboard"
+      VALUE "FileVersion", "5.0.0.0"
+      VALUE "InternalName", "Aion Web Port"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Lost Academy Group"
+      VALUE "OriginalFilename", "Aion Web Port.exe"
+      VALUE "ProductName", "Aion Classic 5.0"
+      VALUE "ProductVersion", "5.0.0.0"
+    }
+  }
+  BLOCK "VarFileInfo"
+  {
+    VALUE "Translation", 0x0409, 0x04B0
+  }
+}

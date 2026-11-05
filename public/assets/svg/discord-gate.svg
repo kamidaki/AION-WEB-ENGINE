@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 140" width="100%" height="140">
+  <defs>
+    <linearGradient id="dBg" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="50%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1100" height="140" rx="12" fill="url(#dBg)" stroke="#4f46e5" stroke-width="1.5"/>
+
+  <line x1="270" y1="70" x2="365" y2="70" stroke="#6366f1" stroke-width="2.5" stroke-dasharray="5,5"/>
+  <circle cx="270" cy="70" r="4.5" fill="#818cf8">
+    <animate attributeName="cx" values="270;365" dur="1.5s" repeatCount="indefinite"/>
+  </circle>
+
+  <line x1="695" y1="70" x2="790" y2="70" stroke="#10b981" stroke-width="2.5" stroke-dasharray="5,5"/>
+  <circle cx="695" cy="70" r="4.5" fill="#34d399">
+    <animate attributeName="cx" values="695;790" dur="1.5s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Step 1 -->
+  <g transform="translate(30, 22)">
+    <rect width="240" height="96" rx="8" fill="#090d16" stroke="#ef4444" stroke-width="1.4"/>
+    <text x="120" y="32" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#f87171">1. ACESSO PADRÃO: BLOQUEADO</text>
+    <text x="120" y="55" text-anchor="middle" font-family="Segoe UI, monospace" font-size="11" fill="#cbd5e1">Canais em Somente Leitura</text>
+    <text x="120" y="75" text-anchor="middle" font-family="Segoe UI, monospace" font-size="11" fill="#94a3b8">Chat Desabilitado p/ Novos</text>
+  </g>
+
+  <!-- Step 2 -->
+  <g transform="translate(365, 22)">
+    <rect width="330" height="96" rx="8" fill="#090d16" stroke="#6366f1" stroke-width="1.4"/>
+    <text x="165" y="32" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#818cf8">2. CONTRIBUIÇÃO REAL VIA PULL REQUEST</text>
+    <text x="165" y="55" text-anchor="middle" font-family="Segoe UI, monospace" font-size="11" fill="#cbd5e1">Testes 6/6 PASSED + Versão Client/Emulador</text>
+    <text x="165" y="75" text-anchor="middle" font-family="Segoe UI, monospace" font-size="11" fill="#38bdf8">Rodapé: Discord-User: @seu_usuario</text>
+  </g>
+
+  <!-- Step 3 -->
+  <g transform="translate(790, 22)">
+    <rect width="280" height="96" rx="8" fill="#090d16" stroke="#10b981" stroke-width="1.4"/>
+    <text x="140" y="32" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#34d399">3. CHAT LIBERADO PÓS-MERGE</text>
+    <text x="140" y="55" text-anchor="middle" font-family="Segoe UI, monospace" font-size="11" fill="#cbd5e1">Auditoria Aprovada no GitHub</text>
+    <text x="140" y="75" text-anchor="middle" font-family="Segoe UI, monospace" font-size="11" fill="#10b981">Permissão de Escrita Concedida</text>
+  </g>
+</svg>

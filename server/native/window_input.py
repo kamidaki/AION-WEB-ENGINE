@@ -1,0 +1,411 @@
+import ctypes
+import sys
+import json
+from ctypes import wintypes
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+WM_MOUSEMOVE   = 0x0200
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP   = 0x0202
+WM_RBUTTONDOWN = 0x0204
+WM_RBUTTONUP   = 0x0205
+WM_MBUTTONDOWN = 0x0207
+WM_MBUTTONUP   = 0x0208
+WM_MOUSEWHEEL  = 0x020A
+WM_KEYDOWN     = 0x0100
+WM_KEYUP       = 0x0101
+WM_CHAR        = 0x0102
+WM_ACTIVATE    = 0x0006
+WM_SETFOCUS    = 0x0007
+
+MK_LBUTTON = 0x0001
+MK_RBUTTON = 0x0002
+MK_SHIFT   = 0x0004
+MK_CONTROL = 0x0008
+MK_MBUTTON = 0x0010
+
+CACHED_HWND = 0
+
+class POINT(ctypes.Structure):
+    _fields_ = [
+        ('x', ctypes.c_long),
+        ('y', ctypes.c_long)
+    ]
+
+class RECT(ctypes.Structure):
+    _fields_ = [
+        ('left', ctypes.c_long),
+        ('top', ctypes.c_long),
+        ('right', ctypes.c_long),
+        ('bottom', ctypes.c_long)
+    ]
+
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+IGNORED_PROCESS_NAMES = {
+    'chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe',
+    'electron.exe', 'code.exe', 'node.exe', 'powershell.exe', 'cmd.exe',
+    'python.exe', 'explorer.exe', 'windowsterminal.exe', 'antigravity.exe',
+    'chromium.exe', 'vivaldi.exe', 'arc.exe', 'cursor.exe'
+}
+
+def attach_to_input_desktop():
+    try:
+        h_input = user32.OpenInputDesktop(0, False, 0x01FF)
+        if h_input:
+            user32.SetThreadDesktop(h_input)
+            return h_input
+    except Exception:
+        pass
+    return 0
+
+def get_process_name_for_hwnd(hwnd):
+    if not hwnd or not user32.IsWindow(hwnd):
+        return ''
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return ''
+    h_proc = kernel32.OpenProcess(0x1000, False, pid.value) # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h_proc:
+        return ''
+    buf = ctypes.create_unicode_buffer(1024)
+    size = wintypes.DWORD(1024)
+    proc_name = ''
+    if kernel32.QueryFullProcessImageNameW(h_proc, 0, buf, ctypes.byref(size)):
+        proc_name = buf.value.lower()
+    kernel32.CloseHandle(h_proc)
+    return proc_name
+
+def is_aion_game_window(hwnd):
+    if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+        return False
+    
+    rect = RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(rect))
+    w = rect.right - rect.left
+    h = rect.bottom - rect.top
+    if w < 300 or h < 300:
+        return False
+
+    proc_name = get_process_name_for_hwnd(hwnd)
+    if not proc_name:
+        return False
+
+    base_name = proc_name.replace('\\', '/').split('/')[-1]
+    if base_name in IGNORED_PROCESS_NAMES:
+        return False
+
+    if base_name in ('aion.bin', 'aion.exe') or proc_name.endswith('\\aion.bin') or proc_name.endswith('\\aion.exe'):
+        return True
+
+    return False
+
+DESKTOPENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.LPCWSTR, wintypes.LPARAM)
+
+def find_aion_window():
+    global CACHED_HWND
+    if CACHED_HWND and user32.IsWindow(CACHED_HWND) and user32.IsWindowVisible(CACHED_HWND):
+        return CACHED_HWND
+
+    # 1. Fast direct class lookups on current thread desktop
+    for cls in ['AIONClientWndClass1.0', 'AION Client', 'CryENGINE', 'AIONClientWndClass1']:
+        h = user32.FindWindowW(cls, None)
+        if h and is_aion_game_window(h):
+            CACHED_HWND = h
+            return h
+
+    # 2. Desktop enumeration across WinSta0
+    matched_hwnd = [0]
+    def desk_cb(desk_name, lp):
+        hdesk = user32.OpenDesktopW(desk_name, 0, False, 0x01FF)
+        if not hdesk:
+            return True
+        def wnd_cb(hwnd, lparam):
+            if is_aion_game_window(hwnd):
+                user32.SetThreadDesktop(hdesk)
+                matched_hwnd[0] = hwnd
+                return False
+            return True
+        user32.EnumDesktopWindows(hdesk, WNDENUMPROC(wnd_cb), 0)
+        if matched_hwnd[0]:
+            return False
+        user32.CloseDesktop(hdesk)
+        return True
+
+    hwinsta = user32.OpenWindowStationW('WinSta0', False, 0x037F)
+    if hwinsta:
+        user32.EnumDesktopsW(hwinsta, DESKTOPENUMPROC(desk_cb), 0)
+        user32.CloseWindowStation(hwinsta)
+    if matched_hwnd[0]:
+        CACHED_HWND = matched_hwnd[0]
+        return matched_hwnd[0]
+
+    return 0
+
+def make_lparam(x, y):
+    return (int(y) << 16) | (int(x) & 0xFFFF)
+
+def resolve_key_code(event_data):
+    kc = event_data.get('keyCode', 0)
+    if kc:
+        return int(kc)
+    key_str = event_data.get('key', '')
+    code_str = event_data.get('code', '')
+    if key_str and len(key_str) == 1:
+        v = user32.VkKeyScanW(ord(key_str)) & 0xFF
+        if v and v != 0xFF:
+            return v
+    if code_str.startswith('Key') and len(code_str) == 4:
+        return ord(code_str[3].upper())
+    if code_str.startswith('Digit') and len(code_str) == 6:
+        return ord(code_str[5])
+    code_map = {
+        'Space': 0x20,
+        'Enter': 0x0D,
+        'Escape': 0x1B,
+        'Tab': 0x09,
+        'Backspace': 0x08,
+        'ArrowLeft': 0x25,
+        'ArrowUp': 0x26,
+        'ArrowRight': 0x27,
+        'ArrowDown': 0x28,
+        'ShiftLeft': 0x10,
+        'ShiftRight': 0x10,
+        'ControlLeft': 0x11,
+        'ControlRight': 0x11,
+        'AltLeft': 0x12,
+        'AltRight': 0x12,
+    }
+    if code_str.startswith('F') and len(code_str) in (2, 3) and code_str[1:].isdigit():
+        f_num = int(code_str[1:])
+        if 1 <= f_num <= 12:
+            return 0x70 + (f_num - 1)
+    return code_map.get(code_str, 0)
+
+import time
+
+def type_text(hwnd, text):
+    for ch in text:
+        user32.PostMessageW(hwnd, WM_CHAR, ord(ch), 1)
+        time.sleep(0.025)
+
+def perform_login(hwnd, username, password):
+    if not username or not password:
+        return False
+    rect = RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(rect))
+    game_w = max(1, rect.right - rect.left)
+    game_h = max(1, rect.bottom - rect.top)
+
+    user32.PostMessageW(hwnd, WM_ACTIVATE, 1, 0)
+    user32.PostMessageW(hwnd, WM_SETFOCUS, 0, 0)
+
+    # 1. Click Account input field (x=930/1779 = 0.5228, y=445/1000 = 0.445)
+    acc_x = int(0.5228 * game_w)
+    acc_y = int(0.4450 * game_h)
+    lp_acc = make_lparam(acc_x, acc_y)
+    user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_acc)
+    time.sleep(0.04)
+    user32.PostMessageW(hwnd, WM_LBUTTONDOWN, 1, lp_acc)
+    time.sleep(0.04)
+    user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp_acc)
+    time.sleep(0.08)
+
+    # Clear field (Backspace x 20)
+    for _ in range(20):
+        user32.PostMessageW(hwnd, WM_KEYDOWN, 0x08, 1)
+        time.sleep(0.01)
+        user32.PostMessageW(hwnd, WM_KEYUP, 0x08, 0xC0000001)
+        time.sleep(0.01)
+    time.sleep(0.05)
+
+    # Type username
+    type_text(hwnd, username)
+    time.sleep(0.08)
+
+    # 2. Focus Password input field (x=930/1779 = 0.5228, y=468/1000 = 0.468)
+    pwd_x = int(0.5228 * game_w)
+    pwd_y = int(0.4680 * game_h)
+    lp_pwd = make_lparam(pwd_x, pwd_y)
+    user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_pwd)
+    time.sleep(0.04)
+    user32.PostMessageW(hwnd, WM_LBUTTONDOWN, 1, lp_pwd)
+    time.sleep(0.04)
+    user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp_pwd)
+    time.sleep(0.08)
+
+    # Type password
+    type_text(hwnd, password)
+    time.sleep(0.1)
+
+    # 3. Press Enter / click OK button (x=890/1779 = 0.5003, y=498/1000 = 0.498)
+    ok_x = int(0.5003 * game_w)
+    ok_y = int(0.4980 * game_h)
+    lp_ok = make_lparam(ok_x, ok_y)
+    user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_ok)
+    time.sleep(0.04)
+    user32.PostMessageW(hwnd, WM_LBUTTONDOWN, 1, lp_ok)
+    time.sleep(0.04)
+    user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp_ok)
+    time.sleep(0.05)
+    # Also send Enter key
+    enter_scan = user32.MapVirtualKeyW(0x0D, 0)
+    user32.PostMessageW(hwnd, WM_KEYDOWN, 0x0D, (enter_scan << 16) | 1)
+    time.sleep(0.04)
+    user32.PostMessageW(hwnd, WM_KEYUP, 0x0D, 0xC0000000 | (enter_scan << 16) | 1)
+
+def focus_aion_window(hwnd):
+    try:
+        fg = user32.GetForegroundWindow()
+        if fg != hwnd:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 9) # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+            user32.BringWindowToTop(hwnd)
+            user32.SetFocus(hwnd)
+    except Exception:
+        pass
+
+def dispatch_event(event_data):
+    hwnd = find_aion_window()
+    if not hwnd:
+        return False
+
+    ev_type = event_data.get('type')
+
+    if ev_type == 'login':
+        u = event_data.get('username')
+        p = event_data.get('password')
+        if u and p:
+            perform_login(hwnd, u, p)
+            return True
+        return False
+
+    if ev_type == 'type_text':
+        text = event_data.get('text', '')
+        if text:
+            type_text(hwnd, text)
+        return True
+
+    # Query game client dimensions for accurate coordinate mapping
+    rect = RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(rect))
+    game_w = max(1, rect.right - rect.left)
+    game_h = max(1, rect.bottom - rect.top)
+
+    norm_x = event_data.get('normX')
+    norm_y = event_data.get('normY')
+    if norm_x is not None and norm_y is not None:
+        x = int(float(norm_x) * game_w)
+        y = int(float(norm_y) * game_h)
+    else:
+        x = int(event_data.get('x', 0))
+        y = int(event_data.get('y', 0))
+
+    lp = make_lparam(x, y)
+
+    # Convert client (x, y) to absolute screen coordinates
+    pt = POINT(x, y)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+
+    if ev_type == 'mousemove':
+        # Position OS cursor so CryEngine terrain raycast (click to walk) matches browser viewport
+        user32.SetCursorPos(pt.x, pt.y)
+
+        delta_x = event_data.get('deltaX') if event_data.get('deltaX') is not None else event_data.get('movementX')
+        delta_y = event_data.get('deltaY') if event_data.get('deltaY') is not None else event_data.get('movementY')
+        if delta_x is not None or delta_y is not None:
+            dx = int(float(delta_x or 0))
+            dy = int(float(delta_y or 0))
+            if dx != 0 or dy != 0:
+                user32.mouse_event(0x0001, dx, dy, 0, 0) # MOUSEEVENTF_MOVE relative delta for 3D camera
+
+        buttons = event_data.get('buttons', 0)
+        wp = 0
+        if buttons & 1: wp |= MK_LBUTTON
+        if buttons & 2: wp |= MK_RBUTTON
+        if buttons & 4: wp |= MK_MBUTTON
+        user32.PostMessageW(hwnd, WM_MOUSEMOVE, wp, lp)
+
+    elif ev_type == 'mousedown':
+        focus_aion_window(hwnd)
+        user32.SetCursorPos(pt.x, pt.y)
+        user32.PostMessageW(hwnd, WM_ACTIVATE, 1, 0)
+        user32.PostMessageW(hwnd, WM_SETFOCUS, 0, 0)
+
+        btn = event_data.get('button', 0)
+        if btn == 2:
+            user32.mouse_event(0x0008, 0, 0, 0, 0) # MOUSEEVENTF_RIGHTDOWN
+            user32.PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lp)
+        elif btn == 1:
+            user32.mouse_event(0x0020, 0, 0, 0, 0) # MOUSEEVENTF_MIDDLEDOWN
+            user32.PostMessageW(hwnd, WM_MBUTTONDOWN, MK_MBUTTON, lp)
+        else:
+            user32.mouse_event(0x0002, 0, 0, 0, 0) # MOUSEEVENTF_LEFTDOWN
+            user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
+
+    elif ev_type == 'mouseup':
+        user32.SetCursorPos(pt.x, pt.y)
+        btn = event_data.get('button', 0)
+        if btn == 2:
+            user32.mouse_event(0x0010, 0, 0, 0, 0) # MOUSEEVENTF_RIGHTUP
+            user32.PostMessageW(hwnd, WM_RBUTTONUP, 0, lp)
+        elif btn == 1:
+            user32.mouse_event(0x0040, 0, 0, 0, 0) # MOUSEEVENTF_MIDDLEUP
+            user32.PostMessageW(hwnd, WM_MBUTTONUP, 0, lp)
+        else:
+            user32.mouse_event(0x0004, 0, 0, 0, 0) # MOUSEEVENTF_LEFTUP
+            user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
+
+    elif ev_type == 'wheel':
+        delta = event_data.get('deltaY', 0)
+        wheel_amt = -int(delta * 120) if abs(delta) <= 10 else -int(delta)
+        user32.mouse_event(0x0800, 0, 0, wheel_amt, 0) # MOUSEEVENTF_WHEEL
+        wp = wheel_amt << 16
+        user32.PostMessageW(hwnd, WM_MOUSEWHEEL, wp, lp)
+
+    elif ev_type in ('keydown', 'keyup'):
+        focus_aion_window(hwnd)
+        key_code = resolve_key_code(event_data)
+        if key_code:
+            scan = user32.MapVirtualKeyW(key_code, 0)
+            if ev_type == 'keydown':
+                user32.keybd_event(key_code, scan, 0, 0) # DirectInput & GetAsyncKeyState
+                lp_k = 1 | (scan << 16)
+                user32.PostMessageW(hwnd, WM_KEYDOWN, key_code, lp_k)
+            else:
+                user32.keybd_event(key_code, scan, 2, 0) # KEYEVENTF_KEYUP
+                lp_k = 1 | (scan << 16) | (1 << 30) | (1 << 31)
+                user32.PostMessageW(hwnd, WM_KEYUP, key_code, lp_k)
+
+    return True
+
+def run_daemon():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            data = json.loads(line)
+            dispatch_event(data)
+        except Exception:
+            pass
+
+if __name__ == '__main__':
+    if '--daemon' in sys.argv:
+        run_daemon()
+    else:
+        raw = ''
+        if len(sys.argv) > 1 and sys.argv[1] != '--daemon':
+            raw = sys.argv[1]
+        elif not sys.stdin.isatty():
+            raw = sys.stdin.read()
+        if raw:
+            try:
+                data = json.loads(raw)
+                dispatch_event(data)
+            except Exception:
+                pass

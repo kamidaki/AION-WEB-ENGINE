@@ -1,0 +1,56 @@
+name: CI Validation & Security Audit
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validate-and-test:
+    name: Node.js Test Suite & Env Validation
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Validate .env.example Integrity
+        shell: pwsh
+        run: |
+          if (-not (Test-Path ".env.example")) {
+            throw "Error: .env.example is required in root!"
+          }
+          $content = Get-Content ".env.example" -Raw
+          if ($content -match "D:\\GameForge" -or $content -match "192\.168\.") {
+            throw "Error: .env.example contains forbidden local hardcoded paths or private IPs!"
+          }
+          Copy-Item ".env.example" ".env"
+          Write-Host "Success: .env.example is clean and valid."
+
+      - name: Run Test Suite
+        run: npm test
+
+  build-launcher:
+    name: Rust Launcher Cargo Build
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Launcher Release Binary
+        working-directory: ./launcher
+        run: cargo build --release

@@ -1,0 +1,77 @@
+# Architectural Evolution Changelog — AION WEB ENGINE
+
+<p align="center">
+  <a href="../CHANGELOG.md"><img src="https://img.shields.io/badge/Idioma-Portugu%C3%AAs_Brasil_(Padr%C3%A3o)-10b981?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR Default" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Language-English_(Optional)-3b82f6?style=for-the-badge&logo=markdown&logoColor=white" alt="EN Optional" /></a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Current_Release-v1.0.0--alpha-0ea5e9?style=flat-square&logo=github&logoColor=white" alt="v1.0.0-alpha" />
+  <img src="https://img.shields.io/badge/Status-Experimental_%2F_Technical_Study-f59e0b?style=flat-square" alt="Experimental" />
+  <img src="https://img.shields.io/badge/Documentation-Bilingual_PT--BR_%2B_EN-10b981?style=flat-square" alt="Bilingual" />
+</p>
+
+<p align="center">
+  <img src="../../assets/svg/divider.svg" alt="Divider" width="100%" />
+</p>
+
+## Project Evolution Timeline
+
+```mermaid
+%%{init: {'theme': 'dark', 'themeVariables': { 'primaryColor': '#0f172a', 'primaryTextColor': '#f8fafc', 'primaryBorderColor': '#38bdf8', 'lineColor': '#38bdf8'}}}%%
+flowchart LR
+    V01["Phase 1: Core Portability<br/>12 C++17 Subsystems -> aion_engine.wasm"] --> V02["Phase 2: Pure WebGL 2.0 Viewport<br/>7 .dds Textures + 6 .cgf Meshes + 3D Login"]
+    V02 --> V03["Phase 3: Multi-Version Architecture<br/>PE32+/SHA-256 Inspection + Isolated Workers"]
+    V03 --> V04["Phase 4: Native Rust GUI + Central Config<br/>Aion Game Cloud.exe + aioncloud.properties"]
+    V04 --> V10["v1.0.0-alpha: Public Governance & Bilingual Docs<br/>Mermaid Diagrams + Animated SVGs + PT-BR/EN"]
+```
+
+---
+
+## [`v1.0.2-alpha`] — 2026-10-24
+
+### 1. Authentic Aion Classic Client Screen Lifecycle Restoration
+- **Full Sequential Flow Restoration:** Eliminated premature jumps into the world. The WebAssembly engine now faithfully implements the official client and emulator sequence:
+  `Login` -> `User Agreement / EULA (UI_UserAgreement.xml)` -> `Server Selection (ui_serverselect.xml)` -> `Faction / Character Creation (UI_Create.xml)` -> `Character Selection (UI_Select.xml)` -> `Transition Loading Screen` -> `In-World Gameplay`.
+- **Elimination of Arbitrary Packet Forgery & Auto-Entry:** Removed interception block in `cloud_server.js` that previously auto-injected `CM_ENTER_WORLD (0x00ea)` and `CM_LEVEL_READY (0x00eb)` upon `SM_CHARACTER_LIST (0x00c7)`. The gateway now acts purely as a transparent relay, requiring authentic user actions on client buttons.
+- **Client UI Definitions from ui.pak:** Implemented graphic layouts matching Aion client XML specifications (`v4_lobby_basic.dds`, `v4_lobby_frame.dds`, `v4_lobby_select.dds`, `v5_l10n.dds`), with full mouse and keyboard navigation (Enter, Esc, Tab, direct click interactions) while strictly adhering to UI compliance (`#aion-viewport` sole child of `<body>`).
+
+### 2. Elimination of Conical Mesh Spikes and Terrain Elevation Normalization
+- **Resolution of Mesh Distortion and Terrain Spikes:** Identified and resolved the mismatch caused by applying Poeta high-elevation mountain data (`364m - 400m`) at Sanctum coordinates (`1324.7, 1512.4`). Replaced with Sanctum's authentic terrace baseline (`119.5f - 124.1f`), completely eliminating conical spikes against the sky.
+- **WebGL2 Element Buffer Alignment:** Converted terrain mesh indices to `uint16_t` with `GL_UNSIGNED_SHORT` (16,384 vertices in 128x128 grid), resolving index misinterpretation that caused vertices to collapse to origin zero.
+- **Integrated CryEngine In-World HUD:** WebGL2 integrated rendering of player status frame (Lv 55 Daeva Gladiator, HP, MP, DP gauges), compass/minimap with cardinal orientation, dual-tier quickbars, and multi-channel chat log.
+- **Full Automated Test Suite 100% Passed (6/6):** Complete verification covering SHA-256 integrity of 10,050 files, WASM compilation, PAK Range 206 streaming, headless browser E2E test, and multi-version worker isolation.
+
+---
+
+## [`v1.0.1-alpha`] — 2026-10-24
+
+### 1. Browser End-to-End Authentication and In-World Gameplay Verification
+- **Verified Full Authentication Chain:** Implemented and verified end-to-end authentication with account `teste`/`teste` (Character ID `118001`) over binary WebSocket in headless Chromium, transitioning successfully from the 3D login screen into the live game world (`gamePhase: 2`) with verified receipt of live packets (`S_KEY`, `SM_AUTH_OK`, `SM_CHARACTER_LIST`, `SM_STATS_INFO`, `SM_DP_INFO`).
+- **Decoupling Port 8080 from GameServer LocalWebServer:** Redirected internal marketplace control service on the `GameServer` to dedicated port `7778`, reserving port `8080` exclusively for the Cloud Port web gateway.
+- **Account Disconnect Synchronization Between LoginServer and GameServer:** Patched account kick and disconnect handling in `GameServer` (`LoginServer.java`) to always dispatch `SM_ACCOUNT_DISCONNECTED(accountId)`, preventing stuck accounts in `LoginServer` and eliminating repeated auth rejections with opcode `0x1 (reason 7)`.
+- **Database Schema and DAO Resilience (`player_appearance`):** Reconciled column `face_expression` in MySQL table `player_appearance` and added null-safe fallback handling in `PlayerAppearanceDAO.java` and `PlayerAccountData.java` to prevent fatal exceptions during character appearance loading.
+- **Strict WebSocket Session Lifecycle and Socket Disposal:** Corrected bidirectional socket proxying in `cloud_server.js` and active session tracking, ensuring immediate deletion of terminated sessions on `end`, `close`, and `error` events.
+- **Full Automated Test Suite 100% Passed (6/6):** Complete verification covering SHA-256 integrity of 10,050 files, 12 WebAssembly subsystems initialization, HTTP 206 Range PAK streaming, real browser WebGL2 E2E login, and multi-version worker isolation.
+
+---
+
+## [`v1.0.0-alpha`] — 2026-10-23
+
+### 1. Modern Visual Documentation & Bilingual Synchronization (`docs/` & `doc/en/`)
+- **Complete Elimination of ASCII Art & Emojis:** Replaced all ASCII art blocks with vector **Mermaid** diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `pie`, `xychart-beta`), structured GitHub alerts (`[!CAUTION]`, `[!IMPORTANT]`, `[!WARNING]`, `[!NOTE]`, `[!TIP]`), official platform SVG badges, and animated SVG banners in `assets/svg/`.
+- **1:1 Mirrored Bilingual Structure:**
+  - `docs/` (Brazilian Portuguese — **default** across all repository links and references, with 100% verified orthography and diacritics).
+  - `doc/en/` (English — optional complete mirror for international readers and researchers).
+- **Legal Compliance & Contribution Governance:** Added `TERMS_OF_USE.md`, `PRIVACY_POLICY.md`, `LEGAL_AND_COMPLIANCE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `DISCORD_RULES.md`, `GITHUB_SECURITY_GUIDE.md`, `.github/CODEOWNERS`, and `.github/PULL_REQUEST_TEMPLATE.md`.
+
+### 2. Native `Aion Cloud Manager` (`Aion Game Cloud.exe`), Zero Mock Data & 60s Safe Restart
+- **Native Rust Win32 / GDI+ Desktop Interface (`1380 x 880` + Maximize/Restore Control):** Version cards with configurable artwork, 0% idle CPU consumption, unified `▶ Iniciar Client` button (disabled when online), red `■ Parar` button, clean unboxed status typography, formatted `Detalhes` modal, and integrated `aioncloud.properties` editor inside the GUI.
+- **100% Real Telemetry & Emulator State Gating:** Complete elimination of mock data; while the emulator (`LoginServer :2106` and `GameServer :7777`) is offline, no `GameServer` player/session counts are displayed.
+- **60s Safe Client Restart:** When restarting an instance with online players, triggers the `GameServer` loopback API (`127.0.0.1:7778/api/cloud/safe-client-restart`), broadcasting an on-screen countdown message for 60 seconds via `ThreadPoolManager`, saving all characters, and executing `kick` before confirming restart readiness.
+- **Universal Dynamic DLL Porter (`5.0`, `4.8 LostAcademy`, `4.6`, `7.7`, `2.7`):** Direct `PE32+`/`PE32` header and export table inspection (`CreateGameInstance`, `CreateSystemInterface`, `Create3DEngine`, `PackageRenderConstructor`) without requiring C++ client source code.
+
+### 3. WebAssembly Engine (`aion_engine.wasm`), 120 FPS & GPU/VRAM Acceleration
+- **Unified Compilation of All 12 Subsystems (`346` C/C++ Units):** `CrySystem`, `XRenderD3D9 (WebGL2 Bridge)`, `Cry3DEngine`, `CryPhysics`, `CryEntitySystem`, `CryAnimation`, `CrySoundSystem`, `CryFont`, `CryInput`, `CryMovie`, `CryScriptSystem`, and `Game`.
+- **120 FPS Optimization & GPU/VRAM Offloading:** `high-performance` WebGL 2.0 context, VRAM-resident VBOs/VAOs, 4x anisotropic filtering, 3-tier dynamic distance LOD, frustum distance culling, and exponential distance fog (`uFogParams`).
+- **Immediate 3D Login Screen (Online & Offline):** Instant rendering of the 7 real `.dds` textures and 6 `.cgf` meshes on `<canvas id="aion-viewport">`, working both when the emulator is online (`2106`/`7777`) and when offline (displaying the native S3D connection failure modal).

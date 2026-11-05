@@ -1,0 +1,176 @@
+# server/native/launch_game.py
+# Aion Classic 5.0 — Autonomous Win32 Process Coupling & Headless Game Launcher
+# Lost Academy Group — Process Tree Coupling, Windows Job Objects & Silent WebPort Execution
+
+import ctypes
+from ctypes import wintypes
+import os
+import sys
+
+kernel32 = ctypes.windll.kernel32
+user32 = ctypes.windll.user32
+
+# Win32 Process & Job Constants
+CREATE_SUSPENDED = 0x00000004
+CREATE_NO_WINDOW = 0x08000000
+STARTF_USESHOWWINDOW = 0x00000001
+SW_HIDE = 0
+SW_SHOWNORMAL = 1
+SW_SHOWMINNOACTIVE = 7
+
+JobObjectExtendedLimitInformation = 9
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ('PerProcessUserTimeLimit', wintypes.LARGE_INTEGER),
+        ('PerJobUserTimeLimit', wintypes.LARGE_INTEGER),
+        ('LimitFlags', wintypes.DWORD),
+        ('MinimumWorkingSetSize', ctypes.c_size_t),
+        ('MaximumWorkingSetSize', ctypes.c_size_t),
+        ('ActiveProcessLimit', wintypes.DWORD),
+        ('Affinity', ctypes.c_size_t),
+        ('PriorityClass', wintypes.DWORD),
+        ('SchedulingClass', wintypes.DWORD)
+    ]
+
+class IO_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ('ReadOperationCount', ctypes.c_uint64),
+        ('WriteOperationCount', ctypes.c_uint64),
+        ('OtherOperationCount', ctypes.c_uint64),
+        ('ReadTransferCount', ctypes.c_uint64),
+        ('WriteTransferCount', ctypes.c_uint64),
+        ('OtherTransferCount', ctypes.c_uint64)
+    ]
+
+class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ('BasicLimitInformation', JOBOBJECT_BASIC_LIMIT_INFORMATION),
+        ('IoInfo', IO_COUNTERS),
+        ('ProcessMemoryLimit', ctypes.c_size_t),
+        ('JobMemoryLimit', ctypes.c_size_t),
+        ('PeakProcessMemoryLimit', ctypes.c_size_t),
+        ('PeakJobMemoryLimit', ctypes.c_size_t)
+    ]
+
+class STARTUPINFOW(ctypes.Structure):
+    _fields_ = [
+        ('cb', wintypes.DWORD),
+        ('lpReserved', wintypes.LPWSTR),
+        ('lpDesktop', wintypes.LPWSTR),
+        ('lpTitle', wintypes.LPWSTR),
+        ('dwX', wintypes.DWORD),
+        ('dwY', wintypes.DWORD),
+        ('dwXSize', wintypes.DWORD),
+        ('dwYSize', wintypes.DWORD),
+        ('dwXCountChars', wintypes.DWORD),
+        ('dwYCountChars', wintypes.DWORD),
+        ('dwFillAttribute', wintypes.DWORD),
+        ('dwFlags', wintypes.DWORD),
+        ('wShowWindow', wintypes.WORD),
+        ('cbReserved2', wintypes.WORD),
+        ('lpReserved2', ctypes.c_char_p),
+        ('hStdInput', wintypes.HANDLE),
+        ('hStdOutput', wintypes.HANDLE),
+        ('hStdError', wintypes.HANDLE)
+    ]
+
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ('hProcess', wintypes.HANDLE),
+        ('hThread', wintypes.HANDLE),
+        ('dwProcessId', wintypes.DWORD),
+        ('dwThreadId', wintypes.DWORD)
+    ]
+
+def setup_job_object():
+    """Creates a Windows Job Object configured to kill child processes when closed."""
+    h_job = kernel32.CreateJobObjectW(None, 'Local\\AionWebPortJobGroup')
+    if not h_job:
+        return None
+
+    info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+
+    ret = kernel32.SetInformationJobObject(
+        h_job,
+        JobObjectExtendedLimitInformation,
+        ctypes.byref(info),
+        ctypes.sizeof(info)
+    )
+    if not ret:
+        kernel32.CloseHandle(h_job)
+        return None
+    return h_job
+
+def launch(client_path=None, headless=True):
+    if not client_path:
+        client_path = os.environ.get('AION_CLIENT_PATH', '')
+
+    if not client_path or not os.path.exists(client_path):
+        print(f"FAILED:CLIENT_PATH_NOT_FOUND:{client_path}")
+        return 0
+
+    bin_path = os.path.join(client_path, 'bin64', 'Aion.bin')
+    if not os.path.exists(bin_path):
+        bin_path = os.path.join(client_path, 'bin32', 'Aion.bin')
+
+    server_ip = os.environ.get('AION_SERVER_IP', '127.0.0.1')
+    login_port = os.environ.get('AION_LOGIN_PORT', '2106')
+    lang_flag = os.environ.get('AION_LANG_PARAM', '-lang:BRA')
+
+    # Construct command line with authentic game parameters and -webPort
+    webport_flag = ' -webPort' if headless else ''
+    cmd = f'"{bin_path}" -ip:{server_ip} -port:{login_port} {lang_flag} -cc:2 -dss -dce -probability -multithread{webport_flag}'
+
+    si = STARTUPINFOW()
+    si.cb = ctypes.sizeof(STARTUPINFOW)
+    si.lpDesktop = 'WinSta0\\Default'
+
+    if headless:
+        # Hide initial window presentation to prevent graphical window pop-up on server monitor
+        si.dwFlags = STARTF_USESHOWWINDOW
+        si.wShowWindow = SW_HIDE
+    else:
+        si.dwFlags = STARTF_USESHOWWINDOW
+        si.wShowWindow = SW_SHOWNORMAL
+
+    pi = PROCESS_INFORMATION()
+
+    # Create process as direct child (not DETACHED_PROCESS)
+    creation_flags = 0
+
+    ret = kernel32.CreateProcessW(
+        None,
+        ctypes.c_wchar_p(cmd),
+        None,
+        None,
+        False,
+        creation_flags,
+        None,
+        ctypes.c_wchar_p(client_path),
+        ctypes.byref(si),
+        ctypes.byref(pi)
+    )
+
+    if not ret:
+        err = kernel32.GetLastError()
+        print(f"FAILED:{err}")
+        return 0
+
+    # Assign newly spawned process to Windows Job Object
+    h_job = setup_job_object()
+    if h_job:
+        kernel32.AssignProcessToJobObject(h_job, pi.hProcess)
+
+    pid = pi.dwProcessId
+    kernel32.CloseHandle(pi.hProcess)
+    kernel32.CloseHandle(pi.hThread)
+    print(f"SUCCESS:{pid}")
+    return pid
+
+if __name__ == '__main__':
+    path_arg = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('--') else os.environ.get('AION_CLIENT_PATH', '')
+    is_headless = '--desktop' not in sys.argv
+    launch(path_arg, is_headless)
