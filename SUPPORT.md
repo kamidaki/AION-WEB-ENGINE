@@ -15,7 +15,7 @@
 > [!CAUTION]
 > **DECLARAÇÃO OFICIAL: NENHUM SUPORTE OU AJUDA TÉCNICA SERÁ CONCEDIDA**  
 > O **AION WEB ENGINE** é disponibilizado estritamente **"COMO É" (*AS-IS*)**, exclusivamente para **testes, preservação digital e estudos técnicos de engenharia**.  
-> **A equipe responsável pelo projeto NÃO fornece suporte técnico para emuladores particulares, clientes customizados ou infraestruturas externas.**
+> **A equipe responsável pelo projeto NÃO fornece suporte técnico para emuladores particulares, clientes customizados, códigos binários ou infraestruturas externas.**
 
 ---
 
