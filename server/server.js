@@ -699,8 +699,10 @@ const server = http.createServer(async (req, res) => {
         activePort: PORT,
         configuredPort: parseInt(process.env.PORT || '3000', 10),
         isAutoHunted: PORT !== parseInt(process.env.PORT || '3000', 10),
-        lanHostname: 'lostacademygroup',
-        lanAddress: `http://lostacademygroup:${PORT}`,
+        lanHostname: 'lostacademygroup.com',
+        lanAddress: 'http://lostacademygroup.com',
+        cloudflareHostname: 'lostacademygroup-ext.com',
+        cloudflareAddress: 'https://lostacademygroup-ext.com',
         uptimeSeconds: uptimeSec,
         memory: memUsage,
         processTree: {
@@ -1025,7 +1027,8 @@ export async function startServerWithAutoPort(startPort = 3000, maxAttempts = 50
         console.log(`[PORT_AUTO_HUNT] Configured port ${startPort} in use. Automatically bound to available port ${PORT}.`);
       }
       console.log(`[AION WEB RUNTIME] Server listening on http://localhost:${PORT}`);
-      console.log(`[AION WEB RUNTIME] LAN Hostname: http://lostacademygroup:${PORT}`);
+      console.log(`[AION WEB RUNTIME] LAN Hostname: http://lostacademygroup.com`);
+      console.log(`[AION WEB RUNTIME] Cloudflare External: https://lostacademygroup-ext.com`);
       console.log(`[AION WEB RUNTIME] Strict Single-Session Policy ACTIVE.`);
       console.log(`[AION WEB RUNTIME] Scene Delta WebSocket at ws://localhost:${PORT}/ws/scene`);
       startMdnsResponder(candidatePort);

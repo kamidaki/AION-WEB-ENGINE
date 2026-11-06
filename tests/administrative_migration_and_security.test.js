@@ -160,17 +160,23 @@ test('Administrative Centralization, Session Governance & Network Security Suite
   });
 
   // -------------------------------------------------------------------------
-  // 5. Host Header Validation & LAN Access with lostacademygroup
+  // 5. Host Header Validation: lostacademygroup.com and lostacademygroup-ext.com
   // -------------------------------------------------------------------------
-  await t.test('5. LAN Address: lostacademygroup and lostacademygroup.local validation', () => {
-    const req1 = { headers: { host: 'lostacademygroup:3000' } };
-    assert.equal(securityShield.validateHostHeader(req1), true, 'lostacademygroup:3000 must be valid');
+  await t.test('5. Custom Domain Validation: lostacademygroup.com and lostacademygroup-ext.com without port', () => {
+    const req1 = { headers: { host: 'lostacademygroup.com' } };
+    assert.equal(securityShield.validateHostHeader(req1), true, 'lostacademygroup.com must be valid');
 
-    const req2 = { headers: { host: 'lostacademygroup.local:3000' } };
-    assert.equal(securityShield.validateHostHeader(req2), true, 'lostacademygroup.local:3000 must be valid');
+    const req2 = { headers: { host: 'lostacademygroup-ext.com' } };
+    assert.equal(securityShield.validateHostHeader(req2), true, 'lostacademygroup-ext.com must be valid');
 
-    const req3 = { headers: { host: '192.168.3.100:3000' } };
-    assert.equal(securityShield.validateHostHeader(req3), true, 'LAN IP host must be valid');
+    const req3 = { headers: { host: 'lostacademygroup.com:3000' } };
+    assert.equal(securityShield.validateHostHeader(req3), true, 'lostacademygroup.com:3000 must be valid');
+
+    const req4 = { headers: { host: 'lostacademygroup.local:3000' } };
+    assert.equal(securityShield.validateHostHeader(req4), true, 'lostacademygroup.local:3000 must be valid');
+
+    const req5 = { headers: { host: '192.168.3.100:3000' } };
+    assert.equal(securityShield.validateHostHeader(req5), true, 'LAN IP host must be valid');
   });
 
   // -------------------------------------------------------------------------

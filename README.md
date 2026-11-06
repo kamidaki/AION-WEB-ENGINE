@@ -128,7 +128,7 @@ npm start
 ```
 
 Acesse no navegador ou use a GUI nativa:
-- **Área do Jogador:** `http://127.0.0.1:3000/` (ou pela LAN `http://lostacademygroup:3000`)
+- **Área do Jogador:** `http://127.0.0.1:3000/` (ou pela LAN `http://lostacademygroup.com` / Cloudflare `https://lostacademygroup-ext.com`)
 - **Dashboard Administrativo:** Integrado nativamente no executável `Aion Web Port.exe` (com fallback web opcional em `http://127.0.0.1:3000/admin`)
 
 ---

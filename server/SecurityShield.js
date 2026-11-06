@@ -171,9 +171,10 @@ export class SecurityShield {
     // Remove port if present
     const hostname = host.split(':')[0].toLowerCase();
     
-    // Allowed patterns: localhost, 127.0.0.1, lostacademygroup, local LAN (192.168.*, 10.*, 172.16.*), or configured domain
+    // Allowed patterns: localhost, 127.0.0.1, lostacademygroup domains, local LAN (192.168.*, 10.*, 172.16.*), or configured domain
     if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' ||
-        hostname === 'lostacademygroup' || hostname === 'lostacademygroup.local') {
+        hostname === 'lostacademygroup' || hostname === 'lostacademygroup.local' ||
+        hostname === 'lostacademygroup.com' || hostname === 'lostacademygroup-ext.com') {
       return true;
     }
     if (hostname.startsWith('192.168.') || hostname.startsWith('10.') || hostname.startsWith('172.')) {

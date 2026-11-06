@@ -36,7 +36,7 @@
 
 ### Auto-Detecção de Portas e Resolução LAN (Fases 6, 8 e 9)
 - **Caça Automática de Portas:** Algoritmo dinâmico no Node.js testando de 3000 até 3050 em caso de `EADDRINUSE`, sincronizando a porta ativa via stdout e telemetria HTTP com o executável Rust sem descompasso.
-- **Hostname LAN e mDNS UDP 5353:** Respondedor mDNS embutido para resolução de `lostacademygroup.local:{port}` e acesso direto via `lostacademygroup:{port}` em qualquer estação da rede local.
+- **Domínios Customizados sem Porta (LAN e Cloudflare):** Resolução e roteamento para `http://lostacademygroup.com` na rede local e `https://lostacademygroup-ext.com` via Cloudflare (porta HTTPS 443 padrão, sem porta numérica visível), além do respondedor mDNS UDP 5353.
 - **Prevenção contra Spoofing de Proxy:** Trusted proxies restritos estritamente ao loopback (`127.0.0.1/32`, `::1`) e faixas oficiais da Cloudflare, impedindo forja de `CF-Connecting-IP` por clientes LAN.
 
 ### Governança de Recursos em Nível de SO (Fase 7)

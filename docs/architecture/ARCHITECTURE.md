@@ -72,8 +72,8 @@ flowchart TB
 - **Árvore de Processos em Tempo Real:** Exibição detalhada de consumo de CPU, RAM e status por processo (`Aion Web Port.exe`, `node.exe`, `Aion.bin`) na tela inicial Visão Geral.
 
 ### 2.6 Resolução LAN e Hostname mDNS
-- **Hostname LAN Amigável:** Disponibilização do serviço via `lostacademygroup:{porta}` acessível por qualquer computador na rede local sem necessidade de edição manual de arquivos hosts.
-- **Respondedor mDNS UDP 5353:** Broadcast e escuta multicast na porta UDP 5353 respondendo por `lostacademygroup.local`.
+- **Domínios Customizados sem Exibição de Porta:** Disponibilização do serviço via `http://lostacademygroup.com` na rede local (LAN) e `https://lostacademygroup-ext.com` via túnel seguro Cloudflare na porta padrão HTTPS 443 sem exibição de portas numéricas.
+- **Respondedor mDNS UDP 5353:** Broadcast e escuta multicast na porta UDP 5353 respondendo por `lostacademygroup.com` e `lostacademygroup.local`.
 - **Caça Automática de Portas:** Varredura dinâmica entre as portas 3000 e 3050 em caso de colisões (`EADDRINUSE`), com sincronização imediata com a interface gráfica e clientes conectados.
 - **Blindagem Anti-Spoofing de Proxy:** Bloqueio de cabeçalhos `CF-Connecting-IP` originados de estações da rede local, aceitando proxies exclusivamente em `127.0.0.1` e faixas CIDR legítimas da Cloudflare Edge.
 

@@ -3075,8 +3075,8 @@ impl AionDashboardApp {
             ui.add_space(12.0);
             render_metric_chip(
                 ui,
-                "Hostname LAN",
-                &format!("lostacademygroup:{}", port),
+                "Domínio LAN",
+                "lostacademygroup.com",
                 Color32::from_rgb(203, 213, 225),
                 card_bg,
                 card_border,
@@ -3084,17 +3084,17 @@ impl AionDashboardApp {
             ui.add_space(12.0);
             render_metric_chip(
                 ui,
-                "Login Server Aion",
-                &format!("{}", self.get_env_str("AION_LOGIN_PORT", "2106")),
-                Color32::from_rgb(203, 213, 225),
+                "Domínio Cloudflare",
+                "lostacademygroup-ext.com",
+                cyan_neon,
                 card_bg,
                 card_border,
             );
             ui.add_space(12.0);
             render_metric_chip(
                 ui,
-                "Game Server Aion",
-                &format!("{}", self.get_env_str("AION_GAME_PORT", "7778")),
+                "Login / Game Server",
+                &format!("{}/{}", self.get_env_str("AION_LOGIN_PORT", "2106"), self.get_env_str("AION_GAME_PORT", "7778")),
                 Color32::from_rgb(203, 213, 225),
                 card_bg,
                 card_border,
@@ -3123,71 +3123,125 @@ impl AionDashboardApp {
             ui.add_space(14.0);
         }
 
-        // Card 1: Topologia de Acesso Local e Resolução de Nomes (mDNS)
+        // Card 1: Topologia de Acesso e Domínios Personalizados (LAN & Cloudflare)
         render_card_container(
             ui,
-            "Topologia de Acesso Local e Resolução de Nomes (mDNS)",
+            "Topologia de Acesso e Domínios Personalizados (LAN & Cloudflare)",
             |p, c, col| draw_globe_icon(p, c, col),
             card_bg,
             card_border,
             cyan_neon,
             |ui| {
                 ui.label(
-                    RichText::new("Acesse o jogo no navegador a partir de qualquer computador na mesma rede local (LAN):")
+                    RichText::new("Acesse o jogo diretamente pelos domínios oficiais configurados, sem exibição de portas numéricas:")
                         .font(egui::FontId::proportional(12.0))
                         .color(text_dim),
                 );
 
-                ui.add_space(10.0);
+                ui.add_space(12.0);
 
+                // LAN Domain Box (No Port)
+                egui::Frame::none()
+                    .fill(Color32::from_rgb(11, 17, 24))
+                    .rounding(Rounding::same(6.0))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(22, 34, 48)))
+                    .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Acesso LAN (Rede Local):").strong().color(Color32::WHITE));
+                            ui.label(
+                                RichText::new("http://lostacademygroup.com")
+                                    .font(egui::FontId::proportional(14.0))
+                                    .color(cyan_neon)
+                                    .strong(),
+                            );
+                        });
+
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Domínio de rede local direto sem porta. Acessível por qualquer estação na mesma sub-rede.")
+                                .font(egui::FontId::proportional(11.0))
+                                .color(text_dim),
+                        );
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if render_action_button(ui, "Abrir no Navegador", true, cyan_neon).clicked() {
+                                let _ = webbrowser::open(&format!("http://127.0.0.1:{}", port));
+                            }
+                            ui.add_space(8.0);
+                            if render_action_button(ui, "Copiar Link LAN", false, cyan_neon).clicked() {
+                                ui.ctx().output_mut(|o| {
+                                    o.copied_text = "http://lostacademygroup.com".to_string();
+                                });
+                                self.trigger_save_toast("Link copiado: http://lostacademygroup.com", true);
+                            }
+                        });
+                    });
+
+                ui.add_space(12.0);
+
+                // Cloudflare External Domain Box (No Port - HTTPS 443 Standard)
+                egui::Frame::none()
+                    .fill(Color32::from_rgb(11, 17, 24))
+                    .rounding(Rounding::same(6.0))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(22, 34, 48)))
+                    .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Acesso Externo (Cloudflare):").strong().color(Color32::WHITE));
+                            ui.label(
+                                RichText::new("https://lostacademygroup-ext.com")
+                                    .font(egui::FontId::proportional(14.0))
+                                    .color(Color32::from_rgb(56, 189, 248))
+                                    .strong(),
+                            );
+                        });
+
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Túnel Cloudflare com terminação SSL segura na porta padrão HTTPS 443 (sem porta na URL).")
+                                .font(egui::FontId::proportional(11.0))
+                                .color(text_dim),
+                        );
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if render_action_button(ui, "Abrir Cloudflare", false, cyan_neon).clicked() {
+                                let _ = webbrowser::open("https://lostacademygroup-ext.com");
+                            }
+                            ui.add_space(8.0);
+                            if render_action_button(ui, "Copiar Link Cloudflare", false, cyan_neon).clicked() {
+                                ui.ctx().output_mut(|o| {
+                                    o.copied_text = "https://lostacademygroup-ext.com".to_string();
+                                });
+                                self.trigger_save_toast("Link copiado: https://lostacademygroup-ext.com", true);
+                            }
+                        });
+                    });
+
+                ui.add_space(12.0);
+
+                // Technical Diagnostics
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Hostname LAN:").strong().color(Color32::WHITE));
-                    ui.label(
-                        RichText::new(format!("http://lostacademygroup:{}", port))
-                            .font(egui::FontId::proportional(13.0))
-                            .color(cyan_neon)
-                            .strong(),
-                    );
-                });
-
-                ui.add_space(4.0);
-
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Endereço IP Local:").strong().color(Color32::WHITE));
+                    ui.label(RichText::new("Endereço IP Local da Máquina:").strong().color(Color32::WHITE));
                     ui.label(RichText::new(lan_address).color(Color32::from_rgb(203, 213, 225)));
                 });
 
                 ui.add_space(4.0);
 
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Endereço Loopback:").strong().color(Color32::WHITE));
+                    ui.label(RichText::new("Loopback de Diagnóstico Local:").strong().color(Color32::WHITE));
                     ui.label(RichText::new(format!("http://127.0.0.1:{}", port)).color(text_dim));
                 });
 
                 ui.add_space(6.0);
 
                 ui.label(
-                    RichText::new("Respondedor mDNS ativo na porta UDP 5353 (lostacademygroup.local)")
+                    RichText::new("Respondedor mDNS ativo na porta UDP 5353 (lostacademygroup.com e lostacademygroup.local)")
                         .font(egui::FontId::proportional(11.0))
                         .color(Color32::from_rgb(34, 197, 94)),
                 );
-
-                ui.add_space(14.0);
-
-                ui.horizontal(|ui| {
-                    if render_action_button(ui, "Abrir no Navegador", true, cyan_neon).clicked() {
-                        let _ = webbrowser::open(&format!("http://127.0.0.1:{}", port));
-                    }
-
-                    ui.add_space(8.0);
-
-                    if render_action_button(ui, "Copiar Link LAN", false, cyan_neon).clicked() {
-                        ui.ctx().output_mut(|o| {
-                            o.copied_text = format!("http://lostacademygroup:{}", port);
-                        });
-                        self.trigger_save_toast("Link copiado: http://lostacademygroup", true);
-                    }
-                });
             },
         );
 
