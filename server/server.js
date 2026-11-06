@@ -60,6 +60,16 @@ export const ServerState = {
 };
 
 let currentServerState = ServerState.READY;
+let admissionsLocked = false;
+
+export function isAdmissionsLocked() {
+  return admissionsLocked;
+}
+
+export function setAdmissionsLocked(locked) {
+  admissionsLocked = !!locked;
+}
+
 export function getServerState() {
   return currentServerState;
 }
@@ -67,6 +77,9 @@ export function getServerState() {
 export function setServerState(newState, reason = '') {
   const oldState = currentServerState;
   currentServerState = newState;
+  if (newState === ServerState.READY) {
+    admissionsLocked = false;
+  }
   logger.logEvent('STATE_TRANSITION', { from: oldState, to: newState, reason });
 }
 
@@ -240,6 +253,14 @@ const server = http.createServer(async (req, res) => {
 
   // 1. Authentication / Session Acquisition (Strict Single-Session + Waiting Queue + Device Limiting)
   if (req.method === 'POST' && pathname === '/api/auth/login') {
+    if (admissionsLocked || currentServerState === ServerState.STOPPING) {
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ERR_SERVER_SHUTTING_DOWN',
+        message: 'O servidor está em processo de encerramento seguro. Novas admissões estão bloqueadas.'
+      });
+      return;
+    }
     try {
       const body = await parseJsonBody(req);
       const accountId = body.accountId;
@@ -291,6 +312,14 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && pathname === '/api/queue/claim') {
+    if (admissionsLocked || currentServerState === ServerState.STOPPING) {
+      sendJson(res, 503, {
+        ok: false,
+        code: 'ERR_SERVER_SHUTTING_DOWN',
+        message: 'O servidor está em processo de encerramento seguro. Novas admissões estão bloqueadas.'
+      });
+      return;
+    }
     try {
       const body = await parseJsonBody(req);
       const result = sessionManager.claimPromotedSlot(body.ticketId);
@@ -661,6 +690,37 @@ const server = http.createServer(async (req, res) => {
       const adminInfo = { ip: effectiveIp, username: req.headers['x-admin-user'] || 'Admin Local' };
       const result = await sessionManager.adminSafeDisconnect(accountId, adminInfo, aionHostEngine);
       sendJson(res, result.ok ? 200 : 400, result);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 12b. Admin Shutdown Stage 1: Lock Admissions Endpoint
+  if (req.method === 'POST' && pathname === '/api/admin/shutdown/lock-admissions') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
+    admissionsLocked = true;
+    logger.logEvent('SHUTDOWN_ADMISSIONS_LOCKED', { status: 'LOCKED', reason: 'GRACEFUL_SHUTDOWN_STAGE_1' });
+    sendJson(res, 200, { ok: true, admissionsLocked: true, message: 'Admissões e reservas de fila bloqueadas com sucesso.' });
+    return;
+  }
+
+  // 12c. Admin Shutdown Stage 2: Safe Disconnect All Endpoint
+  if (req.method === 'POST' && pathname === '/api/admin/players/disconnect-all') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
+    try {
+      admissionsLocked = true;
+      const adminInfo = { ip: effectiveIp, username: req.headers['x-admin-user'] || 'Admin Local' };
+      const result = await sessionManager.adminSafeDisconnectAll(adminInfo, aionHostEngine);
+      sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
     }

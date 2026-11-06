@@ -139,4 +139,24 @@ impl DiscordWebhookService {
             }
         }
     }
+
+    /// Evaluates a security violation or blocked IP and dispatches alert if not deduplicated
+    pub fn check_security_violation(
+        &self,
+        incident_type: &str,
+        ip: &str,
+        reason: &str,
+        action: &str,
+        timestamp: &str,
+    ) {
+        if !self.is_enabled() {
+            return;
+        }
+
+        if let Ok(mut mon) = self.monitor.lock() {
+            if let Some(ev) = mon.check_security_violation(incident_type, ip, reason, action, timestamp) {
+                self.dispatch(ev);
+            }
+        }
+    }
 }

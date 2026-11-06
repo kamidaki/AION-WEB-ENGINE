@@ -2,6 +2,7 @@
 // Sliding window monitor and deduplication controller for system resources and queue limits
 
 use super::events::DiscordEvent;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub struct ResourceMonitor {
@@ -15,6 +16,9 @@ pub struct ResourceMonitor {
 
     // Queue / Server Full tracking
     server_full_alert_sent: bool,
+
+    // Security violation tracking
+    security_alerts: HashMap<String, Instant>,
 
     // Thresholds
     high_threshold: f32, // 90.0%
@@ -30,6 +34,7 @@ impl Default for ResourceMonitor {
             ram_high_since: None,
             ram_alert_sent: false,
             server_full_alert_sent: false,
+            security_alerts: HashMap::new(),
             high_threshold: 90.0,
             norm_threshold: 80.0,
             sustained_duration: Duration::from_secs(120),
@@ -147,5 +152,33 @@ impl ResourceMonitor {
         }
 
         None
+    }
+
+    /// Evaluates a security violation or IP block. Deduplicates per IP with a 60-second cooldown window.
+    pub fn check_security_violation(
+        &mut self,
+        incident_type: &str,
+        ip: &str,
+        reason: &str,
+        action: &str,
+        timestamp: &str,
+    ) -> Option<DiscordEvent> {
+        let now = Instant::now();
+        if let Some(last) = self.security_alerts.get(ip) {
+            if now.duration_since(*last) < Duration::from_secs(60) {
+                return None;
+            }
+        }
+        self.security_alerts.insert(ip.to_string(), now);
+
+        Some(DiscordEvent::SecurityViolation {
+            incident_type: incident_type.to_string(),
+            ip: ip.to_string(),
+            reason: reason.to_string(),
+            attempts: 1,
+            action: action.to_string(),
+            status: "BLOQUEADO / MITIGADO".to_string(),
+            timestamp: timestamp.to_string(),
+        })
     }
 }

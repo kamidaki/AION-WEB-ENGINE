@@ -112,20 +112,40 @@ def launch(client_path=None, headless=True):
         print(f"FAILED:CLIENT_PATH_NOT_FOUND:{client_path}")
         return 0
 
-    # Detect binary: Aion 4.8 (Lost Academy) or Aion Classic (bin64/bin32)
-    lost_academy_bin = os.path.join(client_path, 'LostAcademy', 'LostAcademy.bin')
-    bin64_bin = os.path.join(client_path, 'bin64', 'Aion.bin')
-    bin32_bin = os.path.join(client_path, 'bin32', 'Aion.bin')
+    # Normalize client_path if pointing to subdirectories like LostAcademy, bin64, bin32
+    norm_path = os.path.normpath(client_path)
+    base_name = os.path.basename(norm_path).lower()
+    if base_name in ('lostacademy', 'bin64', 'bin32'):
+        root_dir = os.path.dirname(norm_path)
+    else:
+        root_dir = norm_path
 
-    is_lost_academy = os.path.exists(lost_academy_bin)
-    if is_lost_academy:
-        bin_path = lost_academy_bin
+    # Detect binary: Aion 4.8 (Lost Academy) or Aion Classic (bin64/bin32)
+    lost_academy_bin_sub = os.path.join(root_dir, 'LostAcademy', 'LostAcademy.bin')
+    lost_academy_bin_direct = os.path.join(norm_path, 'LostAcademy.bin')
+    bin64_bin = os.path.join(root_dir, 'bin64', 'Aion.bin')
+    bin32_bin = os.path.join(root_dir, 'bin32', 'Aion.bin')
+
+    if os.path.exists(lost_academy_bin_sub):
+        bin_path = lost_academy_bin_sub
+        is_lost_academy = True
+        working_dir = root_dir
+    elif os.path.exists(lost_academy_bin_direct):
+        bin_path = lost_academy_bin_direct
+        is_lost_academy = True
+        working_dir = root_dir if os.path.exists(os.path.join(root_dir, 'dxvk.conf')) else norm_path
     elif os.path.exists(bin64_bin):
         bin_path = bin64_bin
+        is_lost_academy = False
+        working_dir = root_dir
     elif os.path.exists(bin32_bin):
         bin_path = bin32_bin
+        is_lost_academy = False
+        working_dir = root_dir
     else:
         bin_path = bin64_bin
+        is_lost_academy = False
+        working_dir = root_dir
 
     server_ip = os.environ.get('AION_SERVER_IP', '127.0.0.1')
     login_port = os.environ.get('AION_LOGIN_PORT', '2106')
@@ -164,7 +184,7 @@ def launch(client_path=None, headless=True):
         False,
         creation_flags,
         None,
-        ctypes.c_wchar_p(client_path),
+        ctypes.c_wchar_p(working_dir),
         ctypes.byref(si),
         ctypes.byref(pi)
     )

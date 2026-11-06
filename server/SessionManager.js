@@ -719,6 +719,25 @@ export class SessionManager {
     };
   }
 
+  async adminSafeDisconnectAll(adminInfo = {}, aionHostEngine = null) {
+    const results = [];
+    const accounts = Array.from(this.activeSessions.keys());
+    for (const accountId of accounts) {
+      try {
+        const res = await this.adminSafeDisconnect(accountId, adminInfo, aionHostEngine);
+        results.push({ accountId, ...res });
+      } catch (err) {
+        results.push({ accountId, ok: false, error: err.message });
+      }
+    }
+    this.waitingQueue = [];
+    return {
+      ok: true,
+      disconnectedCount: results.length,
+      details: results
+    };
+  }
+
   close() {
     if (this.reaperInterval) {
       clearInterval(this.reaperInterval);

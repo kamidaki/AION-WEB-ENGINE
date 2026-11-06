@@ -49,7 +49,7 @@ export class ClientProfileDetector {
         is64Bit: true,
         hasVersionDll: fs.existsSync(lostAcademyDll),
         hasDxvk: fs.existsSync(dxvkConf),
-        defaultStartCommand: 'LostAcademy\\LostAcademy.bin -ip:127.0.0.1 -port:2120 -token:lostacademy -socketport:2130 -multithread -nowebshop -ingameshop -webPort'
+        defaultStartCommand: 'LostAcademy\\LostAcademy.bin -ip:127.0.0.1 -port:2120 -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop -webPort'
       };
     }
 

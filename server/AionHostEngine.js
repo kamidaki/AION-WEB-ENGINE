@@ -159,26 +159,30 @@ export class AionHostEngine {
       };
     }
 
+    const profile = ClientProfileDetector.detect(activeClientPath);
+    const effectiveRoot = profile ? profile.rootPath : activeClientPath;
+
     const proc = this.checkProcess(true);
     if (proc.running) {
       return { success: true, alreadyRunning: true, process: proc };
     }
 
     logger.logEvent('GAME_STARTED', {
-      clientPath: activeClientPath,
+      clientPath: effectiveRoot,
       mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT'
     });
 
     return new Promise((resolve) => {
-      exec(`python "${this.launchScript}" "${activeClientPath}" ${headless ? '' : '--desktop'}`, {
-        cwd: activeClientPath,
+      exec(`python "${this.launchScript}" "${effectiveRoot}" ${headless ? '' : '--desktop'}`, {
+        cwd: effectiveRoot,
         timeout: 5000
       }, (err, stdout) => {
         if (err) {
           console.warn('[AionHostEngine] Python launcher error, using fallback:', err.message);
           // Fallback execution
-          const child = exec(`cmd /c "cd /d ${activeClientPath} && ${this.getStartCommand()}"`, {
-            cwd: activeClientPath,
+          const fallbackCmd = (profile && profile.defaultStartCommand && !configManager.get('AION_BIN_START_COMMAND')) ? profile.defaultStartCommand : this.getStartCommand();
+          const child = exec(`cmd /c "cd /d ${effectiveRoot} && ${fallbackCmd}"`, {
+            cwd: effectiveRoot,
             stdio: 'ignore'
           });
           child?.unref?.();

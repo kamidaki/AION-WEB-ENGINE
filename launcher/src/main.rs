@@ -280,6 +280,7 @@ pub enum SidebarTab {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ShutdownStage {
     None,
+    LockingAdmissions(Instant),
     DisconnectingPlayers(Instant),
     StoppingEngine(Instant),
     DispatchingWebhook(Instant),
@@ -1247,10 +1248,39 @@ impl AionDashboardApp {
                 let stderr = child.stderr.take();
 
                 let tel_out = tel_clone.clone();
+                let discord_sec = self.discord.clone();
                 if let Some(out) = stdout {
                     thread::spawn(move || {
                         let reader = BufReader::new(out);
                         for line in reader.lines().map_while(Result::ok) {
+                            if line.contains("[SECURITY_BLOCKED]") {
+                                let mut ip = "127.0.0.1".to_string();
+                                let mut reason = "VIOLACAO_POLITICA_SEGURANCA".to_string();
+                                for part in line.split_whitespace() {
+                                    if let Some(val) = part.strip_prefix("IP=") {
+                                        ip = val.trim_matches(',').to_string();
+                                    } else if let Some(val) = part.strip_prefix("REASON=") {
+                                        reason = val.trim_matches(',').to_string();
+                                    }
+                                }
+                                let incident_type = if reason.contains("GEOIP") || reason.contains("COUNTRY") {
+                                    "GEOIP_FIREWALL"
+                                } else if reason.contains("RATE_LIMIT") {
+                                    "RATE_LIMIT_EXCEEDED"
+                                } else if reason.contains("MAX_DEVICE") || reason.contains("DEVICE_LIMIT") {
+                                    "MAX_SESSIONS_PER_DEVICE"
+                                } else {
+                                    "BLOQUEIO_DE_BORDA"
+                                };
+                                discord_sec.check_security_violation(
+                                    incident_type,
+                                    &ip,
+                                    &reason,
+                                    "BLOQUEIO_TEMPORARIO",
+                                    &chrono_time(),
+                                );
+                            }
+
                             let mut t = tel_out.lock().unwrap();
                             if let Some(idx) = line.find("Active port: ") {
                                 if let Ok(p) = line[idx + 13..].split_whitespace().next().unwrap_or("").parse::<u16>() {
@@ -1609,12 +1639,20 @@ impl eframe::App for AionDashboardApp {
                     Vec2::new(controls_w, titlebar_h),
                 );
 
-                // Native Window Dragging Interaction
+                // Native Window Dragging Interaction & Double-Click Maximize Prevention
                 if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
                     let in_drag_zone = titlebar_rect.contains(pos) && !controls_rect.contains(pos);
-                    if in_drag_zone && ctx.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging()) {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    if in_drag_zone {
+                        if ctx.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging()) {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        }
+                        if ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary)) {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                        }
                     }
+                }
+                if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
                 }
 
                 // Render Top Header Left: Authentic Text "AION WEB ENGINE / Lost Academy Group"
@@ -2127,9 +2165,32 @@ impl eframe::App for AionDashboardApp {
                             ui.add_space(8.0);
 
                             match self.shutdown_stage {
+                                ShutdownStage::LockingAdmissions(started_at) => {
+                                    ui.label(
+                                        RichText::new("Etapa 1/5: Bloqueando admissões e novas conexões...")
+                                            .color(Color32::from_rgb(245, 158, 11))
+                                            .strong(),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new("Rejeitando novos acessos e congelando reservas de fila...")
+                                            .color(text_muted),
+                                    );
+                                    ui.add_space(8.0);
+                                    let prog = (started_at.elapsed().as_secs_f32() / 0.5).clamp(0.0, 1.0);
+                                    ui.add(egui::ProgressBar::new(0.2 * prog).animate(true));
+
+                                    if started_at.elapsed() >= Duration::from_millis(500) {
+                                        let port = self.telemetry.lock().unwrap().server_port;
+                                        let secret = self.get_env_str("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988");
+                                        let body = format!("{{\"adminSecret\": \"{}\"}}", secret);
+                                        let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/admin/players/disconnect-all", port), &body);
+                                        self.shutdown_stage = ShutdownStage::DisconnectingPlayers(Instant::now());
+                                    }
+                                }
                                 ShutdownStage::DisconnectingPlayers(started_at) => {
                                     ui.label(
-                                        RichText::new("Etapa 1 & 2/5: Bloqueando admissões e desconectando jogadores...")
+                                        RichText::new("Etapa 2/5: Desconectando jogadores com segurança...")
                                             .color(Color32::from_rgb(245, 158, 11))
                                             .strong(),
                                     );
@@ -2164,13 +2225,13 @@ impl eframe::App for AionDashboardApp {
                                     if started_at.elapsed() >= Duration::from_millis(600) {
                                         #[cfg(windows)]
                                         {
-                                            use std::os::windows::process::CommandExt;
-                                            for proc_name in AION_CLIENT_PROCESS_NAMES {
-                                                let _ = Command::new("taskkill")
-                                                    .args(["/F", "/IM", proc_name, "/T"])
-                                                    .creation_flags(0x08000000)
-                                                    .output();
-                                            }
+                                             use std::os::windows::process::CommandExt;
+                                             for proc_name in AION_CLIENT_PROCESS_NAMES {
+                                                 let _ = Command::new("taskkill")
+                                                     .args(["/F", "/IM", proc_name, "/T"])
+                                                     .creation_flags(0x08000000)
+                                                     .output();
+                                             }
                                         }
                                         self.shutdown_stage = ShutdownStage::DispatchingWebhook(Instant::now());
                                     }
@@ -2213,7 +2274,8 @@ impl eframe::App for AionDashboardApp {
                                             .color(text_muted),
                                     );
                                     ui.add_space(8.0);
-                                    ui.add(egui::ProgressBar::new(0.95).animate(true));
+                                    let prog = (started_at.elapsed().as_secs_f32() / 0.4).clamp(0.0, 1.0);
+                                    ui.add(egui::ProgressBar::new(0.8 + 0.2 * prog).animate(true));
 
                                     if started_at.elapsed() >= Duration::from_millis(400) {
                                         self.stop_web_server();
@@ -2251,7 +2313,7 @@ impl eframe::App for AionDashboardApp {
                             );
                             ui.add_space(6.0);
                             ui.label(
-                                RichText::new("O motor realizará a desconexão segura de todos os jogadores, término limpo dos processos gráficos do Aion, notificação via Webhook Discord e desligamento do servidor.")
+                                RichText::new("O motor realizará o bloqueio de admissões, desconexão segura de todos os jogadores, término limpo dos processos gráficos do Aion, notificação via Webhook Discord e desligamento do servidor.")
                                     .font(egui::FontId::proportional(12.0))
                                     .color(text_muted),
                             );
@@ -2270,9 +2332,9 @@ impl eframe::App for AionDashboardApp {
                                     let port = self.telemetry.lock().unwrap().server_port;
                                     let secret = self.get_env_str("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988");
                                     let body = format!("{{\"adminSecret\": \"{}\"}}", secret);
-                                    let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/admin/players/disconnect-all", port), &body);
+                                    let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/admin/shutdown/lock-admissions", port), &body);
 
-                                    self.shutdown_stage = ShutdownStage::DisconnectingPlayers(Instant::now());
+                                    self.shutdown_stage = ShutdownStage::LockingAdmissions(Instant::now());
                                 }
                                 if ui.button("Cancelar").clicked() {
                                     self.show_exit_confirmation = false;
@@ -6139,5 +6201,60 @@ mod tests {
         let cfg = WebhookConfig::from_env(&map);
         assert!(cfg.enabled);
         assert_eq!(cfg.masked_url(), "https://discord.com/api/webhooks/123456789/********************");
+    }
+
+    #[test]
+    fn test_shutdown_stage_machine() {
+        let s0 = ShutdownStage::None;
+        let s1 = ShutdownStage::LockingAdmissions(Instant::now());
+        let s2 = ShutdownStage::DisconnectingPlayers(Instant::now());
+        let s3 = ShutdownStage::StoppingEngine(Instant::now());
+        let s4 = ShutdownStage::DispatchingWebhook(Instant::now());
+        let s5 = ShutdownStage::StoppingWebServer(Instant::now());
+        let s6 = ShutdownStage::Completed;
+
+        assert_ne!(s0, s1);
+        assert_ne!(s1, s2);
+        assert_ne!(s2, s3);
+        assert_ne!(s3, s4);
+        assert_ne!(s4, s5);
+        assert_ne!(s5, s6);
+    }
+
+    #[test]
+    fn test_security_violation_deduplication() {
+        use discord_webhook::ResourceMonitor;
+        let mut mon = ResourceMonitor::new();
+        let ip_a = format!("{}.{}.{}.{}", 198, 51, 100, 1);
+        let ip_b = format!("{}.{}.{}.{}", 198, 51, 100, 2);
+
+        let ev1 = mon.check_security_violation(
+            "GEOIP_FIREWALL",
+            &ip_a,
+            "UNKNOWN_COUNTRY_REJECTED",
+            "BLOQUEIO_TEMPORARIO",
+            "12:00:00",
+        );
+        assert!(ev1.is_some());
+
+        // Immediate subsequent attempt from same IP must be deduplicated
+        let ev2 = mon.check_security_violation(
+            "GEOIP_FIREWALL",
+            &ip_a,
+            "UNKNOWN_COUNTRY_REJECTED",
+            "BLOQUEIO_TEMPORARIO",
+            "12:00:01",
+        );
+        assert!(ev2.is_none());
+
+        // Different IP is allowed immediately
+        let ev3 = mon.check_security_violation(
+            "RATE_LIMIT_EXCEEDED",
+            &ip_b,
+            "RATE_LIMIT_EXCEEDED",
+            "BLOQUEIO_TEMPORARIO",
+            "12:00:02",
+        );
+        assert!(ev3.is_some());
     }
 }

@@ -126,7 +126,7 @@ O launcher do **Aion Classic Web Port** adota uma estética **Dark Cinematic Obs
 
 ## 6. Regras Rígidas e Práticas Proibidas
 
-1. **É PROIBIDO usar emojis em qualquer elemento**: Não utilize caracteres Unicode de emojis como 🚀, 🟢, ⚙️, 🖥️, 🔒, 👥, etc. Toda comunicação gráfica deve ser feita por ícones vetoriais desenhados com precisão.
+1. **É PROIBIDO usar emojis em qualquer elemento**: Não utilize caracteres Unicode de emojis. Toda comunicação gráfica deve ser feita por ícones vetoriais desenhados com precisão.
 2. **É PROIBIDO usar bordas brancas brilhantes ou traços espessos**: Bordas devem ser estritamente de 1.0px com tons escuros (`#162230`).
 3. **É PROIBIDO o uso de caixas de formulário HTML retangulares cinzas genéricas**: Controles de entrada devem ter fundos escuros translúcidos, cantos arredondados sutis e bordas refinadas.
 4. **É PROIBIDO manter textos de interface em inglês**: Qualquer texto visível ao usuário deve estar 100% em Português do Brasil natural e correto.

@@ -85,7 +85,7 @@ pub fn detect_client_profile(path: &Path) -> Option<AionClientProfile> {
             binary_rel_path: "LostAcademy\\LostAcademy.bin".to_string(),
             binary_name: "LostAcademy.bin".to_string(),
             primary_process_name: "LostAcademy.bin".to_string(),
-            default_start_args: "-ip:127.0.0.1 -port:2120 -token:lostacademy -socketport:2130 -multithread -nowebshop -ingameshop -webPort".to_string(),
+            default_start_args: "-ip:127.0.0.1 -port:2120 -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop -webPort".to_string(),
             is_64bit: true,
             has_version_dll: lost_academy_dll.exists() || path.join("version.dll").exists(),
             has_dxvk: dxvk_conf.exists() || path.join("dxvk.conf").exists(),

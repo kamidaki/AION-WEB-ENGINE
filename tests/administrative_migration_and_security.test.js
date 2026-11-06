@@ -194,4 +194,37 @@ test('Administrative Centralization, Session Governance & Network Security Suite
     const derivedIp = geoIPService.getEffectiveIp(mockReq);
     assert.equal(derivedIp, '192.168.10.55', 'Direct client cannot forge CF-Connecting-IP without trusted proxy');
   });
+
+  // -------------------------------------------------------------------------
+  // 7. Graceful Shutdown Stage 1: Lock Admissions toggle
+  // -------------------------------------------------------------------------
+  await t.test('7. Graceful Shutdown Stage 1: Lock Admissions toggle', async () => {
+    const { setAdmissionsLocked, isAdmissionsLocked } = await import('../server/server.js');
+    setAdmissionsLocked(true);
+    assert.equal(isAdmissionsLocked(), true);
+    setAdmissionsLocked(false);
+    assert.equal(isAdmissionsLocked(), false);
+  });
+
+  // -------------------------------------------------------------------------
+  // 8. Graceful Shutdown Stage 2: adminSafeDisconnectAll clears active sessions and queue
+  // -------------------------------------------------------------------------
+  await t.test('8. Graceful Shutdown Stage 2: adminSafeDisconnectAll clears active sessions and queue', async () => {
+    sessionManager.maxSessionsPerDevice = 5;
+    const s1 = sessionManager.acquireSession('p_batch_1', 'tab_b1', { ip: '127.0.0.1', deviceId: 'dev_batch_1' });
+    const s2 = sessionManager.acquireSession('p_batch_2', 'tab_b2', { ip: '127.0.0.1', deviceId: 'dev_batch_2' });
+    assert.equal(s1.ok, true);
+    assert.equal(s2.ok, true);
+    assert.equal(sessionManager.getActiveSessionsCount(), 2);
+
+    const result = await sessionManager.adminSafeDisconnectAll(
+      { username: 'AdminShutdown' },
+      aionHostEngine
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(result.disconnectedCount, 2);
+    assert.equal(sessionManager.getActiveSessionsCount(), 0);
+    assert.equal(sessionManager.getQueueCount(), 0);
+  });
 });
