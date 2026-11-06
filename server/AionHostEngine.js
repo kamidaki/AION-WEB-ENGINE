@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import logger from './Logger.js';
-
 import configManager from './ConfigManager.js';
+import ClientProfileDetector from './ClientProfileDetector.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -94,20 +94,33 @@ export class AionHostEngine {
     }
 
     try {
-      const output = execSync('tasklist /fi "imagename eq aion.bin" /nh', {
-        encoding: 'utf-8',
-        stdio: ['pipe', 'pipe', 'ignore'],
-        timeout: 1500,
-        windowsHide: true
-      }).trim();
+      let matchedOutput = null;
+      let binaryName = 'aion.bin';
 
-      if (output && output.toLowerCase().includes('aion.bin')) {
-        const parts = output.split(/\s+/);
+      for (const img of ['aion.bin', 'lostacademy.bin']) {
+        try {
+          const out = execSync(`tasklist /fi "imagename eq ${img}" /nh`, {
+            encoding: 'utf-8',
+            stdio: ['pipe', 'pipe', 'ignore'],
+            timeout: 1500,
+            windowsHide: true
+          }).trim();
+          if (out && out.toLowerCase().includes(img)) {
+            matchedOutput = out;
+            binaryName = img;
+            break;
+          }
+        } catch {}
+      }
+
+      if (matchedOutput) {
+        const parts = matchedOutput.split(/\s+/);
         this.gamePid = parts[1];
         this.gameLaunched = true;
         this.cachedProcess = {
           running: true,
           pid: parts[1],
+          image: binaryName,
           memory: `${parts[parts.length - 2]} ${parts[parts.length - 1]}`
         };
       } else {
@@ -344,7 +357,7 @@ export class AionHostEngine {
   async restartGame() {
     logger.logEvent('GAME_STOPPED', { reason: 'HOST_RESTART' });
     try {
-      execSync('cmd /c "taskkill /f /im aion.bin /t"', { stdio: 'ignore' });
+      execSync('cmd /c "taskkill /f /im aion.bin /t 2>nul & taskkill /f /im lostacademy.bin /t 2>nul"', { stdio: 'ignore' });
     } catch {}
 
     this.lastCachedFrame = null;
@@ -365,7 +378,7 @@ export class AionHostEngine {
     return {
       success: true,
       restarted: true,
-      message: 'Aion.bin restarted. Fresh client initialization active.',
+      message: 'Motor de jogo reiniciado. Inicializacao ativa.',
       launchResult
     };
   }
@@ -409,25 +422,36 @@ export class AionHostEngine {
     this.gameLaunched = false;
     this.gamePid = null;
     this.cachedProcess = { running: false };
-    // Cleanly terminate Aion.bin process if running
+    // Cleanly terminate Aion.bin or LostAcademy.bin processes if running
     try {
-      execSync('cmd /c "taskkill /f /im aion.bin /t"', { stdio: 'ignore' });
+      execSync('cmd /c "taskkill /f /im aion.bin /t 2>nul & taskkill /f /im lostacademy.bin /t 2>nul"', { stdio: 'ignore' });
     } catch {}
   }
 
   async getStatus() {
+    const clientPath = this.getClientPath();
+    const profile = ClientProfileDetector.detect(clientPath);
     const proc = this.checkProcess();
     const emulator = await this.checkEmulator();
 
     return {
       ok: true,
       mode: 'HOST_GAME_ENGINE_WEB_PORT',
-      clientPath: this.getClientPath(),
+      clientPath,
+      clientProfile: profile ? {
+        version: profile.version,
+        name: profile.name,
+        shortName: profile.shortName,
+        binaryRelative: profile.binaryRelative,
+        is64Bit: profile.is64Bit,
+        hasVersionDll: profile.hasVersionDll,
+        hasDxvk: profile.hasDxvk
+      } : null,
       process: proc,
       emulator,
       dualPlayable: {
         browser: 'http://localhost:3000',
-        nativeWindows: 'bin64\\Aion.bin (Start x64 - INGLÊS.bat)'
+        nativeWindows: profile ? profile.binaryRelative : 'bin64\\Aion.bin'
       },
       renderBackends: ['WebGPU', 'WebGL 2', 'WebGL 1'],
       streaming: 'Model A Hybrid Scene & IRenderer Frame Presentation'

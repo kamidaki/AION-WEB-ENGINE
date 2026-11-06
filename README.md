@@ -7,7 +7,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/AION-WEB_ENGINE-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Aion Web Engine" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.0.2_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.0.2 Stable" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.0.3_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.0.3 Stable" />
   <img src="https://img.shields.io/badge/Distribui%C3%A7%C3%A3o-BYOC_(Bring_Your_Own_Client)-f59e0b?style=for-the-badge&logo=shield&logoColor=white" alt="BYOC" />
   <img src="https://img.shields.io/badge/Idioma_Oficial-Portugu%C3%AAs_Brasil-6366f1?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR" />
 </p>

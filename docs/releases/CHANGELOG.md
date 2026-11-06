@@ -4,6 +4,33 @@
 
 ---
 
+## [1.0.3] — Novembro de 2026
+
+### Suporte Multi-Client Dinâmico (Aion Classic & Aion 4.8 Lost Academy)
+- **Detecção Heurística Universal:** Novo subsistema de detecção de perfil de cliente implementado em Rust (`client_profiles.rs`) e Node.js (`ClientProfileDetector.js`), identificando dinamicamente binários `Aion.bin`, `aion.bin`, `LostAcademy.bin`, `lostacademy.bin`, `version.dll` e `dxvk.conf` tanto na raiz do cliente quanto em subdiretórios dedicados (`LostAcademy`, `bin64`, `bin32`).
+- **Ponte de Execução e Captura Adaptativa:** Atualização dos scripts de orquestração de processo (`launch_game.py`, `window_capture.py` e `window_input.py`) para suportar títulos de janela `AION Client` e `Lost Academy`, caminhos de executáveis customizados e injeção de parâmetros dinâmicos.
+
+### Notificações Discord Webhook de Nível Corporativo
+- **Integração Assíncrona Segura:** Módulo Rust dedicado (`discord_webhook/`) operando em thread em background com canal MPSC, rate limiting adaptativo (mínimo de 2 segundos entre envios), fila com capacidade para 100 mensagens e retentativas exponenciais com backoff.
+- **Embeds Obsidian Glassmorphism Sem Emojis:** Identidade visual técnica com bordas e cores temáticas (`#00E5FF` inicialização, `#3B82F6` reinicialização, `#EAB308` lotação de servidor, `#EF4444` violações de segurança e uso crítico de hardware, `#10B981` encerramento seguro).
+- **Eventos Monitorados em Tempo Real:** Disparo em inicialização/reinicialização do motor, servidor com 100% da lotação (com deduplicação de 5 minutos), consumo sustentado de CPU/RAM acima de 90% por mais de 2 minutos, bloqueios de segurança/IP suspeitos e resumo detalhado de encerramento.
+- **Proteção de Credenciais:** Leitura estrita de `DISCORD_WEBHOOK_URL` via `.env`, mascaramento da URL na interface e logs (`https://discord.com/api/webhooks/<ID>/********************`), e `.env` blindado no `.gitignore`.
+
+### Governança de Recursos de Hardware na GUI Nativa
+- **Controles Interativos de Limitação:** Novos sliders na aba de Configurações para definição de teto de memória RAM (2 a 32 GB), limite de consumo de CPU (50% a 100%) e máscara de afinidade de núcleos de CPU (ex.: afinidade a núcleos pares).
+- **Aplicação via Windows Job Objects / cgroups:** Limitações de hardware aplicadas nativamente no subsistema do sistema operacional, restringindo o processo e subprocessos de forma transparente.
+
+### Aba Dedicada Stream TV & Higienização da Rede
+- **Aba Stream TV Independente:** Removida da aba Jogadores e alocada como entrada dedicada na barra lateral em Obsidian Glassmorphism, com ícone vetorial nítido de TV/Display e métricas de WebCodecs, resolução e latência.
+- **Higienização de Rede:** Remoção de controles legados de proxy externo, mantendo foco nas portas da ponte Web Port (3000, 2106, 7778), status de bind de rede e mDNS local.
+
+### Encerramento Seguro em 5 Etapas & Barra de Título Customizada
+- **Modal de Confirmação Dark Obsidian:** Janela modal integrada com aviso prévio e lista de jogadores ativos antes da confirmação.
+- **Sequenciador Multi-Estágio:** Encerramento atômico em 5 fases (Bloqueio de novas conexões -> Notificação e desconexão graciosa de jogadores com persistência -> Finalização segura dos processos de jogo `aion.bin` / `lostacademy.bin` -> Disparo síncrono do webhook com estatísticas da sessão -> Desligamento do servidor HTTP/WebSocket Node.js e encerramento do launcher).
+- **Barra de Título Customizada:** Remoção do botão de maximizar e bloqueio de maximização via duplo clique, mantendo proporção ideal do dashboard.
+
+---
+
 ## [1.0.2] — Novembro de 2026
 
 ### Inicialização Sequencial e Correção Crítica de Telemetria

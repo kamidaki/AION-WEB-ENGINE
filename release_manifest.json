@@ -1,15 +1,15 @@
 {
-  "version": "1.0.2",
-  "tag": "webport-v1.0.2",
-  "releaseDate": "2026-11-06T13:45:00Z",
+  "version": "1.0.3",
+  "tag": "webport-v1.0.3",
+  "releaseDate": "2026-11-06T17:15:00Z",
   "channel": "stable",
   "minUpdaterVersion": "1.0.0",
   "files": {
-    "Aion Web Port.exe": "70056ad5ccabc70258d3d9ff744fab2c4fbb445ef94f14ef03fb5cb0527b3fd0",
-    "Aion.Web.Port.exe": "70056ad5ccabc70258d3d9ff744fab2c4fbb445ef94f14ef03fb5cb0527b3fd0"
+    "Aion Web Port.exe": "7efaa6dace649a471bae1c51d176156b6c8149f55d765e39f89c3ae631675dc2",
+    "Aion.Web.Port.exe": "7efaa6dace649a471bae1c51d176156b6c8149f55d765e39f89c3ae631675dc2"
   },
   "compatibility": {
     "minNodeVersion": "18.0.0",
-    "targetClient": "Aion Classic 5.0"
+    "targetClient": "Aion Classic 5.0 / Aion 4.8 (Lost Academy)"
   }
 }

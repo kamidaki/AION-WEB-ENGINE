@@ -112,9 +112,20 @@ def launch(client_path=None, headless=True):
         print(f"FAILED:CLIENT_PATH_NOT_FOUND:{client_path}")
         return 0
 
-    bin_path = os.path.join(client_path, 'bin64', 'Aion.bin')
-    if not os.path.exists(bin_path):
-        bin_path = os.path.join(client_path, 'bin32', 'Aion.bin')
+    # Detect binary: Aion 4.8 (Lost Academy) or Aion Classic (bin64/bin32)
+    lost_academy_bin = os.path.join(client_path, 'LostAcademy', 'LostAcademy.bin')
+    bin64_bin = os.path.join(client_path, 'bin64', 'Aion.bin')
+    bin32_bin = os.path.join(client_path, 'bin32', 'Aion.bin')
+
+    is_lost_academy = os.path.exists(lost_academy_bin)
+    if is_lost_academy:
+        bin_path = lost_academy_bin
+    elif os.path.exists(bin64_bin):
+        bin_path = bin64_bin
+    elif os.path.exists(bin32_bin):
+        bin_path = bin32_bin
+    else:
+        bin_path = bin64_bin
 
     server_ip = os.environ.get('AION_SERVER_IP', '127.0.0.1')
     login_port = os.environ.get('AION_LOGIN_PORT', '2106')
@@ -122,7 +133,11 @@ def launch(client_path=None, headless=True):
 
     # Construct command line with authentic game parameters and -webPort
     webport_flag = ' -webPort' if headless else ''
-    cmd = f'"{bin_path}" -ip:{server_ip} -port:{login_port} {lang_flag} -cc:2 -dss -dce -probability -multithread{webport_flag}'
+    if is_lost_academy:
+        # Aion 4.8 parameters from Lost Academy profile
+        cmd = f'"{bin_path}" -ip:{server_ip} -port:{login_port} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop{webport_flag}'
+    else:
+        cmd = f'"{bin_path}" -ip:{server_ip} -port:{login_port} {lang_flag} -cc:2 -dss -dce -probability -multithread{webport_flag}'
 
     si = STARTUPINFOW()
     si.cb = ctypes.sizeof(STARTUPINFOW)

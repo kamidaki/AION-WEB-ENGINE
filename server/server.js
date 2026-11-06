@@ -18,6 +18,7 @@ import { OperationalLogger, logger } from './Logger.js';
 import { appDataManager } from './AppDataManager.js';
 import configManager from './ConfigManager.js';
 import { gitHubUpdater } from './GitHubUpdater.js';
+import ClientProfileDetector from './ClientProfileDetector.js';
 
 // Initialize AppData structure and safe startup cleanup (Requirement 1.3)
 appDataManager.cleanupOnStartup();
@@ -379,17 +380,13 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, { ok: false, valid: false, error: 'Diretorio nao encontrado no sistema.' });
         return;
       }
-      const bin64 = path.join(candidatePath, 'bin64');
-      const aionBin = path.join(bin64, 'Aion.bin');
-      const hasBin = fs.existsSync(aionBin);
-      const l10n = path.join(candidatePath, 'l10n');
-      const hasL10n = fs.existsSync(l10n);
 
-      if (!hasBin) {
+      const profile = ClientProfileDetector.detect(candidatePath);
+      if (!profile) {
         sendJson(res, 200, {
           ok: true,
           valid: false,
-          error: 'Executavel bin64/Aion.bin nao localizado na pasta selecionada.'
+          error: 'Nenhum binario Aion suportado (bin64/Aion.bin ou LostAcademy/LostAcademy.bin) localizado na pasta selecionada.'
         });
         return;
       }
@@ -398,8 +395,14 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         valid: true,
         clientPath: candidatePath,
-        hasBin64: hasBin,
-        hasL10n: hasL10n
+        version: profile.version,
+        name: profile.name,
+        shortName: profile.shortName,
+        binaryRelative: profile.binaryRelative,
+        is64Bit: profile.is64Bit,
+        hasVersionDll: profile.hasVersionDll,
+        hasDxvk: profile.hasDxvk,
+        defaultStartCommand: profile.defaultStartCommand
       });
     } catch (err) {
       sendJson(res, 400, { ok: false, error: err.message });
@@ -415,15 +418,18 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { ok: false, error: 'Caminho do cliente invalido ou inexistente.' });
         return;
       }
+      const profile = ClientProfileDetector.detect(clientPath);
+      const defaultCmd = profile ? profile.defaultStartCommand : `bin64\\Aion.bin -ip:${body.serverIp || '127.0.0.1'} -port:${body.loginPort || '2106'} -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort`;
+
       configManager.saveConfig({
         AION_CLIENT_PATH: clientPath,
-        AION_BIN_START_COMMAND: `bin64\\Aion.bin -ip:${body.serverIp || '127.0.0.1'} -port:${body.loginPort || '2106'} -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort`,
+        AION_BIN_START_COMMAND: body.startCommand || defaultCmd,
         AION_SERVER_IP: body.serverIp || '127.0.0.1',
         AION_LOGIN_PORT: body.loginPort || '2106',
         AION_GAME_PORT: body.gamePort || '7778'
       });
       appDataManager.cleanupOnStartup();
-      sendJson(res, 200, { ok: true, message: 'Configuracao salva com sucesso.' });
+      sendJson(res, 200, { ok: true, message: 'Configuracao salva com sucesso.', profile });
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
     }

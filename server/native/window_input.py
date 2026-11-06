@@ -98,7 +98,7 @@ def is_aion_game_window(hwnd):
     if base_name in IGNORED_PROCESS_NAMES:
         return False
 
-    if base_name in ('aion.bin', 'aion.exe') or proc_name.endswith('\\aion.bin') or proc_name.endswith('\\aion.exe'):
+    if base_name in ('aion.bin', 'aion.exe', 'lostacademy.bin', 'lostacademy.exe') or proc_name.endswith('\\aion.bin') or proc_name.endswith('\\aion.exe') or proc_name.endswith('\\lostacademy.bin'):
         return True
 
     return False
