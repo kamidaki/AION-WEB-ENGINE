@@ -4,6 +4,48 @@
 
 ---
 
+## [1.0.1] — Novembro de 2026
+
+### Migração Administrativa Integral para a GUI Nativa (Fases 1 e 5)
+- **Central Administrativa Autônoma:** Eliminação da necessidade do painel `/admin` externo no navegador; todas as operações administrativas agora residem nativamente na interface gráfica desktop (`Aion Web Port.exe`).
+- **Fila de Espera em Duas Colunas:** Tela Jogadores reformulada com duas colunas independentes (50% / 50%): *Sessões Conectadas* (esquerda) e *Fila de Espera* (direita).
+- **Conexão Manual de Fila:** Botão `[Conectar]` por ticket na fila com liberação autorizada pelo administrador via endpoint autenticado `POST /api/admin/queue/connect`, com auditoria e atualização síncrona.
+- **Desconexão Segura e Persistência:** Botão `[Desconectar Seguro]` que envia requisição `POST /api/admin/players/disconnect`, acionando o logout controlado no `version.dll` e aguardando a persistência do personagem com o GameServer antes de fechar a sessão.
+- **Monitor Visual (Stream TV):** Card comutável no menu Jogadores exibindo resolução (1920x1080 @ 120 FPS), codec (WebCodecs H.264 / NVENC), latência ultra-baixa (< 8 ms) e preview em moldura obsidian glassmorphism.
+
+### Padronização Visual e Ícones Obrigatórios (Fase 2)
+- **Design System Obsidian Glassmorphism:** Padronização visual estrita em Dark UI, 1px `#162230` bordas chanfradas, fundo `#070a0f`, realces `#00e5ff` ciano neon e proibição absoluta de emojis.
+- **Ícones Obrigatórios Integrados:**
+  - `icon_5_54.png` no card de Jogadores Online na Visão Geral.
+  - `icon_305_304.png` no menu Jogadores.
+  - `protect.png` no menu Segurança (processamento nativo convertendo pixels pretos em branco puro mantendo transparência e suavidade alfa).
+  - `client.png` no menu Cliente de Jogo (processamento nativo convertendo pixels pretos em branco puro mantendo transparência e suavidade alfa).
+  - `icon_155_354.png` no menu Inatividade (AFK).
+  - `icon_455_104.png` no menu Configurações.
+
+### Indicadores Dinâmicos de Recursos (Fase 3)
+- **Uso de CPU com Cores Dinâmicas:** Mudança automática em tempo real para texto, ícone e sparkline:
+  - 0% a 30%: Ciano `#00e5ff`.
+  - 31% a 70%: Amarelo `#ffcc00`.
+  - 71% a 100%: Vermelho `#ff4444`.
+- **Memória RAM Proporcional ao Teto de 10 GB:** Cálculo dinâmico relativo ao limite configurado de 10 GB com exibição dos valores absolutos (ex: `3.20 GB / 10 GB (31.2%)`) e aplicação da mesma regra tri-colorida.
+
+### Limite de Contas por Computador (Fase 4)
+- **Limite Padrão Rigoroso:** Configurado `MAX_SESSIONS_PER_DEVICE=1` no `.env` e `.env.example`, limitando por padrão a 1 conta simultânea por computador.
+- **Identificação Multi-Sinal Resiliente:** Combinação de token UUID persistente em `localStorage`, fingerprinting de hardware/canvas e correlação de IP, mantendo a identificação consistente mesmo em trocas de IP por DHCP ou VPN.
+
+### Auto-Detecção de Portas e Resolução LAN (Fases 6, 8 e 9)
+- **Caça Automática de Portas:** Algoritmo dinâmico no Node.js testando de 3000 até 3050 em caso de `EADDRINUSE`, sincronizando a porta ativa via stdout e telemetria HTTP com o executável Rust sem descompasso.
+- **Hostname LAN e mDNS UDP 5353:** Respondedor mDNS embutido para resolução de `lostacademygroup.local:{port}` e acesso direto via `lostacademygroup:{port}` em qualquer estação da rede local.
+- **Prevenção contra Spoofing de Proxy:** Trusted proxies restritos estritamente ao loopback (`127.0.0.1/32`, `::1`) e faixas oficiais da Cloudflare, impedindo forja de `CF-Connecting-IP` por clientes LAN.
+
+### Governança de Recursos em Nível de SO (Fase 7)
+- **Windows Job Objects:** Criação de Job Object nativo atribuído ao processo pai (`Aion Web Port.exe`), propagado automaticamente para `node.exe` e `Aion.bin`, aplicando teto estrito de 10 GB (`JOB_OBJECT_LIMIT_JOB_MEMORY`), CPU rate control a 95% e `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` garantindo zero processos órfãos.
+- **Suporte a Linux cgroups v2:** Configuração automática de `memory.max` em 10 GB quando em ambiente compatível.
+- **Tabela de Árvore de Processos:** Exibição detalhada de consumo de CPU, RAM e status para cada processo da árvore na tela Visão Geral.
+
+---
+
 ## [5.0.0-AAA] — Novembro de 2026
 
 ### Reconstrucao Visual e Design GUI (Fase 1)

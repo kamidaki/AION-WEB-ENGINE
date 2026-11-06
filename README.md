@@ -3,7 +3,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/AION-WEB_ENGINE-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Aion Web Engine" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.0.0_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.0.0 Stable" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.0.1_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.0.1 Stable" />
   <img src="https://img.shields.io/badge/Distribui%C3%A7%C3%A3o-BYOC_(Bring_Your_Own_Client)-f59e0b?style=for-the-badge&logo=shield&logoColor=white" alt="BYOC" />
   <img src="https://img.shields.io/badge/Idioma_Oficial-Portugu%C3%AAs_Brasil-6366f1?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR" />
 </p>
@@ -54,7 +54,7 @@ Acesso direto via navegador moderno com suporte a aceleração por hardware, sem
 ---
 
 ### 2.2 Launcher Portátil GUI (Rust / egui)
-Executável administrativo nativo compilado em Rust para orquestração da infraestrutura local, implementado com estrita conformidade ao [Manual de Identidade Visual (`DESIGN_SYSTEM_VISUAL.md`)](DESIGN_SYSTEM_VISUAL.md):
+Executável administrativo nativo compilado em Rust para orquestração da infraestrutura local, governança de recursos do sistema operacional (Job Objects no Windows com teto de 10 GB de RAM e controle de taxa de CPU a 95%, e cgroups v2 no Linux), limite de contas por máquina física e painel administrativo 100% incorporado com estrita conformidade ao [Manual de Identidade Visual (`DESIGN_SYSTEM_VISUAL.md`)](DESIGN_SYSTEM_VISUAL.md):
 
 <p align="center">
   <img src="docs/assets/screenshots/launcher_gui.png" alt="Launcher GUI do Aion Web Port" width="90%" />
@@ -177,9 +177,9 @@ npm test
 npm start
 ```
 
-Acesse no navegador:
-- **Área do Jogador:** `http://127.0.0.1:3000/`
-- **Dashboard Administrativo:** `http://127.0.0.1:3000/admin`
+Acesse no navegador ou use a GUI nativa:
+- **Área do Jogador:** `http://127.0.0.1:3000/` (ou pela LAN `http://lostacademygroup:3000`)
+- **Dashboard Administrativo:** Integrado nativamente no executável `Aion Web Port.exe` (com fallback web opcional em `http://127.0.0.1:3000/admin`)
 
 ---
 
@@ -206,7 +206,7 @@ O executável inclui suporte ao motor `GitHubUpdater`, que consulta lançamentos
 | **Emulador & DLL** | [`docs/reverse-engineering/EMULATOR_COMPATIBILITY.md`](docs/reverse-engineering/EMULATOR_COMPATIBILITY.md) | Contrato Java e exemplos de integração. |
 | **Version.dll** | [`docs/reverse-engineering/VERSION_DLL.md`](docs/reverse-engineering/VERSION_DLL.md) | Hooks C++ e modos de execução. |
 | **UI Customizada** | [`docs/distribution/ui-custom/README.md`](docs/distribution/ui-custom/README.md) | Pacote de interface `z_UI_WebPort.pak`. |
-| **Testes** | [`docs/testing/TESTING.md`](docs/testing/TESTING.md) | Suíte de testes automatizados (68 testes). |
+| **Testes** | [`docs/testing/TESTING.md`](docs/testing/TESTING.md) | Suíte de testes automatizados (75 testes). |
 | **Releases** | [`docs/releases/RELEASE_PROCESS.md`](docs/releases/RELEASE_PROCESS.md) | Fluxo oficial de versionamento e publicação. |
 | **Rede & Cloudflare** | [`docs/networking/CLOUDFLARE.md`](docs/networking/CLOUDFLARE.md) | Ingress com túneis Argo e proteção WAF. |
 | **Perfis & Idiomas** | [`docs/profiles/COMPATIBILITY_PROFILES.md`](docs/profiles/COMPATIBILITY_PROFILES.md) | Compatibilidade de clientes e parâmetros de idioma. |

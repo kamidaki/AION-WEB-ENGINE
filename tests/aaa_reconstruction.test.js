@@ -72,49 +72,55 @@ test('AAA Reconstruction: GeoIP, Waiting Queue, Security & Admin Suite', async (
 
   await t.test('2. Waiting Queue (MAX_PLAYERS): Enqueues player when limit is reached and promotes on vacancy', async () => {
     const origMax = sessionManager.maxPlayers;
+    const origDevMax = sessionManager.maxSessionsPerDevice;
     sessionManager.maxPlayers = 1; // Artificially set limit to 1 player
+    sessionManager.maxSessionsPerDevice = 10;
 
-    // First player occupies the slot
-    const p1 = sessionManager.acquireSession('queue_p1', 'client_1', { ip: '127.0.0.1' });
-    assert.equal(p1.ok, true);
+    try {
+      // First player occupies the slot
+      const p1 = sessionManager.acquireSession('queue_p1', 'client_1', { ip: '127.0.0.1', deviceId: 'dev_queue_1' });
+      assert.equal(p1.ok, true);
 
-    // Second player must be placed in queue
-    const p2 = sessionManager.acquireSession('queue_p2', 'client_2', { ip: '127.0.0.1' });
-    assert.equal(p2.ok, false);
-    assert.equal(p2.code, 'ERR_SERVER_FULL_QUEUE');
-    assert.ok(p2.queue.ticketId);
-    assert.equal(p2.queue.position, 1);
+      // Second player must be placed in queue
+      const p2 = sessionManager.acquireSession('queue_p2', 'client_2', { ip: '127.0.0.1', deviceId: 'dev_queue_2' });
+      assert.equal(p2.ok, false);
+      assert.equal(p2.code, 'ERR_SERVER_FULL_QUEUE');
+      assert.ok(p2.queue.ticketId);
+      assert.equal(p2.queue.position, 1);
 
-    const ticketId = p2.queue.ticketId;
+      const ticketId = p2.queue.ticketId;
 
-    // Poll queue status
-    const poll1 = sessionManager.pollQueue(ticketId);
-    assert.equal(poll1.ok, true);
-    assert.equal(poll1.status, 'WAITING');
-    assert.equal(poll1.position, 1);
+      // Poll queue status
+      const poll1 = sessionManager.pollQueue(ticketId);
+      assert.equal(poll1.ok, true);
+      assert.equal(poll1.status, 'WAITING');
+      assert.equal(poll1.position, 1);
 
-    // Player 1 logs out, freeing the slot
-    sessionManager.releaseSession(p1.session.sessionId);
+      // Player 1 logs out, freeing the slot
+      sessionManager.releaseSession(p1.session.sessionId);
 
-    // Ticket should now be promoted
-    const poll2 = sessionManager.pollQueue(ticketId);
-    assert.equal(poll2.ok, true);
-    assert.equal(poll2.status, 'PROMOTED');
-    assert.equal(poll2.canClaim, true);
+      // Ticket should now be promoted
+      const poll2 = sessionManager.pollQueue(ticketId);
+      assert.equal(poll2.ok, true);
+      assert.equal(poll2.status, 'PROMOTED');
+      assert.equal(poll2.canClaim, true);
 
-    // Requirement 3.2: Verify unqueued newcomer CANNOT steal the reserved spot while Ticket 2 is PROMOTED
-    const thief = sessionManager.acquireSession('queue_thief', 'client_thief', { ip: '127.0.0.1' });
-    assert.equal(thief.ok, false, 'Unqueued newcomer must not bypass atomic slot reservation');
-    assert.equal(thief.code, 'ERR_SERVER_FULL_QUEUE');
+      // Requirement 3.2: Verify unqueued newcomer CANNOT steal the reserved spot while Ticket 2 is PROMOTED
+      const thief = sessionManager.acquireSession('queue_thief', 'client_thief', { ip: '127.0.0.1', deviceId: 'dev_queue_thief' });
+      assert.equal(thief.ok, false, 'Unqueued newcomer must not bypass atomic slot reservation');
+      assert.equal(thief.code, 'ERR_SERVER_FULL_QUEUE');
 
-    // Claim promoted slot
-    const claimRes = sessionManager.claimPromotedSlot(ticketId);
-    assert.equal(claimRes.ok, true);
-    assert.equal(claimRes.session.accountId, 'queue_p2');
+      // Claim promoted slot
+      const claimRes = sessionManager.claimPromotedSlot(ticketId);
+      assert.equal(claimRes.ok, true);
+      assert.equal(claimRes.session.accountId, 'queue_p2');
 
-    // Cleanup
-    sessionManager.releaseSession(claimRes.session.sessionId);
-    sessionManager.maxPlayers = origMax;
+      // Cleanup
+      sessionManager.releaseSession(claimRes.session.sessionId);
+    } finally {
+      sessionManager.maxPlayers = origMax;
+      sessionManager.maxSessionsPerDevice = origDevMax;
+    }
   });
 
   await t.test('3. Device Session Governance (MAX_SESSIONS_PER_DEVICE): Restricts tabs per device', async () => {

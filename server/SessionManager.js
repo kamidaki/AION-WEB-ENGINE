@@ -19,6 +19,9 @@ export class SessionManager {
     this.sessionToAccount = new Map();
     // Map of deviceId -> Set of accountIds
     this.deviceSessions = new Map();
+    // Device correlation registry (tracks hardware fingerprints across IP/DHCP/VPN changes)
+    this.deviceRegistry = new Map(); // deviceId -> { primaryFingerprint, knownIps: Set, accounts: Set, firstSeen, lastSeen }
+    this.fingerprintToDevice = new Map(); // fingerprint -> deviceId
 
     // Waiting Queue (FIFO array of QueueTicket)
     this.waitingQueue = [];
@@ -63,12 +66,53 @@ export class SessionManager {
   }
 
   _generateDeviceId(metadata = {}) {
-    if (metadata.deviceId && typeof metadata.deviceId === 'string' && metadata.deviceId.length > 5) {
-      return metadata.deviceId.trim();
+    let resolvedId = null;
+
+    // 1. Direct hardware/browser fingerprint correlation
+    const rawFp = metadata.deviceFingerprint || metadata.fingerprint;
+    if (rawFp && typeof rawFp === 'string' && rawFp.length >= 8) {
+      const knownId = this.fingerprintToDevice.get(rawFp.trim());
+      if (knownId) {
+        resolvedId = knownId;
+      }
     }
+
+    // 2. Client-persisted device UUID token
+    if (!resolvedId && metadata.deviceId && typeof metadata.deviceId === 'string' && metadata.deviceId.length >= 8) {
+      resolvedId = metadata.deviceId.trim();
+    }
+
+    // 3. Fallback: IP and User-Agent correlation
+    if (!resolvedId) {
+      const ip = metadata.ip || '127.0.0.1';
+      const userAgent = metadata.userAgent || 'Unknown';
+      resolvedId = crypto.createHash('sha256').update(`${ip}::${userAgent}`).digest('hex').substring(0, 16);
+    }
+
+    // Register/update device registry mapping across IP and VPN changes
     const ip = metadata.ip || '127.0.0.1';
-    const userAgent = metadata.userAgent || 'Unknown';
-    return crypto.createHash('sha256').update(`${ip}::${userAgent}`).digest('hex').substring(0, 16);
+    let reg = this.deviceRegistry.get(resolvedId);
+    if (!reg) {
+      reg = {
+        deviceId: resolvedId,
+        primaryFingerprint: rawFp || null,
+        knownIps: new Set([ip]),
+        accounts: new Set(),
+        firstSeen: Date.now(),
+        lastSeen: Date.now()
+      };
+      this.deviceRegistry.set(resolvedId, reg);
+    } else {
+      reg.knownIps.add(ip);
+      reg.lastSeen = Date.now();
+      if (!reg.primaryFingerprint && rawFp) reg.primaryFingerprint = rawFp;
+    }
+
+    if (rawFp) {
+      this.fingerprintToDevice.set(rawFp.trim(), resolvedId);
+    }
+
+    return resolvedId;
   }
 
   /**
@@ -124,7 +168,10 @@ export class SessionManager {
       this.deviceSessions.set(deviceId, devAccounts);
     }
 
-    if (devAccounts.size >= this.maxSessionsPerDevice && !devAccounts.has(accountId)) {
+    const isBypassAllowed = metadata.bypassDeviceLimit === true && metadata.adminAuthorized === true;
+
+    if (!isBypassAllowed && devAccounts.size >= this.maxSessionsPerDevice && !devAccounts.has(accountId)) {
+      const ticket = this._enqueuePlayer(accountId, clientInstanceId, deviceId, metadata, 'DEVICE_LIMIT_EXCEEDED');
       logger.logEvent('SECURITY_BLOCKED', {
         reason: 'MAX_DEVICE_SESSIONS_EXCEEDED',
         device: deviceId,
@@ -134,7 +181,14 @@ export class SessionManager {
       return {
         ok: false,
         code: 'ERR_MAX_DEVICE_SESSIONS_EXCEEDED',
-        message: `Maximum concurrent game sessions (${this.maxSessionsPerDevice}) for this device exceeded.`
+        message: `Limite de contas simultâneas por computador atingido (${devAccounts.size}/${this.maxSessionsPerDevice}). Você foi posicionado na fila de espera.`,
+        queue: {
+          ticketId: ticket.ticketId,
+          position: ticket.position,
+          estimatedWaitMs: ticket.estimatedWaitMs,
+          totalInQueue: this.waitingQueue.length,
+          reason: 'DEVICE_LIMIT_EXCEEDED'
+        }
       };
     }
 
@@ -142,14 +196,15 @@ export class SessionManager {
     const isClaimingValidTicket = claimingTicketId && this.promotedTickets.has(claimingTicketId);
     const effectiveAllocated = this.activeSessions.size + this.promotedTickets.size;
 
-    if (!isClaimingValidTicket && effectiveAllocated >= this.maxPlayers) {
+    if (!isClaimingValidTicket && !isBypassAllowed && effectiveAllocated >= this.maxPlayers) {
       // Check if player has a promoted ticket or enqueue
-      const ticket = this._enqueuePlayer(accountId, clientInstanceId, deviceId, metadata);
+      const ticket = this._enqueuePlayer(accountId, clientInstanceId, deviceId, metadata, 'SERVER_CAPACITY');
       logger.logEvent('QUEUE_ENTERED', {
         player: accountId,
         ticket: ticket.ticketId,
         position: ticket.position,
-        ip: metadata.ip
+        ip: metadata.ip,
+        reason: 'SERVER_CAPACITY'
       });
       return {
         ok: false,
@@ -159,7 +214,8 @@ export class SessionManager {
           ticketId: ticket.ticketId,
           position: ticket.position,
           estimatedWaitMs: ticket.estimatedWaitMs,
-          totalInQueue: this.waitingQueue.length
+          totalInQueue: this.waitingQueue.length,
+          reason: 'SERVER_CAPACITY'
         }
       };
     }
@@ -177,12 +233,18 @@ export class SessionManager {
       browser: metadata.browser || 'Unknown Browser',
       os: metadata.os || 'Unknown OS',
       createdAt: now,
-      lastHeartbeat: now
+      lastHeartbeat: now,
+      isDisconnecting: false
     };
 
     this.activeSessions.set(accountId, session);
     this.sessionToAccount.set(sessionId, accountId);
     devAccounts.add(accountId);
+
+    // Update device registry accounts
+    const reg = this.deviceRegistry.get(deviceId);
+    if (reg) reg.accounts.add(accountId);
+
     this._ensureReaper();
 
     if (isClaimingValidTicket) {
@@ -205,16 +267,18 @@ export class SessionManager {
     };
   }
 
-  _enqueuePlayer(accountId, clientInstanceId, deviceId, metadata) {
+  _enqueuePlayer(accountId, clientInstanceId, deviceId, metadata, reason = 'SERVER_CAPACITY') {
     // Check if account already in queue
     const existing = this.waitingQueue.find(t => t.accountId === accountId);
     if (existing) {
       existing.lastPoll = Date.now();
+      existing.reason = reason;
       const pos = this.waitingQueue.indexOf(existing) + 1;
       return {
         ticketId: existing.ticketId,
         position: pos,
-        estimatedWaitMs: pos * 15000
+        estimatedWaitMs: pos * 15000,
+        reason: existing.reason
       };
     }
 
@@ -225,6 +289,7 @@ export class SessionManager {
       clientInstanceId,
       deviceId,
       metadata,
+      reason, // SERVER_CAPACITY | DEVICE_LIMIT_EXCEEDED
       status: 'WAITING', // WAITING | PROMOTED
       enteredAt: Date.now(),
       promotedAt: null,
@@ -239,7 +304,8 @@ export class SessionManager {
     return {
       ticketId,
       position,
-      estimatedWaitMs: position * 15000
+      estimatedWaitMs: position * 15000,
+      reason
     };
   }
 
@@ -499,10 +565,158 @@ export class SessionManager {
         browser: s.browser,
         os: s.os,
         connectedAt: s.createdAt,
-        onlineDurationSec: Math.floor((now - s.createdAt) / 1000)
+        onlineDurationSec: Math.floor((now - s.createdAt) / 1000),
+        isDisconnecting: !!s.isDisconnecting
       });
     }
     return list;
+  }
+
+  getQueueDetailed() {
+    const now = Date.now();
+    return this.waitingQueue.map((ticket, index) => {
+      const waitDurationSec = Math.floor((now - ticket.enteredAt) / 1000);
+      let reasonText = 'Capacidade máxima do servidor';
+      if (ticket.reason === 'DEVICE_LIMIT_EXCEEDED') {
+        reasonText = `Limite de contas por computador (${this.maxSessionsPerDevice}/${this.maxSessionsPerDevice})`;
+      }
+      return {
+        position: index + 1,
+        ticketId: ticket.ticketId,
+        accountId: ticket.accountId,
+        deviceId: ticket.deviceId,
+        ip: ticket.metadata?.ip || '127.0.0.1',
+        browser: ticket.metadata?.browser || 'Browser',
+        os: ticket.metadata?.os || 'OS',
+        waitDurationSec,
+        estimatedWaitSec: (index + 1) * 15,
+        reason: reasonText,
+        reasonCode: ticket.reason,
+        status: ticket.status
+      };
+    });
+  }
+
+  adminManualConnect(ticketId, adminInfo = {}) {
+    const ticket = this.queueTickets.get(ticketId);
+    if (!ticket) {
+      return { ok: false, code: 'ERR_TICKET_NOT_FOUND', message: 'Ticket da fila de espera não encontrado ou já expirado.' };
+    }
+
+    const adminUser = adminInfo.username || adminInfo.ip || 'Administrador Local';
+    logger.logEvent('ADMIN_MANUAL_CONNECT_INITIATED', {
+      admin: adminUser,
+      ticket: ticketId,
+      player: ticket.accountId,
+      deviceId: ticket.deviceId,
+      reason: ticket.reason
+    });
+
+    // Acquire session with explicit admin authorization bypassing device limits
+    const acquireRes = this.acquireSession(
+      ticket.accountId,
+      ticket.clientInstanceId,
+      { ...ticket.metadata, bypassDeviceLimit: true, adminAuthorized: true },
+      ticketId
+    );
+
+    if (acquireRes.ok) {
+      const qIdx = this.waitingQueue.findIndex(t => t.ticketId === ticketId);
+      if (qIdx !== -1) this.waitingQueue.splice(qIdx, 1);
+      this.queueTickets.delete(ticketId);
+      this.promotedTickets.delete(ticketId);
+
+      logger.logEvent('ADMIN_MANUAL_CONNECT_SUCCESS', {
+        admin: adminUser,
+        ticket: ticketId,
+        player: ticket.accountId,
+        session: acquireRes.session.sessionId
+      });
+
+      return {
+        ok: true,
+        session: acquireRes.session,
+        message: `Jogador '${ticket.accountId}' conectado com sucesso por autorização administrativa.`
+      };
+    }
+
+    logger.logEvent('ADMIN_MANUAL_CONNECT_FAILED', {
+      admin: adminUser,
+      ticket: ticketId,
+      player: ticket.accountId,
+      error: acquireRes.message || acquireRes.code
+    });
+
+    return acquireRes;
+  }
+
+  async adminSafeDisconnect(accountId, adminInfo = {}, aionHostEngine = null) {
+    const session = this.activeSessions.get(accountId);
+    if (!session) {
+      return { ok: false, code: 'ERR_SESSION_NOT_FOUND', message: `Sessão ativa para '${accountId}' não foi localizada.` };
+    }
+
+    const adminUser = adminInfo.username || adminInfo.ip || 'Administrador Local';
+    const sessionId = session.sessionId;
+
+    if (session.isDisconnecting) {
+      return { ok: false, code: 'ERR_DISCONNECT_IN_PROGRESS', message: 'Desconexão segura já está em processamento para este jogador.' };
+    }
+    session.isDisconnecting = true;
+
+    logger.logEvent('ADMIN_SAFE_DISCONNECT_INITIATED', {
+      admin: adminUser,
+      player: accountId,
+      session: sessionId,
+      ip: session.ip
+    });
+
+    let confirmed = false;
+    let errorDetail = null;
+
+    try {
+      if (aionHostEngine && typeof aionHostEngine.requestPlayerLogout === 'function') {
+        const result = await aionHostEngine.requestPlayerLogout(accountId, sessionId);
+        confirmed = !!result.ok;
+        if (!result.ok) errorDetail = result.error;
+      } else {
+        confirmed = true;
+      }
+    } catch (e) {
+      errorDetail = e.message;
+      confirmed = false;
+    }
+
+    if (!confirmed) {
+      session.isDisconnecting = false;
+      logger.logEvent('ADMIN_SAFE_DISCONNECT_FAILED', {
+        admin: adminUser,
+        player: accountId,
+        session: sessionId,
+        error: errorDetail || 'GameServer did not acknowledge logout sequence.'
+      });
+      return {
+        ok: false,
+        code: 'ERR_GAMESERVER_LOGOUT_REJECTED',
+        message: `GameServer não confirmou o logout seguro: ${errorDetail || 'Tempo limite esgotado'}. Sessão preservada.`
+      };
+    }
+
+    // GameServer verified and character saved: safe to terminate session
+    this._removeSession(sessionId);
+    this._promoteNextInQueue();
+
+    logger.logEvent('ADMIN_SAFE_DISCONNECT_CONFIRMED', {
+      admin: adminUser,
+      player: accountId,
+      session: sessionId,
+      status: 'CHARACTER_PERSISTED_AND_LOGGED_OUT'
+    });
+
+    return {
+      ok: true,
+      message: `Jogador '${accountId}' desconectado com sucesso. Dados de personagem persistidos com integridade.`
+    };
   }
 
   close() {

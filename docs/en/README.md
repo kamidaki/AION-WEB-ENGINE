@@ -47,7 +47,7 @@
   - [Client Profiles & Compatibility](./development/CLIENT_PROFILES.md) *(PT-BR Default: [`docs/profiles/COMPATIBILITY_PROFILES.md`](../profiles/COMPATIBILITY_PROFILES.md))*
   - [Instance Management & Process Isolation](./development/INSTANCE_MANAGEMENT.md) *(PT-BR Default: [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md))*
   - [Monitoring & Telemetry](./development/MONITORING.md) *(PT-BR Default: [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md))*
-  - [Automated E2E Test Suite (`68/68 PASSED`)](./development/TESTING.md) *(PT-BR Default: [`docs/testing/TESTING.md`](../testing/TESTING.md))*
+  - [Automated E2E Test Suite (`75/75 PASSED`)](./development/TESTING.md) *(PT-BR Default: [`docs/testing/TESTING.md`](../testing/TESTING.md))*
 - **Installation, Configuration & Changelog (`docs/en/installation/`)**
   - [Installation & Reverse Proxy Guide](./installation/INSTALLATION.md) *(PT-BR Default: [`docs/installation/INSTALLATION.md`](../installation/INSTALLATION.md))*
   - [Configuration & Environment Variables](./installation/CONFIGURATION.md) *(PT-BR Default: [`docs/installation/CONFIGURATION.md`](../installation/CONFIGURATION.md))*

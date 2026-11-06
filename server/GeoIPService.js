@@ -117,10 +117,10 @@ export class GeoIPService {
     this.ipAllowlist = this._parseCidrList(process.env.IP_ALLOWLIST, process.env.IP_RANGE_ALLOWLIST);
     this.ipBlacklist = this._parseCidrList(process.env.IP_BLACKLIST, process.env.IP_RANGE_BLACKLIST);
 
-    // Parse Cloudflare & local trusted proxy CIDRs
+    // Parse Cloudflare & localhost trusted proxy CIDRs (LAN addresses are NOT trusted proxies by default)
     const defaultTrusted = [
-      '127.0.0.1/32', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16',
-      // Cloudflare IPv4 ranges
+      '127.0.0.1/32', '::1',
+      // Official Cloudflare IPv4 ranges
       '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
       '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
       '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
@@ -231,6 +231,27 @@ export class GeoIPService {
       if (num >= range.start && num <= range.end) {
         return true;
       }
+    }
+    return false;
+  }
+
+  /**
+   * Checks specifically if a remote socket connection is a verified Cloudflare Edge IP.
+   */
+  isCloudflareProxy(ipStr) {
+    const num = ipv4ToLong(ipStr);
+    if (num === null) return false;
+    const cfCidrs = [
+      '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+      '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+      '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+      '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22'
+    ];
+    if (!this._parsedCfRanges) {
+      this._parsedCfRanges = cfCidrs.map(parseCidrRange).filter(Boolean);
+    }
+    for (const r of this._parsedCfRanges) {
+      if (num >= r.start && num <= r.end) return true;
     }
     return false;
   }

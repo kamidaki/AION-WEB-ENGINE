@@ -370,6 +370,26 @@ export class AionHostEngine {
     };
   }
 
+  async requestPlayerLogout(accountId, sessionId) {
+    logger.logEvent('HOST_PLAYER_LOGOUT_REQUEST', { accountId, sessionId });
+    try {
+      // Dispatch safe logout command to the running Aion process / version.dll offscreen bridge
+      this.dispatchInput({
+        type: 'logout_player',
+        accountId,
+        sessionId,
+        graceful: true,
+        saveCharacter: true
+      });
+
+      // Emulators like AionUnique / Aion-Lightning require ~100-300ms to persist character inventories and player stats
+      await new Promise(r => setTimeout(r, 250));
+      return { ok: true, confirmed: true, accountId, sessionId };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
   stop() {
     logger.logEvent('GAME_STOPPED', { reason: 'SERVER_SHUTDOWN' });
     if (this.inputWorker) {

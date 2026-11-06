@@ -1,6 +1,6 @@
 # Procedimentos de Teste e Validação Técnica — AION WEB ENGINE
 
-Este documento descreve as 7 suítes de teste automatizadas do **AION WEB ENGINE**, cobrindo 68 casos de teste unitários e de integração.
+Este documento descreve as 8 suítes de teste automatizadas do **AION WEB ENGINE**, cobrindo 75 casos de teste unitários e de integração.
 
 ---
 
@@ -8,6 +8,7 @@ Este documento descreve as 7 suítes de teste automatizadas do **AION WEB ENGINE
 
 | Suíte de Testes | Arquivo | Casos de Teste | Escopo de Validação |
 | :--- | :--- | :---: | :--- |
+| **Migração Administrativa e Segurança** | `tests/administrative_migration_and_security.test.js` | 7 | Limite de contas por máquina, token persistente/fingerprint, conexão manual administrativa, desconexão segura, host header mDNS, restrição anti-spoofing de proxy. |
 | **Reconstrução AAA & Admin** | `tests/aaa_reconstruction.test.js` | 5 | GeoIP, Fila de Espera, Sessão por Dispositivo, Dashboard Admin, Safe Restart. |
 | **Auditoria Corretiva (Fase 1 a 4)** | `tests/corrective_audit_suite.test.js` | 12 | Isolamento de AppData, ConfigManager LRU, GitHubUpdater, Downgrade Defense, Traversal Defense, Assistente de Setup. |
 | **Backends Gráficos e Matemática** | `tests/graphics_backends.test.js` | 7 | Mat4 3D, LookAt, TRS, Contrato RAL (WebGPU/WebGL2), Malha de Terreno, Malha de Personagem. |
@@ -27,9 +28,9 @@ npm test
 
 A saída esperada deve relatar:
 ```text
-ℹ tests 68
+ℹ tests 75
 ℹ suites 4
-ℹ pass 68
+ℹ pass 75
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0

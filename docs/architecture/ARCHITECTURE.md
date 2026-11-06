@@ -59,9 +59,21 @@ flowchart TB
 ### 2.3 Camada Nativa (`version.dll` + `Aion.bin`)
 - **Modo `-webPort`:** Criação da janela do jogo fora da área visível (`-32000, -32000`, `SW_HIDE`), supressão de chamadas destrutivas a `ExitProcess` em logouts individuais e captura contínua de frame buffer para telemetria administrativa.
 
-### 2.4 Launcher Desktop & Painel Nativo (Rust / egui)
-- **Orquestração Local Desacoplada (`Aion Web Port.exe`):** Binário nativo compilado em Rust com framework gráfico de retenção imediata `egui` (via `eframe`), responsável por iniciar/encerrar o servidor Node.js, ler arquivos de configuração e expor métricas operacionais sem sobrecarga ao sistema.
-- **Eficiência de Recursos e Telemetria Restrita:** Eliminação completa de polling quando inativo (~0% CPU). A coleta de telemetria consome estritamente o PID do processo orquestrado e filhos em vez de varrer a tabela global de processos do Windows (`sysinfo`).
-- **Sistema de Arraste Nativo:** Captura contínua de ponteiro em regiões seguras da barra de título através de comandos nativos do viewport (`egui::ViewportCommand::StartDrag`), preservando a responsividade de controles interativos e comportamentos padrão de janela (duplo clique para maximizar/restaurar).
-- **Design System Obsidian Glassmorphism:** Implementação visual estrita fundamentada no padrão permanente fixado em [`DESIGN_SYSTEM_VISUAL.md`](../../DESIGN_SYSTEM_VISUAL.md), com zero emojis, iconografia vetorial pura renderizada via GPU, paleta escura cinematográfica e localização integral em Português do Brasil (PT-BR).
+### 2.4 Launcher Desktop & Central Administrativa Nativa (Rust / egui)
+- **Central Administrativa Autônoma (`Aion Web Port.exe`):** Binário nativo compilado em Rust com framework gráfico `egui` (via `eframe`), integrando de forma 100% independente todas as operações anteriormente acessadas pelo painel web `/admin`, eliminando a necessidade de utilizar o navegador para administração do sistema.
+- **Fila de Espera em Duas Colunas & Liberação Manual:** Interface de governança de jogadores dividida em colunas independentes de *Sessões Conectadas* e *Fila de Espera*, com suporte à conexão manual de tickets e auditoria administrativa.
+- **Protocolo de Desconexão Segura com Persistência:** Encerramento controlado notificando `version.dll` para confirmar a persistência do personagem com o GameServer antes de revogar a sessão do jogador.
+- **Monitor Visual (Stream TV):** Telemetria em tempo real do stream offscreen em 1920x1080 @ 120 FPS via WebCodecs NVENC, latência inferior a 8 ms e moldura em obsidian glassmorphism.
+- **Design System Obsidian Glassmorphism:** Implementação visual estrita fundamentada no padrão permanente fixado em [`DESIGN_SYSTEM_VISUAL.md`](../../DESIGN_SYSTEM_VISUAL.md), com zero emojis, ícones obrigatórios em PNG monocromático (`icon_5_54.png`, `icon_305_304.png`, `protect.png`, `client.png`, `icon_155_354.png`, `icon_455_104.png`), indicadores dinâmicos de CPU e RAM (Ciano <=30%, Amarelo 31-70%, Vermelho >70%), paleta escura cinematográfica e localização integral em Português do Brasil (PT-BR).
+
+### 2.5 Governança de Recursos em Nível de SO (10 GB Ceiling & Anti-Orphan)
+- **Windows Job Objects:** Atribuição do processo pai do launcher a um Job Object com `JOB_OBJECT_LIMIT_JOB_MEMORY` de 10 GB e `JOB_OBJECT_CPU_RATE_CONTROL_ENABLE` em 95%. Todos os processos descendentes (`node.exe`, `Aion.bin`) herdam automaticamente essas restrições. A flag `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` elimina a possibilidade de processos zumbis ou órfãos no encerramento.
+- **Linux cgroups v2:** Suporte nativo com configuração de limites em `memory.max` para ambientes de produção baseados em Linux.
+- **Árvore de Processos em Tempo Real:** Exibição detalhada de consumo de CPU, RAM e status por processo (`Aion Web Port.exe`, `node.exe`, `Aion.bin`) na tela inicial Visão Geral.
+
+### 2.6 Resolução LAN e Hostname mDNS
+- **Hostname LAN Amigável:** Disponibilização do serviço via `lostacademygroup:{porta}` acessível por qualquer computador na rede local sem necessidade de edição manual de arquivos hosts.
+- **Respondedor mDNS UDP 5353:** Broadcast e escuta multicast na porta UDP 5353 respondendo por `lostacademygroup.local`.
+- **Caça Automática de Portas:** Varredura dinâmica entre as portas 3000 e 3050 em caso de colisões (`EADDRINUSE`), com sincronização imediata com a interface gráfica e clientes conectados.
+- **Blindagem Anti-Spoofing de Proxy:** Bloqueio de cabeçalhos `CF-Connecting-IP` originados de estações da rede local, aceitando proxies exclusivamente em `127.0.0.1` e faixas CIDR legítimas da Cloudflare Edge.
 

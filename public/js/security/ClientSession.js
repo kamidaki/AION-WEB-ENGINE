@@ -17,6 +17,21 @@ export class ClientSession {
     }
 
     this.sessionId = (typeof sessionStorage !== 'undefined') ? sessionStorage.getItem('aion_active_session_id') : null;
+
+    // Persistent device token across browser tabs and sessions (stored in localStorage)
+    let persistentDeviceId = null;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        persistentDeviceId = localStorage.getItem('aion_device_token');
+        if (!persistentDeviceId) {
+          persistentDeviceId = 'dev_' + generateUUID().replace(/-/g, '').substring(0, 16);
+          localStorage.setItem('aion_device_token', persistentDeviceId);
+        }
+      } catch {}
+    }
+    this.deviceId = options.deviceId || persistentDeviceId || ('dev_' + generateUUID().replace(/-/g, '').substring(0, 16));
+    this.deviceFingerprint = this._generateFingerprint();
+
     this.heartbeatTimer = null;
     this.onDuplicateDetected = options.onDuplicateDetected || (() => {});
     this.onSessionRevoked = options.onSessionRevoked || (() => {});
@@ -46,6 +61,27 @@ export class ClientSession {
     }
   }
 
+  _generateFingerprint() {
+    try {
+      const parts = [
+        typeof screen !== 'undefined' ? `${screen.width}x${screen.height}x${screen.colorDepth}` : '0',
+        typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4,
+        typeof navigator !== 'undefined' ? (navigator.platform || 'unknown') : 'unknown',
+        typeof Intl !== 'undefined' && Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC'
+      ];
+      // Simple non-blocking hash
+      let hash = 0;
+      const str = parts.join('::');
+      for (let i = 0; i < str.length; i++) {
+        hash = ((hash << 5) - hash) + str.charCodeAt(i);
+        hash |= 0;
+      }
+      return 'fp_' + Math.abs(hash).toString(16);
+    } catch {
+      return 'fp_fallback';
+    }
+  }
+
   /**
    * Performs authentication and acquires exclusive single-session lock.
    */
@@ -53,10 +89,16 @@ export class ClientSession {
     try {
       const resp = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Aion-Device-Id': this.deviceId,
+          'X-Aion-Device-Fingerprint': this.deviceFingerprint
+        },
         body: JSON.stringify({
           accountId: this.accountId,
-          clientInstanceId: this.clientInstanceId
+          clientInstanceId: this.clientInstanceId,
+          deviceId: this.deviceId,
+          deviceFingerprint: this.deviceFingerprint
         })
       });
 

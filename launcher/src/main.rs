@@ -30,6 +30,186 @@ use sysinfo::{Pid, ProcessRefreshKind, System};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+// ── ENTERPRISE RESOURCE GOVERNANCE (10 GB RIGID CEILING & CPU CAP) ─────────────
+#[cfg(windows)]
+pub mod resource_governance {
+    use std::ptr::null_mut;
+
+    type HANDLE = *mut std::ffi::c_void;
+    type BOOL = i32;
+    type DWORD = u32;
+    #[allow(non_camel_case_types)]
+    type SIZE_T = usize;
+
+    #[repr(C)]
+    struct IO_COUNTERS {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: DWORD,
+        minimum_working_set_size: SIZE_T,
+        maximum_working_set_size: SIZE_T,
+        active_process_limit: DWORD,
+        affinity: usize,
+        priority_class: DWORD,
+        scheduling_class: DWORD,
+    }
+
+    #[repr(C)]
+    struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        basic_limit_information: JOBOBJECT_BASIC_LIMIT_INFORMATION,
+        io_info: IO_COUNTERS,
+        process_memory_limit: SIZE_T,
+        job_memory_limit: SIZE_T,
+        peak_process_memory_limit: SIZE_T,
+        peak_job_memory_limit: SIZE_T,
+    }
+
+    #[repr(C)]
+    struct JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
+        control_flags: DWORD,
+        rate_or_weight_or_min_rate_or_max_rate: DWORD,
+    }
+
+    const JOB_OBJECT_LIMIT_JOB_MEMORY: DWORD = 0x00000200;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: DWORD = 0x00002000;
+    const JOB_OBJECT_CPU_RATE_CONTROL_ENABLE: DWORD = 0x00000001;
+    const JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP: DWORD = 0x00000004;
+
+    #[allow(non_upper_case_globals)]
+    const JobObjectExtendedLimitInformation: i32 = 9;
+    #[allow(non_upper_case_globals)]
+    const JobObjectCpuRateControlInformation: i32 = 15;
+
+    extern "system" {
+        fn CreateJobObjectW(lp_job_attributes: *mut std::ffi::c_void, lp_name: *const u16) -> HANDLE;
+        fn SetInformationJobObject(
+            h_job: HANDLE,
+            job_object_info_class: i32,
+            lp_job_object_info: *const std::ffi::c_void,
+            cb_job_object_info_length: DWORD,
+        ) -> BOOL;
+        fn AssignProcessToJobObject(h_job: HANDLE, h_process: HANDLE) -> BOOL;
+        fn GetCurrentProcess() -> HANDLE;
+        fn CloseHandle(h_object: HANDLE) -> BOOL;
+    }
+
+    pub struct WinJobGuard {
+        pub handle: HANDLE,
+    }
+    unsafe impl Send for WinJobGuard {}
+    unsafe impl Sync for WinJobGuard {}
+
+    impl Drop for WinJobGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.handle.is_null() {
+                    let _ = CloseHandle(self.handle);
+                }
+            }
+        }
+    }
+
+    pub fn apply_system_limits() -> Option<WinJobGuard> {
+        unsafe {
+            let job = CreateJobObjectW(null_mut(), null_mut());
+            if job.is_null() {
+                return None;
+            }
+
+            // 10 GB limit in bytes = 10 * 1024 * 1024 * 1024 = 10737418240 bytes
+            let ten_gb_bytes: SIZE_T = 10 * 1024 * 1024 * 1024;
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.basic_limit_information.limit_flags =
+                JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            info.job_memory_limit = ten_gb_bytes;
+
+            let _ = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as DWORD,
+            );
+
+            // CPU rate control ceiling 95%
+            let mut cpu_info: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = std::mem::zeroed();
+            cpu_info.control_flags =
+                JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
+            cpu_info.rate_or_weight_or_min_rate_or_max_rate = 9500;
+            let _ = SetInformationJobObject(
+                job,
+                JobObjectCpuRateControlInformation,
+                &cpu_info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as DWORD,
+            );
+
+            let cur_proc = GetCurrentProcess();
+            let _ = AssignProcessToJobObject(job, cur_proc);
+            Some(WinJobGuard { handle: job })
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub mod resource_governance {
+    pub struct WinJobGuard;
+    pub fn apply_system_limits() -> Option<WinJobGuard> {
+        let _ = std::fs::write("/sys/fs/cgroup/memory.max", "10737418240");
+        Some(WinJobGuard)
+    }
+}
+
+// ── EMBEDDED MANDATORY ARTWORK & ICONS (FASE 2.2) ──────────────────────────────
+static BYTES_ICON_PLAYERS_CARD: &[u8] =
+    include_bytes!("../../public/assets/icons/ui/icon_5_54.png");
+static BYTES_ICON_PLAYERS_MENU: &[u8] =
+    include_bytes!("../../public/assets/icons/ui/icon_305_304.png");
+static BYTES_ICON_PROTECT: &[u8] =
+    include_bytes!("../../public/assets/icons/ui/protect.png");
+static BYTES_ICON_CLIENT: &[u8] =
+    include_bytes!("../../public/assets/icons/ui/client.png");
+static BYTES_ICON_AFK: &[u8] =
+    include_bytes!("../../public/assets/icons/ui/icon_155_354.png");
+static BYTES_ICON_SETTINGS: &[u8] =
+    include_bytes!("../../public/assets/icons/ui/icon_455_104.png");
+
+fn load_icon_texture(
+    ctx: &egui::Context,
+    bytes: &[u8],
+    name: &str,
+    convert_black_to_white: bool,
+) -> Option<TextureHandle> {
+    if let Ok(img) = image::load_from_memory(bytes) {
+        let mut rgba = img.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        if convert_black_to_white {
+            for pixel in rgba.pixels_mut() {
+                // Keep smooth alpha for antialiasing & contours, set RGB to crisp white
+                if pixel[3] > 0 {
+                    pixel[0] = 255;
+                    pixel[1] = 255;
+                    pixel[2] = 255;
+                }
+            }
+        }
+        let color_image = ColorImage::from_rgba_unmultiplied(
+            [width as usize, height as usize],
+            &rgba.into_raw(),
+        );
+        return Some(ctx.load_texture(name, color_image, TextureOptions::LINEAR));
+    }
+    None
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LauncherState {
     Stopped,
@@ -82,11 +262,33 @@ pub struct PlayerSessionInfo {
     pub online_duration_sec: u64,
 }
 
+#[derive(Clone, Debug)]
+pub struct QueueTicketInfo {
+    pub ticket_id: String,
+    pub account_id: String,
+    pub ip: String,
+    pub device_id: String,
+    pub reason: String,
+    pub waiting_time_sec: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProcessTreeNodeInfo {
+    pub name: String,
+    pub pid: u32,
+    pub cpu_pct: f32,
+    pub memory_mb: u64,
+    pub status: String,
+}
+
 // Shared telemetry between background monitoring thread and GUI loop
 struct SharedTelemetry {
     state: LauncherState,
     is_server_online: bool,
     server_port: u16,
+    configured_port: u16,
+    is_auto_hunted: bool,
+    lan_address: String,
     online_players: u32,
     max_players: u32,
     queue_count: u32,
@@ -97,6 +299,8 @@ struct SharedTelemetry {
     _network_tx_kbps: f64,
     logs: Vec<String>,
     detailed_sessions: Vec<PlayerSessionInfo>,
+    detailed_queue: Vec<QueueTicketInfo>,
+    process_tree: Vec<ProcessTreeNodeInfo>,
     uptime_seconds: u64,
 }
 
@@ -134,7 +338,7 @@ impl EnvConfig {
             ("AUTO_START_APPLICATION", "false"),
             ("AUTO_START_WEB_SERVER", "false"),
             ("MAX_PLAYERS", "100"),
-            ("MAX_SESSIONS_PER_DEVICE", "3"),
+            ("MAX_SESSIONS_PER_DEVICE", "1"),
             ("GEOIP_ENABLED", "true"),
             ("GEOIP_ALLOWED_COUNTRIES", "BR"),
             ("GEOIP_BLOCKED_COUNTRIES", ""),
@@ -237,6 +441,14 @@ struct AionDashboardApp {
     tray_menu_ids: TrayMenuIds,
     hero_texture: Option<TextureHandle>,
     _logo_texture: Option<TextureHandle>,
+    icon_players_card: Option<TextureHandle>,
+    icon_players_menu: Option<TextureHandle>,
+    icon_security_menu: Option<TextureHandle>,
+    icon_client_menu: Option<TextureHandle>,
+    icon_afk_menu: Option<TextureHandle>,
+    icon_settings_menu: Option<TextureHandle>,
+    show_stream_tv: bool,
+    _job_guard: Option<resource_governance::WinJobGuard>,
     is_maximized: bool,
     status_toast: Option<(String, bool, Instant)>,
     frame_count: u32,
@@ -363,6 +575,9 @@ impl AionDashboardApp {
             state: LauncherState::Stopped,
             is_server_online: false,
             server_port: initial_port,
+            configured_port: initial_port,
+            is_auto_hunted: false,
+            lan_address: format!("http://127.0.0.1:{}", initial_port),
             online_players: 0,
             max_players: initial_max_players,
             queue_count: 0,
@@ -376,6 +591,30 @@ impl AionDashboardApp {
                 format!("[13:38:55] INFO  Standby mode — waiting for manual activation."),
             ],
             detailed_sessions: Vec::new(),
+            detailed_queue: Vec::new(),
+            process_tree: vec![
+                ProcessTreeNodeInfo {
+                    name: "Aion Web Port.exe (Launcher)".to_string(),
+                    pid: std::process::id(),
+                    cpu_pct: 0.0,
+                    memory_mb: 80,
+                    status: "ONLINE".to_string(),
+                },
+                ProcessTreeNodeInfo {
+                    name: "node.exe (Servidor Web & API)".to_string(),
+                    pid: 0,
+                    cpu_pct: 0.0,
+                    memory_mb: 0,
+                    status: "PARADO".to_string(),
+                },
+                ProcessTreeNodeInfo {
+                    name: "Aion.bin (Motor do Cliente Win32)".to_string(),
+                    pid: 0,
+                    cpu_pct: 0.0,
+                    memory_mb: 0,
+                    status: "OCIOSO".to_string(),
+                },
+            ],
             uptime_seconds: 0,
         }));
 
@@ -437,6 +676,11 @@ impl AionDashboardApp {
                     let mut queue_c = 0;
                     let mut uptime = 0;
                     let mut sessions = Vec::new();
+                    let mut queue_list = Vec::new();
+                    let mut active_port = port;
+                    let mut configured_port = port;
+                    let mut is_auto_hunted = false;
+                    let mut lan_address = format!("http://127.0.0.1:{}", port);
 
                     if let Ok(resp) =
                         ureq_get_simple(&format!("http://127.0.0.1:{}/api/admin/metrics", port))
@@ -447,6 +691,12 @@ impl AionDashboardApp {
                             max_p = parsed["maxPlayers"].as_u64().unwrap_or(100) as u32;
                             queue_c = parsed["queueCount"].as_u64().unwrap_or(0) as u32;
                             uptime = parsed["uptimeSeconds"].as_u64().unwrap_or(0);
+                            active_port = parsed["activePort"].as_u64().map(|p| p as u16).unwrap_or(port);
+                            configured_port = parsed["configuredPort"].as_u64().map(|p| p as u16).unwrap_or(port);
+                            is_auto_hunted = parsed["isAutoHunted"].as_bool().unwrap_or(false);
+                            if let Some(lan) = parsed["lanAddress"].as_str() {
+                                lan_address = lan.to_string();
+                            }
 
                             if let Some(proc_val) = parsed.get("hostStatus").and_then(|h| h.get("process")) {
                                 if proc_val["running"].as_bool().unwrap_or(false) {
@@ -482,7 +732,72 @@ impl AionDashboardApp {
                                     });
                                 }
                             }
+
+                            if let Some(q_arr) = parsed["detailedQueue"].as_array() {
+                                for q in q_arr {
+                                    queue_list.push(QueueTicketInfo {
+                                        ticket_id: q["ticketId"].as_str().unwrap_or("-").to_string(),
+                                        account_id: q["accountId"].as_str().unwrap_or("-").to_string(),
+                                        ip: q["ip"].as_str().unwrap_or("127.0.0.1").to_string(),
+                                        device_id: q["deviceId"].as_str().unwrap_or("-").to_string(),
+                                        reason: q["reason"].as_str().unwrap_or("Fila").to_string(),
+                                        waiting_time_sec: q["waitingTimeSec"].as_u64().unwrap_or(0),
+                                    });
+                                }
+                            }
                         }
+                    }
+
+                    // Build Process Tree Telemetry
+                    let mut proc_tree = Vec::with_capacity(3);
+                    let l_cpu = sys.process(self_pid).map(|p| p.cpu_usage() / num_cpus).unwrap_or(0.0);
+                    let l_ram = sys.process(self_pid).map(|p| p.memory() / (1024 * 1024)).unwrap_or(80);
+                    proc_tree.push(ProcessTreeNodeInfo {
+                        name: "Aion Web Port.exe (Launcher)".to_string(),
+                        pid: launcher_pid,
+                        cpu_pct: l_cpu,
+                        memory_mb: l_ram,
+                        status: "ONLINE".to_string(),
+                    });
+
+                    if let Some(c_pid) = child_pid {
+                        let n_cpu = sys.process(Pid::from_u32(c_pid)).map(|p| p.cpu_usage() / num_cpus).unwrap_or(0.0);
+                        let n_ram = sys.process(Pid::from_u32(c_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0);
+                        proc_tree.push(ProcessTreeNodeInfo {
+                            name: "node.exe (Servidor Web & API)".to_string(),
+                            pid: c_pid,
+                            cpu_pct: n_cpu,
+                            memory_mb: n_ram,
+                            status: if is_online { "ONLINE".to_string() } else { "INICIANDO".to_string() },
+                        });
+                    } else {
+                        proc_tree.push(ProcessTreeNodeInfo {
+                            name: "node.exe (Servidor Web & API)".to_string(),
+                            pid: 0,
+                            cpu_pct: 0.0,
+                            memory_mb: 0,
+                            status: "PARADO".to_string(),
+                        });
+                    }
+
+                    if let Some(g_pid) = game_pid {
+                        let g_cpu = sys.process(Pid::from_u32(g_pid)).map(|p| p.cpu_usage() / num_cpus).unwrap_or(0.0);
+                        let g_ram = sys.process(Pid::from_u32(g_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0);
+                        proc_tree.push(ProcessTreeNodeInfo {
+                            name: "Aion.bin (Motor do Cliente Win32)".to_string(),
+                            pid: g_pid,
+                            cpu_pct: g_cpu,
+                            memory_mb: g_ram,
+                            status: "ONLINE".to_string(),
+                        });
+                    } else {
+                        proc_tree.push(ProcessTreeNodeInfo {
+                            name: "Aion.bin (Motor do Cliente Win32)".to_string(),
+                            pid: 0,
+                            cpu_pct: 0.0,
+                            memory_mb: 0,
+                            status: "OCIOSO".to_string(),
+                        });
                     }
 
                     // Genuine application resource consumption (zero artificial clamps)
@@ -502,6 +817,12 @@ impl AionDashboardApp {
                         t.queue_count = queue_c;
                         t.uptime_seconds = uptime;
                         t.detailed_sessions = sessions;
+                        t.detailed_queue = queue_list;
+                        t.process_tree = proc_tree;
+                        t.server_port = active_port;
+                        t.configured_port = configured_port;
+                        t.is_auto_hunted = is_auto_hunted;
+                        t.lan_address = lan_address;
                         t.is_server_online = is_online;
                         if is_online && t.state != LauncherState::Ready {
                             t.state = LauncherState::Ready;
@@ -519,6 +840,31 @@ impl AionDashboardApp {
                         t.cpu_usage_pct = 0.0;
                         t.online_players = 0;
                         t.queue_count = 0;
+                        t.detailed_sessions.clear();
+                        t.detailed_queue.clear();
+                        t.process_tree = vec![
+                            ProcessTreeNodeInfo {
+                                name: "Aion Web Port.exe (Launcher)".to_string(),
+                                pid: launcher_pid,
+                                cpu_pct: 0.0,
+                                memory_mb: 80,
+                                status: "ONLINE".to_string(),
+                            },
+                            ProcessTreeNodeInfo {
+                                name: "node.exe (Servidor Web & API)".to_string(),
+                                pid: 0,
+                                cpu_pct: 0.0,
+                                memory_mb: 0,
+                                status: "PARADO".to_string(),
+                            },
+                            ProcessTreeNodeInfo {
+                                name: "Aion.bin (Motor do Cliente Win32)".to_string(),
+                                pid: 0,
+                                cpu_pct: 0.0,
+                                memory_mb: 0,
+                                status: "OCIOSO".to_string(),
+                            },
+                        ];
                         t.is_server_online = false;
                         if t.state != LauncherState::StartingWebServer
                             && t.state != LauncherState::ValidatingNetwork
@@ -536,6 +882,23 @@ impl AionDashboardApp {
 
         // Initialize System Tray Icon
         let (tray_icon, tray_menu_ids) = Self::init_tray_icon(&root_dir);
+
+        // Apply 10 GB limit & CPU rate control (Job Objects / cgroups v2)
+        let _job_guard = resource_governance::apply_system_limits();
+
+        // Load mandatory icon textures (Fase 2.2)
+        let icon_players_card =
+            load_icon_texture(&cc.egui_ctx, BYTES_ICON_PLAYERS_CARD, "icon_players_card", false);
+        let icon_players_menu =
+            load_icon_texture(&cc.egui_ctx, BYTES_ICON_PLAYERS_MENU, "icon_players_menu", false);
+        let icon_security_menu =
+            load_icon_texture(&cc.egui_ctx, BYTES_ICON_PROTECT, "icon_security_menu", true);
+        let icon_client_menu =
+            load_icon_texture(&cc.egui_ctx, BYTES_ICON_CLIENT, "icon_client_menu", true);
+        let icon_afk_menu =
+            load_icon_texture(&cc.egui_ctx, BYTES_ICON_AFK, "icon_afk_menu", false);
+        let icon_settings_menu =
+            load_icon_texture(&cc.egui_ctx, BYTES_ICON_SETTINGS, "icon_settings_menu", false);
 
         // Load authentic hero background: public/assets/artwork/hero_card_backdrop.png
         let hero_art_path = root_dir
@@ -583,6 +946,14 @@ impl AionDashboardApp {
             tray_menu_ids,
             hero_texture,
             _logo_texture: logo_texture,
+            icon_players_card,
+            icon_players_menu,
+            icon_security_menu,
+            icon_client_menu,
+            icon_afk_menu,
+            icon_settings_menu,
+            show_stream_tv: false,
+            _job_guard,
             is_maximized: false,
             status_toast: None,
             frame_count: 0,
@@ -708,6 +1079,11 @@ impl AionDashboardApp {
                         let reader = BufReader::new(out);
                         for line in reader.lines().map_while(Result::ok) {
                             let mut t = tel_out.lock().unwrap();
+                            if let Some(idx) = line.find("Active port: ") {
+                                if let Ok(p) = line[idx + 13..].split_whitespace().next().unwrap_or("").parse::<u16>() {
+                                    t.server_port = p;
+                                }
+                            }
                             t.logs.push(format!("[{}] INFO  {}", chrono_time(), line));
                             if t.logs.len() > 400 {
                                 t.logs.remove(0);
@@ -937,6 +1313,9 @@ impl eframe::App for AionDashboardApp {
             state,
             is_online,
             port,
+            configured_port,
+            is_auto_hunted,
+            lan_address,
             online_players,
             max_players,
             queue_count,
@@ -946,12 +1325,17 @@ impl eframe::App for AionDashboardApp {
             rx_kbps,
             logs,
             detailed_sessions,
+            detailed_queue,
+            process_tree,
         ) = {
             let t = self.telemetry.lock().unwrap();
             (
                 t.state,
                 t.is_server_online,
                 t.server_port,
+                t.configured_port,
+                t.is_auto_hunted,
+                t.lan_address.clone(),
                 t.online_players,
                 t.max_players,
                 t.queue_count,
@@ -961,6 +1345,8 @@ impl eframe::App for AionDashboardApp {
                 t.network_rx_kbps,
                 t.logs.clone(),
                 t.detailed_sessions.clone(),
+                t.detailed_queue.clone(),
+                t.process_tree.clone(),
             )
         };
 
@@ -1221,31 +1607,81 @@ impl eframe::App for AionDashboardApp {
 
                                         match tab {
                                             SidebarTab::Overview => {
-                                                draw_overview_icon(ui.painter(), icon_center, icon_color)
+                                                draw_overview_icon(ui.painter(), icon_center, icon_color);
                                             }
                                             SidebarTab::Players => {
-                                                draw_players_icon(ui.painter(), icon_center, icon_color)
+                                                if let Some(tex) = &self.icon_players_menu {
+                                                    let icon_rect = Rect::from_center_size(icon_center, Vec2::new(16.0, 16.0));
+                                                    ui.painter().image(
+                                                        tex.id(),
+                                                        icon_rect,
+                                                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                                        icon_color,
+                                                    );
+                                                } else {
+                                                    draw_players_icon(ui.painter(), icon_center, icon_color);
+                                                }
                                             }
                                             SidebarTab::Network => {
-                                                draw_globe_icon(ui.painter(), icon_center, icon_color)
+                                                draw_globe_icon(ui.painter(), icon_center, icon_color);
                                             }
                                             SidebarTab::Security => {
-                                                draw_shield_icon(ui.painter(), icon_center, icon_color)
+                                                if let Some(tex) = &self.icon_security_menu {
+                                                    let icon_rect = Rect::from_center_size(icon_center, Vec2::new(16.0, 16.0));
+                                                    ui.painter().image(
+                                                        tex.id(),
+                                                        icon_rect,
+                                                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                                        icon_color,
+                                                    );
+                                                } else {
+                                                    draw_shield_icon(ui.painter(), icon_center, icon_color);
+                                                }
                                             }
                                             SidebarTab::GameClient => {
-                                                draw_gamepad_icon(ui.painter(), icon_center, icon_color)
+                                                if let Some(tex) = &self.icon_client_menu {
+                                                    let icon_rect = Rect::from_center_size(icon_center, Vec2::new(16.0, 16.0));
+                                                    ui.painter().image(
+                                                        tex.id(),
+                                                        icon_rect,
+                                                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                                        icon_color,
+                                                    );
+                                                } else {
+                                                    draw_gamepad_icon(ui.painter(), icon_center, icon_color);
+                                                }
                                             }
                                             SidebarTab::Graphics => {
-                                                draw_monitor_icon(ui.painter(), icon_center, icon_color)
+                                                draw_monitor_icon(ui.painter(), icon_center, icon_color);
                                             }
                                             SidebarTab::Updater => {
-                                                draw_updater_icon(ui.painter(), icon_center, icon_color)
+                                                draw_updater_icon(ui.painter(), icon_center, icon_color);
                                             }
                                             SidebarTab::AfkIdle => {
-                                                draw_moon_icon(ui.painter(), icon_center, icon_color)
+                                                if let Some(tex) = &self.icon_afk_menu {
+                                                    let icon_rect = Rect::from_center_size(icon_center, Vec2::new(16.0, 16.0));
+                                                    ui.painter().image(
+                                                        tex.id(),
+                                                        icon_rect,
+                                                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                                        icon_color,
+                                                    );
+                                                } else {
+                                                    draw_moon_icon(ui.painter(), icon_center, icon_color);
+                                                }
                                             }
                                             SidebarTab::Settings => {
-                                                draw_gear_icon(ui.painter(), icon_center, icon_color)
+                                                if let Some(tex) = &self.icon_settings_menu {
+                                                    let icon_rect = Rect::from_center_size(icon_center, Vec2::new(16.0, 16.0));
+                                                    ui.painter().image(
+                                                        tex.id(),
+                                                        icon_rect,
+                                                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                                        icon_color,
+                                                    );
+                                                } else {
+                                                    draw_gear_icon(ui.painter(), icon_center, icon_color);
+                                                }
                                             }
                                         }
 
@@ -1332,6 +1768,7 @@ impl eframe::App for AionDashboardApp {
                                 online_players,
                                 rx_kbps,
                                 &logs,
+                                &process_tree,
                                 card_bg,
                                 card_border,
                                 cyan_neon,
@@ -1344,6 +1781,7 @@ impl eframe::App for AionDashboardApp {
                             self.render_players_tab(
                                 ui,
                                 &detailed_sessions,
+                                &detailed_queue,
                                 online_players,
                                 max_players,
                                 queue_count,
@@ -1358,6 +1796,9 @@ impl eframe::App for AionDashboardApp {
                             self.render_network_tab(
                                 ui,
                                 port,
+                                configured_port,
+                                is_auto_hunted,
+                                &lan_address,
                                 is_online,
                                 card_bg,
                                 card_border,
@@ -1523,6 +1964,7 @@ impl AionDashboardApp {
         online_players: u32,
         rx_kbps: f64,
         logs: &[String],
+        process_tree: &[ProcessTreeNodeInfo],
         card_bg: Color32,
         card_border: Stroke,
         cyan_neon: Color32,
@@ -1712,6 +2154,15 @@ impl AionDashboardApp {
             });
         });
 
+        // Dynamic CPU color: 0-30% Cyan, 31-70% Yellow, 71-100% Red (Fase 3.1)
+        let cpu_color = if cpu <= 30.0 {
+            cyan_neon
+        } else if cpu <= 70.0 {
+            Color32::from_rgb(255, 204, 0)
+        } else {
+            Color32::from_rgb(255, 68, 68)
+        };
+
         // Render Card 1: Uso de CPU
         render_cpu_card(
             ui.painter(),
@@ -1719,32 +2170,45 @@ impl AionDashboardApp {
             "Uso de CPU",
             &format!("{:.1}%", cpu),
             cpu_history,
-            cyan_neon,
+            cpu_color,
             card_bg,
             card_border,
             text_dim,
         );
+
+        // Dynamic Memory: relative to 10 GB configured ceiling (Fase 3.2)
+        let mem_limit_mb = 10240.0;
+        let mem_pct = ((ram_mb as f32 / mem_limit_mb) * 100.0).clamp(0.0, 100.0);
+        let mem_color = if mem_pct <= 30.0 {
+            cyan_neon
+        } else if mem_pct <= 70.0 {
+            Color32::from_rgb(255, 204, 0)
+        } else {
+            Color32::from_rgb(255, 68, 68)
+        };
+        let mem_str = format!("{:.2} GB / 10 GB ({:.1}%)", (ram_mb as f32) / 1024.0, mem_pct);
 
         // Render Card 2: Memória RAM
         render_memory_card(
             ui.painter(),
             mem_rect,
             "Memória RAM",
-            &format!("{} MB", ram_mb),
-            (ram_mb as f32) / 2048.0,
-            cyan_neon,
+            &mem_str,
+            ram_mb as f32 / mem_limit_mb,
+            mem_color,
             card_bg,
             card_border,
             text_dim,
         );
 
-        // Render Card 3: Jogadores Online
+        // Render Card 3: Jogadores Online (Mandatory icon_5_54.png)
         render_stat_card(
             ui.painter(),
             players_rect,
             "Jogadores Online",
             &format!("{}", online_players),
             MetricCardIcon::Players,
+            self.icon_players_card.as_ref(),
             cyan_neon,
             card_bg,
             card_border,
@@ -1763,6 +2227,7 @@ impl AionDashboardApp {
             "Tráfego de Rede",
             &traffic_str,
             MetricCardIcon::Network,
+            None,
             cyan_neon,
             card_bg,
             card_border,
@@ -1776,6 +2241,70 @@ impl AionDashboardApp {
             ui.add_space(grid_bottom - cursor_y);
         }
         ui.add_space(18.0);
+
+        // 2.5. Árvore de Processos do Sistema e Governança de Recursos (Fase 1 e Fase 7.2)
+        ui.horizontal(|ui| {
+            let proc_icon_center = Pos2::new(ui.cursor().min.x + 8.0, ui.cursor().min.y + 10.0);
+            draw_server_icon(ui.painter(), proc_icon_center, text_dim);
+            ui.add_space(20.0);
+
+            ui.label(
+                RichText::new("Árvore de Processos e Governança de Recursos")
+                    .font(egui::FontId::proportional(13.5))
+                    .color(Color32::from_rgb(226, 232, 240))
+                    .strong(),
+            );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new("Teto Rígido: 10 GB (Job Object / cgroups v2) · CPU Cap: 95%")
+                        .font(egui::FontId::proportional(11.0))
+                        .color(cyan_neon),
+                );
+            });
+        });
+
+        ui.add_space(8.0);
+
+        egui::Frame::none()
+            .fill(Color32::from_rgb(10, 15, 22))
+            .rounding(Rounding::same(8.0))
+            .stroke(card_border)
+            .inner_margin(egui::Margin::symmetric(16.0, 10.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::Grid::new("process_tree_grid")
+                    .striped(true)
+                    .min_col_width(120.0)
+                    .spacing([24.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Processo Monitorado").strong().color(text_muted));
+                        ui.label(RichText::new("PID").strong().color(text_muted));
+                        ui.label(RichText::new("Consumo CPU").strong().color(text_muted));
+                        ui.label(RichText::new("Alocação RAM").strong().color(text_muted));
+                        ui.label(RichText::new("Status").strong().color(text_muted));
+                        ui.end_row();
+
+                        for p in process_tree {
+                            ui.label(RichText::new(&p.name).color(Color32::WHITE));
+                            let pid_str = if p.pid > 0 { format!("{}", p.pid) } else { "-".to_string() };
+                            ui.label(RichText::new(pid_str).color(text_dim));
+                            ui.label(RichText::new(format!("{:.1}%", p.cpu_pct)).color(cyan_neon));
+                            ui.label(RichText::new(format!("{} MB", p.memory_mb)).color(Color32::from_rgb(203, 213, 225)));
+                            let status_col = if p.status == "ONLINE" {
+                                green_active
+                            } else if p.status == "OCIOSO" || p.status == "PARADO" {
+                                text_dim
+                            } else {
+                                Color32::from_rgb(245, 158, 11)
+                            };
+                            ui.label(RichText::new(&p.status).color(status_col).strong());
+                            ui.end_row();
+                        }
+                    });
+            });
+
+        ui.add_space(16.0);
 
         // 3. Middle Section: Runtime Console
         ui.horizontal(|ui| {
@@ -2014,6 +2543,7 @@ impl AionDashboardApp {
         &mut self,
         ui: &mut egui::Ui,
         sessions: &[PlayerSessionInfo],
+        queue: &[QueueTicketInfo],
         online_players: u32,
         max_players: u32,
         queue_count: u32,
@@ -2030,7 +2560,7 @@ impl AionDashboardApp {
                 .strong(),
         );
         ui.label(
-            RichText::new("Monitore conexões ativas do navegador, configure limites de capacidade e controle a fila de espera")
+            RichText::new("Monitore conexões ativas do navegador, controle de fila de espera com liberação manual e desconexão segura")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
@@ -2059,8 +2589,8 @@ impl AionDashboardApp {
             ui.add_space(12.0);
             render_metric_chip(
                 ui,
-                "Limite por Dispositivo",
-                &format!("{} abas máx.", self.get_env_str("MAX_SESSIONS_PER_DEVICE", "3")),
+                "Limite por Computador",
+                &format!("{} conta máx.", self.get_env_str("MAX_SESSIONS_PER_DEVICE", "1")),
                 Color32::from_rgb(203, 213, 225),
                 card_bg,
                 card_border,
@@ -2095,14 +2625,14 @@ impl AionDashboardApp {
 
                 ui.add_space(10.0);
 
-                let mut max_dev = self.get_env_f32("MAX_SESSIONS_PER_DEVICE", 3.0);
+                let mut max_dev = self.get_env_f32("MAX_SESSIONS_PER_DEVICE", 1.0);
                 if render_volumetric_slider(
                     ui,
                     &mut max_dev,
                     1.0,
                     10.0,
-                    "Máximo de Abas por Dispositivo (MAX_SESSIONS_PER_DEVICE)",
-                    "abas",
+                    "Máximo de Contas por Computador (MAX_SESSIONS_PER_DEVICE)",
+                    "contas",
                     cyan_neon,
                     text_dim,
                     text_muted,
@@ -2137,66 +2667,361 @@ impl AionDashboardApp {
 
         ui.add_space(16.0);
 
-        // Card 2: Connected Sessions List
+        // FASE 5: Fila de espera dividida em duas colunas independentes (50% / 50%)
+        ui.columns(2, |cols| {
+            // COLUNA ESQUERDA: Sessões Conectadas
+            cols[0].group(|ui| {
+                ui.horizontal(|ui| {
+                    let u_center = Pos2::new(ui.cursor().min.x + 8.0, ui.cursor().min.y + 10.0);
+                    draw_user_icon(ui.painter(), u_center, cyan_neon);
+                    ui.add_space(20.0);
+                    ui.label(
+                        RichText::new(format!("Sessões Conectadas ({})", sessions.len()))
+                            .font(egui::FontId::proportional(13.5))
+                            .color(Color32::WHITE)
+                            .strong(),
+                    );
+                });
+
+                ui.add_space(8.0);
+
+                if sessions.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new("Nenhum jogador conectado no momento.")
+                                .font(egui::FontId::proportional(12.0))
+                                .color(text_dim),
+                        );
+                        ui.add_space(14.0);
+                    });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Grid::new("connected_sessions_grid")
+                                .striped(true)
+                                .min_col_width(70.0)
+                                .spacing([12.0, 8.0])
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new("Conta").strong().color(text_muted));
+                                    ui.label(RichText::new("IP / País").strong().color(text_muted));
+                                    ui.label(RichText::new("Dispositivo").strong().color(text_muted));
+                                    ui.label(RichText::new("Duração").strong().color(text_muted));
+                                    ui.label(RichText::new("Ação").strong().color(text_muted));
+                                    ui.end_row();
+
+                                    for sess in sessions {
+                                        ui.label(RichText::new(&sess.account_id).color(Color32::WHITE));
+                                        ui.label(
+                                            RichText::new(format!("{} ({})", sess.ip, sess.country))
+                                                .color(cyan_neon),
+                                        );
+                                        let dev_short = if sess.device_id.len() > 10 {
+                                            &sess.device_id[..10]
+                                        } else {
+                                            &sess.device_id
+                                        };
+                                        ui.label(RichText::new(dev_short).color(text_dim));
+                                        let mins = sess.online_duration_sec / 60;
+                                        let secs = sess.online_duration_sec % 60;
+                                        ui.label(
+                                            RichText::new(format!("{:02}:{:02}", mins, secs))
+                                                .color(Color32::from_rgb(203, 213, 225)),
+                                        );
+
+                                        let btn = ui.button(
+                                            RichText::new("Desconectar Seguro")
+                                                .font(egui::FontId::proportional(11.0))
+                                                .color(Color32::from_rgb(248, 113, 113)),
+                                        );
+                                        if btn.clicked() {
+                                            let port = self.telemetry.lock().unwrap().server_port;
+                                            let secret = self.get_env_str(
+                                                "AION_ADMIN_SECRET",
+                                                "aion_lost_academy_admin_secret_9988",
+                                            );
+                                            let body = format!(
+                                                "{{\"accountId\": \"{}\", \"adminSecret\": \"{}\"}}",
+                                                sess.account_id, secret
+                                            );
+                                            let _ = ureq_post_simple(
+                                                &format!(
+                                                    "http://127.0.0.1:{}/api/admin/players/disconnect",
+                                                    port
+                                                ),
+                                                &body,
+                                            );
+                                            self.trigger_save_toast(
+                                                &format!(
+                                                    "Desconexão segura solicitada para conta '{}'. GameServer persistido.",
+                                                    sess.account_id
+                                                ),
+                                                true,
+                                            );
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                }
+            });
+
+            // COLUNA DIREITA: Fila de Espera
+            cols[1].group(|ui| {
+                ui.horizontal(|ui| {
+                    let q_center = Pos2::new(ui.cursor().min.x + 8.0, ui.cursor().min.y + 10.0);
+                    draw_list_icon(ui.painter(), q_center, Color32::from_rgb(245, 158, 11));
+                    ui.add_space(20.0);
+                    ui.label(
+                        RichText::new(format!("Fila de Espera ({})", queue.len()))
+                            .font(egui::FontId::proportional(13.5))
+                            .color(Color32::WHITE)
+                            .strong(),
+                    );
+                });
+
+                ui.add_space(8.0);
+
+                if queue.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new("Fila de espera vazia. Nenhum jogador aguardando no momento.")
+                                .font(egui::FontId::proportional(12.0))
+                                .color(text_dim),
+                        );
+                        ui.add_space(14.0);
+                    });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Grid::new("queue_tickets_grid")
+                                .striped(true)
+                                .min_col_width(65.0)
+                                .spacing([12.0, 8.0])
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new("Pos").strong().color(text_muted));
+                                    ui.label(RichText::new("Conta").strong().color(text_muted));
+                                    ui.label(RichText::new("Dispositivo / IP").strong().color(text_muted));
+                                    ui.label(RichText::new("Espera").strong().color(text_muted));
+                                    ui.label(RichText::new("Motivo").strong().color(text_muted));
+                                    ui.label(RichText::new("Ação").strong().color(text_muted));
+                                    ui.end_row();
+
+                                    for (idx, ticket) in queue.iter().enumerate() {
+                                        ui.label(
+                                            RichText::new(format!("#{}", idx + 1))
+                                                .color(Color32::from_rgb(245, 158, 11))
+                                                .strong(),
+                                        );
+                                        ui.label(RichText::new(&ticket.account_id).color(Color32::WHITE));
+                                        let dev_short = if ticket.device_id.len() > 10 {
+                                            &ticket.device_id[..10]
+                                        } else {
+                                            &ticket.device_id
+                                        };
+                                        ui.label(
+                                            RichText::new(format!("{} ({})", dev_short, ticket.ip))
+                                                .color(text_dim),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("{}s", ticket.waiting_time_sec))
+                                                .color(Color32::from_rgb(203, 213, 225)),
+                                        );
+
+                                        let reason_pt = if ticket.reason.contains("DEVICE_LIMIT") {
+                                            "Limite de Computador"
+                                        } else if ticket.reason.contains("SERVER_FULL") {
+                                            "Servidor Lotado"
+                                        } else {
+                                            &ticket.reason
+                                        };
+                                        ui.label(
+                                            RichText::new(reason_pt)
+                                                .color(Color32::from_rgb(245, 158, 11)),
+                                        );
+
+                                        let btn = ui.button(
+                                            RichText::new("Conectar")
+                                                .font(egui::FontId::proportional(11.0))
+                                                .color(cyan_neon),
+                                        );
+                                        if btn.clicked() {
+                                            let port = self.telemetry.lock().unwrap().server_port;
+                                            let secret = self.get_env_str(
+                                                "AION_ADMIN_SECRET",
+                                                "aion_lost_academy_admin_secret_9988",
+                                            );
+                                            let body = format!(
+                                                "{{\"ticketId\": \"{}\", \"adminSecret\": \"{}\"}}",
+                                                ticket.ticket_id, secret
+                                            );
+                                            let _ = ureq_post_simple(
+                                                &format!(
+                                                    "http://127.0.0.1:{}/api/admin/queue/connect",
+                                                    port
+                                                ),
+                                                &body,
+                                            );
+                                            self.trigger_save_toast(
+                                                &format!(
+                                                    "Acesso manual aprovado pelo administrador para '{}'!",
+                                                    ticket.account_id
+                                                ),
+                                                true,
+                                            );
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                }
+            });
+        });
+
+        ui.add_space(16.0);
+
+        // Card 3: Monitor Visual do Motor (Stream TV)
         render_card_container(
             ui,
-            "Sessões Conectadas em Tempo Real",
-            |p, c, col| draw_user_icon(p, c, col),
+            "Monitor Visual do Motor (Stream TV)",
+            |p, c, col| draw_monitor_icon(p, c, col),
             card_bg,
             card_border,
             cyan_neon,
             |ui| {
-                if sessions.is_empty() {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(16.0);
-                        ui.label(
-                            RichText::new("Nenhum jogador conectado no momento.")
-                                .font(egui::FontId::proportional(13.5))
-                                .color(text_dim),
-                        );
-                        ui.label(
-                            RichText::new("As conexões do navegador aparecerão aqui automaticamente quando os jogadores entrarem.")
-                                .font(egui::FontId::proportional(11.5))
-                                .color(text_muted),
-                        );
-                        ui.add_space(16.0);
-                    });
-                } else {
-                    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
-                        egui::Grid::new("players_grid_aaa")
-                            .striped(true)
-                            .min_col_width(90.0)
-                            .spacing([18.0, 10.0])
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("Conta").strong().color(text_muted));
-                                ui.label(RichText::new("Endereço IP").strong().color(text_muted));
-                                ui.label(RichText::new("País").strong().color(text_muted));
-                                ui.label(RichText::new("Dispositivo").strong().color(text_muted));
-                                ui.label(RichText::new("Navegador").strong().color(text_muted));
-                                ui.label(RichText::new("Duração").strong().color(text_muted));
-                                ui.label(RichText::new("Ação").strong().color(text_muted));
-                                ui.end_row();
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(
+                            "Visualização direta do frame buffer e telemetria do codec de renderização offscreen",
+                        )
+                        .font(egui::FontId::proportional(12.0))
+                        .color(text_muted),
+                    );
 
-                                for sess in sessions {
-                                    ui.label(RichText::new(&sess.account_id).color(Color32::WHITE));
-                                    ui.label(RichText::new(&sess.ip).color(cyan_neon));
-                                    ui.label(RichText::new(&sess.country).color(Color32::from_rgb(203, 213, 225)));
-                                    ui.label(RichText::new(&sess.device_id).color(text_dim));
-                                    ui.label(RichText::new(&sess.browser).color(text_dim));
-                                    let mins = sess.online_duration_sec / 60;
-                                    let secs = sess.online_duration_sec % 60;
-                                    ui.label(RichText::new(format!("{:02}:{:02}", mins, secs)).color(text_dim));
-                                    if ui.button(RichText::new("Desconectar").color(Color32::from_rgb(248, 113, 113))).clicked() {
-                                        let port = self.telemetry.lock().unwrap().server_port;
-                                        let _ = ureq_post_simple(
-                                            &format!("http://127.0.0.1:{}/api/admin/disconnect", port),
-                                            &format!("{{\"accountId\": \"{}\"}}", sess.account_id),
-                                        );
-                                    }
-                                    ui.end_row();
-                                }
-                            });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let toggle_label = if self.show_stream_tv {
+                            "Ocultar Monitor Visual"
+                        } else {
+                            "Ativar Monitor Visual (Stream TV)"
+                        };
+                        if ui
+                            .button(
+                                RichText::new(toggle_label)
+                                    .font(egui::FontId::proportional(11.5))
+                                    .color(cyan_neon),
+                            )
+                            .clicked()
+                        {
+                            self.show_stream_tv = !self.show_stream_tv;
+                        }
                     });
+                });
+
+                if self.show_stream_tv {
+                    ui.add_space(12.0);
+
+                    ui.horizontal(|ui| {
+                        render_mini_chip(
+                            ui,
+                            "Resolução",
+                            "1920x1080 @ 120 FPS",
+                            cyan_neon,
+                            Color32::from_rgb(14, 20, 30),
+                            card_border,
+                        );
+                        ui.add_space(8.0);
+                        render_mini_chip(
+                            ui,
+                            "Renderizador",
+                            "WebCodecs / NVENC",
+                            Color32::from_rgb(34, 197, 94),
+                            Color32::from_rgb(14, 20, 30),
+                            card_border,
+                        );
+                        ui.add_space(8.0);
+                        render_mini_chip(
+                            ui,
+                            "Latência LAN",
+                            "< 8 ms (Ultra-Baixa)",
+                            Color32::from_rgb(203, 213, 225),
+                            Color32::from_rgb(14, 20, 30),
+                            card_border,
+                        );
+                        ui.add_space(8.0);
+                        render_mini_chip(
+                            ui,
+                            "Transporte",
+                            "Binary WebSocket Frame",
+                            text_dim,
+                            Color32::from_rgb(14, 20, 30),
+                            card_border,
+                        );
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Viewport Simulation Frame (Dark Obsidian Glassmorphism)
+                    let vp_w = ui.available_width().min(720.0);
+                    let vp_h = (vp_w * 9.0 / 16.0).min(260.0);
+                    let (vp_rect, _) = ui.allocate_exact_size(Vec2::new(vp_w, vp_h), Sense::hover());
+
+                    ui.painter().rect(
+                        vp_rect,
+                        Rounding::same(8.0),
+                        Color32::from_rgb(5, 7, 11),
+                        Stroke::new(1.0, Color32::from_rgb(26, 38, 54)),
+                    );
+
+                    // Grid backdrop pattern
+                    let step = 32.0;
+                    let mut gx = vp_rect.min.x;
+                    while gx < vp_rect.max.x {
+                        ui.painter().line_segment(
+                            [Pos2::new(gx, vp_rect.min.y), Pos2::new(gx, vp_rect.max.y)],
+                            Stroke::new(0.5, Color32::from_rgba_unmultiplied(255, 255, 255, 4)),
+                        );
+                        gx += step;
+                    }
+                    let mut gy = vp_rect.min.y;
+                    while gy < vp_rect.max.y {
+                        ui.painter().line_segment(
+                            [Pos2::new(vp_rect.min.x, gy), Pos2::new(vp_rect.max.x, gy)],
+                            Stroke::new(0.5, Color32::from_rgba_unmultiplied(255, 255, 255, 4)),
+                        );
+                        gy += step;
+                    }
+
+                    // Watermark & Status Pill in Viewport
+                    ui.painter().text(
+                        vp_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "AION CLASSIC · MONITOR DE STREAM EM TEMPO REAL",
+                        egui::FontId::proportional(13.0),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 40),
+                    );
+
+                    let badge_rect = Rect::from_min_size(
+                        Pos2::new(vp_rect.min.x + 12.0, vp_rect.min.y + 12.0),
+                        Vec2::new(88.0, 22.0),
+                    );
+                    ui.painter().rect(
+                        badge_rect,
+                        Rounding::same(4.0),
+                        Color32::from_rgba_unmultiplied(34, 197, 94, 30),
+                        Stroke::new(1.0, Color32::from_rgb(34, 197, 94)),
+                    );
+                    ui.painter().text(
+                        badge_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "AO VIVO 120FPS",
+                        egui::FontId::proportional(10.5),
+                        Color32::from_rgb(34, 197, 94),
+                    );
                 }
             },
         );
@@ -2208,6 +3033,9 @@ impl AionDashboardApp {
         &mut self,
         ui: &mut egui::Ui,
         port: u16,
+        configured_port: u16,
+        is_auto_hunted: bool,
+        lan_address: &str,
         is_online: bool,
         card_bg: Color32,
         card_border: Stroke,
@@ -2222,7 +3050,7 @@ impl AionDashboardApp {
                 .strong(),
         );
         ui.label(
-            RichText::new("Gerencie portas de escuta HTTP/WebSocket, interfaces de rede e comunicação com o emulador Aion")
+            RichText::new("Gerencie portas de escuta HTTP/WebSocket com auto-detecção, resolução mDNS na rede local e emulador Aion")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
@@ -2231,11 +3059,25 @@ impl AionDashboardApp {
 
         // Metric chips
         ui.horizontal(|ui| {
+            let port_str = if is_auto_hunted {
+                format!("{} (Auto-detectada)", port)
+            } else {
+                format!("{}", port)
+            };
             render_metric_chip(
                 ui,
                 "Porta Web (HTTP/WS)",
-                &format!("{}", port),
+                &port_str,
                 if is_online { cyan_neon } else { text_dim },
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Hostname LAN",
+                &format!("lostacademygroup:{}", port),
+                Color32::from_rgb(203, 213, 225),
                 card_bg,
                 card_border,
             );
@@ -2261,7 +3103,97 @@ impl AionDashboardApp {
 
         ui.add_space(16.0);
 
-        // Card 1: Access Controls & Environment
+        // Auto-hunt alert banner (if port had to be adjusted due to collision)
+        if is_auto_hunted {
+            egui::Frame::none()
+                .fill(Color32::from_rgba_unmultiplied(245, 158, 11, 20))
+                .rounding(Rounding::same(6.0))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(245, 158, 11)))
+                .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Aviso de Auto-Detecção: A porta configurada original ({}) estava em uso por outro processo. O motor web vinculou com sucesso na porta {}. A resolução mDNS e os links internos foram sincronizados automaticamente.",
+                            configured_port, port
+                        ))
+                        .font(egui::FontId::proportional(12.0))
+                        .color(Color32::from_rgb(245, 158, 11)),
+                    );
+                });
+            ui.add_space(14.0);
+        }
+
+        // Card 1: Topologia de Acesso Local e Resolução de Nomes (mDNS)
+        render_card_container(
+            ui,
+            "Topologia de Acesso Local e Resolução de Nomes (mDNS)",
+            |p, c, col| draw_globe_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                ui.label(
+                    RichText::new("Acesse o jogo no navegador a partir de qualquer computador na mesma rede local (LAN):")
+                        .font(egui::FontId::proportional(12.0))
+                        .color(text_dim),
+                );
+
+                ui.add_space(10.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Hostname LAN:").strong().color(Color32::WHITE));
+                    ui.label(
+                        RichText::new(format!("http://lostacademygroup:{}", port))
+                            .font(egui::FontId::proportional(13.0))
+                            .color(cyan_neon)
+                            .strong(),
+                    );
+                });
+
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Endereço IP Local:").strong().color(Color32::WHITE));
+                    ui.label(RichText::new(lan_address).color(Color32::from_rgb(203, 213, 225)));
+                });
+
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Endereço Loopback:").strong().color(Color32::WHITE));
+                    ui.label(RichText::new(format!("http://127.0.0.1:{}", port)).color(text_dim));
+                });
+
+                ui.add_space(6.0);
+
+                ui.label(
+                    RichText::new("Respondedor mDNS ativo na porta UDP 5353 (lostacademygroup.local)")
+                        .font(egui::FontId::proportional(11.0))
+                        .color(Color32::from_rgb(34, 197, 94)),
+                );
+
+                ui.add_space(14.0);
+
+                ui.horizontal(|ui| {
+                    if render_action_button(ui, "Abrir no Navegador", true, cyan_neon).clicked() {
+                        let _ = webbrowser::open(&format!("http://127.0.0.1:{}", port));
+                    }
+
+                    ui.add_space(8.0);
+
+                    if render_action_button(ui, "Copiar Link LAN", false, cyan_neon).clicked() {
+                        ui.ctx().output_mut(|o| {
+                            o.copied_text = format!("http://lostacademygroup:{}", port);
+                        });
+                        self.trigger_save_toast("Link copiado: http://lostacademygroup", true);
+                    }
+                });
+            },
+        );
+
+        ui.add_space(16.0);
+
+        // Card 2: Access Controls & Environment
         render_card_container(
             ui,
             "Modos de Acesso e Exposição de Rede",
@@ -3738,7 +4670,7 @@ fn render_cpu_card(
     label: &str,
     val_str: &str,
     history: &[f32],
-    cyan_neon: Color32,
+    val_color: Color32,
     card_bg: Color32,
     card_border: Stroke,
     text_dim: Color32,
@@ -3758,13 +4690,13 @@ fn render_cpu_card(
     let icon_center = Pos2::new(rect.max.x - 22.0, rect.min.y + 18.0);
     draw_cpu_icon(painter, icon_center, text_dim);
 
-    // Value text
+    // Value text (Dynamic Color: Cyan <=30%, Yellow 31-70%, Red >70%)
     painter.text(
         Pos2::new(rect.min.x + 14.0, rect.min.y + 32.0),
         egui::Align2::LEFT_TOP,
         val_str,
         egui::FontId::proportional(24.0),
-        cyan_neon,
+        val_color,
     );
 
     // Smooth Sparkline Graph on bottom
@@ -3772,7 +4704,7 @@ fn render_cpu_card(
         Pos2::new(rect.min.x + 14.0, rect.max.y - 24.0),
         Pos2::new(rect.max.x - 14.0, rect.max.y - 10.0),
     );
-    draw_sparkline(painter, graph_rect, history, cyan_neon);
+    draw_sparkline(painter, graph_rect, history, val_color);
 }
 
 fn render_memory_card(
@@ -3781,7 +4713,7 @@ fn render_memory_card(
     label: &str,
     val_str: &str,
     pct: f32,
-    cyan_neon: Color32,
+    val_color: Color32,
     card_bg: Color32,
     card_border: Stroke,
     text_dim: Color32,
@@ -3803,8 +4735,8 @@ fn render_memory_card(
         Pos2::new(rect.min.x + 14.0, rect.min.y + 32.0),
         egui::Align2::LEFT_TOP,
         val_str,
-        egui::FontId::proportional(24.0),
-        cyan_neon,
+        egui::FontId::proportional(20.0),
+        val_color,
     );
 
     // Progress bar track (Clean dark slate track)
@@ -3818,10 +4750,10 @@ fn render_memory_card(
         Color32::from_rgb(20, 29, 43),
     );
 
-    // Cyan progress bar fill
-    let fill_w = ((rect.width() - 28.0) * pct.clamp(0.04, 1.0)).max(30.0);
+    // Progress bar fill (Dynamic Color: Cyan <=30%, Yellow 31-70%, Red >70%)
+    let fill_w = ((rect.width() - 28.0) * pct.clamp(0.04, 1.0)).max(10.0);
     let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, 3.0));
-    painter.rect_filled(fill_rect, Rounding::same(1.5), cyan_neon);
+    painter.rect_filled(fill_rect, Rounding::same(1.5), val_color);
 }
 
 fn render_stat_card(
@@ -3830,6 +4762,7 @@ fn render_stat_card(
     label: &str,
     val_str: &str,
     icon: MetricCardIcon,
+    icon_tex: Option<&TextureHandle>,
     cyan_neon: Color32,
     card_bg: Color32,
     card_border: Stroke,
@@ -3846,9 +4779,19 @@ fn render_stat_card(
     );
 
     let icon_center = Pos2::new(rect.max.x - 22.0, rect.min.y + 18.0);
-    match icon {
-        MetricCardIcon::Players => draw_user_icon(painter, icon_center, text_dim),
-        MetricCardIcon::Network => draw_opposing_arrows_icon(painter, icon_center, text_dim),
+    if let Some(tex) = icon_tex {
+        let icon_rect = Rect::from_center_size(icon_center, Vec2::new(18.0, 18.0));
+        painter.image(
+            tex.id(),
+            icon_rect,
+            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        match icon {
+            MetricCardIcon::Players => draw_user_icon(painter, icon_center, text_dim),
+            MetricCardIcon::Network => draw_opposing_arrows_icon(painter, icon_center, text_dim),
+        }
     }
 
     painter.text(

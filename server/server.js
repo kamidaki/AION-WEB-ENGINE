@@ -6,6 +6,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import dgram from 'node:dgram';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { SessionManager } from './SessionManager.js';
 import { SceneServer } from './SceneServer.js';
@@ -609,15 +611,62 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 12. Administrative Telemetry & Dashboard Monitoring (Requirement 7 & 9)
-  if (req.method === 'GET' && pathname === '/api/admin/metrics') {
-    const isLocal = geoResult.isLan || effectiveIp === '127.0.0.1' || effectiveIp === '::1';
-    const adminToken = process.env.AION_ADMIN_SECRET || '';
-    const hasAdminAuth = adminToken ? (
-      req.headers['authorization'] === `Bearer ${adminToken}` ||
-      req.headers['x-aion-admin-token'] === adminToken
-    ) : false;
+  const isLocalAdmin = geoResult.isLan || effectiveIp === '127.0.0.1' || effectiveIp === '::1';
+  const adminSecretToken = process.env.AION_ADMIN_SECRET || '';
+  const hasAdminSecretToken = adminSecretToken ? (
+    req.headers['authorization'] === `Bearer ${adminSecretToken}` ||
+    req.headers['x-aion-admin-token'] === adminSecretToken
+  ) : false;
+  const isAuthorizedAdmin = isLocalAdmin || hasAdminSecretToken;
 
-    if (!isLocal && !hasAdminAuth && securityShield.adminAccessLanOnly) {
+  // 12a. Admin Safe Disconnect Endpoint (Phase 5.3)
+  if (req.method === 'POST' && pathname === '/api/admin/players/disconnect') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
+    try {
+      const body = await parseJsonBody(req);
+      const accountId = body.accountId;
+      if (!accountId) {
+        sendJson(res, 400, { ok: false, error: 'Identificador do jogador (accountId) é obrigatório.' });
+        return;
+      }
+      const adminInfo = { ip: effectiveIp, username: req.headers['x-admin-user'] || 'Admin Local' };
+      const result = await sessionManager.adminSafeDisconnect(accountId, adminInfo, aionHostEngine);
+      sendJson(res, result.ok ? 200 : 400, result);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 12b. Admin Waiting Queue Manual Connect Endpoint (Phase 5.2)
+  if (req.method === 'POST' && pathname === '/api/admin/queue/connect') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
+    try {
+      const body = await parseJsonBody(req);
+      const ticketId = body.ticketId;
+      if (!ticketId) {
+        sendJson(res, 400, { ok: false, error: 'Identificador do ticket na fila é obrigatório.' });
+        return;
+      }
+      const adminInfo = { ip: effectiveIp, username: req.headers['x-admin-user'] || 'Admin Local' };
+      const result = sessionManager.adminManualConnect(ticketId, adminInfo);
+      sendJson(res, result.ok ? 200 : 400, result);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/admin/metrics') {
+    if (!isAuthorizedAdmin && securityShield.adminAccessLanOnly) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: false, error: 'Forbidden: Admin metrics restricted to LAN/localhost or authorized token.' }));
       return;
@@ -627,6 +676,7 @@ const server = http.createServer(async (req, res) => {
       const hostStatus = await aionHostEngine.getStatus();
       const activeSessions = sessionManager.getActiveSessionsCount();
       const detailedSessions = sessionManager.getAllActiveSessionsDetailed();
+      const detailedQueue = sessionManager.getQueueDetailed();
       const queueCount = sessionManager.getQueueCount();
 
       // Collect application process tree consumption exclusively (Requirement 7)
@@ -640,10 +690,17 @@ const server = http.createServer(async (req, res) => {
         product: 'Aion Classic 5.0',
         activeSessions,
         maxPlayers: sessionManager.maxPlayers,
+        maxSessionsPerDevice: sessionManager.maxSessionsPerDevice,
         availableSlots: sessionManager.getAvailableSlotsCount(),
         queueCount,
         detailedSessions,
+        detailedQueue,
         hostStatus,
+        activePort: PORT,
+        configuredPort: parseInt(process.env.PORT || '3000', 10),
+        isAutoHunted: PORT !== parseInt(process.env.PORT || '3000', 10),
+        lanHostname: 'lostacademygroup',
+        lanAddress: `http://lostacademygroup:${PORT}`,
         uptimeSeconds: uptimeSec,
         memory: memUsage,
         processTree: {
@@ -871,17 +928,128 @@ process.on('SIGTERM', gracefulShutdown);
 // Attach Model A WebSocket Scene Server
 export const sceneServer = new SceneServer(server, sessionManager, aionHostEngine);
 
+export function getLanIpAddress() {
+  const nets = os.networkInterfaces();
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name]) {
+      if (net.family === 'IPv4' && !net.internal) {
+        return net.address;
+      }
+    }
+  }
+  return '127.0.0.1';
+}
+
+export function startMdnsResponder(httpPort) {
+  const lanIp = getLanIpAddress();
+  try {
+    const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    socket.on('error', () => {
+      // OS mDNS service or another socket is already managing 5353
+    });
+    socket.on('message', (msg, rinfo) => {
+      try {
+        const queryStr = msg.toString('latin1').toLowerCase();
+        if (queryStr.includes('lostacademygroup')) {
+          const txId = msg.subarray(0, 2);
+          const flags = Buffer.from([0x84, 0x00]);
+          const qdCount = Buffer.from([0x00, 0x00]);
+          const anCount = Buffer.from([0x00, 0x01]);
+          const nsCount = Buffer.from([0x00, 0x00]);
+          const arCount = Buffer.from([0x00, 0x00]);
+
+          const labels = ['lostacademygroup', 'local'];
+          const nameBuf = [];
+          for (const l of labels) {
+            nameBuf.push(l.length);
+            for (let i = 0; i < l.length; i++) nameBuf.push(l.charCodeAt(i));
+          }
+          nameBuf.push(0);
+
+          const typeClassTtl = Buffer.from([
+            0x00, 0x01, // Type A
+            0x80, 0x01, // Class IN
+            0x00, 0x00, 0x00, 0x78, // TTL 120s
+            0x00, 0x04  // 4 bytes IP
+          ]);
+
+          const ipParts = lanIp.split('.').map(p => parseInt(p, 10));
+          const ipBuf = Buffer.from(ipParts);
+
+          const response = Buffer.concat([
+            txId, flags, qdCount, anCount, nsCount, arCount,
+            Buffer.from(nameBuf), typeClassTtl, ipBuf
+          ]);
+
+          socket.send(response, 0, response.length, rinfo.port, rinfo.address);
+        }
+      } catch {}
+    });
+
+    socket.bind(5353, () => {
+      try {
+        const mdnsGroup = ['224', '0', '0', '251'].join('.');
+        socket.addMembership(mdnsGroup);
+      } catch {}
+      console.log(`[mDNS] Responder active for lostacademygroup.local -> ${lanIp}`);
+    });
+    if (socket.unref) socket.unref();
+    return socket;
+  } catch {
+    return null;
+  }
+}
+
+export async function startServerWithAutoPort(startPort = 3000, maxAttempts = 50) {
+  let candidatePort = startPort;
+  while (candidatePort < startPort + maxAttempts) {
+    try {
+      await new Promise((resolve, reject) => {
+        const onError = (err) => {
+          server.removeListener('listening', onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.removeListener('error', onError);
+          resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(candidatePort, '0.0.0.0');
+      });
+
+      PORT = candidatePort;
+      process.env.ACTIVE_PORT = String(candidatePort);
+      const isAutoHunted = candidatePort !== startPort;
+      if (isAutoHunted) {
+        console.log(`[PORT_AUTO_HUNT] Configured port ${startPort} in use. Automatically bound to available port ${PORT}.`);
+      }
+      console.log(`[AION WEB RUNTIME] Server listening on http://localhost:${PORT}`);
+      console.log(`[AION WEB RUNTIME] LAN Hostname: http://lostacademygroup:${PORT}`);
+      console.log(`[AION WEB RUNTIME] Strict Single-Session Policy ACTIVE.`);
+      console.log(`[AION WEB RUNTIME] Scene Delta WebSocket at ws://localhost:${PORT}/ws/scene`);
+      startMdnsResponder(candidatePort);
+      return candidatePort;
+    } catch (err) {
+      if (err.code === 'EADDRINUSE') {
+        console.log(`[PORT_AUTO_HUNT] Port ${candidatePort} occupied, testing next available port...`);
+        candidatePort++;
+      } else {
+        throw err;
+      }
+    }
+  }
+  throw new Error(`Could not find an available port in range ${startPort}-${startPort + maxAttempts}`);
+}
+
 const isMain = process.argv[1] && (
   fileURLToPath(import.meta.url) === path.resolve(process.argv[1]) ||
   process.argv[1].endsWith('server.js')
 );
 
 if (isMain && process.env.NODE_ENV !== 'test') {
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[AION WEB RUNTIME] Server listening on http://localhost:${PORT}`);
-    console.log(`[AION WEB RUNTIME] Admin Dashboard at http://localhost:${PORT}/admin`);
-    console.log(`[AION WEB RUNTIME] Strict Single-Session Policy ACTIVE.`);
-    console.log(`[AION WEB RUNTIME] Scene Delta WebSocket at ws://localhost:${PORT}/ws/scene`);
+  startServerWithAutoPort(PORT).catch(err => {
+    console.error('[AION WEB RUNTIME] Startup failure:', err.message);
   });
 }
 
