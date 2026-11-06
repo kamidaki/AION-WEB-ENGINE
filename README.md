@@ -1,5 +1,9 @@
-# AION WEB ENGINE — Motor Web Oficial & Browser Port
+# AION WEB ENGINE — Lost Academy Group
 ## Infraestrutura de Portabilidade Web, Runtime Desacoplado & Painel Administrativo
+
+<p align="center">
+  <img src="public/assets/icons/logo-512x512.png" alt="Lost Academy Logo 512x512" width="180" height="180" />
+</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/AION-WEB_ENGINE-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Aion Web Engine" />
@@ -45,7 +49,7 @@ flowchart LR
 ## 2. Galeria de Screenshots Reais da Aplicação
 
 ### 2.1 Interface do Jogador no Navegador
-Acesso direto via navegador moderno com suporte a aceleração por hardware, sem download de instaladores:
+Carregamento e checagem inicial de dados:
 
 <p align="center">
   <img src="docs/assets/screenshots/browser_player_viewport.png" alt="Interface do Jogador no Navegador" width="90%" />
@@ -53,65 +57,11 @@ Acesso direto via navegador moderno com suporte a aceleração por hardware, sem
 
 ---
 
-### 2.2 Launcher Portátil GUI (Rust / egui)
-Executável administrativo nativo compilado em Rust para orquestração da infraestrutura local, governança de recursos do sistema operacional (Job Objects no Windows com teto de 10 GB de RAM e controle de taxa de CPU a 95%, e cgroups v2 no Linux), limite de contas por máquina física e painel administrativo 100% incorporado com estrita conformidade ao [Manual de Identidade Visual (`DESIGN_SYSTEM_VISUAL.md`)](DESIGN_SYSTEM_VISUAL.md):
+### 2.2 Inicializador Portátil GUI (Rust / egui)
+Executável administrativo nativo compilado em Rust, incorporado com estrita conformidade ao [Manual de Identidade Visual (`DESIGN_SYSTEM_VISUAL.md`)](DESIGN_SYSTEM_VISUAL.md):
 
 <p align="center">
   <img src="docs/assets/screenshots/launcher_gui.png" alt="Launcher GUI do Aion Web Port" width="90%" />
-</p>
-
----
-
-### 2.3 Dashboard Administrativo — Visão Geral (Overview)
-Monitoramento em tempo real de consumo de CPU/RAM da árvore de processos, jogadores online e vazão de rede:
-
-<p align="center">
-  <img src="docs/assets/screenshots/admin_dashboard_overview.png" alt="Dashboard Administrativo Overview" width="90%" />
-</p>
-
----
-
-### 2.4 Gerenciamento de Jogadores Conectados
-Controle de sessões ativas, endereços IP, país de origem, duração de conexão e desconexão administrativa forçada:
-
-<p align="center">
-  <img src="docs/assets/screenshots/admin_dashboard_players.png" alt="Gerenciamento de Jogadores" width="90%" />
-</p>
-
----
-
-### 2.5 Stream TV: Monitoramento Visual Multi-Sessão
-Matriz visual para acompanhamento simultâneo do viewport de sessões ativas:
-
-<p align="center">
-  <img src="docs/assets/screenshots/admin_dashboard_stream_tv.png" alt="Stream TV" width="90%" />
-</p>
-
----
-
-### 2.6 Monitoramento de Recursos e Árvore de Processos
-Acompanhamento exclusivo dos processos filhos do motor (`node.exe`, `Aion.bin`, workers Python) com telemetria exata de hardware:
-
-<p align="center">
-  <img src="docs/assets/screenshots/admin_dashboard_processes.png" alt="Árvore de Processos e Recursos" width="90%" />
-</p>
-
----
-
-### 2.7 Console de Eventos e Auditoria de Logs
-Histórico operacional em formato JSON estruturado com filtros por severidade (`INFO`, `WARN`, `SECURITY`):
-
-<p align="center">
-  <img src="docs/assets/screenshots/admin_dashboard_logs.png" alt="Console de Logs" width="90%" />
-</p>
-
----
-
-### 2.8 Configuração Dinâmica do Servidor (`.env`)
-Ajuste imediato de limites de jogadores, firewall GeoIP, tempos de AFK e portas de rede via interface administrativa:
-
-<p align="center">
-  <img src="docs/assets/screenshots/admin_dashboard_settings.png" alt="Configurações do Servidor" width="90%" />
 </p>
 
 ---
