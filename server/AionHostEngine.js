@@ -89,7 +89,7 @@ export class AionHostEngine {
     }
 
     const now = Date.now();
-    if (!force && (now - this.lastProcessCheck < 3000)) {
+    if (!force && (now - this.lastProcessCheck < 5000)) {
       return this.cachedProcess;
     }
 

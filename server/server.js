@@ -120,12 +120,15 @@ const MIME_TYPES = {
 };
 
 function sendJson(res, statusCode, data) {
+  const jsonStr = JSON.stringify(data);
+  const buf = Buffer.from(jsonStr, 'utf-8');
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': buf.length,
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Access-Control-Allow-Origin': '*'
   });
-  res.end(JSON.stringify(data));
+  res.end(buf);
 }
 
 function parseJsonBody(req) {
@@ -537,10 +540,26 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Healthcheck endpoint for instant launcher telemetry and validation
+  if (req.method === 'GET' && pathname === '/api/health') {
+    sendJson(res, 200, { ok: true, status: 'ONLINE', pid: process.pid, port: PORT });
+    return;
+  }
+
   if (req.method === 'POST' && (pathname === '/api/game/launch' || pathname === '/api/launch')) {
     try {
       const launchResult = await aionHostEngine.launchGame();
       sendJson(res, 200, launchResult);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && (pathname === '/api/game/stop' || pathname === '/api/stop')) {
+    try {
+      aionHostEngine.stop();
+      sendJson(res, 200, { ok: true, stopped: true });
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
     }

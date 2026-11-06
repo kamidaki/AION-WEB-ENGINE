@@ -1,12 +1,12 @@
 {
-  "version": "1.0.1",
-  "tag": "webport-v1.0.1",
-  "releaseDate": "2026-11-06T12:00:00Z",
+  "version": "1.0.2",
+  "tag": "webport-v1.0.2",
+  "releaseDate": "2026-11-06T13:45:00Z",
   "channel": "stable",
   "minUpdaterVersion": "1.0.0",
   "files": {
-    "Aion Web Port.exe": "aa4e8e0b912ea1fc25f70f5c5626ba292d0506ae66e726c7cb51102da0c5b2d6",
-    "Aion.Web.Port.exe": "aa4e8e0b912ea1fc25f70f5c5626ba292d0506ae66e726c7cb51102da0c5b2d6"
+    "Aion Web Port.exe": "70056ad5ccabc70258d3d9ff744fab2c4fbb445ef94f14ef03fb5cb0527b3fd0",
+    "Aion.Web.Port.exe": "70056ad5ccabc70258d3d9ff744fab2c4fbb445ef94f14ef03fb5cb0527b3fd0"
   },
   "compatibility": {
     "minNodeVersion": "18.0.0",

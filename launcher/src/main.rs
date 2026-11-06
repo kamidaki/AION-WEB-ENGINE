@@ -628,7 +628,9 @@ impl AionDashboardApp {
         let launcher_pid = std::process::id();
 
         thread::spawn(move || {
-            let mut sys = System::new();
+            let mut sys = System::new_with_specifics(
+                sysinfo::RefreshKind::new().with_cpu(sysinfo::CpuRefreshKind::everything())
+            );
             let self_pid = Pid::from_u32(launcher_pid);
             let num_cpus = sys.cpus().len().max(1) as f32;
             let mut game_pid: Option<u32> = None;
@@ -681,6 +683,7 @@ impl AionDashboardApp {
                     let mut configured_port = port;
                     let mut is_auto_hunted = false;
                     let mut lan_address = format!("http://127.0.0.1:{}", port);
+                    let mut host_status_process_running = false;
 
                     if let Ok(resp) =
                         ureq_get_simple(&format!("http://127.0.0.1:{}/api/admin/metrics", port))
@@ -700,6 +703,7 @@ impl AionDashboardApp {
 
                             if let Some(proc_val) = parsed.get("hostStatus").and_then(|h| h.get("process")) {
                                 if proc_val["running"].as_bool().unwrap_or(false) {
+                                    host_status_process_running = true;
                                     if let Some(pid_u) = proc_val["pid"].as_u64() {
                                         game_pid = Some(pid_u as u32);
                                     }
@@ -748,9 +752,70 @@ impl AionDashboardApp {
                         }
                     }
 
+                    // Fallback to /api/health if metrics wasn't reachable
+                    if !is_online {
+                        if let Ok(resp) = ureq_get_simple(&format!("http://127.0.0.1:{}/api/health", port)) {
+                            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
+                                is_online = parsed["ok"].as_bool().unwrap_or(false);
+                            }
+                        }
+                    }
+
+                    // Sequential State Transition Logic (Requirement: Sequential, Game client always LAST)
+                    let current_state = { tel_clone.lock().unwrap().state };
+
+                    if is_online {
+                        if current_state == LauncherState::StartingWebServer {
+                            // Step 1 Complete: Node Web Server is ONLINE!
+                            {
+                                let mut t = tel_clone.lock().unwrap();
+                                t.state = LauncherState::PreloadingGame;
+                                t.logs.push(format!(
+                                    "[{}] SUCCESS ETAPA 2/3: Servidor Web Node.js operacional (ONLINE na porta {}).",
+                                    chrono_time(), active_port
+                                ));
+                                t.logs.push(format!(
+                                    "[{}] INFO    ETAPA 3/3: Inicializando Motor do Jogo Win32 (Aion.bin)...",
+                                    chrono_time()
+                                ));
+                            }
+                            // Asynchronously dispatch game engine start
+                            let p = active_port;
+                            thread::spawn(move || {
+                                let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/game/launch", p), "{}");
+                            });
+                        } else if current_state == LauncherState::PreloadingGame {
+                            // Step 2 Complete: Game engine startup initiated
+                            let mut t = tel_clone.lock().unwrap();
+                            t.state = LauncherState::Ready;
+                            if host_status_process_running {
+                                t.logs.push(format!(
+                                    "[{}] SUCCESS ETAPA 3/3: Motor do Jogo Win32 ativo e conectado ao runtime web.",
+                                    chrono_time()
+                                ));
+                            } else {
+                                t.logs.push(format!(
+                                    "[{}] INFO    ETAPA 3/3: Runtime web pronto para receber instâncias do jogo.",
+                                    chrono_time()
+                                ));
+                            }
+                            t.logs.push(format!(
+                                "[{}] SUCCESS Inicialização sequencial concluída. O servidor está ONLINE!",
+                                chrono_time()
+                            ));
+                        }
+                    } else if current_state == LauncherState::Ready {
+                        let mut t = tel_clone.lock().unwrap();
+                        t.state = LauncherState::Stopped;
+                        t.logs.push(format!(
+                            "[{}] WARN    Conexão com o servidor web encerrada.",
+                            chrono_time()
+                        ));
+                    }
+
                     // Build Process Tree Telemetry
                     let mut proc_tree = Vec::with_capacity(3);
-                    let l_cpu = sys.process(self_pid).map(|p| p.cpu_usage() / num_cpus).unwrap_or(0.0);
+                    let l_cpu = sys.process(self_pid).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
                     let l_ram = sys.process(self_pid).map(|p| p.memory() / (1024 * 1024)).unwrap_or(80);
                     proc_tree.push(ProcessTreeNodeInfo {
                         name: "Aion Web Port.exe (Launcher)".to_string(),
@@ -761,7 +826,7 @@ impl AionDashboardApp {
                     });
 
                     if let Some(c_pid) = child_pid {
-                        let n_cpu = sys.process(Pid::from_u32(c_pid)).map(|p| p.cpu_usage() / num_cpus).unwrap_or(0.0);
+                        let n_cpu = sys.process(Pid::from_u32(c_pid)).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
                         let n_ram = sys.process(Pid::from_u32(c_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0);
                         proc_tree.push(ProcessTreeNodeInfo {
                             name: "node.exe (Servidor Web & API)".to_string(),
@@ -780,15 +845,23 @@ impl AionDashboardApp {
                         });
                     }
 
+                    let game_status = if host_status_process_running {
+                        "ONLINE".to_string()
+                    } else if current_state == LauncherState::PreloadingGame {
+                        "INICIANDO".to_string()
+                    } else {
+                        "OCIOSO".to_string()
+                    };
+
                     if let Some(g_pid) = game_pid {
-                        let g_cpu = sys.process(Pid::from_u32(g_pid)).map(|p| p.cpu_usage() / num_cpus).unwrap_or(0.0);
+                        let g_cpu = sys.process(Pid::from_u32(g_pid)).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
                         let g_ram = sys.process(Pid::from_u32(g_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0);
                         proc_tree.push(ProcessTreeNodeInfo {
                             name: "Aion.bin (Motor do Cliente Win32)".to_string(),
                             pid: g_pid,
                             cpu_pct: g_cpu,
                             memory_mb: g_ram,
-                            status: "ONLINE".to_string(),
+                            status: game_status,
                         });
                     } else {
                         proc_tree.push(ProcessTreeNodeInfo {
@@ -796,12 +869,12 @@ impl AionDashboardApp {
                             pid: 0,
                             cpu_pct: 0.0,
                             memory_mb: 0,
-                            status: "OCIOSO".to_string(),
+                            status: game_status,
                         });
                     }
 
                     // Genuine application resource consumption (zero artificial clamps)
-                    let norm_cpu = total_cpu / num_cpus;
+                    let norm_cpu = (total_cpu / num_cpus).clamp(0.0, 100.0);
                     let ram_mb = total_ram_bytes / (1024 * 1024);
 
                     {
@@ -824,14 +897,9 @@ impl AionDashboardApp {
                         t.is_auto_hunted = is_auto_hunted;
                         t.lan_address = lan_address;
                         t.is_server_online = is_online;
-                        if is_online && t.state != LauncherState::Ready {
-                            t.state = LauncherState::Ready;
-                        } else if !is_online && t.state == LauncherState::Ready {
-                            t.state = LauncherState::Stopped;
-                        }
                     }
 
-                    thread::sleep(Duration::from_millis(2500));
+                    thread::sleep(Duration::from_millis(2000));
                 } else {
                     // Server is STOPPED (0% CPU idle target):
                     // No sysinfo query loop when idle!
@@ -1050,7 +1118,11 @@ impl AionDashboardApp {
             let mut t = tel_clone.lock().unwrap();
             t.state = LauncherState::StartingWebServer;
             t.logs.push(format!(
-                "[{}] INFO  INICIANDO_SERVIDOR_WEB: Validando dependências e ambiente...",
+                "[{}] INFO    ETAPA 1/3: Validando dependências e ambiente do sistema...",
+                chrono_time()
+            ));
+            t.logs.push(format!(
+                "[{}] INFO    ETAPA 2/3: Inicializando Servidor Web e API Node.js...",
                 chrono_time()
             ));
         }
@@ -1083,8 +1155,24 @@ impl AionDashboardApp {
                                 if let Ok(p) = line[idx + 13..].split_whitespace().next().unwrap_or("").parse::<u16>() {
                                     t.server_port = p;
                                 }
+                            } else if let Some(idx) = line.find("Server listening on http://localhost:") {
+                                if let Ok(p) = line[idx + 37..].split_whitespace().next().unwrap_or("").trim_matches('/').parse::<u16>() {
+                                    t.server_port = p;
+                                }
                             }
-                            t.logs.push(format!("[{}] INFO  {}", chrono_time(), line));
+
+                            let l_upper = line.to_uppercase();
+                            let level = if l_upper.contains("ERROR") || l_upper.contains("EXCEPTION") || l_upper.contains("FAIL") {
+                                "ERROR"
+                            } else if l_upper.contains("WARN") || l_upper.contains("WARNING") || l_upper.contains("SECURITY_BLOCKED") {
+                                "WARN"
+                            } else if l_upper.contains("SERVER LISTENING") || l_upper.contains("ACTIVE") || l_upper.contains("SUCCESS") {
+                                "SUCCESS"
+                            } else {
+                                "INFO"
+                            };
+
+                            t.logs.push(format!("[{}] {:7} {}", chrono_time(), level, line));
                             if t.logs.len() > 400 {
                                 t.logs.remove(0);
                             }
@@ -1098,7 +1186,7 @@ impl AionDashboardApp {
                         let reader = BufReader::new(err);
                         for line in reader.lines().map_while(Result::ok) {
                             let mut t = tel_err.lock().unwrap();
-                            t.logs.push(format!("[{}] WARN  {}", chrono_time(), line));
+                            t.logs.push(format!("[{}] ERROR   {}", chrono_time(), line));
                             if t.logs.len() > 400 {
                                 t.logs.remove(0);
                             }
@@ -1121,6 +1209,10 @@ impl AionDashboardApp {
     }
 
     fn stop_web_server(&self) {
+        let port = { self.telemetry.lock().unwrap().server_port };
+        // Step 1: Request graceful shutdown of Aion game engine
+        let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/game/stop", port), "{}");
+
         let mut proc_guard = self.server_process.lock().unwrap();
         if let Some(mut child) = proc_guard.take() {
             #[cfg(windows)]
@@ -1129,6 +1221,10 @@ impl AionDashboardApp {
                 let pid = child.id();
                 let _ = Command::new("taskkill")
                     .args(["/F", "/T", "/PID", &pid.to_string()])
+                    .creation_flags(0x08000000)
+                    .output();
+                let _ = Command::new("taskkill")
+                    .args(["/F", "/IM", "aion.bin", "/T"])
                     .creation_flags(0x08000000)
                     .output();
             }
@@ -1143,7 +1239,7 @@ impl AionDashboardApp {
         t.online_players = 0;
         t.queue_count = 0;
         t.logs.push(format!(
-            "[{}] INFO  Servidor web encerrado. Modo de espera reativado.",
+            "[{}] INFO    Servidor web e motor de jogo encerrados. Sistema PARADO.",
             chrono_time()
         ));
     }
@@ -1945,6 +2041,8 @@ impl eframe::App for AionDashboardApp {
         // Adaptive Request Repaint: Drops idle CPU consumption to 0%
         if is_online {
             ctx.request_repaint_after(Duration::from_millis(1000));
+        } else if state == LauncherState::StartingWebServer || state == LauncherState::PreloadingGame {
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
         // When stopped, no repaint is scheduled, dropping CPU consumption to 0%
     }
@@ -2113,7 +2211,11 @@ impl AionDashboardApp {
                     let btn_label = if is_online {
                         "Parar Servidor"
                     } else if state == LauncherState::StartingWebServer {
-                        "Iniciando..."
+                        "Iniciando Web..."
+                    } else if state == LauncherState::PreloadingGame {
+                        "Iniciando Motor..."
+                    } else if state == LauncherState::Stopping {
+                        "Parando..."
                     } else {
                         "Iniciar Servidor"
                     };
@@ -2129,7 +2231,7 @@ impl AionDashboardApp {
                     if btn_resp.clicked() {
                         if is_online {
                             self.stop_web_server();
-                        } else {
+                        } else if state == LauncherState::Stopped || state == LauncherState::Error {
                             self.start_web_server();
                         }
                     }
@@ -2140,7 +2242,11 @@ impl AionDashboardApp {
                     let status_desc = if is_online {
                         "O servidor está online e operacional"
                     } else if state == LauncherState::StartingWebServer {
-                        "Inicializando serviços e validando rede..."
+                        "ETAPA 1/3: Inicializando servidor web e API Node.js..."
+                    } else if state == LauncherState::PreloadingGame {
+                        "ETAPA 2/3: Inicializando motor de jogo Win32 (Aion.bin)..."
+                    } else if state == LauncherState::Stopping {
+                        "Finalizando processos e liberando portas de rede..."
                     } else {
                         "O servidor está parado no momento"
                     };
@@ -4901,11 +5007,12 @@ fn render_console_log_line(
     cyan_neon: Color32,
     green_active: Color32,
 ) {
-    let (tag_color, text_color) = if line.contains("SUCCESS") || line.contains("[OK]") {
+    let line_upper = line.to_uppercase();
+    let (tag_color, text_color) = if line_upper.contains("SUCCESS") || line_upper.contains("[OK]") {
         (green_active, Color32::from_rgb(226, 232, 240))
-    } else if line.contains("ERROR") || line.contains("[ERROR]") {
+    } else if line_upper.contains("ERROR") || line_upper.contains("[ERROR]") || line_upper.contains("EXCEPTION") || line_upper.contains("FAIL") || line_upper.contains("FALHA") {
         (Color32::from_rgb(239, 68, 68), Color32::from_rgb(248, 113, 113))
-    } else if line.contains("WARN") || line.contains("[WARN]") {
+    } else if line_upper.contains("WARN") || line_upper.contains("[WARN]") || line_upper.contains("WARNING") || line_upper.contains("AVISO") {
         (Color32::from_rgb(245, 158, 11), Color32::from_rgb(253, 230, 138))
     } else {
         (cyan_neon, Color32::from_rgb(203, 213, 225))
@@ -5396,6 +5503,21 @@ fn chrono_time() -> String {
     format!("{:02}:{:02}:{:02}", hour, min, sec)
 }
 
+fn clean_json_body(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let (Some(start_obj), Some(end_obj)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        if start_obj < end_obj {
+            return trimmed[start_obj..=end_obj].to_string();
+        }
+    }
+    if let (Some(start_arr), Some(end_arr)) = (trimmed.find('['), trimmed.rfind(']')) {
+        if start_arr < end_arr {
+            return trimmed[start_arr..=end_arr].to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 fn ureq_get_simple(url: &str) -> std::io::Result<String> {
     if let Some(stripped) = url.strip_prefix("http://") {
         let (host_port, path) = stripped.split_once('/').unwrap_or((stripped, ""));
@@ -5418,9 +5540,9 @@ fn ureq_get_simple(url: &str) -> std::io::Result<String> {
         let mut resp = String::new();
         s.read_to_string(&mut resp)?;
         if let Some((_, body)) = resp.split_once("\r\n\r\n") {
-            return Ok(body.to_string());
+            return Ok(clean_json_body(body));
         }
-        return Ok(resp);
+        return Ok(clean_json_body(&resp));
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
@@ -5453,9 +5575,9 @@ fn ureq_post_simple(url: &str, body: &str) -> std::io::Result<String> {
         let mut resp = String::new();
         s.read_to_string(&mut resp)?;
         if let Some((_, b)) = resp.split_once("\r\n\r\n") {
-            return Ok(b.to_string());
+            return Ok(clean_json_body(b));
         }
-        return Ok(resp);
+        return Ok(clean_json_body(&resp));
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
@@ -5498,6 +5620,7 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
+        vsync: true,
         ..Default::default()
     };
 

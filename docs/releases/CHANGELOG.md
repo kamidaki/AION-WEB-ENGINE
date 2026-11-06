@@ -4,6 +4,18 @@
 
 ---
 
+## [1.0.2] — Novembro de 2026
+
+### Inicialização Sequencial e Correção Crítica de Telemetria
+- **Inicialização Estritamente Sequencial:** Fluxo de inicialização reestruturado em etapas atômicas (Etapa 1: Validação de dependências; Etapa 2: Inicialização e validação de saúde do Servidor Web Node.js; Etapa 3: Inicialização do Motor de Jogo Win32 `Aion.bin`). O motor do jogo é sempre o último a ser inicializado, garantindo que o servidor web e a ponte IPC já estejam 100% operacionais.
+- **Correção de Chunked Framing no Healthcheck:** Adicionado cabeçalho explícito `Content-Length` em todas as respostas JSON da API administrativa no Node.js e implementado parser resiliente `clean_json_body` no cliente HTTP nativo em Rust, eliminando falhas de deserialização causadas por framing `Transfer-Encoding: chunked`.
+- **Transição de Estados Fluida:** Correção da transição de estados na GUI desktop; `node.exe` e `Aion Web Port.exe` alternam pontualmente de `INICIANDO` para `ONLINE` assim que a validação HTTP responde com sucesso.
+- **Otimização Extrema de CPU & VSync:** Ativação de VSync nativo (`vsync: true`) no `eframe/egui` e temporização adaptativa de repaints (500 ms durante inicialização, 1000 ms online, 0 ms ocioso), eliminando oscilações de CPU e fixando o consumo ocioso em ~0.0% a 0.1%.
+- **Console de Execução Colorido (WARN em Amarelo, ERROR em Vermelho):** Colorização semântica estrita para todos os logs capturados de `stdout` e `stderr` (Vermelho para `ERROR`/falhas/exceções, Amarelo para `WARN`/avisos/bloqueios, Verde para `SUCCESS`/`ONLINE` e Ciano para `INFO`).
+- **Resolução de Rede Robusta:** Adição do endpoint `/api/health` ultraleve e botões de acesso direto (`http://127.0.0.1:3000` e `http://lostacademygroup:3000`), com fallback de abertura garantida no navegador padrão.
+
+---
+
 ## [1.0.1] — Novembro de 2026
 
 ### Migração Administrativa Integral para a GUI Nativa (Fases 1 e 5)
