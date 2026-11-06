@@ -5,7 +5,8 @@
   "channel": "stable",
   "minUpdaterVersion": "1.0.0",
   "files": {
-    "Aion Web Port.exe": "aa4e8e0b912ea1fc25f70f5c5626ba292d0506ae66e726c7cb51102da0c5b2d6"
+    "Aion Web Port.exe": "aa4e8e0b912ea1fc25f70f5c5626ba292d0506ae66e726c7cb51102da0c5b2d6",
+    "Aion.Web.Port.exe": "aa4e8e0b912ea1fc25f70f5c5626ba292d0506ae66e726c7cb51102da0c5b2d6"
   },
   "compatibility": {
     "minNodeVersion": "18.0.0",
