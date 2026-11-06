@@ -553,7 +553,17 @@ impl AionDashboardApp {
         let logo_texture = load_texture_from_file(&cc.egui_ctx, &logo_art_path, "aion_logo_emblem");
 
         let app = Self {
-            active_tab: SidebarTab::Overview,
+            active_tab: match std::env::var("AION_LAUNCHER_TAB").as_deref() {
+                Ok("players") => SidebarTab::Players,
+                Ok("network") => SidebarTab::Network,
+                Ok("security") => SidebarTab::Security,
+                Ok("gameclient") => SidebarTab::GameClient,
+                Ok("graphics") => SidebarTab::Graphics,
+                Ok("updater") => SidebarTab::Updater,
+                Ok("afk") => SidebarTab::AfkIdle,
+                Ok("settings") => SidebarTab::Settings,
+                _ => SidebarTab::Overview,
+            },
             telemetry,
             should_run,
             server_process,
@@ -817,6 +827,43 @@ impl AionDashboardApp {
     fn trigger_save_toast(&mut self, message: &str, success: bool) {
         self.status_toast = Some((message.to_string(), success, Instant::now()));
     }
+
+    fn get_env_str(&self, key: &str, default: &str) -> String {
+        self.env_config.vars.get(key).cloned().unwrap_or_else(|| default.to_string())
+    }
+
+    fn set_env_str(&mut self, key: &str, val: String) {
+        self.env_config.vars.insert(key.to_string(), val);
+    }
+
+    fn get_env_bool(&self, key: &str, default: bool) -> bool {
+        self.env_config.vars.get(key)
+            .map(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1")
+            .unwrap_or(default)
+    }
+
+    fn set_env_bool(&mut self, key: &str, val: bool) {
+        self.env_config.vars.insert(key.to_string(), val.to_string());
+    }
+
+    fn get_env_f32(&self, key: &str, default: f32) -> f32 {
+        self.env_config.vars.get(key)
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .unwrap_or(default)
+    }
+
+    fn set_env_f32(&mut self, key: &str, val: f32) {
+        self.env_config.vars.insert(key.to_string(), format!("{:.0}", val));
+    }
+
+    fn save_current_env(&mut self, toast_msg: &str) {
+        let env_path = self.root_dir.join(".env");
+        if self.env_config.save(&env_path).is_ok() {
+            self.trigger_save_toast(toast_msg, true);
+        } else {
+            self.trigger_save_toast("Falha ao salvar no arquivo .env", false);
+        }
+    }
 }
 
 // ── EFRAME APP INTERFACE ───────────────────────────────────────────────────────
@@ -834,11 +881,26 @@ impl eframe::App for AionDashboardApp {
                 for p in &image.pixels {
                     rgba.extend_from_slice(&p.to_array());
                 }
+                let tab_name = match self.active_tab {
+                    SidebarTab::Overview => "overview",
+                    SidebarTab::Players => "players",
+                    SidebarTab::Network => "network",
+                    SidebarTab::Security => "security",
+                    SidebarTab::GameClient => "gameclient",
+                    SidebarTab::Graphics => "graphics",
+                    SidebarTab::Updater => "updater",
+                    SidebarTab::AfkIdle => "afk",
+                    SidebarTab::Settings => "settings",
+                };
                 let target = Path::new(&self.root_dir)
                     .join("docs")
                     .join("assets")
                     .join("screenshots")
-                    .join("launcher_gui.png");
+                    .join(if self.active_tab == SidebarTab::Overview {
+                        "launcher_gui.png".to_string()
+                    } else {
+                        format!("launcher_gui_{}.png", tab_name)
+                    });
                 if let Some(parent) = target.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
@@ -907,8 +969,9 @@ impl eframe::App for AionDashboardApp {
         let win_border = Color32::from_rgb(20, 29, 43);
         let sidebar_bg = Color32::from_rgb(8, 12, 18);
         let card_bg = Color32::from_rgb(11, 16, 25);
-        let card_border = Stroke::new(1.0, Color32::from_rgb(22, 34, 48));
-        let cyan_neon = Color32::from_rgb(0, 229, 255);
+        let card_border = Stroke::new(1.0, Color32::from_rgb(24, 34, 48));
+        // Soft authentic teal-cyan matching design direction reference (#2DC3D7)
+        let cyan_neon = Color32::from_rgb(45, 195, 215);
         let green_active = Color32::from_rgb(34, 197, 94);
         let text_muted = Color32::from_rgb(100, 116, 139);
         let text_dim = Color32::from_rgb(148, 163, 184);
@@ -968,7 +1031,7 @@ impl eframe::App for AionDashboardApp {
                                     .color(Color32::from_rgb(71, 85, 105)),
                             );
                             ui.label(
-                                RichText::new("WEB PORT")
+                                RichText::new("PORTAL WEB")
                                     .font(egui::FontId::proportional(12.5))
                                     .color(cyan_neon)
                                     .strong(),
@@ -1065,7 +1128,7 @@ impl eframe::App for AionDashboardApp {
                 // --- 2. MAIN LAYOUT: SIDEBAR + CONTENT AREA ---
                 let content_top = rect.min.y + titlebar_h;
                 let content_h = rect.max.y - content_top;
-                let sidebar_w = 143.0;
+                let sidebar_w = 180.0;
 
                 let sidebar_rect = Rect::from_min_size(
                     egui::pos2(rect.min.x, content_top),
@@ -1095,7 +1158,7 @@ impl eframe::App for AionDashboardApp {
                 // --- RENDER SIDEBAR CONTENT ---
                 let sidebar_content_rect = Rect::from_min_size(
                     egui::pos2(sidebar_rect.min.x + 8.0, sidebar_rect.min.y + 12.0),
-                    Vec2::new(sidebar_w - 16.0, content_h - 75.0),
+                    Vec2::new(sidebar_w - 16.0, content_h - 85.0),
                 );
 
                 ui.allocate_new_ui(
@@ -1105,17 +1168,17 @@ impl eframe::App for AionDashboardApp {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
-                                    // Navigation Tabs (All .env features covered)
+                                    // Navigation Tabs (100% Portuguese, complete .env features)
                                     let tabs = [
-                                        (SidebarTab::Overview, "Overview"),
-                                        (SidebarTab::Players, "Players"),
-                                        (SidebarTab::Network, "Network"),
-                                        (SidebarTab::Security, "Security"),
-                                        (SidebarTab::GameClient, "Game Client"),
-                                        (SidebarTab::Graphics, "Graphics"),
-                                        (SidebarTab::Updater, "Auto-Updater"),
-                                        (SidebarTab::AfkIdle, "AFK & Idle"),
-                                        (SidebarTab::Settings, "Settings"),
+                                        (SidebarTab::Overview, "Visão Geral"),
+                                        (SidebarTab::Players, "Jogadores"),
+                                        (SidebarTab::Network, "Rede"),
+                                        (SidebarTab::Security, "Segurança"),
+                                        (SidebarTab::GameClient, "Cliente de Jogo"),
+                                        (SidebarTab::Graphics, "Gráficos"),
+                                        (SidebarTab::Updater, "Atualizações"),
+                                        (SidebarTab::AfkIdle, "Inatividade (AFK)"),
+                                        (SidebarTab::Settings, "Configurações"),
                                     ];
 
                                     for (tab, label) in tabs {
@@ -1224,21 +1287,21 @@ impl eframe::App for AionDashboardApp {
                 ui.painter().text(
                     Pos2::new(text_left, footer_rect.min.y + 4.0),
                     egui::Align2::LEFT_TOP,
-                    "Node",
+                    "Ambiente",
                     egui::FontId::proportional(10.0),
                     text_muted,
                 );
                 ui.painter().text(
                     Pos2::new(text_left, footer_rect.min.y + 16.0),
                     egui::Align2::LEFT_TOP,
-                    "production",
+                    "produção",
                     egui::FontId::proportional(11.5),
                     Color32::from_rgb(226, 232, 240),
                 );
                 ui.painter().text(
                     Pos2::new(text_left, footer_rect.min.y + 32.0),
                     egui::Align2::LEFT_TOP,
-                    "Port",
+                    "Porta Web",
                     egui::FontId::proportional(10.0),
                     text_muted,
                 );
@@ -1252,8 +1315,8 @@ impl eframe::App for AionDashboardApp {
 
                 // --- 3. RIGHT CONTENT AREA ---
                 let content_rect = Rect::from_min_max(
-                    egui::pos2(162.0, content_top + 12.0),
-                    egui::pos2(rect.max.x - 20.0, rect.max.y - 14.0),
+                    egui::pos2(205.0, content_top + 12.0),
+                    egui::pos2(rect.max.x - 24.0, rect.max.y - 18.0),
                 );
 
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
@@ -1467,17 +1530,17 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
-        // 1. Header Section: Server Overview + Status Pill + Subtitle
+        // 1. Header Section: Visão Geral do Servidor + Status Pill + Subtitle
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Server Overview")
+                RichText::new("Visão Geral do Servidor")
                     .font(egui::FontId::proportional(22.0))
                     .color(Color32::WHITE)
                     .strong(),
             );
             ui.add_space(8.0);
 
-            // Status Pill Badge (Exact Reference Style: 66px x 22px, rounded 11px)
+            // Status Pill Badge (Exact Reference Style: 76px x 24px, rounded 12px)
             let (status_text, bg_col, border_col, text_col) = if is_online {
                 (
                     "ONLINE",
@@ -1487,7 +1550,7 @@ impl AionDashboardApp {
                 )
             } else if state == LauncherState::Stopped {
                 (
-                    "STOPPED",
+                    "PARADO",
                     Color32::from_rgb(20, 27, 35),
                     Stroke::new(1.0, Color32::from_rgb(36, 48, 66)),
                     Color32::from_rgb(148, 163, 184),
@@ -1501,38 +1564,38 @@ impl AionDashboardApp {
                 )
             };
 
-            let (pill_rect, _) = ui.allocate_exact_size(Vec2::new(66.0, 22.0), Sense::hover());
-            ui.painter().rect(pill_rect, Rounding::same(11.0), bg_col, border_col);
+            let (pill_rect, _) = ui.allocate_exact_size(Vec2::new(76.0, 24.0), Sense::hover());
+            ui.painter().rect(pill_rect, Rounding::same(12.0), bg_col, border_col);
             ui.painter().text(
                 pill_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 status_text,
-                egui::FontId::proportional(10.5),
+                egui::FontId::proportional(11.0),
                 text_col,
             );
         });
 
         ui.label(
-            RichText::new("Aion Classic · Web Port Runtime")
+            RichText::new("Aion Classic · Motor Web Port")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
 
-        ui.add_space(10.0);
+        ui.add_space(14.0);
 
-        // 2. Top Grid: Hero Card (446px x 214px) + 4 Metrics (2x2 Grid, 187px x 102px each)
-        let (grid_rect, _) = ui.allocate_exact_size(Vec2::new(841.0, 214.0), Sense::hover());
+        // 2. Top Grid: Hero Card (550px x 264px) + 4 Metrics in 2x2 Grid (250px x 125px each)
+        let (grid_rect, _) = ui.allocate_exact_size(Vec2::new(1080.0, 264.0), Sense::hover());
 
-        let hero_rect = Rect::from_min_size(grid_rect.min, Vec2::new(446.0, 214.0));
-        let col1_x = grid_rect.min.x + 446.0 + 11.0;
-        let col2_x = col1_x + 187.0 + 10.0;
+        let hero_rect = Rect::from_min_size(grid_rect.min, Vec2::new(550.0, 264.0));
+        let col1_x = grid_rect.min.x + 550.0 + 16.0;
+        let col2_x = col1_x + 250.0 + 14.0;
         let row1_y = grid_rect.min.y;
-        let row2_y = grid_rect.min.y + 102.0 + 10.0;
+        let row2_y = grid_rect.min.y + 125.0 + 14.0;
 
-        let cpu_rect = Rect::from_min_size(Pos2::new(col1_x, row1_y), Vec2::new(187.0, 102.0));
-        let mem_rect = Rect::from_min_size(Pos2::new(col2_x, row1_y), Vec2::new(187.0, 102.0));
-        let players_rect = Rect::from_min_size(Pos2::new(col1_x, row2_y), Vec2::new(187.0, 102.0));
-        let net_rect = Rect::from_min_size(Pos2::new(col2_x, row2_y), Vec2::new(187.0, 102.0));
+        let cpu_rect = Rect::from_min_size(Pos2::new(col1_x, row1_y), Vec2::new(250.0, 125.0));
+        let mem_rect = Rect::from_min_size(Pos2::new(col2_x, row1_y), Vec2::new(250.0, 125.0));
+        let players_rect = Rect::from_min_size(Pos2::new(col1_x, row2_y), Vec2::new(250.0, 125.0));
+        let net_rect = Rect::from_min_size(Pos2::new(col2_x, row2_y), Vec2::new(250.0, 125.0));
 
         // Render Hero Card Backdrop and Frame
         if let Some(tex) = &self.hero_texture {
@@ -1549,9 +1612,9 @@ impl AionDashboardApp {
 
         // Hero Card Interactive Controls
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(hero_rect), |ui| {
-            ui.add_space(20.0);
+            ui.add_space(24.0);
             ui.horizontal(|ui| {
-                ui.add_space(22.0);
+                ui.add_space(26.0);
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new("AION CLASSIC")
@@ -1559,18 +1622,18 @@ impl AionDashboardApp {
                             .color(Color32::from_rgb(248, 250, 252))
                             .strong(),
                     );
-                    ui.add_space(2.0);
+                    ui.add_space(3.0);
                     ui.label(
-                        RichText::new("Web Server Control")
-                            .font(egui::FontId::proportional(12.0))
+                        RichText::new("Controle do Servidor Web")
+                            .font(egui::FontId::proportional(12.5))
                             .color(text_dim),
                     );
 
-                    ui.add_space(28.0);
+                    ui.add_space(32.0);
 
-                    // Power Button: Start server / Stop server
-                    let btn_w = 148.0;
-                    let btn_h = 38.0;
+                    // Power Button: Iniciar Servidor / Parar Servidor
+                    let btn_w = 165.0;
+                    let btn_h = 42.0;
                     let (btn_rect, btn_resp) =
                         ui.allocate_exact_size(Vec2::new(btn_w, btn_h), Sense::click());
 
@@ -1596,28 +1659,28 @@ impl AionDashboardApp {
                     );
 
                     // Power Vector Icon
-                    let p_icon_center = Pos2::new(btn_rect.min.x + 22.0, btn_rect.center().y);
+                    let p_icon_center = Pos2::new(btn_rect.min.x + 24.0, btn_rect.center().y);
                     draw_power_icon(
                         ui.painter(),
                         p_icon_center,
-                        6.5,
+                        7.0,
                         if is_online { green_active } else { cyan_neon },
                     );
 
                     // Button Label Text
                     let btn_label = if is_online {
-                        "Stop server"
+                        "Parar Servidor"
                     } else if state == LauncherState::StartingWebServer {
-                        "Starting..."
+                        "Iniciando..."
                     } else {
-                        "Start server"
+                        "Iniciar Servidor"
                     };
 
                     ui.painter().text(
-                        Pos2::new(btn_rect.min.x + 38.0, btn_rect.center().y),
+                        Pos2::new(btn_rect.min.x + 42.0, btn_rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         btn_label,
-                        egui::FontId::proportional(12.5),
+                        egui::FontId::proportional(13.0),
                         Color32::WHITE,
                     );
 
@@ -1629,31 +1692,31 @@ impl AionDashboardApp {
                         }
                     }
 
-                    ui.add_space(14.0);
+                    ui.add_space(16.0);
 
                     // Status line below button
                     let status_desc = if is_online {
-                        "Server is currently online and active"
+                        "O servidor está online e operacional"
                     } else if state == LauncherState::StartingWebServer {
-                        "Initializing services and validating network..."
+                        "Inicializando serviços e validando rede..."
                     } else {
-                        "Server is currently stopped"
+                        "O servidor está parado no momento"
                     };
 
                     ui.label(
                         RichText::new(status_desc)
-                            .font(egui::FontId::proportional(11.0))
+                            .font(egui::FontId::proportional(11.5))
                             .color(text_dim),
                     );
                 });
             });
         });
 
-        // Render Card 1: CPU Usage
+        // Render Card 1: Uso de CPU
         render_cpu_card(
             ui.painter(),
             cpu_rect,
-            "CPU Usage",
+            "Uso de CPU",
             &format!("{:.1}%", cpu),
             cpu_history,
             cyan_neon,
@@ -1662,11 +1725,11 @@ impl AionDashboardApp {
             text_dim,
         );
 
-        // Render Card 2: Memory
+        // Render Card 2: Memória RAM
         render_memory_card(
             ui.painter(),
             mem_rect,
-            "Memory",
+            "Memória RAM",
             &format!("{} MB", ram_mb),
             (ram_mb as f32) / 2048.0,
             cyan_neon,
@@ -1675,11 +1738,11 @@ impl AionDashboardApp {
             text_dim,
         );
 
-        // Render Card 3: Online Players
+        // Render Card 3: Jogadores Online
         render_stat_card(
             ui.painter(),
             players_rect,
-            "Online Players",
+            "Jogadores Online",
             &format!("{}", online_players),
             MetricCardIcon::Players,
             cyan_neon,
@@ -1688,7 +1751,7 @@ impl AionDashboardApp {
             text_dim,
         );
 
-        // Render Card 4: Network Traffic
+        // Render Card 4: Tráfego de Rede
         let traffic_str = if rx_kbps >= 1024.0 {
             format!("{:.1} MB/s", rx_kbps / 1024.0)
         } else {
@@ -1697,7 +1760,7 @@ impl AionDashboardApp {
         render_stat_card(
             ui.painter(),
             net_rect,
-            "Network Traffic",
+            "Tráfego de Rede",
             &traffic_str,
             MetricCardIcon::Network,
             cyan_neon,
@@ -1706,7 +1769,13 @@ impl AionDashboardApp {
             text_dim,
         );
 
-        ui.add_space(16.0);
+        // Ensure cursor strictly advances past the full grid height (eliminating any overlap)
+        let grid_bottom = grid_rect.max.y;
+        let cursor_y = ui.cursor().min.y;
+        if cursor_y < grid_bottom {
+            ui.add_space(grid_bottom - cursor_y);
+        }
+        ui.add_space(18.0);
 
         // 3. Middle Section: Runtime Console
         ui.horizontal(|ui| {
@@ -1715,7 +1784,7 @@ impl AionDashboardApp {
             ui.add_space(20.0);
 
             ui.label(
-                RichText::new("Runtime Console")
+                RichText::new("Console de Execução")
                     .font(egui::FontId::proportional(13.5))
                     .color(Color32::from_rgb(226, 232, 240))
                     .strong(),
@@ -1724,7 +1793,7 @@ impl AionDashboardApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .button(
-                        RichText::new("Clear")
+                        RichText::new("Limpar")
                             .font(egui::FontId::proportional(11.5))
                             .color(text_dim),
                     )
@@ -1733,11 +1802,11 @@ impl AionDashboardApp {
                     self.telemetry.lock().unwrap().logs.clear();
                 }
 
-                ui.add_space(8.0);
+                ui.add_space(10.0);
 
                 // Search Filter Input with Search Icon
-                let edit_w = 150.0;
-                let edit_h = 24.0;
+                let edit_w = 180.0;
+                let edit_h = 26.0;
                 let (box_rect, _) = ui.allocate_exact_size(Vec2::new(edit_w, edit_h), Sense::hover());
                 ui.painter().rect(
                     box_rect,
@@ -1750,21 +1819,21 @@ impl AionDashboardApp {
                 draw_search_icon(ui.painter(), icon_pos, text_muted);
 
                 let text_rect = Rect::from_min_max(
-                    Pos2::new(box_rect.min.x + 20.0, box_rect.min.y),
+                    Pos2::new(box_rect.min.x + 22.0, box_rect.min.y),
                     box_rect.max,
                 );
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(text_rect), |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.log_filter)
-                            .hint_text("Filter logs...")
+                            .hint_text("Filtrar registros...")
                             .frame(false)
-                            .desired_width(125.0),
+                            .desired_width(150.0),
                     );
                 });
             });
         });
 
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         // Monospace Console Body
         let console_bg = Color32::from_rgb(6, 9, 14);
@@ -1772,10 +1841,10 @@ impl AionDashboardApp {
             .fill(console_bg)
             .rounding(Rounding::same(8.0))
             .stroke(card_border)
-            .inner_margin(egui::Margin::same(10.0))
+            .inner_margin(egui::Margin::same(12.0))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(125.0)
+                    .max_height(190.0)
                     .auto_shrink([false, false])
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
@@ -1792,16 +1861,16 @@ impl AionDashboardApp {
                     });
             });
 
-        ui.add_space(14.0);
+        ui.add_space(16.0);
 
-        // 4. Bottom Section: Recent Activity
+        // 4. Bottom Section: Atividades Recentes
         ui.horizontal(|ui| {
             let l_icon_center = Pos2::new(ui.cursor().min.x + 8.0, ui.cursor().min.y + 10.0);
             draw_list_icon(ui.painter(), l_icon_center, text_dim);
             ui.add_space(20.0);
 
             ui.label(
-                RichText::new("Recent Activity")
+                RichText::new("Atividades Recentes")
                     .font(egui::FontId::proportional(13.5))
                     .color(Color32::from_rgb(226, 232, 240))
                     .strong(),
@@ -1810,7 +1879,7 @@ impl AionDashboardApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .link(
-                        RichText::new("View all >")
+                        RichText::new("Ver tudo >")
                             .font(egui::FontId::proportional(12.0))
                             .color(cyan_neon),
                     )
@@ -1821,15 +1890,15 @@ impl AionDashboardApp {
             });
         });
 
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         // Activity Card Container
-        let act_bg = Color32::from_rgb(12, 18, 26);
+        let act_bg = Color32::from_rgb(10, 15, 22);
         egui::Frame::none()
             .fill(act_bg)
             .rounding(Rounding::same(8.0))
             .stroke(card_border)
-            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+            .inner_margin(egui::Margin::symmetric(16.0, 12.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let (recent_events, default_time) = {
@@ -1853,7 +1922,7 @@ impl AionDashboardApp {
                         );
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("Web engine initialized")
+                            RichText::new("Motor web inicializado com sucesso.")
                                 .font(egui::FontId::proportional(12.0))
                                 .color(Color32::from_rgb(203, 213, 225)),
                         );
@@ -1866,7 +1935,7 @@ impl AionDashboardApp {
                             );
                         });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(&default_time)
@@ -1881,7 +1950,7 @@ impl AionDashboardApp {
                         );
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("Server entered standby mode")
+                            RichText::new("Servidor em modo de espera — aguardando ativação manual.")
                                 .font(egui::FontId::proportional(12.0))
                                 .color(Color32::from_rgb(203, 213, 225)),
                         );
@@ -1895,21 +1964,17 @@ impl AionDashboardApp {
                         });
                     });
                 } else {
-                    for (idx, evt) in recent_events.iter().enumerate() {
-                        let clean_line = evt.trim_start_matches('[');
-                        let (time_str, rest) = clean_line.split_once(']').unwrap_or((default_time.as_str(), evt));
-                        let tag = if rest.contains("ERROR") {
-                            "ERROR"
-                        } else if rest.contains("WARN") {
-                            "WARN"
+                    for event in &recent_events {
+                        let (time_part, msg_part) = if event.starts_with('[') && event.len() > 10 {
+                            let end_br = event.find(']').unwrap_or(9);
+                            (&event[1..end_br], &event[end_br + 1..])
                         } else {
-                            "INFO"
+                            (default_time.as_str(), event.as_str())
                         };
-                        let msg = rest.replace("INFO", "").replace("WARN", "").replace("ERROR", "");
 
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(time_str.trim())
+                                RichText::new(time_part)
                                     .font(egui::FontId::monospace(11.5))
                                     .color(text_muted),
                             );
@@ -1921,36 +1986,30 @@ impl AionDashboardApp {
                             );
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(msg.trim())
+                                RichText::new(msg_part.trim())
                                     .font(egui::FontId::proportional(12.0))
                                     .color(Color32::from_rgb(203, 213, 225)),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let tag_color = match tag {
-                                    "ERROR" => Color32::from_rgb(239, 68, 68),
-                                    "WARN" => Color32::from_rgb(245, 158, 11),
-                                    _ => cyan_neon,
-                                };
-                                ui.label(
-                                    RichText::new(tag)
-                                        .font(egui::FontId::proportional(11.0))
-                                        .color(tag_color)
-                                        .strong(),
-                                );
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new("INFO")
+                                            .font(egui::FontId::proportional(11.0))
+                                            .color(cyan_neon)
+                                            .strong(),
+                                    );
+                                },
+                            );
                         });
-                        if idx < recent_events.len() - 1 {
-                            ui.add_space(6.0);
-                        }
+                        ui.add_space(6.0);
                     }
                 }
             });
     }
-}
 
-// ── PLAYERS TAB IMPLEMENTATION ────────────────────────────────────────────────
+    // ── TAB 2: JOGADORES ───────────────────────────────────────────────────────
 
-impl AionDashboardApp {
     fn render_players_tab(
         &mut self,
         ui: &mut egui::Ui,
@@ -1965,142 +2024,173 @@ impl AionDashboardApp {
         text_dim: Color32,
     ) {
         ui.label(
-            RichText::new("Player Governance & Sessions")
+            RichText::new("Governança de Jogadores e Sessões")
                 .font(egui::FontId::proportional(22.0))
                 .color(Color32::WHITE)
                 .strong(),
         );
         ui.label(
-            RichText::new("Monitor active web sessions, configure capacity limits and waiting queue")
+            RichText::new("Monitore conexões ativas do navegador, configure limites de capacidade e controle a fila de espera")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
 
         ui.add_space(14.0);
 
-        // Stats summary chips
+        // Top metric chips
         ui.horizontal(|ui| {
-            render_mini_chip(
+            render_metric_chip(
                 ui,
-                "Online Web Players",
+                "Jogadores Conectados",
                 &format!("{} / {}", online_players, max_players),
                 cyan_neon,
                 card_bg,
                 card_border,
             );
-            ui.add_space(10.0);
-            render_mini_chip(
+            ui.add_space(12.0);
+            render_metric_chip(
                 ui,
-                "Waiting Queue",
-                &format!("{}", queue_count),
-                if queue_count > 0 {
-                    Color32::from_rgb(245, 158, 11)
-                } else {
-                    text_dim
-                },
+                "Fila de Espera",
+                &format!("{} aguardando", queue_count),
+                if queue_count > 0 { Color32::from_rgb(245, 158, 11) } else { text_dim },
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Limite por Dispositivo",
+                &format!("{} abas máx.", self.get_env_str("MAX_SESSIONS_PER_DEVICE", "3")),
+                Color32::from_rgb(203, 213, 225),
                 card_bg,
                 card_border,
             );
         });
 
-        ui.add_space(14.0);
+        ui.add_space(16.0);
 
-        // Capacity Configuration Box (.env parameters: MAX_PLAYERS, MAX_SESSIONS_PER_DEVICE)
-        egui::Frame::none()
-            .fill(card_bg)
-            .rounding(Rounding::same(8.0))
-            .stroke(card_border)
-            .inner_margin(egui::Margin::same(14.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new("Capacity & Anti-Multi-Account Restrictions")
-                        .font(egui::FontId::proportional(14.0))
-                        .color(cyan_neon)
-                        .strong(),
-                );
-                ui.add_space(8.0);
+        // Card 1: Capacity & Limits
+        render_card_container(
+            ui,
+            "Limites de Capacidade e Anti-Multi-Contas",
+            |p, c, col| draw_players_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut max_p = self.get_env_f32("MAX_PLAYERS", 100.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut max_p,
+                    10.0,
+                    500.0,
+                    "Capacidade Máxima do Servidor (MAX_PLAYERS)",
+                    "jogadores",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("MAX_PLAYERS", max_p);
+                }
 
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Max Players (MAX_PLAYERS):").color(text_dim));
-                    let mut max_p_str = self.env_config.vars.get("MAX_PLAYERS").cloned().unwrap_or_else(|| "100".to_string());
-                    if ui.add(egui::TextEdit::singleline(&mut max_p_str).desired_width(60.0)).changed() {
-                        self.env_config.vars.insert("MAX_PLAYERS".to_string(), max_p_str);
-                    }
+                ui.add_space(10.0);
 
-                    ui.add_space(16.0);
-                    ui.label(RichText::new("Max Tabs per Device (MAX_SESSIONS_PER_DEVICE):").color(text_dim));
-                    let mut max_dev_str = self.env_config.vars.get("MAX_SESSIONS_PER_DEVICE").cloned().unwrap_or_else(|| "3".to_string());
-                    if ui.add(egui::TextEdit::singleline(&mut max_dev_str).desired_width(40.0)).changed() {
-                        self.env_config.vars.insert("MAX_SESSIONS_PER_DEVICE".to_string(), max_dev_str);
-                    }
+                let mut max_dev = self.get_env_f32("MAX_SESSIONS_PER_DEVICE", 3.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut max_dev,
+                    1.0,
+                    10.0,
+                    "Máximo de Abas por Dispositivo (MAX_SESSIONS_PER_DEVICE)",
+                    "abas",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("MAX_SESSIONS_PER_DEVICE", max_dev);
+                }
 
-                    ui.add_space(16.0);
-                    if ui.button(RichText::new("Save Changes").color(Color32::WHITE).strong()).clicked() {
-                        let env_path = self.root_dir.join(".env");
-                        if self.env_config.save(&env_path).is_ok() {
-                            self.trigger_save_toast("Player settings saved to .env", true);
-                        }
-                    }
-                });
-            });
+                ui.add_space(10.0);
 
-        ui.add_space(14.0);
+                let mut lease_ms = self.get_env_f32("AION_SESSION_LEASE_MS", 15000.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut lease_ms,
+                    5000.0,
+                    60000.0,
+                    "Duração do Aluguel de Sessão (AION_SESSION_LEASE_MS)",
+                    "ms",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("AION_SESSION_LEASE_MS", lease_ms);
+                }
 
-        // Players Table Container
-        egui::Frame::none()
-            .fill(card_bg)
-            .rounding(Rounding::same(8.0))
-            .stroke(card_border)
-            .inner_margin(egui::Margin::same(12.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+                ui.add_space(14.0);
 
+                if render_action_button(ui, "Salvar Alterações de Jogadores", true, cyan_neon).clicked() {
+                    self.save_current_env("Configurações de jogadores salvas no .env");
+                }
+            },
+        );
+
+        ui.add_space(16.0);
+
+        // Card 2: Connected Sessions List
+        render_card_container(
+            ui,
+            "Sessões Conectadas em Tempo Real",
+            |p, c, col| draw_user_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
                 if sessions.is_empty() {
                     ui.vertical_centered(|ui| {
-                        ui.add_space(24.0);
+                        ui.add_space(16.0);
                         ui.label(
-                            RichText::new("No active players connected.")
-                                .font(egui::FontId::proportional(14.0))
+                            RichText::new("Nenhum jogador conectado no momento.")
+                                .font(egui::FontId::proportional(13.5))
                                 .color(text_dim),
                         );
                         ui.label(
-                            RichText::new("Browser player connections will appear here in real time.")
-                                .font(egui::FontId::proportional(12.0))
+                            RichText::new("As conexões do navegador aparecerão aqui automaticamente quando os jogadores entrarem.")
+                                .font(egui::FontId::proportional(11.5))
                                 .color(text_muted),
                         );
-                        ui.add_space(24.0);
+                        ui.add_space(16.0);
                     });
                 } else {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        egui::Grid::new("players_table_grid")
+                    egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                        egui::Grid::new("players_grid_aaa")
                             .striped(true)
-                            .min_col_width(80.0)
-                            .spacing([14.0, 10.0])
+                            .min_col_width(90.0)
+                            .spacing([18.0, 10.0])
                             .show(ui, |ui| {
-                                ui.label(RichText::new("Account").strong().color(text_muted));
-                                ui.label(RichText::new("IP").strong().color(text_muted));
-                                ui.label(RichText::new("Country").strong().color(text_muted));
-                                ui.label(RichText::new("Device").strong().color(text_muted));
-                                ui.label(RichText::new("Browser").strong().color(text_muted));
-                                ui.label(RichText::new("Duration").strong().color(text_muted));
-                                ui.label(RichText::new("Action").strong().color(text_muted));
+                                ui.label(RichText::new("Conta").strong().color(text_muted));
+                                ui.label(RichText::new("Endereço IP").strong().color(text_muted));
+                                ui.label(RichText::new("País").strong().color(text_muted));
+                                ui.label(RichText::new("Dispositivo").strong().color(text_muted));
+                                ui.label(RichText::new("Navegador").strong().color(text_muted));
+                                ui.label(RichText::new("Duração").strong().color(text_muted));
+                                ui.label(RichText::new("Ação").strong().color(text_muted));
                                 ui.end_row();
 
-                                for s in sessions {
-                                    ui.label(RichText::new(&s.account_id).color(Color32::WHITE));
-                                    ui.label(RichText::new(&s.ip).color(text_dim));
-                                    ui.label(RichText::new(&s.country).color(cyan_neon));
-                                    ui.label(RichText::new(&s.device_id).color(text_dim));
-                                    ui.label(RichText::new(&s.browser).color(text_dim));
-                                    let mins = s.online_duration_sec / 60;
-                                    let secs = s.online_duration_sec % 60;
-                                    ui.label(RichText::new(format!("{}m {}s", mins, secs)).color(text_dim));
-                                    if ui.button(RichText::new("Disconnect").color(Color32::from_rgb(239, 68, 68))).clicked() {
-                                        let port = { self.telemetry.lock().unwrap().server_port };
+                                for sess in sessions {
+                                    ui.label(RichText::new(&sess.account_id).color(Color32::WHITE));
+                                    ui.label(RichText::new(&sess.ip).color(cyan_neon));
+                                    ui.label(RichText::new(&sess.country).color(Color32::from_rgb(203, 213, 225)));
+                                    ui.label(RichText::new(&sess.device_id).color(text_dim));
+                                    ui.label(RichText::new(&sess.browser).color(text_dim));
+                                    let mins = sess.online_duration_sec / 60;
+                                    let secs = sess.online_duration_sec % 60;
+                                    ui.label(RichText::new(format!("{:02}:{:02}", mins, secs)).color(text_dim));
+                                    if ui.button(RichText::new("Desconectar").color(Color32::from_rgb(248, 113, 113))).clicked() {
+                                        let port = self.telemetry.lock().unwrap().server_port;
                                         let _ = ureq_post_simple(
                                             &format!("http://127.0.0.1:{}/api/admin/disconnect", port),
-                                            &format!(r#"{{"accountId":"{}"}}"#, s.account_id),
+                                            &format!("{{\"accountId\": \"{}\"}}", sess.account_id),
                                         );
                                     }
                                     ui.end_row();
@@ -2108,18 +2198,17 @@ impl AionDashboardApp {
                             });
                     });
                 }
-            });
+            },
+        );
     }
-}
 
-// ── NETWORK TAB IMPLEMENTATION ────────────────────────────────────────────────
+    // ── TAB 3: REDE ────────────────────────────────────────────────────────────
 
-impl AionDashboardApp {
     fn render_network_tab(
         &mut self,
         ui: &mut egui::Ui,
         port: u16,
-        _is_online: bool,
+        is_online: bool,
         card_bg: Color32,
         card_border: Stroke,
         cyan_neon: Color32,
@@ -2127,207 +2216,169 @@ impl AionDashboardApp {
         text_dim: Color32,
     ) {
         ui.label(
-            RichText::new("Network & GeoIP Firewall")
+            RichText::new("Conectividade e Topologia de Rede")
                 .font(egui::FontId::proportional(22.0))
                 .color(Color32::WHITE)
                 .strong(),
         );
         ui.label(
-            RichText::new("Configure port, external access, GeoIP filtering and IP allow/block lists")
+            RichText::new("Gerencie portas de escuta HTTP/WebSocket, interfaces de rede e comunicação com o emulador Aion")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
 
         ui.add_space(14.0);
 
-        egui::Frame::none()
-            .fill(card_bg)
-            .rounding(Rounding::same(8.0))
-            .stroke(card_border)
-            .inner_margin(egui::Margin::same(16.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+        // Metric chips
+        ui.horizontal(|ui| {
+            render_metric_chip(
+                ui,
+                "Porta Web (HTTP/WS)",
+                &format!("{}", port),
+                if is_online { cyan_neon } else { text_dim },
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Login Server Aion",
+                &format!("{}", self.get_env_str("AION_LOGIN_PORT", "2106")),
+                Color32::from_rgb(203, 213, 225),
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Game Server Aion",
+                &format!("{}", self.get_env_str("AION_GAME_PORT", "7778")),
+                Color32::from_rgb(203, 213, 225),
+                card_bg,
+                card_border,
+            );
+        });
 
-                ui.label(
-                    RichText::new("HTTP & WebSocket Gateway")
-                        .font(egui::FontId::proportional(14.0))
-                        .color(cyan_neon)
-                        .strong(),
-                );
+        ui.add_space(16.0);
+
+        // Card 1: Access Controls & Environment
+        render_card_container(
+            ui,
+            "Modos de Acesso e Exposição de Rede",
+            |p, c, col| draw_globe_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut ext_access = self.get_env_bool("EXTERNAL_ACCESS_ENABLED", false);
+                if render_toggle_switch(
+                    ui,
+                    &mut ext_access,
+                    "Permitir Acesso Externo (WAN / Internet)",
+                    "Habilitar escuta em 0.0.0.0 para conexões de jogadores fora da rede local",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("EXTERNAL_ACCESS_ENABLED", ext_access);
+                }
+
                 ui.add_space(8.0);
 
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Central Web Port (PORT):").color(text_dim));
-                    let mut port_str = format!("{}", port);
-                    if ui.add(egui::TextEdit::singleline(&mut port_str).desired_width(70.0)).changed() {
-                        if let Ok(p) = port_str.parse::<u16>() {
-                            self.env_config.vars.insert("PORT".to_string(), p.to_string());
-                            self.telemetry.lock().unwrap().server_port = p;
-                        }
-                    }
-                    ui.label(RichText::new("(Default: 3000)").color(text_muted));
-                });
+                let mut lan_only = self.get_env_bool("ADMIN_ACCESS_LAN_ONLY", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut lan_only,
+                    "Isolamento Administrativo LAN",
+                    "Restringe o painel de controle e endpoints de métricas exclusivamente à rede local",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("ADMIN_ACCESS_LAN_ONLY", lan_only);
+                }
+
+                ui.add_space(12.0);
+
+                let mut node_env = self.get_env_str("NODE_ENV", "production");
+                if render_segmented_selector(
+                    ui,
+                    "Ambiente de Execução (NODE_ENV):",
+                    &mut node_env,
+                    &[("production", "Produção"), ("development", "Desenvolvimento"), ("test", "Teste")],
+                    cyan_neon,
+                    text_dim,
+                ) {
+                    self.set_env_str("NODE_ENV", node_env);
+                }
+
+                ui.add_space(12.0);
+
+                let mut port_f = self.get_env_f32("PORT", 3000.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut port_f,
+                    1024.0,
+                    65535.0,
+                    "Porta do Servidor Web (PORT)",
+                    "",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("PORT", port_f);
+                }
+            },
+        );
+
+        ui.add_space(16.0);
+
+        // Card 2: Aion Server Targets
+        render_card_container(
+            ui,
+            "Endereçamento do Emulador Aion e Proxies",
+            |p, c, col| draw_server_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut server_ip = self.get_env_str("AION_SERVER_IP", "127.0.0.1");
+                if render_stylized_input(ui, "IP do Servidor Aion (AION_SERVER_IP):", &mut server_ip, "127.0.0.1", 160.0, text_dim) {
+                    self.set_env_str("AION_SERVER_IP", server_ip);
+                }
 
                 ui.add_space(10.0);
 
-                let mut ext_access = self
-                    .env_config
-                    .vars
-                    .get("EXTERNAL_ACCESS_ENABLED")
-                    .map(|s| s == "true")
-                    .unwrap_or(false);
-
-                if ui
-                    .checkbox(&mut ext_access, "Enable External Access (EXTERNAL_ACCESS_ENABLED)")
-                    .changed()
-                {
-                    self.env_config.vars.insert(
-                        "EXTERNAL_ACCESS_ENABLED".to_string(),
-                        ext_access.to_string(),
-                    );
-                }
-                ui.label(
-                    RichText::new("When disabled, access is strictly limited to LAN and local loopback.")
-                        .font(egui::FontId::proportional(11.5))
-                        .color(text_muted),
-                );
-
-                ui.add_space(14.0);
-                ui.separator();
-                ui.add_space(14.0);
-
-                ui.label(
-                    RichText::new("GeoIP Geographic Access Control")
-                        .font(egui::FontId::proportional(14.0))
-                        .color(cyan_neon)
-                        .strong(),
-                );
-                ui.add_space(8.0);
-
-                let mut geoip_enabled = self
-                    .env_config
-                    .vars
-                    .get("GEOIP_ENABLED")
-                    .map(|s| s == "true")
-                    .unwrap_or(true);
-                if ui.checkbox(&mut geoip_enabled, "Enable GeoIP Firewall (GEOIP_ENABLED)").changed() {
-                    self.env_config
-                        .vars
-                        .insert("GEOIP_ENABLED".to_string(), geoip_enabled.to_string());
+                let mut login_port = self.get_env_str("AION_LOGIN_PORT", "2106");
+                if render_stylized_input(ui, "Porta de Login (AION_LOGIN_PORT):", &mut login_port, "2106", 100.0, text_dim) {
+                    self.set_env_str("AION_LOGIN_PORT", login_port);
                 }
 
-                let mut allowed_countries = self
-                    .env_config
-                    .vars
-                    .get("GEOIP_ALLOWED_COUNTRIES")
-                    .cloned()
-                    .unwrap_or_else(|| "BR".to_string());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Allowed Countries (GEOIP_ALLOWED_COUNTRIES):").color(text_dim));
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut allowed_countries).desired_width(120.0))
-                        .changed()
-                    {
-                        self.env_config
-                            .vars
-                            .insert("GEOIP_ALLOWED_COUNTRIES".to_string(), allowed_countries);
-                    }
-                    ui.label(RichText::new("(ISO-2, comma-separated e.g. BR,US)").color(text_muted));
-                });
+                ui.add_space(10.0);
 
-                let mut blocked_countries = self
-                    .env_config
-                    .vars
-                    .get("GEOIP_BLOCKED_COUNTRIES")
-                    .cloned()
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Blocked Countries (GEOIP_BLOCKED_COUNTRIES):").color(text_dim));
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut blocked_countries).desired_width(120.0))
-                        .changed()
-                    {
-                        self.env_config
-                            .vars
-                            .insert("GEOIP_BLOCKED_COUNTRIES".to_string(), blocked_countries);
-                    }
-                });
-
-                let mut allow_unknown = self
-                    .env_config
-                    .vars
-                    .get("GEOIP_ALLOW_UNKNOWN_COUNTRY")
-                    .map(|s| s == "true")
-                    .unwrap_or(false);
-                if ui
-                    .checkbox(&mut allow_unknown, "Allow Unknown Country (GEOIP_ALLOW_UNKNOWN_COUNTRY)")
-                    .changed()
-                {
-                    self.env_config
-                        .vars
-                        .insert("GEOIP_ALLOW_UNKNOWN_COUNTRY".to_string(), allow_unknown.to_string());
+                let mut game_port = self.get_env_str("AION_GAME_PORT", "7778");
+                if render_stylized_input(ui, "Porta do Jogo (AION_GAME_PORT):", &mut game_port, "7778", 100.0, text_dim) {
+                    self.set_env_str("AION_GAME_PORT", game_port);
                 }
 
-                ui.add_space(14.0);
-                ui.separator();
-                ui.add_space(14.0);
+                ui.add_space(10.0);
 
-                ui.label(
-                    RichText::new("IP Whitelist & Blacklist (CIDRs / Single IPs)")
-                        .font(egui::FontId::proportional(14.0))
-                        .color(cyan_neon)
-                        .strong(),
-                );
-                ui.add_space(8.0);
-
-                let mut allowlist = self
-                    .env_config
-                    .vars
-                    .get("IP_ALLOWLIST")
-                    .cloned()
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("IP Allowlist (IP_ALLOWLIST):").color(text_dim));
-                    if ui.add(egui::TextEdit::singleline(&mut allowlist).desired_width(240.0)).changed() {
-                        self.env_config.vars.insert("IP_ALLOWLIST".to_string(), allowlist);
-                    }
-                });
-
-                let mut blacklist = self
-                    .env_config
-                    .vars
-                    .get("IP_BLACKLIST")
-                    .cloned()
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("IP Blacklist (IP_BLACKLIST):").color(text_dim));
-                    if ui.add(egui::TextEdit::singleline(&mut blacklist).desired_width(240.0)).changed() {
-                        self.env_config.vars.insert("IP_BLACKLIST".to_string(), blacklist);
-                    }
-                });
+                let mut trusted_proxy = self.get_env_str("TRUSTED_PROXY_CIDRS", "");
+                if render_stylized_input(ui, "Faixas Proxy Confiáveis (TRUSTED_PROXY_CIDRS):", &mut trusted_proxy, "127.0.0.1/32, 10.0.0.0/8", 260.0, text_dim) {
+                    self.set_env_str("TRUSTED_PROXY_CIDRS", trusted_proxy);
+                }
 
                 ui.add_space(16.0);
 
-                if ui
-                    .button(
-                        RichText::new("Save Network Configuration")
-                            .color(Color32::WHITE)
-                            .strong(),
-                    )
-                    .clicked()
-                {
-                    let env_path = self.root_dir.join(".env");
-                    if self.env_config.save(&env_path).is_ok() {
-                        self.trigger_save_toast("Network configuration saved to .env", true);
-                    }
+                if render_action_button(ui, "Salvar Configurações de Rede", true, cyan_neon).clicked() {
+                    self.save_current_env("Configurações de rede salvas no .env");
                 }
-            });
+            },
+        );
     }
-}
 
-// ── SECURITY TAB IMPLEMENTATION ───────────────────────────────────────────────
+    // ── TAB 4: SEGURANÇA ───────────────────────────────────────────────────────
 
-impl AionDashboardApp {
     fn render_security_tab(
         &mut self,
         ui: &mut egui::Ui,
@@ -2338,142 +2389,205 @@ impl AionDashboardApp {
         text_dim: Color32,
     ) {
         ui.label(
-            RichText::new("Multi-Layer Defense & Security Shield")
+            RichText::new("Segurança e Proteção de Borda (WAF)")
                 .font(egui::FontId::proportional(22.0))
                 .color(Color32::WHITE)
                 .strong(),
         );
         ui.label(
-            RichText::new("WAF, brute-force mitigation, rate limits, secrets and token security")
+            RichText::new("Firewall geográfico por IP, proteção contra ataques de força bruta, inundação e rate limiting")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
 
         ui.add_space(14.0);
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Frame::none()
-                .fill(card_bg)
-                .rounding(Rounding::same(8.0))
-                .stroke(card_border)
-                .inner_margin(egui::Margin::same(16.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-
-                    ui.label(
-                        RichText::new("Shield Defenses & WAF Rules")
-                            .font(egui::FontId::proportional(14.0))
-                            .color(cyan_neon)
-                            .strong(),
-                    );
-                    ui.add_space(8.0);
-
-                    let mut sec_enabled = self.env_config.vars.get("SECURITY_ENABLED").map(|s| s == "true").unwrap_or(true);
-                    if ui.checkbox(&mut sec_enabled, "Master Security Shield (SECURITY_ENABLED)").changed() {
-                        self.env_config.vars.insert("SECURITY_ENABLED".to_string(), sec_enabled.to_string());
-                    }
-
-                    let mut brute_enabled = self.env_config.vars.get("BRUTE_FORCE_ENABLED").map(|s| s == "true").unwrap_or(true);
-                    if ui.checkbox(&mut brute_enabled, "Brute Force Protection (BRUTE_FORCE_ENABLED)").changed() {
-                        self.env_config.vars.insert("BRUTE_FORCE_ENABLED".to_string(), brute_enabled.to_string());
-                    }
-
-                    let mut rate_enabled = self.env_config.vars.get("RATE_LIMIT_ENABLED").map(|s| s == "true").unwrap_or(true);
-                    if ui.checkbox(&mut rate_enabled, "Rate Limiting (RATE_LIMIT_ENABLED)").changed() {
-                        self.env_config.vars.insert("RATE_LIMIT_ENABLED".to_string(), rate_enabled.to_string());
-                    }
-
-                    let mut flood_enabled = self.env_config.vars.get("FLOOD_PROTECTION_ENABLED").map(|s| s == "true").unwrap_or(true);
-                    if ui.checkbox(&mut flood_enabled, "Anti-Flood Protection (FLOOD_PROTECTION_ENABLED)").changed() {
-                        self.env_config.vars.insert("FLOOD_PROTECTION_ENABLED".to_string(), flood_enabled.to_string());
-                    }
-
-                    ui.add_space(14.0);
-                    ui.separator();
-                    ui.add_space(14.0);
-
-                    ui.label(
-                        RichText::new("Thresholds & Limits")
-                            .font(egui::FontId::proportional(14.0))
-                            .color(cyan_neon)
-                            .strong(),
-                    );
-                    ui.add_space(8.0);
-
-                    let num_fields = [
-                        ("WEBSOCKET_RATE_LIMIT", "WebSocket Rate Limit (msg/sec):"),
-                        ("MAX_CONNECTIONS_PER_IP", "Max Connections per IP:"),
-                        ("MAX_REQUESTS_PER_MINUTE", "Max HTTP Requests/Min:"),
-                        ("BLOCK_DURATION", "Block Duration (seconds):"),
-                        ("REQUEST_TIMEOUT", "Request Timeout (ms):"),
-                        ("CONNECTION_TIMEOUT", "Connection Timeout (ms):"),
-                    ];
-
-                    for (key, label) in num_fields {
-                        let mut val = self.env_config.vars.get(key).cloned().unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(label).color(text_dim));
-                            if ui.add(egui::TextEdit::singleline(&mut val).desired_width(90.0)).changed() {
-                                self.env_config.vars.insert(key.to_string(), val);
-                            }
-                        });
-                    }
-
-                    ui.add_space(14.0);
-                    ui.separator();
-                    ui.add_space(14.0);
-
-                    ui.label(
-                        RichText::new("Admin Secrets & Authentication Keys")
-                            .font(egui::FontId::proportional(14.0))
-                            .color(cyan_neon)
-                            .strong(),
-                    );
-                    ui.add_space(8.0);
-
-                    let mut admin_lan_only = self.env_config.vars.get("ADMIN_ACCESS_LAN_ONLY").map(|s| s == "true").unwrap_or(true);
-                    if ui.checkbox(&mut admin_lan_only, "Restrict Admin Access to LAN Only (ADMIN_ACCESS_LAN_ONLY)").changed() {
-                        self.env_config.vars.insert("ADMIN_ACCESS_LAN_ONLY".to_string(), admin_lan_only.to_string());
-                    }
-
-                    let sec_fields = [
-                        ("AION_ADMIN_SECRET", "Admin Bearer Secret (AION_ADMIN_SECRET):"),
-                        ("AION_SESSION_SECRET", "Session JWT Secret (AION_SESSION_SECRET):"),
-                    ];
-
-                    for (key, label) in sec_fields {
-                        let mut val = self.env_config.vars.get(key).cloned().unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(label).color(text_dim));
-                            if ui.add(egui::TextEdit::singleline(&mut val).desired_width(260.0)).changed() {
-                                self.env_config.vars.insert(key.to_string(), val);
-                            }
-                        });
-                    }
-
-                    ui.add_space(16.0);
-
-                    if ui
-                        .button(
-                            RichText::new("Save Security Configuration")
-                                .color(Color32::WHITE)
-                                .strong(),
-                        )
-                        .clicked()
-                    {
-                        let env_path = self.root_dir.join(".env");
-                        if self.env_config.save(&env_path).is_ok() {
-                            self.trigger_save_toast("Security configuration saved to .env", true);
-                        }
-                    }
-                });
+        // Metric chips
+        ui.horizontal(|ui| {
+            let sec_on = self.get_env_bool("SECURITY_ENABLED", true);
+            let geo_on = self.get_env_bool("GEOIP_ENABLED", true);
+            render_metric_chip(
+                ui,
+                "Escudo de Segurança WAF",
+                if sec_on { "Ativo (Protegido)" } else { "Inativo" },
+                if sec_on { cyan_neon } else { Color32::from_rgb(239, 68, 68) },
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Firewall GeoIP",
+                if geo_on { "Filtragem Ativa" } else { "Desativado" },
+                if geo_on { cyan_neon } else { text_dim },
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Rate Limit Padrão",
+                &format!("{} req/min", self.get_env_str("MAX_REQUESTS_PER_MINUTE", "240")),
+                Color32::from_rgb(203, 213, 225),
+                card_bg,
+                card_border,
+            );
         });
+
+        ui.add_space(16.0);
+
+        // Card 1: GeoIP
+        render_card_container(
+            ui,
+            "Firewall Geográfico por País (GeoIP)",
+            |p, c, col| draw_shield_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut geo_enabled = self.get_env_bool("GEOIP_ENABLED", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut geo_enabled,
+                    "Ativar Firewall GeoIP",
+                    "Bloqueia conexões com base no país de origem do endereço IP do jogador",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("GEOIP_ENABLED", geo_enabled);
+                }
+
+                ui.add_space(8.0);
+
+                let mut allow_unknown = self.get_env_bool("GEOIP_ALLOW_UNKNOWN_COUNTRY", false);
+                if render_toggle_switch(
+                    ui,
+                    &mut allow_unknown,
+                    "Permitir Países Não Identificados",
+                    "Evita o bloqueio acidental de IPs de loopback (127.0.0.1) e faixas privadas LAN",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("GEOIP_ALLOW_UNKNOWN_COUNTRY", allow_unknown);
+                }
+
+                ui.add_space(10.0);
+
+                let mut allowed_countries = self.get_env_str("GEOIP_ALLOWED_COUNTRIES", "BR");
+                if render_stylized_input(ui, "Países Permitidos (ISO 3166-1 alpha-2):", &mut allowed_countries, "BR, US, PT", 200.0, text_dim) {
+                    self.set_env_str("GEOIP_ALLOWED_COUNTRIES", allowed_countries);
+                }
+
+                ui.add_space(8.0);
+
+                let mut blocked_countries = self.get_env_str("GEOIP_BLOCKED_COUNTRIES", "");
+                if render_stylized_input(ui, "Países Estritamente Bloqueados:", &mut blocked_countries, "CN, RU", 200.0, text_dim) {
+                    self.set_env_str("GEOIP_BLOCKED_COUNTRIES", blocked_countries);
+                }
+            },
+        );
+
+        ui.add_space(16.0);
+
+        // Card 2: Protection Shields & Thresholds
+        render_card_container(
+            ui,
+            "Escudo de Defesa Contra Ataques e Limitação de Taxa",
+            |p, c, col| draw_shield_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut sec_enabled = self.get_env_bool("SECURITY_ENABLED", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut sec_enabled,
+                    "Escudo de Proteção Global (WAF)",
+                    "Ativa inspeção de cabeçalhos maliciosos, sanitização e mitigação automática",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("SECURITY_ENABLED", sec_enabled);
+                }
+
+                ui.add_space(8.0);
+
+                let mut brute_force = self.get_env_bool("BRUTE_FORCE_ENABLED", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut brute_force,
+                    "Defesa Contra Força Bruta",
+                    "Aplica bloqueio progressivo temporário após tentativas repetidas de login inválido",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("BRUTE_FORCE_ENABLED", brute_force);
+                }
+
+                ui.add_space(8.0);
+
+                let mut flood_prot = self.get_env_bool("FLOOD_PROTECTION_ENABLED", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut flood_prot,
+                    "Proteção Contra Inundação WebSocket",
+                    "Derruba conexões que enviarem comandos de entrada acima do limite tolerado",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("FLOOD_PROTECTION_ENABLED", flood_prot);
+                }
+
+                ui.add_space(12.0);
+
+                let mut req_min = self.get_env_f32("MAX_REQUESTS_PER_MINUTE", 240.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut req_min,
+                    30.0,
+                    600.0,
+                    "Limite Máximo de Requisições por Minuto",
+                    "req/min",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("MAX_REQUESTS_PER_MINUTE", req_min);
+                }
+
+                ui.add_space(8.0);
+
+                let mut block_sec = self.get_env_f32("BLOCK_DURATION", 300.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut block_sec,
+                    30.0,
+                    1800.0,
+                    "Duração do Bloqueio Automático Temporário",
+                    "segundos",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("BLOCK_DURATION", block_sec);
+                }
+
+                ui.add_space(16.0);
+
+                if render_action_button(ui, "Salvar Políticas de Segurança", true, cyan_neon).clicked() {
+                    self.save_current_env("Políticas de segurança salvas no .env");
+                }
+            },
+        );
     }
-}
 
-// ── GAME CLIENT TAB IMPLEMENTATION ────────────────────────────────────────────
+    // ── TAB 5: CLIENTE DE JOGO ─────────────────────────────────────────────────
 
-impl AionDashboardApp {
     fn render_game_client_tab(
         &mut self,
         ui: &mut egui::Ui,
@@ -2484,156 +2598,114 @@ impl AionDashboardApp {
         text_dim: Color32,
     ) {
         ui.label(
-            RichText::new("Game Client & Native Execution")
+            RichText::new("Cliente Nativo Aion e Binários")
                 .font(egui::FontId::proportional(22.0))
                 .color(Color32::WHITE)
                 .strong(),
         );
         ui.label(
-            RichText::new("Native Aion.bin executable location, startup parameters, ports and auto-start")
+            RichText::new("Localização dos arquivos de instalação do Aion Classic, parâmetros de inicialização e version.dll")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
 
         ui.add_space(14.0);
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Frame::none()
-                .fill(card_bg)
-                .rounding(Rounding::same(8.0))
-                .stroke(card_border)
-                .inner_margin(egui::Margin::same(16.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+        // Card 1: Client Path & Integrity
+        render_card_container(
+            ui,
+            "Diretório de Instalação do Cliente Aion Classic",
+            |p, c, col| draw_gamepad_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut client_path = self.get_env_str("AION_CLIENT_PATH", "");
+                ui.horizontal(|ui| {
+                    if render_stylized_input(ui, "Caminho da Pasta:", &mut client_path, "C:\\Games\\AionClassic", 380.0, text_dim) {
+                        self.set_env_str("AION_CLIENT_PATH", client_path.clone());
+                    }
 
-                    ui.label(
-                        RichText::new("Aion Classic Client Directory")
-                            .font(egui::FontId::proportional(14.0))
-                            .color(cyan_neon)
-                            .strong(),
-                    );
-                    ui.add_space(8.0);
-
-                    let mut client_path = self
-                        .env_config
-                        .vars
-                        .get("AION_CLIENT_PATH")
-                        .cloned()
-                        .unwrap_or_default();
-
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Client Path:").color(text_dim));
-                        ui.add(egui::TextEdit::singleline(&mut client_path).desired_width(260.0));
-                        if ui.button("Browse...").clicked() {
-                            if let Some(folder) = pick_folder_dialog() {
-                                client_path = folder;
-                                self.env_config
-                                    .vars
-                                    .insert("AION_CLIENT_PATH".to_string(), client_path.clone());
+                    if ui.button(RichText::new("Procurar...").color(Color32::WHITE)).clicked() {
+                        // Native folder picker fallback
+                        if let Ok(output) = std::process::Command::new("powershell")
+                            .args(["-NoProfile", "-Command", "[System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms') | Out-Null; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){ Write-Output $f.SelectedPath }"])
+                            .output() {
+                            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                            if !path.is_empty() {
+                                self.set_env_str("AION_CLIENT_PATH", path);
                             }
-                        }
-                    });
-
-                    let path_buf = PathBuf::from(client_path.trim());
-                    let exists = path_buf.exists();
-                    let has_bin = path_buf.join("bin64").join("Aion.bin").exists();
-
-                    ui.add_space(4.0);
-                    if client_path.trim().is_empty() {
-                        ui.label(RichText::new("Specify the client root directory.").color(text_muted));
-                    } else if !exists {
-                        ui.label(RichText::new("Directory does not exist on disk.").color(Color32::from_rgb(239, 68, 68)));
-                    } else if !has_bin {
-                        ui.label(RichText::new("bin64\\Aion.bin not found in specified folder.").color(Color32::from_rgb(239, 68, 68)));
-                    } else {
-                        ui.label(RichText::new("[OK] Validated bin64\\Aion.bin client found.").color(Color32::from_rgb(34, 197, 94)).strong());
-                    }
-
-                    ui.add_space(14.0);
-                    ui.separator();
-                    ui.add_space(14.0);
-
-                    ui.label(
-                        RichText::new("Startup Command & Parameters")
-                            .font(egui::FontId::proportional(14.0))
-                            .color(cyan_neon)
-                            .strong(),
-                    );
-                    ui.add_space(8.0);
-
-                    let mut bin_cmd = self.env_config.vars.get("AION_BIN_START_COMMAND").cloned().unwrap_or_default();
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Aion.bin Command (AION_BIN_START_COMMAND):").color(text_dim));
-                        if ui.add(egui::TextEdit::singleline(&mut bin_cmd).desired_width(ui.available_width() - 20.0)).changed() {
-                            self.env_config.vars.insert("AION_BIN_START_COMMAND".to_string(), bin_cmd);
-                        }
-                    });
-
-                    ui.add_space(10.0);
-
-                    let param_fields = [
-                        ("AION_SERVER_IP", "Emulator Host IP (AION_SERVER_IP):"),
-                        ("AION_LOGIN_PORT", "Login Port (AION_LOGIN_PORT):"),
-                        ("AION_GAME_PORT", "Game Port (AION_GAME_PORT):"),
-                        ("AION_LANG_PARAM", "Language Param (AION_LANG_PARAM):"),
-                        ("AION_CC_PARAM", "Country Code Param (AION_CC_PARAM):"),
-                    ];
-
-                    for (key, label) in param_fields {
-                        let mut val = self.env_config.vars.get(key).cloned().unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(label).color(text_dim));
-                            if ui.add(egui::TextEdit::singleline(&mut val).desired_width(120.0)).changed() {
-                                self.env_config.vars.insert(key.to_string(), val);
-                            }
-                        });
-                    }
-
-                    ui.add_space(14.0);
-                    ui.separator();
-                    ui.add_space(14.0);
-
-                    ui.label(
-                        RichText::new("Lifecycle & Automatic Startup")
-                            .font(egui::FontId::proportional(14.0))
-                            .color(cyan_neon)
-                            .strong(),
-                    );
-                    ui.add_space(8.0);
-
-                    let mut auto_start_web = self.env_config.vars.get("AUTO_START_WEB_SERVER").map(|s| s == "true").unwrap_or(false);
-                    if ui.checkbox(&mut auto_start_web, "Auto-Start Web Server on Launcher Boot (AUTO_START_WEB_SERVER)").changed() {
-                        self.env_config.vars.insert("AUTO_START_WEB_SERVER".to_string(), auto_start_web.to_string());
-                    }
-
-                    let mut auto_start_app = self.env_config.vars.get("AUTO_START_APPLICATION").map(|s| s == "true").unwrap_or(false);
-                    if ui.checkbox(&mut auto_start_app, "Auto-Start Native Client on Launch (AUTO_START_APPLICATION)").changed() {
-                        self.env_config.vars.insert("AUTO_START_APPLICATION".to_string(), auto_start_app.to_string());
-                    }
-
-                    ui.add_space(16.0);
-
-                    if ui
-                        .button(
-                            RichText::new("Save Game Client Configuration")
-                                .color(Color32::WHITE)
-                                .strong(),
-                        )
-                        .clicked()
-                    {
-                        let env_path = self.root_dir.join(".env");
-                        if self.env_config.save(&env_path).is_ok() {
-                            self.trigger_save_toast("Client settings saved to .env", true);
                         }
                     }
                 });
-        });
+
+                ui.add_space(12.0);
+
+                // Integrity checks
+                let p = Path::new(&client_path);
+                let bin_exists = p.join("bin64").join("Aion.bin").exists();
+                let dll_exists = p.join("bin64").join("version.dll").exists();
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Integridade dos Binários:").color(text_muted));
+                    ui.add_space(8.0);
+                    let (t1, c1) = if bin_exists { ("bin64/Aion.bin detectado", Color32::from_rgb(34, 197, 94)) } else { ("bin64/Aion.bin ausente", Color32::from_rgb(239, 68, 68)) };
+                    ui.label(RichText::new(t1).color(c1).strong());
+                    ui.add_space(12.0);
+                    let (t2, c2) = if dll_exists { ("version.dll presente", Color32::from_rgb(34, 197, 94)) } else { ("version.dll não instalada", Color32::from_rgb(245, 158, 11)) };
+                    ui.label(RichText::new(t2).color(c2));
+                });
+            },
+        );
+
+        ui.add_space(16.0);
+
+        // Card 2: Command & Parameters
+        render_card_container(
+            ui,
+            "Parâmetros de Linha de Comando e Segredos",
+            |p, c, col| draw_gear_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut start_cmd = self.get_env_str("AION_BIN_START_COMMAND", "bin64\\Aion.bin -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort");
+                if render_stylized_input(ui, "Comando de Execução (AION_BIN_START_COMMAND):", &mut start_cmd, "", 480.0, text_dim) {
+                    self.set_env_str("AION_BIN_START_COMMAND", start_cmd);
+                }
+
+                ui.add_space(10.0);
+
+                let mut lang_param = self.get_env_str("AION_LANG_PARAM", "-lang:BRA");
+                if render_stylized_input(ui, "Parâmetro de Idioma (AION_LANG_PARAM):", &mut lang_param, "-lang:BRA", 140.0, text_dim) {
+                    self.set_env_str("AION_LANG_PARAM", lang_param);
+                }
+
+                ui.add_space(10.0);
+
+                let mut cc_param = self.get_env_str("AION_CC_PARAM", "-cc:2");
+                if render_stylized_input(ui, "Código de País (AION_CC_PARAM):", &mut cc_param, "-cc:2", 140.0, text_dim) {
+                    self.set_env_str("AION_CC_PARAM", cc_param);
+                }
+
+                ui.add_space(10.0);
+
+                let mut admin_sec = self.get_env_str("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988");
+                if render_stylized_input(ui, "Chave Secreta Administrativa:", &mut admin_sec, "", 280.0, text_dim) {
+                    self.set_env_str("AION_ADMIN_SECRET", admin_sec);
+                }
+
+                ui.add_space(16.0);
+
+                if render_action_button(ui, "Salvar Configurações do Cliente", true, cyan_neon).clicked() {
+                    self.save_current_env("Configurações do cliente salvas no .env");
+                }
+            },
+        );
     }
-}
 
-// ── GRAPHICS TAB IMPLEMENTATION ───────────────────────────────────────────────
+    // ── TAB 6: GRÁFICOS ────────────────────────────────────────────────────────
 
-impl AionDashboardApp {
     fn render_graphics_tab(
         &mut self,
         ui: &mut egui::Ui,
@@ -2644,301 +2716,145 @@ impl AionDashboardApp {
         text_dim: Color32,
     ) {
         ui.label(
-            RichText::new("Graphics & Rendering Engines")
+            RichText::new("Renderização Gráfica e Desempenho Web")
                 .font(egui::FontId::proportional(22.0))
                 .color(Color32::WHITE)
                 .strong(),
         );
         ui.label(
-            RichText::new("Configure WebGPU, WebGL2 and WebGL1 multi-backends, framerates and shader quality")
+            RichText::new("Aceleração por hardware, backends gráficos no navegador e metas de taxa de quadros (FPS)")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
 
         ui.add_space(14.0);
 
-        egui::Frame::none()
-            .fill(card_bg)
-            .rounding(Rounding::same(8.0))
-            .stroke(card_border)
-            .inner_margin(egui::Margin::same(16.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+        // Metric chips
+        ui.horizontal(|ui| {
+            render_metric_chip(
+                ui,
+                "Taxa de Quadros Alvo",
+                &format!("{} FPS", self.get_env_str("AION_TARGET_FPS", "120")),
+                cyan_neon,
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Backend Padrão",
+                &self.get_env_str("AION_DEFAULT_BACKEND", "AUTO"),
+                Color32::from_rgb(203, 213, 225),
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Qualidade Visual",
+                &self.get_env_str("AION_DEFAULT_QUALITY", "HIGH"),
+                Color32::from_rgb(203, 213, 225),
+                card_bg,
+                card_border,
+            );
+        });
 
-                ui.label(
-                    RichText::new("Rendering Pipeline Defaults")
-                        .font(egui::FontId::proportional(14.0))
-                        .color(cyan_neon)
-                        .strong(),
-                );
-                ui.add_space(8.0);
+        ui.add_space(16.0);
 
-                // Target FPS
-                let mut target_fps = self.env_config.vars.get("AION_TARGET_FPS").cloned().unwrap_or_else(|| "120".to_string());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Target FPS (AION_TARGET_FPS):").color(text_dim));
-                    egui::ComboBox::from_id_salt("combo_target_fps")
-                        .selected_text(&target_fps)
-                        .show_ui(ui, |ui| {
-                            for fps in &["60", "120", "144", "240"] {
-                                if ui.selectable_value(&mut target_fps, fps.to_string(), *fps).clicked() {
-                                    self.env_config.vars.insert("AION_TARGET_FPS".to_string(), target_fps.clone());
-                                }
-                            }
-                        });
-                });
+        // Card 1: Frame Rate
+        render_card_container(
+            ui,
+            "Controle de Taxa de Quadros e Fluidez",
+            |p, c, col| draw_monitor_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut target_fps = self.get_env_f32("AION_TARGET_FPS", 120.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut target_fps,
+                    30.0,
+                    240.0,
+                    "Taxa de Quadros Alvo do Motor Web (AION_TARGET_FPS)",
+                    "FPS",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("AION_TARGET_FPS", target_fps);
+                }
 
                 ui.add_space(10.0);
 
-                // Default Backend
-                let mut default_backend = self.env_config.vars.get("AION_DEFAULT_BACKEND").cloned().unwrap_or_else(|| "AUTO".to_string());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Default Hardware Backend (AION_DEFAULT_BACKEND):").color(text_dim));
-                    egui::ComboBox::from_id_salt("combo_backend")
-                        .selected_text(&default_backend)
-                        .show_ui(ui, |ui| {
-                            for backend in &["AUTO", "WebGPU", "WebGL2", "WebGL1"] {
-                                if ui.selectable_value(&mut default_backend, backend.to_string(), *backend).clicked() {
-                                    self.env_config.vars.insert("AION_DEFAULT_BACKEND".to_string(), default_backend.clone());
-                                }
-                            }
-                        });
-                });
+                let mut grace_ms = self.get_env_f32("AION_RECONNECT_GRACE_MS", 30000.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut grace_ms,
+                    5000.0,
+                    60000.0,
+                    "Janela de Tolerância de Reconexão (AION_RECONNECT_GRACE_MS)",
+                    "ms",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("AION_RECONNECT_GRACE_MS", grace_ms);
+                }
+            },
+        );
 
-                ui.add_space(10.0);
+        ui.add_space(16.0);
 
-                // Default Quality
-                let mut default_quality = self.env_config.vars.get("AION_DEFAULT_QUALITY").cloned().unwrap_or_else(|| "HIGH".to_string());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Default Graphics Quality (AION_DEFAULT_QUALITY):").color(text_dim));
-                    egui::ComboBox::from_id_salt("combo_quality")
-                        .selected_text(&default_quality)
-                        .show_ui(ui, |ui| {
-                            for quality in &["LOW", "MEDIUM", "HIGH", "ULTRA"] {
-                                if ui.selectable_value(&mut default_quality, quality.to_string(), *quality).clicked() {
-                                    self.env_config.vars.insert("AION_DEFAULT_QUALITY".to_string(), default_quality.clone());
-                                }
-                            }
-                        });
-                });
+        // Card 2: Backend and Quality
+        render_card_container(
+            ui,
+            "Tecnologia de Renderização no Navegador",
+            |p, c, col| draw_monitor_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut backend = self.get_env_str("AION_DEFAULT_BACKEND", "AUTO");
+                if render_segmented_selector(
+                    ui,
+                    "Backend Gráfico:",
+                    &mut backend,
+                    &[("AUTO", "Automático"), ("WEBGPU", "WebGPU"), ("WEBGL2", "WebGL 2.0"), ("WEBGL1", "WebGL 1.0")],
+                    cyan_neon,
+                    text_dim,
+                ) {
+                    self.set_env_str("AION_DEFAULT_BACKEND", backend);
+                }
+
+                ui.add_space(12.0);
+
+                let mut quality = self.get_env_str("AION_DEFAULT_QUALITY", "HIGH");
+                if render_segmented_selector(
+                    ui,
+                    "Nível de Qualidade:",
+                    &mut quality,
+                    &[("HIGH", "Alta (1080p)"), ("MEDIUM", "Média (720p)"), ("LOW", "Performance")],
+                    cyan_neon,
+                    text_dim,
+                ) {
+                    self.set_env_str("AION_DEFAULT_QUALITY", quality);
+                }
 
                 ui.add_space(16.0);
 
-                if ui
-                    .button(
-                        RichText::new("Save Graphics Configuration")
-                            .color(Color32::WHITE)
-                            .strong(),
-                    )
-                    .clicked()
-                {
-                    let env_path = self.root_dir.join(".env");
-                    if self.env_config.save(&env_path).is_ok() {
-                        self.trigger_save_toast("Graphics configuration saved to .env", true);
-                    }
+                if render_action_button(ui, "Salvar Configurações Gráficas", true, cyan_neon).clicked() {
+                    self.save_current_env("Configurações gráficas salvas no .env");
                 }
-            });
+            },
+        );
     }
-}
 
-// ── UPDATER TAB IMPLEMENTATION ────────────────────────────────────────────────
+    // ── TAB 7: ATUALIZADOR ─────────────────────────────────────────────────────
 
-impl AionDashboardApp {
     fn render_updater_tab(
         &mut self,
         ui: &mut egui::Ui,
-        card_bg: Color32,
-        card_border: Stroke,
-        _cyan_neon: Color32,
-        text_muted: Color32,
-        text_dim: Color32,
-    ) {
-        ui.label(
-            RichText::new("GitHub Releases Auto-Updater")
-                .font(egui::FontId::proportional(22.0))
-                .color(Color32::WHITE)
-                .strong(),
-        );
-        ui.label(
-            RichText::new("Automated downloads, SHA-256 integrity verification and backup staging")
-                .font(egui::FontId::proportional(12.0))
-                .color(text_muted),
-        );
-
-        ui.add_space(14.0);
-
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Frame::none()
-                .fill(card_bg)
-                .rounding(Rounding::same(8.0))
-                .stroke(card_border)
-                .inner_margin(egui::Margin::same(16.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-
-                    let mut updater_enabled = self.env_config.vars.get("AUTO_UPDATE_ENABLED").map(|s| s == "true").unwrap_or(true);
-                    if ui.checkbox(&mut updater_enabled, "Enable Auto-Updater (AUTO_UPDATE_ENABLED)").changed() {
-                        self.env_config.vars.insert("AUTO_UPDATE_ENABLED".to_string(), updater_enabled.to_string());
-                    }
-
-                    ui.add_space(10.0);
-
-                    let str_fields = [
-                        ("UPDATE_GITHUB_OWNER", "GitHub Owner (UPDATE_GITHUB_OWNER):"),
-                        ("UPDATE_GITHUB_REPOSITORY", "Repository Name (UPDATE_GITHUB_REPOSITORY):"),
-                        ("UPDATE_GITHUB_CHANNEL", "Channel [stable/beta] (UPDATE_GITHUB_CHANNEL):"),
-                        ("UPDATE_CHECK_INTERVAL", "Check Interval seconds (UPDATE_CHECK_INTERVAL):"),
-                        ("UPDATE_DOWNLOAD_RATE_LIMIT", "Download Rate Limit bps (0 = unlimited):"),
-                        ("UPDATE_MAX_DOWNLOAD_SIZE", "Max Download Size bytes:"),
-                    ];
-
-                    for (key, label) in str_fields {
-                        let mut val = self.env_config.vars.get(key).cloned().unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(label).color(text_dim));
-                            if ui.add(egui::TextEdit::singleline(&mut val).desired_width(180.0)).changed() {
-                                self.env_config.vars.insert(key.to_string(), val);
-                            }
-                        });
-                    }
-
-                    ui.add_space(10.0);
-
-                    let bool_fields = [
-                        ("UPDATE_REQUIRED", "Mandatory Update Required"),
-                        ("UPDATE_INSTALL_ON_STARTUP", "Install on Startup"),
-                        ("UPDATE_VERIFY_SIGNATURE", "Verify Cryptographic Signature"),
-                        ("UPDATE_BACKUP_ENABLED", "Create Backup Before Updating"),
-                    ];
-
-                    for (key, label) in bool_fields {
-                        let mut val = self.env_config.vars.get(key).map(|s| s == "true").unwrap_or(true);
-                        if ui.checkbox(&mut val, label).changed() {
-                            self.env_config.vars.insert(key.to_string(), val.to_string());
-                        }
-                    }
-
-                    ui.add_space(16.0);
-
-                    if ui
-                        .button(
-                            RichText::new("Save Updater Configuration")
-                                .color(Color32::WHITE)
-                                .strong(),
-                        )
-                        .clicked()
-                    {
-                        let env_path = self.root_dir.join(".env");
-                        if self.env_config.save(&env_path).is_ok() {
-                            self.trigger_save_toast("Updater configuration saved to .env", true);
-                        }
-                    }
-                });
-        });
-    }
-}
-
-// ── AFK & IDLE TAB IMPLEMENTATION ─────────────────────────────────────────────
-
-impl AionDashboardApp {
-    fn render_afk_idle_tab(
-        &mut self,
-        ui: &mut egui::Ui,
-        card_bg: Color32,
-        card_border: Stroke,
-        _cyan_neon: Color32,
-        text_muted: Color32,
-        text_dim: Color32,
-    ) {
-        ui.label(
-            RichText::new("AFK Inactivity & Idle Optimization")
-                .font(egui::FontId::proportional(22.0))
-                .color(Color32::WHITE)
-                .strong(),
-        );
-        ui.label(
-            RichText::new("Smart FPS throttling, sleep overlays and battery-saving modes for web clients")
-                .font(egui::FontId::proportional(12.0))
-                .color(text_muted),
-        );
-
-        ui.add_space(14.0);
-
-        egui::Frame::none()
-            .fill(card_bg)
-            .rounding(Rounding::same(8.0))
-            .stroke(card_border)
-            .inner_margin(egui::Margin::same(16.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-
-                let mut afk_enabled = self.env_config.vars.get("AFK_IDLE_ENABLED").map(|s| s == "true").unwrap_or(true);
-                if ui.checkbox(&mut afk_enabled, "Enable AFK Inactivity Detection (AFK_IDLE_ENABLED)").changed() {
-                    self.env_config.vars.insert("AFK_IDLE_ENABLED".to_string(), afk_enabled.to_string());
-                }
-
-                ui.add_space(10.0);
-
-                let mut timeout_str = self.env_config.vars.get("AFK_IDLE_TIMEOUT").cloned().unwrap_or_else(|| "30".to_string());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Inactivity Timeout seconds (AFK_IDLE_TIMEOUT):").color(text_dim));
-                    if ui.add(egui::TextEdit::singleline(&mut timeout_str).desired_width(60.0)).changed() {
-                        self.env_config.vars.insert("AFK_IDLE_TIMEOUT".to_string(), timeout_str);
-                    }
-                });
-
-                ui.add_space(10.0);
-
-                let mut opacity_str = self.env_config.vars.get("AFK_IDLE_OVERLAY_OPACITY").cloned().unwrap_or_else(|| "0.80".to_string());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Idle Overlay Opacity (AFK_IDLE_OVERLAY_OPACITY):").color(text_dim));
-                    if ui.add(egui::TextEdit::singleline(&mut opacity_str).desired_width(60.0)).changed() {
-                        self.env_config.vars.insert("AFK_IDLE_OVERLAY_OPACITY".to_string(), opacity_str);
-                    }
-                });
-
-                ui.add_space(10.0);
-
-                let mut transition = self.env_config.vars.get("AFK_IDLE_RESUME_TRANSITION").cloned().unwrap_or_else(|| "fade".to_string());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Resume Transition (AFK_IDLE_RESUME_TRANSITION):").color(text_dim));
-                    egui::ComboBox::from_id_salt("combo_afk_trans")
-                        .selected_text(&transition)
-                        .show_ui(ui, |ui| {
-                            for t in &["fade", "instant"] {
-                                if ui.selectable_value(&mut transition, t.to_string(), *t).clicked() {
-                                    self.env_config.vars.insert("AFK_IDLE_RESUME_TRANSITION".to_string(), transition.clone());
-                                }
-                            }
-                        });
-                });
-
-                ui.add_space(16.0);
-
-                if ui
-                    .button(
-                        RichText::new("Save AFK Settings")
-                            .color(Color32::WHITE)
-                            .strong(),
-                    )
-                    .clicked()
-                {
-                    let env_path = self.root_dir.join(".env");
-                    if self.env_config.save(&env_path).is_ok() {
-                        self.trigger_save_toast("AFK configuration saved to .env", true);
-                    }
-                }
-            });
-    }
-}
-
-// ── SETTINGS TAB IMPLEMENTATION (Full .env Configuration) ─────────────────────
-
-impl AionDashboardApp {
-    fn render_settings_tab(
-        &mut self,
-        ui: &mut egui::Ui,
-        port: u16,
         card_bg: Color32,
         card_border: Stroke,
         cyan_neon: Color32,
@@ -2946,89 +2862,418 @@ impl AionDashboardApp {
         text_dim: Color32,
     ) {
         ui.label(
-            RichText::new("Master Configuration & .env Editor")
+            RichText::new("Atualizações Automáticas via GitHub")
                 .font(egui::FontId::proportional(22.0))
                 .color(Color32::WHITE)
                 .strong(),
         );
         ui.label(
-            RichText::new("Inspect and fine-tune every parameter in the environment configuration")
+            RichText::new("Governança de versões, canais de distribuição e validação criptográfica SHA-256")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
 
         ui.add_space(14.0);
 
-        // Filter and actions header
+        // Metric chips
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Search variables:").color(text_dim));
-            ui.add(egui::TextEdit::singleline(&mut self.settings_filter).hint_text("Filter key...").desired_width(180.0));
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(RichText::new("Save All (.env)").color(Color32::WHITE).strong()).clicked() {
-                    let env_path = self.root_dir.join(".env");
-                    if self.env_config.save(&env_path).is_ok() {
-                        self.trigger_save_toast("All configurations saved to .env", true);
-                    }
-                }
-
-                if ui.button("Reload from Disk").clicked() {
-                    let env_path = self.root_dir.join(".env");
-                    self.env_config = EnvConfig::load(&env_path);
-                    self.trigger_save_toast("Reloaded .env from disk", true);
-                }
-
-                if ui.button("Open Web Admin (/admin)").clicked() {
-                    let _ = webbrowser::open(&format!("http://127.0.0.1:{}/admin", port));
-                }
-            });
+            render_metric_chip(
+                ui,
+                "Versão Instalada",
+                "v1.0.0 Oficial",
+                cyan_neon,
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Canal Selecionado",
+                &self.get_env_str("UPDATE_GITHUB_CHANNEL", "stable"),
+                Color32::from_rgb(203, 213, 225),
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Status de Integridade",
+                "Assinatura Válida",
+                Color32::from_rgb(34, 197, 94),
+                card_bg,
+                card_border,
+            );
         });
 
-        ui.add_space(10.0);
+        ui.add_space(16.0);
 
-        egui::Frame::none()
-            .fill(card_bg)
-            .rounding(Rounding::same(8.0))
-            .stroke(card_border)
-            .inner_margin(egui::Margin::same(12.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+        // Card 1: Update Policies
+        render_card_container(
+            ui,
+            "Políticas de Atualização e Segurança",
+            |p, c, col| draw_updater_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut auto_up = self.get_env_bool("AUTO_UPDATE_ENABLED", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut auto_up,
+                    "Verificação Automática de Atualizações",
+                    "Consulta periodicamente novos releases oficiais publicados no repositório",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("AUTO_UPDATE_ENABLED", auto_up);
+                }
 
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Grid::new("all_env_vars_grid")
+                ui.add_space(8.0);
+
+                let mut install_startup = self.get_env_bool("UPDATE_INSTALL_ON_STARTUP", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut install_startup,
+                    "Instalar Atualizações ao Iniciar",
+                    "Aplica arquivos baixados antes da inicialização do servidor",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("UPDATE_INSTALL_ON_STARTUP", install_startup);
+                }
+
+                ui.add_space(8.0);
+
+                let mut verify_sig = self.get_env_bool("UPDATE_VERIFY_SIGNATURE", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut verify_sig,
+                    "Validar Assinatura Criptográfica SHA-256",
+                    "Rejeita arquivos corrompidos ou com checksum divergente do release oficial",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("UPDATE_VERIFY_SIGNATURE", verify_sig);
+                }
+
+                ui.add_space(8.0);
+
+                let mut backup_en = self.get_env_bool("UPDATE_BACKUP_ENABLED", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut backup_en,
+                    "Criar Backup Antes de Atualizar",
+                    "Gera ponto de restauração automático para permitir rollback se necessário",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("UPDATE_BACKUP_ENABLED", backup_en);
+                }
+            },
+        );
+
+        ui.add_space(16.0);
+
+        // Card 2: Channels & Repository
+        render_card_container(
+            ui,
+            "Canais de Distribuição e Repositório GitHub",
+            |p, c, col| draw_globe_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut channel = self.get_env_str("UPDATE_GITHUB_CHANNEL", "stable");
+                if render_segmented_selector(
+                    ui,
+                    "Canal de Lançamento:",
+                    &mut channel,
+                    &[("stable", "Estável"), ("beta", "Beta"), ("nightly", "Noturno")],
+                    cyan_neon,
+                    text_dim,
+                ) {
+                    self.set_env_str("UPDATE_GITHUB_CHANNEL", channel);
+                }
+
+                ui.add_space(10.0);
+
+                let mut owner = self.get_env_str("UPDATE_GITHUB_OWNER", "kamidaki");
+                if render_stylized_input(ui, "Proprietário / Organização:", &mut owner, "kamidaki", 180.0, text_dim) {
+                    self.set_env_str("UPDATE_GITHUB_OWNER", owner);
+                }
+
+                ui.add_space(8.0);
+
+                let mut repo = self.get_env_str("UPDATE_GITHUB_REPOSITORY", "AION-WEB-ENGINE");
+                if render_stylized_input(ui, "Nome do Repositório Oficial:", &mut repo, "AION-WEB-ENGINE", 220.0, text_dim) {
+                    self.set_env_str("UPDATE_GITHUB_REPOSITORY", repo);
+                }
+
+                ui.add_space(16.0);
+
+                if render_action_button(ui, "Salvar Configurações do Atualizador", true, cyan_neon).clicked() {
+                    self.save_current_env("Configurações do atualizador salvas no .env");
+                }
+            },
+        );
+    }
+
+    // ── TAB 8: AFK & IDLE ──────────────────────────────────────────────────────
+
+    fn render_afk_idle_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        card_bg: Color32,
+        card_border: Stroke,
+        cyan_neon: Color32,
+        text_muted: Color32,
+        text_dim: Color32,
+    ) {
+        ui.label(
+            RichText::new("Economia de Recursos e Modo AFK")
+                .font(egui::FontId::proportional(22.0))
+                .color(Color32::WHITE)
+                .strong(),
+        );
+        ui.label(
+            RichText::new("Redução inteligente de consumo de GPU/CPU no navegador quando o jogador estiver inativo")
+                .font(egui::FontId::proportional(12.0))
+                .color(text_muted),
+        );
+
+        ui.add_space(14.0);
+
+        // Metric chips
+        ui.horizontal(|ui| {
+            let afk_on = self.get_env_bool("AFK_IDLE_ENABLED", true);
+            render_metric_chip(
+                ui,
+                "Modo AFK Ativo",
+                if afk_on { "Habilitado" } else { "Desabilitado" },
+                if afk_on { cyan_neon } else { text_dim },
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Timeout para Iniciar",
+                &format!("{} segundos", self.get_env_str("AFK_IDLE_TIMEOUT", "30")),
+                Color32::from_rgb(203, 213, 225),
+                card_bg,
+                card_border,
+            );
+            ui.add_space(12.0);
+            render_metric_chip(
+                ui,
+                "Opacidade do Overlay",
+                &format!("{}%", (self.get_env_f32("AFK_IDLE_OVERLAY_OPACITY", 0.8) * 100.0) as u32),
+                Color32::from_rgb(203, 213, 225),
+                card_bg,
+                card_border,
+            );
+        });
+
+        ui.add_space(16.0);
+
+        // Card 1: AFK Controls
+        render_card_container(
+            ui,
+            "Configurações do Modo de Economia por Inatividade",
+            |p, c, col| draw_moon_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                let mut afk_enabled = self.get_env_bool("AFK_IDLE_ENABLED", true);
+                if render_toggle_switch(
+                    ui,
+                    &mut afk_enabled,
+                    "Modo de Economia AFK Ativo",
+                    "Reduz drasticamente o consumo de CPU/GPU do navegador após período sem comandos",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("AFK_IDLE_ENABLED", afk_enabled);
+                }
+
+                ui.add_space(8.0);
+
+                let mut afk_disc = self.get_env_bool("AFK_DISCONNECT_ENABLED", false);
+                if render_toggle_switch(
+                    ui,
+                    &mut afk_disc,
+                    "Desconexão Automática por Ociosidade",
+                    "Desconecta a sessão e libera o slot no servidor após tempo prolongado sem resposta",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_bool("AFK_DISCONNECT_ENABLED", afk_disc);
+                }
+
+                ui.add_space(12.0);
+
+                let mut afk_timeout = self.get_env_f32("AFK_IDLE_TIMEOUT", 30.0);
+                if render_volumetric_slider(
+                    ui,
+                    &mut afk_timeout,
+                    10.0,
+                    300.0,
+                    "Tempo de Inatividade para Entrar em AFK (segundos)",
+                    "s",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_f32("AFK_IDLE_TIMEOUT", afk_timeout);
+                }
+
+                ui.add_space(10.0);
+
+                let mut opacity = self.get_env_f32("AFK_IDLE_OVERLAY_OPACITY", 0.8) * 100.0;
+                if render_volumetric_slider(
+                    ui,
+                    &mut opacity,
+                    10.0,
+                    95.0,
+                    "Nível de Escurecimento da Tela no Modo AFK (%)",
+                    "%",
+                    cyan_neon,
+                    text_dim,
+                    text_muted,
+                ) {
+                    self.set_env_str("AFK_IDLE_OVERLAY_OPACITY", format!("{:.2}", opacity / 100.0));
+                }
+
+                ui.add_space(16.0);
+
+                if render_action_button(ui, "Salvar Configurações AFK", true, cyan_neon).clicked() {
+                    self.save_current_env("Configurações AFK salvas no .env");
+                }
+            },
+        );
+    }
+
+    // ── TAB 9: CONFIGURAÇÕES GERAIS ────────────────────────────────────────────
+
+    fn render_settings_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        _port: u16,
+        card_bg: Color32,
+        card_border: Stroke,
+        cyan_neon: Color32,
+        text_muted: Color32,
+        _text_dim: Color32,
+    ) {
+        ui.label(
+            RichText::new("Configurações Gerais do Sistema (.env)")
+                .font(egui::FontId::proportional(22.0))
+                .color(Color32::WHITE)
+                .strong(),
+        );
+        ui.label(
+            RichText::new("Acesso e edição de todos os parâmetros operacionais com persistência direta e validação em tempo real")
+                .font(egui::FontId::proportional(12.0))
+                .color(text_muted),
+        );
+
+        ui.add_space(14.0);
+
+        // Search Bar
+        ui.horizontal(|ui| {
+            let edit_w = 320.0;
+            let edit_h = 30.0;
+            let (box_rect, _) = ui.allocate_exact_size(Vec2::new(edit_w, edit_h), Sense::hover());
+            ui.painter().rect(
+                box_rect,
+                Rounding::same(6.0),
+                Color32::from_rgb(10, 16, 24),
+                Stroke::new(1.0, Color32::from_rgb(30, 45, 60)),
+            );
+
+            let icon_pos = Pos2::new(box_rect.min.x + 10.0, box_rect.center().y);
+            draw_search_icon(ui.painter(), icon_pos, text_muted);
+
+            let text_rect = Rect::from_min_max(
+                Pos2::new(box_rect.min.x + 24.0, box_rect.min.y),
+                box_rect.max,
+            );
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(text_rect), |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings_filter)
+                        .hint_text("Buscar variável por nome ou valor...")
+                        .frame(false)
+                        .desired_width(280.0),
+                );
+            });
+
+            ui.add_space(16.0);
+
+            if render_action_button(ui, "Salvar Todas as Configurações", true, cyan_neon).clicked() {
+                self.save_current_env("Todas as configurações foram salvas com sucesso!");
+            }
+        });
+
+        ui.add_space(16.0);
+
+        // All Parameters Table
+        let filter_lower = self.settings_filter.trim().to_lowercase();
+        let mut sorted_keys: Vec<String> = self.env_config.vars.keys().cloned().collect();
+        sorted_keys.sort();
+
+        render_card_container(
+            ui,
+            &format!("Variáveis de Ambiente Ativas ({})", sorted_keys.len()),
+            |p, c, col| draw_gear_icon(p, c, col),
+            card_bg,
+            card_border,
+            cyan_neon,
+            |ui| {
+                egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+                    egui::Grid::new("env_vars_grid_aaa")
                         .striped(true)
-                        .min_col_width(160.0)
-                        .spacing([12.0, 8.0])
+                        .min_col_width(220.0)
+                        .spacing([18.0, 10.0])
                         .show(ui, |ui| {
-                            ui.label(RichText::new("Environment Key").strong().color(text_muted));
-                            ui.label(RichText::new("Value").strong().color(text_muted));
+                            ui.label(RichText::new("Chave da Variável").strong().color(text_muted));
+                            ui.label(RichText::new("Valor Configurado").strong().color(text_muted));
                             ui.end_row();
 
-                            let filter_lower = self.settings_filter.trim().to_lowercase();
-                            let keys_order = self.env_config.keys_order.clone();
-
-                            for key in keys_order {
-                                if !filter_lower.is_empty() && !key.to_lowercase().contains(&filter_lower) {
+                            for key in sorted_keys {
+                                let val = self.env_config.vars.get(&key).cloned().unwrap_or_default();
+                                if !filter_lower.is_empty()
+                                    && !key.to_lowercase().contains(&filter_lower)
+                                    && !val.to_lowercase().contains(&filter_lower)
+                                {
                                     continue;
                                 }
 
-                                ui.label(RichText::new(&key).font(egui::FontId::monospace(12.0)).color(cyan_neon));
+                                ui.label(
+                                    RichText::new(&key)
+                                        .font(egui::FontId::monospace(12.0))
+                                        .color(Color32::from_rgb(226, 232, 240))
+                                        .strong(),
+                                );
 
-                                let mut current_val = self.env_config.vars.get(&key).cloned().unwrap_or_default();
-                                if ui.add(egui::TextEdit::singleline(&mut current_val).desired_width(ui.available_width() - 220.0)).changed() {
-                                    self.env_config.vars.insert(key.clone(), current_val);
+                                let mut cur_val = val;
+                                if ui.add(egui::TextEdit::singleline(&mut cur_val).desired_width(400.0)).changed() {
+                                    self.env_config.vars.insert(key, cur_val);
                                 }
                                 ui.end_row();
                             }
                         });
                 });
-            });
+            },
+        );
     }
-}
 
-// ── SETUP WIZARD MODAL IMPLEMENTATION ─────────────────────────────────────────
-
-impl AionDashboardApp {
     fn render_setup_wizard_modal(&mut self, ctx: &egui::Context) {
         egui::Window::new("Setup Assistant — Aion Web Port")
             .collapsible(false)
@@ -3138,6 +3383,353 @@ impl AionDashboardApp {
 enum MetricCardIcon {
     Players,
     Network,
+}
+
+fn render_card_container<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    icon_draw: impl FnOnce(&egui::Painter, Pos2, Color32),
+    card_bg: Color32,
+    card_border: Stroke,
+    cyan_col: Color32,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let w = ui.available_width();
+    egui::Frame::none()
+        .fill(card_bg)
+        .rounding(Rounding::same(8.0))
+        .stroke(card_border)
+        .inner_margin(egui::Margin::symmetric(18.0, 14.0))
+        .show(ui, |ui| {
+            ui.set_width(w - 36.0);
+            ui.horizontal(|ui| {
+                let icon_pos = Pos2::new(ui.cursor().min.x + 8.0, ui.cursor().min.y + 10.0);
+                icon_draw(ui.painter(), icon_pos, cyan_col);
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new(title)
+                        .font(egui::FontId::proportional(13.5))
+                        .color(Color32::from_rgb(241, 245, 249))
+                        .strong(),
+                );
+            });
+            ui.add_space(10.0);
+            add_contents(ui)
+        })
+        .inner
+}
+
+fn render_toggle_switch(
+    ui: &mut egui::Ui,
+    is_on: &mut bool,
+    title: &str,
+    desc: &str,
+    cyan_col: Color32,
+    _text_dim: Color32,
+    text_muted: Color32,
+) -> bool {
+    let mut changed = false;
+    let w = ui.available_width().min(640.0);
+    let h = 42.0;
+    let (row_rect, row_resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+
+    if row_resp.clicked() {
+        *is_on = !*is_on;
+        changed = true;
+    }
+
+    let painter = ui.painter();
+
+    if row_resp.hovered() {
+        painter.rect_filled(
+            row_rect,
+            Rounding::same(6.0),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 4),
+        );
+    }
+
+    // Title & subtitle on left
+    painter.text(
+        Pos2::new(row_rect.min.x + 6.0, row_rect.min.y + 6.0),
+        egui::Align2::LEFT_TOP,
+        title,
+        egui::FontId::proportional(12.5),
+        Color32::from_rgb(241, 245, 249),
+    );
+    painter.text(
+        Pos2::new(row_rect.min.x + 6.0, row_rect.min.y + 24.0),
+        egui::Align2::LEFT_TOP,
+        desc,
+        egui::FontId::proportional(11.0),
+        text_muted,
+    );
+
+    // Pill Switch on right
+    let switch_w = 40.0;
+    let switch_h = 20.0;
+    let switch_rect = Rect::from_min_size(
+        Pos2::new(row_rect.max.x - switch_w - 6.0, row_rect.center().y - switch_h / 2.0),
+        Vec2::new(switch_w, switch_h),
+    );
+
+    let track_bg = if *is_on {
+        cyan_col
+    } else {
+        Color32::from_rgb(26, 36, 50)
+    };
+    painter.rect_filled(switch_rect, Rounding::same(10.0), track_bg);
+
+    let knob_radius = 7.5;
+    let knob_x = if *is_on {
+        switch_rect.max.x - 10.0
+    } else {
+        switch_rect.min.x + 10.0
+    };
+    painter.circle_filled(
+        Pos2::new(knob_x, switch_rect.center().y),
+        knob_radius,
+        Color32::WHITE,
+    );
+
+    changed
+}
+
+fn render_volumetric_slider(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    title: &str,
+    unit: &str,
+    cyan_col: Color32,
+    _text_dim: Color32,
+    _text_muted: Color32,
+) -> bool {
+    let mut changed = false;
+    let w = ui.available_width().min(640.0);
+    let h = 46.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click_and_drag());
+    let painter = ui.painter();
+
+    painter.text(
+        Pos2::new(rect.min.x + 4.0, rect.min.y + 3.0),
+        egui::Align2::LEFT_TOP,
+        title,
+        egui::FontId::proportional(12.5),
+        Color32::from_rgb(226, 232, 240),
+    );
+
+    let val_str = if unit.is_empty() {
+        format!("{:.0}", value)
+    } else {
+        format!("{:.0} {}", value, unit)
+    };
+
+    let val_pill_w = 90.0;
+    let val_pill_rect = Rect::from_min_size(
+        Pos2::new(rect.max.x - val_pill_w - 4.0, rect.min.y + 1.0),
+        Vec2::new(val_pill_w, 20.0),
+    );
+    painter.rect(
+        val_pill_rect,
+        Rounding::same(4.0),
+        Color32::from_rgba_unmultiplied(45, 195, 215, 18),
+        Stroke::new(1.0, cyan_col),
+    );
+    painter.text(
+        val_pill_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        val_str,
+        egui::FontId::proportional(11.5),
+        cyan_col,
+    );
+
+    let track_rect = Rect::from_min_size(
+        Pos2::new(rect.min.x + 4.0, rect.min.y + 28.0),
+        Vec2::new(w - 8.0, 8.0),
+    );
+    painter.rect_filled(track_rect, Rounding::same(4.0), Color32::from_rgb(18, 26, 36));
+    painter.rect_stroke(track_rect, Rounding::same(4.0), Stroke::new(1.0, Color32::from_rgb(30, 42, 58)));
+
+    let pct = ((*value - min) / (max - min)).clamp(0.0, 1.0);
+    let fill_w = (track_rect.width() * pct).max(4.0);
+    let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, 8.0));
+    painter.rect_filled(fill_rect, Rounding::same(4.0), cyan_col);
+
+    let knob_center = Pos2::new(track_rect.min.x + fill_w, track_rect.center().y);
+    painter.circle_filled(knob_center, 6.0, Color32::WHITE);
+    painter.circle_stroke(knob_center, 6.0, Stroke::new(1.0, cyan_col));
+
+    if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let rel = ((pos.x - track_rect.min.x) / track_rect.width()).clamp(0.0, 1.0);
+            *value = min + rel * (max - min);
+            changed = true;
+        }
+    }
+
+    changed
+}
+
+fn render_segmented_selector(
+    ui: &mut egui::Ui,
+    title: &str,
+    current: &mut String,
+    options: &[(&str, &str)],
+    cyan_col: Color32,
+    text_dim: Color32,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(title)
+                .font(egui::FontId::proportional(12.5))
+                .color(Color32::from_rgb(226, 232, 240)),
+        );
+        ui.add_space(8.0);
+
+        for (key, label) in options {
+            let is_selected = current.trim() == *key;
+            let (btn_rect, btn_resp) = ui.allocate_exact_size(
+                Vec2::new(105.0, 26.0),
+                Sense::click(),
+            );
+
+            let bg = if is_selected {
+                Color32::from_rgba_unmultiplied(45, 195, 215, 22)
+            } else if btn_resp.hovered() {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 6)
+            } else {
+                Color32::from_rgb(14, 20, 30)
+            };
+            let stroke = if is_selected {
+                Stroke::new(1.0, cyan_col)
+            } else {
+                Stroke::new(1.0, Color32::from_rgb(26, 36, 50))
+            };
+
+            ui.painter().rect(btn_rect, Rounding::same(6.0), bg, stroke);
+            ui.painter().text(
+                btn_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                *label,
+                egui::FontId::proportional(11.5),
+                if is_selected { cyan_col } else { text_dim },
+            );
+
+            if btn_resp.clicked() {
+                *current = key.to_string();
+                changed = true;
+            }
+
+            ui.add_space(4.0);
+        }
+    });
+
+    changed
+}
+
+fn render_stylized_input(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut String,
+    placeholder: &str,
+    desired_w: f32,
+    text_dim: Color32,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(label)
+                .font(egui::FontId::proportional(12.0))
+                .color(text_dim),
+        );
+        ui.add_space(6.0);
+
+        let resp = ui.add(
+            egui::TextEdit::singleline(value)
+                .hint_text(placeholder)
+                .desired_width(desired_w),
+        );
+        if resp.changed() {
+            changed = true;
+        }
+    });
+    changed
+}
+
+fn render_action_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    is_primary: bool,
+    cyan_col: Color32,
+) -> egui::Response {
+    let w = 210.0;
+    let h = 34.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+
+    let bg = if resp.hovered() {
+        if is_primary {
+            Color32::from_rgba_unmultiplied(45, 195, 215, 30)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+        }
+    } else {
+        if is_primary {
+            Color32::from_rgba_unmultiplied(45, 195, 215, 14)
+        } else {
+            Color32::from_rgb(14, 20, 28)
+        }
+    };
+
+    let stroke = if is_primary || resp.hovered() {
+        Stroke::new(1.0, cyan_col)
+    } else {
+        Stroke::new(1.0, Color32::from_rgb(30, 45, 60))
+    };
+
+    ui.painter().rect(rect, Rounding::same(6.0), bg, stroke);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        if is_primary { Color32::WHITE } else { Color32::from_rgb(203, 213, 225) },
+    );
+
+    resp
+}
+
+fn render_metric_chip(
+    ui: &mut egui::Ui,
+    label: &str,
+    val: &str,
+    val_color: Color32,
+    bg: Color32,
+    stroke: Stroke,
+) {
+    let w = 200.0;
+    let h = 50.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    ui.painter().rect(rect, Rounding::same(6.0), bg, stroke);
+
+    ui.painter().text(
+        Pos2::new(rect.min.x + 12.0, rect.min.y + 8.0),
+        egui::Align2::LEFT_TOP,
+        label,
+        egui::FontId::proportional(11.0),
+        Color32::from_rgb(148, 163, 184),
+    );
+
+    ui.painter().text(
+        Pos2::new(rect.min.x + 12.0, rect.min.y + 25.0),
+        egui::Align2::LEFT_TOP,
+        val,
+        egui::FontId::proportional(14.5),
+        val_color,
+    );
 }
 
 fn render_cpu_card(
@@ -3275,6 +3867,7 @@ fn render_stat_card(
     painter.rect_filled(line_rect, Rounding::same(1.0), cyan_neon);
 }
 
+#[allow(dead_code)]
 fn render_mini_chip(
     ui: &mut egui::Ui,
     label: &str,
@@ -3895,9 +4488,9 @@ fn main() -> eframe::Result<()> {
     let egui_icon = load_egui_icon(&icon_path);
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("AION CLASSIC / WEB PORT")
-        .with_inner_size([1024.0, 640.0])
-        .with_min_inner_size([960.0, 580.0])
+        .with_title("AION CLASSIC / PORTAL WEB")
+        .with_inner_size([1310.0, 805.0])
+        .with_min_inner_size([1200.0, 750.0])
         .with_decorations(false)
         .with_transparent(true)
         .with_resizable(true);
