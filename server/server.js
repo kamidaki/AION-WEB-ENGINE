@@ -1168,7 +1168,17 @@ const isMain = process.argv[1] && (
 );
 
 if (isMain && process.env.NODE_ENV !== 'test') {
-  startServerWithAutoPort(PORT).catch(err => {
+  (async () => {
+    if (gitHubUpdater.getConfig().installOnStartup && gitHubUpdater.hasStagedUpdate()) {
+      try {
+        console.log('[AION WEB RUNTIME] Pending update discovered in staging. Applying...');
+        await gitHubUpdater.applyUpdate(0);
+      } catch (upErr) {
+        console.error('[AION WEB RUNTIME] Failed to apply staged update on startup:', upErr.message);
+      }
+    }
+    return startServerWithAutoPort(PORT);
+  })().catch(err => {
     console.error('[AION WEB RUNTIME] Startup failure:', err.message);
   });
 }

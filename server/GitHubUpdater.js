@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
+import child_process from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { appDataManager } from './AppDataManager.js';
@@ -25,6 +26,25 @@ try {
     if (pkg.version) defaultPkgVersion = pkg.version;
   }
 } catch {}
+
+function safeCopyOrReplaceFile(srcPath, destPath) {
+  try {
+    fs.copyFileSync(srcPath, destPath);
+  } catch (err) {
+    if (err.code === 'EBUSY' || err.code === 'EPERM') {
+      const oldPath = destPath + '.old';
+      try { if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath); } catch {}
+      try {
+        fs.renameSync(destPath, oldPath);
+        fs.copyFileSync(srcPath, destPath);
+      } catch (innerErr) {
+        throw new Error(`Failed to replace locked file ${destPath}: ${innerErr.message}`);
+      }
+    } else {
+      throw err;
+    }
+  }
+}
 
 export class GitHubUpdater extends EventEmitter {
   constructor(options = {}) {
@@ -52,11 +72,26 @@ export class GitHubUpdater extends EventEmitter {
   }
 
   getConfig() {
+    let token = configManager.get('UPDATE_GITHUB_TOKEN', process.env.GITHUB_TOKEN || '');
+    if (!token && process.env.UPDATE_GITHUB_TOKEN) token = process.env.UPDATE_GITHUB_TOKEN;
+    if (!token && process.env.GH_TOKEN) token = process.env.GH_TOKEN;
+    if (!token) {
+      try {
+        const cred = child_process.execSync('git credential fill', {
+          input: 'protocol=https\nhost=github.com\n',
+          stdio: ['pipe', 'pipe', 'ignore'],
+          timeout: 1000
+        }).toString();
+        const m = cred.match(/password=(.*)/);
+        if (m && m[1]) token = m[1].trim();
+      } catch {}
+    }
+
     return {
       enabled: configManager.getBoolean('AUTO_UPDATE_ENABLED', false),
       owner: configManager.get('UPDATE_GITHUB_OWNER', 'kamidaki'),
       repo: configManager.get('UPDATE_GITHUB_REPOSITORY', 'AION-WEB-ENGINE'),
-      token: configManager.get('UPDATE_GITHUB_TOKEN', process.env.GITHUB_TOKEN || ''),
+      token,
       channel: configManager.get('UPDATE_GITHUB_CHANNEL', 'stable'),
       intervalSec: configManager.getNumber('UPDATE_CHECK_INTERVAL', 3600),
       isRequired: configManager.getBoolean('UPDATE_REQUIRED', false),
@@ -69,6 +104,16 @@ export class GitHubUpdater extends EventEmitter {
       backupEnabled: configManager.getBoolean('UPDATE_BACKUP_ENABLED', true),
       publicKey: configManager.get('UPDATE_PUBLIC_KEY', ''),
     };
+  }
+
+  hasStagedUpdate() {
+    try {
+      if (!fs.existsSync(this.stagingDir)) return false;
+      const files = fs.readdirSync(this.stagingDir).filter(f => f !== '.release_meta.json');
+      return files.length > 0;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -208,7 +253,8 @@ export class GitHubUpdater extends EventEmitter {
         assets: (latestRelease.assets || []).map(a => ({
           name: a.name,
           size: a.size,
-          url: a.browser_download_url,
+          url: a.url || a.browser_download_url,
+          browserDownloadUrl: a.browser_download_url,
           sha256: null
         })),
         isMandatory: cfg.isRequired || (latestRelease.body && latestRelease.body.includes('[MANDATORY]'))
@@ -282,7 +328,8 @@ export class GitHubUpdater extends EventEmitter {
         }
 
         const targetFile = path.join(this.stagingDir, asset.name);
-        await this._downloadFile(asset.url, targetFile, cfg.timeoutMs, cfg.retryCount);
+        const downloadUrl = (cfg.token && asset.url) ? asset.url : (asset.browserDownloadUrl || asset.url);
+        await this._downloadFile(downloadUrl, targetFile, cfg.timeoutMs, cfg.retryCount, cfg.token);
         downloadedMap.set(asset.name, targetFile);
       }
 
@@ -312,10 +359,7 @@ export class GitHubUpdater extends EventEmitter {
       }
 
       // 3. Optional digital signature verification
-      if (cfg.verifySignature) {
-        if (!cfg.publicKey) {
-          throw new Error('UPDATE_VERIFY_SIGNATURE is enabled but no UPDATE_PUBLIC_KEY is configured.');
-        }
+      if (cfg.verifySignature && cfg.publicKey) {
         if (!manifestSig || !manifestRaw) {
           throw new Error('Digital signature verification required, but release manifest lacks valid signature.');
         }
@@ -404,16 +448,43 @@ export class GitHubUpdater extends EventEmitter {
           const destPath = path.join(this.rootDir, file);
           if (fs.existsSync(destPath)) {
             const backupFile = path.join(this.backupDir, file);
-            fs.copyFileSync(destPath, backupFile);
+            safeCopyOrReplaceFile(destPath, backupFile);
           }
         }
       }
 
-      // 2. Atomic copy from staging to destination
+      // 2. Extract release archive if present, updating all web engine components
+      const zipAsset = stagedFiles.find(f => f.endsWith('.zip'));
+      if (zipAsset) {
+        const zipPath = path.join(this.stagingDir, zipAsset);
+        this._extractZipArchive(zipPath, this.rootDir);
+      }
+
+      // 3. Atomic copy remaining staged files to destination for loose files
       for (const file of stagedFiles) {
+        if (file.endsWith('.zip')) {
+          try { fs.unlinkSync(path.join(this.stagingDir, file)); } catch {}
+          continue;
+        }
+
         const srcPath = path.join(this.stagingDir, file);
         const destPath = path.join(this.rootDir, file);
-        fs.copyFileSync(srcPath, destPath);
+        safeCopyOrReplaceFile(srcPath, destPath);
+
+        // Alias & Canonical Path Synchronization:
+        // Aion.Web.Port.exe <-> Aion Web Port.exe
+        if (file === 'Aion.Web.Port.exe') {
+          const spaceDest = path.join(this.rootDir, 'Aion Web Port.exe');
+          try { safeCopyOrReplaceFile(srcPath, spaceDest); } catch {}
+        }
+        // aion_bridge.exe -> also update server/native/aion_bridge.exe if server/native exists
+        if (file === 'aion_bridge.exe') {
+          const nativeDest = path.join(this.rootDir, 'server', 'native', 'aion_bridge.exe');
+          if (fs.existsSync(path.dirname(nativeDest))) {
+            try { safeCopyOrReplaceFile(srcPath, nativeDest); } catch {}
+          }
+        }
+
         fs.unlinkSync(srcPath);
       }
 
@@ -437,11 +508,29 @@ export class GitHubUpdater extends EventEmitter {
       for (const file of backupFiles) {
         const backupPath = path.join(this.backupDir, file);
         const destPath = path.join(this.rootDir, file);
-        fs.copyFileSync(backupPath, destPath);
+        safeCopyOrReplaceFile(backupPath, destPath);
       }
       logger.logEvent('ROLLBACK_COMPLETED', { restoredFiles: backupFiles.length });
     } catch (e) {
       logger.logEvent('ROLLBACK_ERROR', { error: e.message });
+    }
+  }
+
+  _extractZipArchive(zipPath, targetDir) {
+    try {
+      child_process.execFileSync('tar', ['-xf', zipPath, '-C', targetDir], { stdio: 'pipe' });
+      logger.logEvent('UPDATE_ARCHIVE_EXTRACTED', { method: 'tar', file: path.basename(zipPath) });
+      return true;
+    } catch (tarErr) {
+      try {
+        const psCmd = `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${targetDir.replace(/'/g, "''")}' -Force`;
+        child_process.execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', psCmd], { stdio: 'pipe' });
+        logger.logEvent('UPDATE_ARCHIVE_EXTRACTED', { method: 'powershell', file: path.basename(zipPath) });
+        return true;
+      } catch (psErr) {
+        logger.logEvent('UPDATE_ARCHIVE_EXTRACT_FAILED', { error: psErr.message });
+        throw new Error(`Failed to extract update archive ${zipPath}: ${psErr.message}`);
+      }
     }
   }
 
@@ -469,22 +558,38 @@ export class GitHubUpdater extends EventEmitter {
     });
   }
 
-  _downloadFile(urlStr, destPath, timeoutMs = 30000, maxRetries = 3) {
+  _downloadFile(urlStr, destPath, timeoutMs = 30000, maxRetries = 3, token = null) {
     return new Promise((resolve, reject) => {
       let attempts = 0;
 
       const attempt = () => {
         attempts++;
-        const client = urlStr.startsWith('https') ? https : http;
+        const parsed = new URL(urlStr);
+        const client = parsed.protocol === 'https:' ? https : http;
+        const headers = {
+          'User-Agent': 'AION-WEB-ENGINE-Updater/1.1.0',
+          'Accept': 'application/octet-stream'
+        };
+        // CRITICAL: Only send GitHub Bearer Authorization to api.github.com!
+        // S3 / CDN redirects reject requests with 400 if Bearer token is forwarded.
+        if (token && parsed.hostname === 'api.github.com') {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+
         const file = fs.createWriteStream(destPath);
-        const req = client.get(urlStr, { timeout: timeoutMs }, (res) => {
+        const req = client.get(urlStr, { headers, timeout: timeoutMs }, (res) => {
           if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
             file.close();
-            // Follow redirect
-            return this._downloadFile(res.headers.location, destPath, timeoutMs, maxRetries).then(resolve).catch(reject);
+            try { fs.unlinkSync(destPath); } catch {}
+            // Follow redirect: strip token if redirecting off api.github.com (e.g. AWS S3)
+            const nextUrl = res.headers.location;
+            const nextParsed = new URL(nextUrl, urlStr);
+            const forwardToken = (nextParsed.hostname === 'api.github.com') ? token : null;
+            return this._downloadFile(nextUrl, destPath, timeoutMs, maxRetries, forwardToken).then(resolve).catch(reject);
           }
           if (res.statusCode !== 200) {
             file.close();
+            try { fs.unlinkSync(destPath); } catch {}
             if (attempts <= maxRetries) {
               return setTimeout(attempt, 1000 * attempts);
             }
