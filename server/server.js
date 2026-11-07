@@ -223,19 +223,30 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 3. Sliding Window Rate Limiting (Requirement 5.1)
-  if (pathname.startsWith('/api/') && !securityShield.checkRateLimit(effectiveIp)) {
-    logger.logEvent('SECURITY_BLOCKED', {
-      ip: effectiveIp,
-      reason: 'RATE_LIMIT_EXCEEDED',
-      path: pathname
-    });
-    res.writeHead(429, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Retry-After': '60'
-    });
-    res.end(JSON.stringify({ ok: false, error: 'Too Many Requests (Rate limit exceeded)' }));
-    return;
+  // 3. Sliding Window Rate Limiting (Requirement 5.1 & Dedicated Streaming Pipeline)
+  if (pathname.startsWith('/api/')) {
+    const hasActiveSession = !!(
+      req.headers['x-aion-client-token'] ||
+      req.headers['x-aion-session-id'] ||
+      parsedUrl.searchParams.get('sessionId') ||
+      sessionManager.activeSessions.size > 0
+    );
+    const rateCheck = securityShield.evaluateRateLimit(effectiveIp, pathname, { hasActiveSession });
+    if (!rateCheck.allowed) {
+      if (rateCheck.newlyBlocked) {
+        logger.logEvent('SECURITY_BLOCKED', {
+          ip: effectiveIp,
+          reason: rateCheck.reason || 'RATE_LIMIT_EXCEEDED',
+          path: pathname
+        });
+      }
+      res.writeHead(429, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Retry-After': '60'
+      });
+      res.end(JSON.stringify({ ok: false, error: 'Too Many Requests (Rate limit exceeded)' }));
+      return;
+    }
   }
 
   // CORS preflight
@@ -986,6 +997,27 @@ const server = http.createServer(async (req, res) => {
 
 server.on('error', (err) => {
   console.error('[AION WEB RUNTIME] HTTP server error:', err.message);
+});
+
+server.requestTimeout = securityShield.requestTimeoutMs || 15000;
+server.headersTimeout = Math.max(16000, (securityShield.requestTimeoutMs || 15000) + 1000);
+server.timeout = securityShield.connectionTimeoutMs || 30000;
+server.keepAliveTimeout = 5000;
+
+server.on('connection', (socket) => {
+  let remoteIp = socket.remoteAddress || '127.0.0.1';
+  if (remoteIp.startsWith('::ffff:')) remoteIp = remoteIp.substring(7);
+  if (remoteIp === '::1') remoteIp = '127.0.0.1';
+
+  if (!securityShield.isLoopbackOrLan(remoteIp)) {
+    if (!securityShield.trackConnectionOpen(remoteIp)) {
+      socket.destroy();
+      return;
+    }
+    socket.on('close', () => {
+      securityShield.trackConnectionClose(remoteIp);
+    });
+  }
 });
 
 process.on('uncaughtException', (err) => {

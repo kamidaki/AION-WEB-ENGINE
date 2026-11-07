@@ -30,6 +30,7 @@ export class OperationalLogger extends EventEmitter {
     } catch {}
 
     this.fileStream = null;
+    this.lastAlertTimes = new Map();
     this._initFileStream();
   }
 
@@ -54,6 +55,17 @@ export class OperationalLogger extends EventEmitter {
   }
 
   logEvent(type, metadata = {}, message = '') {
+    if (type === 'SECURITY_BLOCKED') {
+      const key = `${metadata.ip || ''}:${metadata.reason || ''}`;
+      const now = Date.now();
+      const last = this.lastAlertTimes.get(key) || 0;
+      if (now - last < 10000) {
+        // Suppress flooding identical block events within 10 seconds
+        return;
+      }
+      this.lastAlertTimes.set(key, now);
+    }
+
     const timestamp = this._formatTime();
     
     // Sanitize any sensitive tokens or passwords

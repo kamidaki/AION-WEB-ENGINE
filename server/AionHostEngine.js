@@ -95,6 +95,40 @@ export class AionHostEngine {
       return this.cachedProcess;
     }
 
+    // Fast check: if gamePid is known, test with zero-cost signal 0 check
+    if (this.gamePid) {
+      try {
+        process.kill(this.gamePid, 0);
+        // Process is actively running on the OS
+        this.lastProcessCheck = now;
+        this.gameLaunched = true;
+        this.cachedProcess = {
+          running: true,
+          pid: this.gamePid,
+          image: (this.cachedProcess && this.cachedProcess.image) || 'aion.bin',
+          memory: (this.cachedProcess && this.cachedProcess.memory) || 'Ativo'
+        };
+        return this.cachedProcess;
+      } catch (e) {
+        if (e.code === 'EPERM') {
+          // Process exists on OS under another context/elevation
+          this.lastProcessCheck = now;
+          this.gameLaunched = true;
+          this.cachedProcess = {
+            running: true,
+            pid: this.gamePid,
+            image: (this.cachedProcess && this.cachedProcess.image) || 'aion.bin',
+            memory: (this.cachedProcess && this.cachedProcess.memory) || 'Ativo'
+          };
+          return this.cachedProcess;
+        }
+        // Process exited (ESRCH)
+        this.gamePid = null;
+        this.gameLaunched = false;
+        this.cachedProcess = { running: false };
+      }
+    }
+
     try {
       let matchedOutput = null;
       let binaryName = 'aion.bin';
@@ -104,7 +138,7 @@ export class AionHostEngine {
           const out = execSync(`tasklist /fi "imagename eq ${img}" /nh`, {
             encoding: 'utf-8',
             stdio: ['pipe', 'pipe', 'ignore'],
-            timeout: 1500,
+            timeout: 2500,
             windowsHide: true
           }).trim();
           if (out && out.toLowerCase().includes(img)) {
@@ -171,13 +205,39 @@ export class AionHostEngine {
     }
 
     return new Promise((resolve) => {
-      exec(`python "${this.launchScript}" "${effectiveRoot}" ${headless ? '' : '--desktop'}`, {
+      const pythonArgs = [this.launchScript, effectiveRoot];
+      if (!headless) {
+        pythonArgs.push('--desktop');
+      }
+
+      const procChild = spawn('python', pythonArgs, {
         cwd: effectiveRoot,
-        timeout: 5000
-      }, (err, stdout) => {
-        if (err || (stdout && stdout.includes('FAILED:'))) {
-          console.warn('[AionHostEngine] Python launcher error, using fallback:', err?.message || stdout);
-          // Fallback execution
+        windowsHide: true,
+        env: {
+          ...process.env,
+          PYTHONIOENCODING: 'utf-8'
+        }
+      });
+
+      let stdoutData = '';
+      let stderrData = '';
+
+      procChild.stdout.on('data', (d) => { stdoutData += d.toString(); });
+      procChild.stderr.on('data', (d) => { stderrData += d.toString(); });
+
+      const onFinished = async (code) => {
+        let spawnedPid = null;
+        const match = stdoutData.match(/SUCCESS:(\d+)/);
+        if (match) {
+          spawnedPid = parseInt(match[1], 10);
+          this.gamePid = spawnedPid;
+          this.gameLaunched = true;
+        }
+
+        const isFailed = code !== 0 || stdoutData.includes('FAILED:') || (!spawnedPid && !stdoutData.includes('SUCCESS:'));
+
+        if (isFailed && !this.checkProcess(true).running) {
+          console.warn('[AionHostEngine] Python launcher reported issue, attempting fallback execution:', stderrData || stdoutData);
           const fallbackCmd = (profile && profile.defaultStartCommand && !configManager.get('AION_BIN_START_COMMAND')) ? profile.defaultStartCommand : this.getStartCommand();
           try {
             const child = exec(`cmd /c "cd /d ${effectiveRoot} && start "" ${fallbackCmd}"`, {
@@ -190,38 +250,48 @@ export class AionHostEngine {
           }
         }
 
-        setTimeout(() => {
-          const updated = this.checkProcess(true);
-          if (updated && updated.running) {
-            this.gameLaunched = true;
-            this.gamePid = updated.pid;
-            logger.logEvent('GAME_STARTED', {
-              clientPath: effectiveRoot,
-              mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT',
-              pid: updated.pid
-            });
-            resolve({
-              success: true,
-              launched: true,
-              clientPath: activeClientPath,
-              process: updated
-            });
-          } else {
-            logger.logEvent('GAME_LAUNCH_FAILED', {
-              clientPath: effectiveRoot,
-              error: 'AION_PROCESS_NOT_RUNNING',
-              binary: profile ? profile.binaryRelative : 'bin64\\Aion.bin'
-            });
-            resolve({
-              success: false,
-              launched: false,
-              error: 'AION_PROCESS_NOT_RUNNING',
-              message: `Executável do Aion (${profile ? profile.binaryRelative : 'bin64\\Aion.bin'}) não permaneceu em execução no sistema operacional. Verifique o caminho em Configurações.`,
-              clientPath: activeClientPath,
-              process: updated
-            });
-          }
-        }, 1500);
+        // Retry polling loop up to 6 seconds (12 attempts of 500ms) to give game engine time to register
+        let updated = this.checkProcess(true);
+        for (let attempt = 0; attempt < 12 && (!updated || !updated.running); attempt++) {
+          await new Promise(r => setTimeout(r, 500));
+          updated = this.checkProcess(true);
+        }
+
+        if (updated && updated.running) {
+          this.gameLaunched = true;
+          this.gamePid = updated.pid;
+          logger.logEvent('GAME_STARTED', {
+            clientPath: effectiveRoot,
+            mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT',
+            pid: updated.pid
+          });
+          resolve({
+            success: true,
+            launched: true,
+            clientPath: activeClientPath,
+            process: updated
+          });
+        } else {
+          logger.logEvent('GAME_LAUNCH_FAILED', {
+            clientPath: effectiveRoot,
+            error: 'AION_PROCESS_NOT_RUNNING',
+            binary: profile ? profile.binaryRelative : 'bin64\\Aion.bin'
+          });
+          resolve({
+            success: false,
+            launched: false,
+            error: 'AION_PROCESS_NOT_RUNNING',
+            message: `Executável do Aion (${profile ? profile.binaryRelative : 'bin64\\Aion.bin'}) não permaneceu em execução no sistema operacional. Verifique o caminho em Configurações.`,
+            clientPath: activeClientPath,
+            process: updated
+          });
+        }
+      };
+
+      procChild.on('close', onFinished);
+      procChild.on('error', (err) => {
+        stderrData += err.message;
+        onFinished(1);
       });
     });
   }

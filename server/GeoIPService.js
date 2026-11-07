@@ -268,7 +268,7 @@ export class GeoIPService {
     }
 
     if (this.isTrustedProxy(remoteIp)) {
-      const cfIp = req.headers['cf-connecting-ip'];
+      const cfIp = req.headers['cf-connecting-ip'] || req.headers['true-client-ip'];
       if (cfIp) return cfIp.trim();
 
       const xff = req.headers['x-forwarded-for'];
@@ -286,23 +286,33 @@ export class GeoIPService {
    * Returns: { allowed: boolean, reason: string, country: string, isLan: boolean }
    */
   evaluate(req) {
+    let remoteIp = req.socket?.remoteAddress || '127.0.0.1';
+    if (remoteIp === '::1') {
+      remoteIp = '127.0.0.1';
+    } else if (remoteIp.startsWith('::ffff:')) {
+      remoteIp = remoteIp.substring(7);
+    }
+    const isFromTrustedProxy = this.isTrustedProxy(remoteIp);
+
     const effectiveIp = this.getEffectiveIp(req);
     const num = ipv4ToLong(effectiveIp);
     const isLan = (num !== null && isPrivateIpv4Long(num)) || effectiveIp === '127.0.0.1' || effectiveIp === '::1';
     let country = this.lookupCountry(effectiveIp);
 
-    // If Cloudflare passes cf-ipcountry header from edge
-    if (req.headers && req.headers['cf-ipcountry']) {
-      const cfCountry = req.headers['cf-ipcountry'].trim().toUpperCase();
-      if (cfCountry && cfCountry !== 'XX' && cfCountry !== 'T1') {
-        country = cfCountry;
+    // Accept Cloudflare edge headers ONLY if incoming socket connection is from a verified trusted proxy / Cloudflare edge
+    if (isFromTrustedProxy && req.headers) {
+      if (req.headers['cf-ipcountry']) {
+        const cfCountry = req.headers['cf-ipcountry'].trim().toUpperCase();
+        if (cfCountry && cfCountry !== 'XX' && cfCountry !== 'T1') {
+          country = cfCountry;
+        }
       }
-    }
 
-    // Cloudflare verified tunnel traffic fallback for country UNKNOWN when external access is enabled
-    const hasCloudflareHeaders = req.headers && (req.headers['cf-ray'] || req.headers['cf-connecting-ip']);
-    if (this.externalAccessEnabled && hasCloudflareHeaders && country === 'UNKNOWN') {
-      country = 'BR';
+      // Cloudflare verified tunnel traffic fallback for country UNKNOWN when external access is enabled
+      const hasCloudflareHeaders = req.headers['cf-ray'] || req.headers['cf-connecting-ip'] || req.headers['true-client-ip'];
+      if (this.externalAccessEnabled && hasCloudflareHeaders && country === 'UNKNOWN') {
+        country = 'BR';
+      }
     }
 
     // Rule 1: LAN Isolation Check

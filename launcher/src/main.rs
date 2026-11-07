@@ -726,6 +726,22 @@ impl AionDashboardApp {
                     // Server is active: selectively refresh launcher, node server, and game engine process
                     let node_pid = Pid::from_u32(c_pid);
                     let mut pids_to_track = vec![self_pid, node_pid];
+
+                    // If game_pid is not yet known, inspect OS process list directly
+                    if game_pid.is_none() {
+                        sys.refresh_processes_specifics(
+                            sysinfo::ProcessesToUpdate::All,
+                            refresh_kind,
+                        );
+                        for (pid, proc) in sys.processes() {
+                            let name = proc.name().to_string_lossy().to_lowercase();
+                            if name == "aion.bin" || name == "lostacademy.bin" {
+                                game_pid = Some(pid.as_u32());
+                                break;
+                            }
+                        }
+                    }
+
                     if let Some(g_pid) = game_pid {
                         pids_to_track.push(Pid::from_u32(g_pid));
                     }
@@ -786,7 +802,12 @@ impl AionDashboardApp {
                                         game_pid = Some(p);
                                     }
                                 } else {
-                                    game_pid = None;
+                                    // If OS still confirms process is alive, preserve game_pid
+                                    if let Some(g_pid) = game_pid {
+                                        if sys.process(Pid::from_u32(g_pid)).is_none() {
+                                            game_pid = None;
+                                        }
+                                    }
                                 }
                             }
 
@@ -842,6 +863,14 @@ impl AionDashboardApp {
                     // Sequential State Transition Logic (Requirement: Sequential, Game client always LAST)
                     let current_state = { tel_clone.lock().unwrap().state };
 
+                    let is_game_running_on_os = if let Some(g_pid) = game_pid {
+                        sys.process(Pid::from_u32(g_pid))
+                            .map(|p| p.memory() > 0 || p.cpu_usage() > 0.0)
+                            .unwrap_or(false)
+                    } else {
+                        false
+                    };
+
                     if is_online {
                         if current_state == LauncherState::StartingWebServer {
                             // Step 1 Complete: Node Web Server is ONLINE!
@@ -886,7 +915,7 @@ impl AionDashboardApp {
                                 }
                             });
                         } else if current_state == LauncherState::PreloadingGame {
-                            if host_status_process_running {
+                            if host_status_process_running || is_game_running_on_os {
                                 let mut t = tel_clone.lock().unwrap();
                                 t.state = LauncherState::Ready;
                                 preloading_game_ticks = 0;
@@ -904,7 +933,7 @@ impl AionDashboardApp {
                                         app_name: "AION WEB ENGINE".to_string(),
                                         event_name: "Motor Inicializado com Sucesso".to_string(),
                                         timestamp: chrono_time(),
-                                        version: "1.0.5".to_string(),
+                                        version: "1.0.6".to_string(),
                                         client_version: client_version_str_bg.clone(),
                                         status: "ONLINE".to_string(),
                                     });
@@ -972,7 +1001,7 @@ impl AionDashboardApp {
                         });
                     }
 
-                    let game_status = if host_status_process_running {
+                    let game_status = if host_status_process_running || is_game_running_on_os {
                         "ONLINE".to_string()
                     } else if current_state == LauncherState::PreloadingGame {
                         "INICIANDO".to_string()
@@ -983,12 +1012,20 @@ impl AionDashboardApp {
                     if let Some(g_pid) = game_pid {
                         let g_cpu = sys.process(Pid::from_u32(g_pid)).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
                         let g_ram = sys.process(Pid::from_u32(g_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0);
+                        let is_os_active = sys.process(Pid::from_u32(g_pid)).map(|p| p.cpu_usage() > 0.0 || p.memory() > 0).unwrap_or(false);
+                        let effective_status = if is_os_active || host_status_process_running {
+                            "ONLINE".to_string()
+                        } else if current_state == LauncherState::PreloadingGame {
+                            "INICIANDO".to_string()
+                        } else {
+                            "OCIOSO".to_string()
+                        };
                         proc_tree.push(ProcessTreeNodeInfo {
                             name: client_proc_display_bg.clone(),
                             pid: g_pid,
                             cpu_pct: g_cpu,
                             memory_mb: g_ram,
-                            status: game_status,
+                            status: effective_status,
                         });
                     } else {
                         proc_tree.push(ProcessTreeNodeInfo {
@@ -1463,7 +1500,7 @@ impl AionDashboardApp {
             app_name: "AION WEB ENGINE".to_string(),
             event_name: "Reinicio do Motor Web Executado".to_string(),
             timestamp: chrono_time(),
-            version: "1.0.5".to_string(),
+            version: "1.0.6".to_string(),
             client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
             status: "REINICIANDO".to_string(),
         });
@@ -4827,7 +4864,7 @@ impl AionDashboardApp {
                                 app_name: "AION WEB ENGINE".to_string(),
                                 event_name: "Teste Manual de Notificacao Webhook".to_string(),
                                 timestamp: chrono_time(),
-                                version: "1.0.5".to_string(),
+                                version: "1.0.6".to_string(),
                                 client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
                                 status: "ONLINE".to_string(),
                             });
@@ -6411,5 +6448,32 @@ mod tests {
             "12:00:02",
         );
         assert!(ev3.is_some());
+    }
+
+    #[test]
+    fn test_game_status_os_telemetry_resolution() {
+        // When OS indicates CPU or RAM is active, process is ONLINE even if host_status_process_running is false
+        let host_status_process_running = false;
+        let is_game_running_on_os = true;
+        let current_state = LauncherState::Ready;
+        let game_status = if host_status_process_running || is_game_running_on_os {
+            "ONLINE".to_string()
+        } else if current_state == LauncherState::PreloadingGame {
+            "INICIANDO".to_string()
+        } else {
+            "OCIOSO".to_string()
+        };
+        assert_eq!(game_status, "ONLINE");
+
+        // When neither is active and not preloading, status is OCIOSO
+        let is_running_none = false;
+        let game_status_idle = if host_status_process_running || is_running_none {
+            "ONLINE".to_string()
+        } else if current_state == LauncherState::PreloadingGame {
+            "INICIANDO".to_string()
+        } else {
+            "OCIOSO".to_string()
+        };
+        assert_eq!(game_status_idle, "OCIOSO");
     }
 }

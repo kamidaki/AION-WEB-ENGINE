@@ -195,7 +195,6 @@ def launch(client_path=None, headless=True):
 
     si = STARTUPINFOW()
     si.cb = ctypes.sizeof(STARTUPINFOW)
-    si.lpDesktop = 'WinSta0\\Default'
 
     if headless:
         # Hide initial window presentation to prevent graphical window pop-up on server monitor
@@ -207,7 +206,7 @@ def launch(client_path=None, headless=True):
 
     pi = PROCESS_INFORMATION()
 
-    # Create process as direct child (not DETACHED_PROCESS)
+    # Create process as direct child
     creation_flags = 0
 
     ret = kernel32.CreateProcessW(
@@ -235,6 +234,11 @@ def launch(client_path=None, headless=True):
     return pid
 
 if __name__ == '__main__':
+    if hasattr(sys.stdout, 'reconfigure'):
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except Exception:
+            pass
     path_arg = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('--') else os.environ.get('AION_CLIENT_PATH', '')
     is_headless = '--desktop' not in sys.argv
     launch(path_arg, is_headless)

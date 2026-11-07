@@ -18,7 +18,7 @@ const CONFIG = {
 // In-memory rate limiting cache for Edge execution contexts
 const ipRateLimit = new Map();
 
-function isRateLimited(ip, isApi) {
+function isRateLimited(ip, isApi, isStreaming) {
   const now = Date.now();
   let record = ipRateLimit.get(ip);
   if (!record) {
@@ -33,11 +33,17 @@ function isRateLimited(ip, isApi) {
   }
 
   record.count++;
+
+  // Streaming routes (canvas frames / user input) allow up to 3600 rpm (60 fps)
+  if (isStreaming) {
+    return record.count > 3600;
+  }
+
   if (record.count > CONFIG.MAX_REQUESTS_PER_MINUTE) {
     return true;
   }
 
-  // Strict API burst check
+  // Strict API burst check for general web/REST endpoints
   if (isApi) {
     record.apiRecent = record.apiRecent.filter(t => now - t < 10000);
     if (record.apiRecent.length >= CONFIG.API_BURST_LIMIT_PER_10S) {
@@ -74,6 +80,7 @@ export default {
     const userAgent = request.headers.get('User-Agent') || '';
     const isApi = url.pathname.startsWith('/api/');
     const isWs = url.pathname.startsWith('/ws/');
+    const isStreaming = url.pathname === '/api/game/frame' || url.pathname === '/api/game/input' || url.pathname === '/api/game/status';
 
     // 1. Block Automated Vulnerability Scanners
     if (isMaliciousUserAgent(userAgent)) {
@@ -86,7 +93,7 @@ export default {
     }
 
     // 3. Sliding-window Rate Limiting
-    if (isRateLimited(clientIp, isApi)) {
+    if (isRateLimited(clientIp, isApi, isStreaming)) {
       return new Response(JSON.stringify({
         error: 'Too Many Requests',
         message: 'Rate limit exceeded. Please wait a moment.'
@@ -100,7 +107,7 @@ export default {
     }
 
     // 4. WebSocket Upgrade Handling
-    if (isWs && request.headers.get('Upgrade') === 'websocket') {
+    if (isWs || request.headers.get('Upgrade') === 'websocket') {
       // Forward WebSocket connection directly to origin tunnel
       return fetch(request);
     }
