@@ -360,8 +360,8 @@ html, body {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 5px;
-  color: #d4af37;
-  text-shadow: 0 0 12px rgba(212, 175, 55, 0.5);
+  color: #e2e8f0;
+  text-shadow: 0 0 10px rgba(255, 255, 255, 0.2);
   text-transform: uppercase;
 }
 
@@ -413,8 +413,8 @@ html, body {
 .minimal-progress-fill {
   width: 0%;
   height: 100%;
-  background: linear-gradient(90deg, #c39a5c, #ffe8a1, #ffffff);
-  box-shadow: 0 0 14px rgba(255, 230, 160, 0.85);
+  background: linear-gradient(90deg, #00e5ff, #38bdf8, #ffffff);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.6);
   transition: width 0.3s ease-out;
 }
 

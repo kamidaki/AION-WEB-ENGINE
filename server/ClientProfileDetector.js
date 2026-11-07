@@ -12,7 +12,7 @@ export const CLIENT_VERSIONS = {
 
 export class ClientProfileDetector {
   static getKnownClientLocations() {
-    const drives = ['I:', 'D:', 'C:', 'E:'];
+    const drives = ['I:\\', 'D:\\', 'C:\\', 'E:\\'];
     const candidates = [];
     for (const d of drives) {
       candidates.push(path.join(d, 'Aion Live Clássico - América do Sul'));

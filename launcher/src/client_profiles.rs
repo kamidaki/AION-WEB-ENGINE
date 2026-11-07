@@ -132,6 +132,25 @@ pub fn detect_client_profile(path: &Path) -> Option<AionClientProfile> {
     None
 }
 
+/// Dynamically searches known drive letters and common directory structures for an authentic Aion client
+pub fn find_first_valid_client_path() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    for d in ["I:\\", "D:\\", "C:\\", "E:\\"] {
+        candidates.push(PathBuf::from(d).join("Aion Live Clássico - América do Sul"));
+        candidates.push(PathBuf::from(d).join("Aion Live Clássico - América do Sul").join("LostAcademy"));
+        candidates.push(PathBuf::from(d).join("LostAcademy"));
+        candidates.push(PathBuf::from(d).join("Program Files (x86)").join("Gameforge").join("aionclassic"));
+        candidates.push(PathBuf::from(d).join("Gameforge").join("aionclassic"));
+        candidates.push(PathBuf::from(d).join("Gameforge").join("Aion Classic"));
+    }
+    for c in candidates {
+        if c.exists() && detect_client_profile(&c).is_some() {
+            return Some(c);
+        }
+    }
+    None
+}
+
 /// Returns true if a given process image name belongs to any supported Aion client engine
 pub fn is_aion_process_name(name: &str) -> bool {
     let lower = name.to_lowercase();
@@ -140,3 +159,4 @@ pub fn is_aion_process_name(name: &str) -> bool {
 
 /// List of all executable image names to safely terminate on shutdown or restart
 pub const AION_CLIENT_PROCESS_NAMES: &[&str] = &["aion.bin", "lostacademy.bin", "Aion.bin", "LostAcademy.bin"];
+

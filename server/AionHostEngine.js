@@ -91,7 +91,7 @@ export class AionHostEngine {
    */
   checkProcess(force = false) {
     const now = Date.now();
-    if (!force && (now - this.lastProcessCheck < 3000)) {
+    if (!force && (now - this.lastProcessCheck < 1000)) {
       return this.cachedProcess;
     }
 
@@ -170,11 +170,6 @@ export class AionHostEngine {
       return { success: true, alreadyRunning: true, process: proc };
     }
 
-    logger.logEvent('GAME_STARTED', {
-      clientPath: effectiveRoot,
-      mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT'
-    });
-
     return new Promise((resolve) => {
       exec(`python "${this.launchScript}" "${effectiveRoot}" ${headless ? '' : '--desktop'}`, {
         cwd: effectiveRoot,
@@ -198,6 +193,13 @@ export class AionHostEngine {
         setTimeout(() => {
           const updated = this.checkProcess(true);
           if (updated && updated.running) {
+            this.gameLaunched = true;
+            this.gamePid = updated.pid;
+            logger.logEvent('GAME_STARTED', {
+              clientPath: effectiveRoot,
+              mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT',
+              pid: updated.pid
+            });
             resolve({
               success: true,
               launched: true,
@@ -205,6 +207,11 @@ export class AionHostEngine {
               process: updated
             });
           } else {
+            logger.logEvent('GAME_LAUNCH_FAILED', {
+              clientPath: effectiveRoot,
+              error: 'AION_PROCESS_NOT_RUNNING',
+              binary: profile ? profile.binaryRelative : 'bin64\\Aion.bin'
+            });
             resolve({
               success: false,
               launched: false,

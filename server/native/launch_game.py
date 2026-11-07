@@ -113,7 +113,7 @@ def find_valid_client_path(client_path=None):
         candidates.append(env_path)
 
     known = []
-    for d in ['I:', 'D:', 'C:', 'E:']:
+    for d in ['I:\\', 'D:\\', 'C:\\', 'E:\\']:
         known.append(os.path.join(d, r'Aion Live Clássico - América do Sul'))
         known.append(os.path.join(d, r'Aion Live Clássico - América do Sul\LostAcademy'))
         known.append(os.path.join(d, r'LostAcademy'))

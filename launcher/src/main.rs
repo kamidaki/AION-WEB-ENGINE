@@ -18,7 +18,7 @@ pub mod discord_webhook;
 pub mod client_profiles;
 
 use discord_webhook::{DiscordEvent, DiscordWebhookService};
-use client_profiles::{detect_client_profile, AionClientProfile, AION_CLIENT_PROCESS_NAMES};
+use client_profiles::{detect_client_profile, find_first_valid_client_path, AionClientProfile, AION_CLIENT_PROCESS_NAMES};
 
 use eframe::egui::{
     self, Color32, ColorImage, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextureHandle,
@@ -911,7 +911,7 @@ impl AionDashboardApp {
                                 }
                             } else {
                                 preloading_game_ticks += 1;
-                                if preloading_game_ticks >= 3 {
+                                if preloading_game_ticks >= 8 {
                                     let mut t = tel_clone.lock().unwrap();
                                     t.state = LauncherState::Ready;
                                     preloading_game_ticks = 0;
@@ -1243,20 +1243,36 @@ impl AionDashboardApp {
             return;
         }
 
-        let has_valid_client = self
+        let client_path_str = self
             .env_config
             .vars
             .get("AION_CLIENT_PATH")
-            .map(|s| !s.trim().is_empty() && Path::new(s).join("bin64").join("Aion.bin").exists())
-            .unwrap_or(false);
+            .cloned()
+            .unwrap_or_default();
+
+        let has_valid_client = if !client_path_str.trim().is_empty() {
+            let p = Path::new(&client_path_str);
+            p.exists() && detect_client_profile(p).is_some()
+        } else {
+            false
+        };
 
         if !has_valid_client {
-            let mut t = self.telemetry.lock().unwrap();
-            t.logs.push(format!(
-                "[{}] WARN  Inicialização suspensa: cliente Aion Classic não configurado.",
-                chrono_time()
-            ));
-            return;
+            if let Some(fallback_path) = find_first_valid_client_path() {
+                let fallback_str = fallback_path.to_string_lossy().to_string();
+                let mut t = self.telemetry.lock().unwrap();
+                t.logs.push(format!(
+                    "[{}] INFO    Cliente Aion detectado dinamicamente em: {}",
+                    chrono_time(), fallback_str
+                ));
+            } else {
+                let mut t = self.telemetry.lock().unwrap();
+                t.logs.push(format!(
+                    "[{}] WARN  Inicialização suspensa: cliente Aion Classic não configurado. Defina o caminho em Configurações (AION_CLIENT_PATH).",
+                    chrono_time()
+                ));
+                return;
+            }
         }
 
         let root_dir = self.root_dir.clone();
@@ -2191,13 +2207,20 @@ impl eframe::App for AionDashboardApp {
                 // Modal: Confirmation for Safe Exit & Multi-Stage Shutdown Sequencer
                 if self.shutdown_stage != ShutdownStage::None {
                     let screen_rect = ctx.screen_rect();
-                    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("shutdown_stage_backdrop")))
-                        .rect_filled(screen_rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
+                    egui::Area::new(egui::Id::new("shutdown_stage_backdrop_area"))
+                        .order(egui::Order::Middle)
+                        .fixed_pos(screen_rect.min)
+                        .interactable(true)
+                        .show(ctx, |ui| {
+                            let (rect, _) = ui.allocate_exact_size(screen_rect.size(), egui::Sense::click_and_drag());
+                            ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
+                        });
 
                     egui::Window::new("Sequência de Encerramento Seguro")
                         .title_bar(false)
                         .collapsible(false)
                         .resizable(false)
+                        .order(egui::Order::Foreground)
                         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                         .frame(
                             egui::Frame::none()
@@ -2209,12 +2232,8 @@ impl eframe::App for AionDashboardApp {
                         .show(ctx, |ui| {
                             ui.set_width(460.0);
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("[*]")
-                                        .font(egui::FontId::proportional(16.0))
-                                        .color(cyan_neon)
-                                        .strong(),
-                                );
+                                let (icon_rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
+                                draw_shield_icon(ui.painter(), icon_rect.center(), cyan_neon);
                                 ui.add_space(8.0);
                                 ui.label(
                                     RichText::new("AION WEB ENGINE — Desligamento Seguro")
@@ -2357,13 +2376,20 @@ impl eframe::App for AionDashboardApp {
                     ctx.request_repaint();
                 } else if self.show_exit_confirmation {
                     let screen_rect = ctx.screen_rect();
-                    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("exit_confirmation_backdrop")))
-                        .rect_filled(screen_rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
+                    egui::Area::new(egui::Id::new("exit_confirmation_backdrop_area"))
+                        .order(egui::Order::Middle)
+                        .fixed_pos(screen_rect.min)
+                        .interactable(true)
+                        .show(ctx, |ui| {
+                            let (rect, _) = ui.allocate_exact_size(screen_rect.size(), egui::Sense::click_and_drag());
+                            ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
+                        });
 
                     egui::Window::new("exit_confirmation_modal")
                         .title_bar(false)
                         .collapsible(false)
                         .resizable(false)
+                        .order(egui::Order::Foreground)
                         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                         .frame(
                             egui::Frame::none()
@@ -2375,12 +2401,8 @@ impl eframe::App for AionDashboardApp {
                         .show(ctx, |ui| {
                             ui.set_width(460.0);
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("[!]")
-                                        .font(egui::FontId::proportional(18.0))
-                                        .color(Color32::from_rgb(239, 68, 68))
-                                        .strong(),
-                                );
+                                let (icon_rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
+                                draw_shield_icon(ui.painter(), icon_rect.center(), Color32::from_rgb(239, 68, 68));
                                 ui.add_space(8.0);
                                 ui.label(
                                     RichText::new("Encerramento Seguro")
@@ -2420,14 +2442,33 @@ impl eframe::App for AionDashboardApp {
                                 .min_size(Vec2::new(140.0, 32.0));
 
                                 if ui.add(btn_confirm).clicked() {
-                                    let active_count = self.telemetry.lock().unwrap().online_players as usize;
-                                    self.shutdown_players_disconnected = active_count;
-                                    let port = self.telemetry.lock().unwrap().server_port;
-                                    let secret = self.get_env_str("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988");
-                                    let body = format!("{{\"adminSecret\": \"{}\"}}", secret);
-                                    let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/admin/shutdown/lock-admissions", port), &body);
+                                    let is_running = self.server_process.lock().unwrap().is_some()
+                                        || self.telemetry.lock().unwrap().is_server_online;
 
-                                    self.shutdown_stage = ShutdownStage::LockingAdmissions(Instant::now());
+                                    if !is_running {
+                                        #[cfg(windows)]
+                                        {
+                                            use std::os::windows::process::CommandExt;
+                                            for proc_name in AION_CLIENT_PROCESS_NAMES {
+                                                let _ = Command::new("taskkill")
+                                                    .args(["/F", "/IM", proc_name, "/T"])
+                                                    .creation_flags(0x08000000)
+                                                    .output();
+                                            }
+                                        }
+                                        self.should_run.store(false, Ordering::Relaxed);
+                                        self.exit_confirmed = true;
+                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                    } else {
+                                        let active_count = self.telemetry.lock().unwrap().online_players as usize;
+                                        self.shutdown_players_disconnected = active_count;
+                                        let port = self.telemetry.lock().unwrap().server_port;
+                                        let secret = self.get_env_str("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988");
+                                        let body = format!("{{\"adminSecret\": \"{}\"}}", secret);
+                                        let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/admin/shutdown/lock-admissions", port), &body);
+
+                                        self.shutdown_stage = ShutdownStage::LockingAdmissions(Instant::now());
+                                    }
                                     self.show_exit_confirmation = false;
                                 }
 
@@ -3604,7 +3645,7 @@ impl AionDashboardApp {
 
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new("Domínio de rede local direto sem porta. Acessível por qualquer estação na mesma sub-rede.")
+                            RichText::new("Domínio de rede local direto sem porta. Requer resolução mDNS ativa ou entrada 127.0.0.1 no arquivo hosts.")
                                 .font(egui::FontId::proportional(11.0))
                                 .color(text_dim),
                         );
@@ -3645,7 +3686,7 @@ impl AionDashboardApp {
 
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new("Túnel Cloudflare com terminação SSL segura na porta padrão HTTPS 443 (sem porta na URL).")
+                            RichText::new("Túnel Cloudflare com terminação SSL segura (HTTPS 443). Requer execução de cloudflare/start_cloudflare_tunnel.bat.")
                                 .font(egui::FontId::proportional(11.0))
                                 .color(text_dim),
                         );

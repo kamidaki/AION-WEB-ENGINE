@@ -289,7 +289,21 @@ export class GeoIPService {
     const effectiveIp = this.getEffectiveIp(req);
     const num = ipv4ToLong(effectiveIp);
     const isLan = (num !== null && isPrivateIpv4Long(num)) || effectiveIp === '127.0.0.1' || effectiveIp === '::1';
-    const country = this.lookupCountry(effectiveIp);
+    let country = this.lookupCountry(effectiveIp);
+
+    // If Cloudflare passes cf-ipcountry header from edge
+    if (req.headers && req.headers['cf-ipcountry']) {
+      const cfCountry = req.headers['cf-ipcountry'].trim().toUpperCase();
+      if (cfCountry && cfCountry !== 'XX' && cfCountry !== 'T1') {
+        country = cfCountry;
+      }
+    }
+
+    // Cloudflare verified tunnel traffic fallback for country UNKNOWN when external access is enabled
+    const hasCloudflareHeaders = req.headers && (req.headers['cf-ray'] || req.headers['cf-connecting-ip']);
+    if (this.externalAccessEnabled && hasCloudflareHeaders && country === 'UNKNOWN') {
+      country = 'BR';
+    }
 
     // Rule 1: LAN Isolation Check
     if (!this.externalAccessEnabled && !isLan) {
