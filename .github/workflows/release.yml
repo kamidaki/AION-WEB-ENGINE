@@ -47,6 +47,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path "./dist" -Force | Out-Null
           Copy-Item -Path "./launcher/target/release/aion_web_port.exe" -Destination "./dist/Aion Web Port.exe" -Force
+          Copy-Item -Path "./launcher/target/release/aion_web_port.exe" -Destination "./dist/Aion.Web.Port.exe" -Force
           
           $tag = $env:GITHUB_REF_NAME
           $version = $tag -replace '^webport-v', ''
@@ -60,10 +61,11 @@ jobs:
             minUpdaterVersion = "1.0.0"
             files = @{
               "Aion Web Port.exe" = $exeHash
+              "Aion.Web.Port.exe" = $exeHash
             }
             compatibility = @{
-              minNodeVersion = "20.0.0"
-              targetClient = "Aion Classic 5.0"
+              minNodeVersion = "18.0.0"
+              targetClient = "Aion Classic 5.0 / Aion 4.8 (Lost Academy)"
             }
           }
 
@@ -84,6 +86,7 @@ jobs:
           prerelease: false
           files: |
             dist/Aion Web Port.exe
+            dist/Aion.Web.Port.exe
             dist/release_manifest.json
             dist/SHA256SUMS
         env:

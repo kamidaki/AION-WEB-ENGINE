@@ -1084,6 +1084,7 @@ impl AionDashboardApp {
         let app = Self {
             active_tab: match std::env::var("AION_LAUNCHER_TAB").as_deref() {
                 Ok("players") => SidebarTab::Players,
+                Ok("monitoria") | Ok("streamtv") => SidebarTab::StreamTv,
                 Ok("network") => SidebarTab::Network,
                 Ok("security") => SidebarTab::Security,
                 Ok("gameclient") => SidebarTab::GameClient,
@@ -1519,7 +1520,7 @@ impl eframe::App for AionDashboardApp {
                 let tab_name = match self.active_tab {
                     SidebarTab::Overview => "overview",
                     SidebarTab::Players => "players",
-                    SidebarTab::StreamTv => "streamtv",
+                    SidebarTab::StreamTv => "monitoria",
                     SidebarTab::Network => "network",
                     SidebarTab::Security => "security",
                     SidebarTab::GameClient => "gameclient",
@@ -2326,7 +2327,7 @@ impl eframe::App for AionDashboardApp {
                             ui.horizontal(|ui| {
                                 if ui
                                     .button(
-                                        RichText::new("Iniciar Encerramento Seguro")
+                                        RichText::new("Encerrar Servidor")
                                             .color(Color32::from_rgb(248, 113, 113))
                                             .strong(),
                                     )
@@ -3017,7 +3018,7 @@ impl AionDashboardApp {
         // Card 1: Capacity & Limits
         render_card_container(
             ui,
-            "Limites de Capacidade e Anti-Multi-Contas",
+            "Capacidade de Jogadores",
             |p, c, col| draw_players_icon(p, c, col),
             card_bg,
             card_border,
@@ -3317,7 +3318,7 @@ impl AionDashboardApp {
                 .strong(),
         );
         ui.label(
-            RichText::new("Espelho de tela de jogadores e telemetria de visualização em tempo real")
+            RichText::new("Monitoramento em tempo real do frame buffer offscreen e sessões ativas")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
@@ -3342,7 +3343,7 @@ impl AionDashboardApp {
                 ui.add_space(10.0);
 
                 let vp_w = ui.available_width();
-                let vp_h = (vp_w * 9.0 / 16.0).clamp(320.0, 520.0);
+                let vp_h = (ui.available_height() - 14.0).max(380.0);
                 let (vp_rect, _) = ui.allocate_exact_size(Vec2::new(vp_w, vp_h), Sense::hover());
 
                 ui.painter().rect(
@@ -3383,6 +3384,7 @@ impl AionDashboardApp {
         egui::ScrollArea::vertical()
             .id_salt("network_tab_scroll")
             .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
                 ui.label(
                     RichText::new("Conectividade e Topologia de Rede")
@@ -3464,10 +3466,10 @@ impl AionDashboardApp {
             ui.add_space(14.0);
         }
 
-        // Card 1: Topologia de Acesso e Domínios Personalizados (LAN & Cloudflare)
+        // Card 1: Topologia de Rede
         render_card_container(
             ui,
-            "Topologia de Acesso e Domínios Personalizados (LAN & Cloudflare)",
+            "Topologia de Rede",
             |p, c, col| draw_globe_icon(p, c, col),
             card_bg,
             card_border,
@@ -3591,7 +3593,7 @@ impl AionDashboardApp {
         // Card 2: Access Controls & Environment
         render_card_container(
             ui,
-            "Modos de Acesso e Exposição de Rede",
+            "Modos de Acesso",
             |p, c, col| draw_globe_icon(p, c, col),
             card_bg,
             card_border,
@@ -3728,7 +3730,7 @@ impl AionDashboardApp {
         // Card 1: GeoIP
         render_card_container(
             ui,
-            "Firewall Geográfico por País (GeoIP)",
+            "Firewall GeoIP",
             |p, c, col| draw_shield_icon(p, c, col),
             card_bg,
             card_border,
@@ -3783,7 +3785,7 @@ impl AionDashboardApp {
         // Card 2: Protection Shields & Thresholds
         render_card_container(
             ui,
-            "Escudo de Defesa Contra Ataques e Limitação de Taxa",
+            "Proteção Contra Ataques",
             |p, c, col| draw_shield_icon(p, c, col),
             card_bg,
             card_border,
@@ -3903,7 +3905,7 @@ impl AionDashboardApp {
         // Card 1: Client Path & Integrity
         render_card_container(
             ui,
-            "Diretório de Instalação do Cliente Aion Classic",
+            "Diretório do Cliente",
             |p, c, col| draw_gamepad_icon(p, c, col),
             card_bg,
             card_border,
@@ -3983,7 +3985,7 @@ impl AionDashboardApp {
         // Card 2: Command & Parameters
         render_card_container(
             ui,
-            "Parâmetros de Linha de Comando e Segredos",
+            "Parâmetros e Segredos",
             |p, c, col| draw_gear_icon(p, c, col),
             card_bg,
             card_border,
@@ -4084,7 +4086,7 @@ impl AionDashboardApp {
         // Card 1: Frame Rate
         render_card_container(
             ui,
-            "Controle de Taxa de Quadros e Fluidez",
+            "Taxa de Quadros",
             |p, c, col| draw_monitor_icon(p, c, col),
             card_bg,
             card_border,
@@ -4129,7 +4131,7 @@ impl AionDashboardApp {
         // Card 2: Backend and Quality
         render_card_container(
             ui,
-            "Tecnologia de Renderização no Navegador",
+            "Renderização no Navegador",
             |p, c, col| draw_monitor_icon(p, c, col),
             card_bg,
             card_border,
@@ -4163,7 +4165,7 @@ impl AionDashboardApp {
 
                 ui.add_space(16.0);
 
-                if render_action_button(ui, "Salvar Configurações Gráficas", true, cyan_neon).clicked() {
+                if render_action_button(ui, "Salvar Gráficos", true, cyan_neon).clicked() {
                     self.save_current_env("Configurações gráficas salvas no .env");
                 }
             },
@@ -4230,7 +4232,7 @@ impl AionDashboardApp {
         // Card 1: Update Policies
         render_card_container(
             ui,
-            "Políticas de Atualização e Segurança",
+            "Políticas de Atualização",
             |p, c, col| draw_updater_icon(p, c, col),
             card_bg,
             card_border,
@@ -4301,7 +4303,7 @@ impl AionDashboardApp {
         // Card 2: Channels & Repository
         render_card_container(
             ui,
-            "Canais de Distribuição e Repositório GitHub",
+            "Canais de Distribuição",
             |p, c, col| draw_globe_icon(p, c, col),
             card_bg,
             card_border,
@@ -4403,7 +4405,7 @@ impl AionDashboardApp {
         // Card 1: AFK Controls
         render_card_container(
             ui,
-            "Configurações do Modo de Economia por Inatividade",
+            "Economia por Inatividade",
             |p, c, col| draw_moon_icon(p, c, col),
             card_bg,
             card_border,
@@ -4473,7 +4475,7 @@ impl AionDashboardApp {
 
                 ui.add_space(16.0);
 
-                if render_action_button(ui, "Salvar Configurações AFK", true, cyan_neon).clicked() {
+                if render_action_button(ui, "Salvar AFK", true, cyan_neon).clicked() {
                     self.save_current_env("Configurações AFK salvas no .env");
                 }
             },
@@ -4506,10 +4508,10 @@ impl AionDashboardApp {
 
         ui.add_space(14.0);
 
-        // Card 1: Governança de Recursos de Hardware (CPU & RAM)
+        // Card 1: Governança de Recursos
         render_card_container(
             ui,
-            "Governança de Recursos de Hardware (CPU & RAM)",
+            "Governança de Recursos",
             |p, c, col| draw_ram_icon(p, c, col),
             card_bg,
             card_border,
@@ -4628,9 +4630,15 @@ impl AionDashboardApp {
                         .hint_text("https://discord.com/api/webhooks/...")
                         .password(!self.show_webhook_url)
                         .desired_width(edit_w);
-                    ui.add(edit);
+                    let edit_resp = ui.add(edit);
+                    if edit_resp.changed() {
+                        self.set_env_str("DISCORD_WEBHOOK_URL", self.webhook_url_input.trim().to_string());
+                    }
 
                     let (eye_rect, eye_resp) = ui.allocate_exact_size(Vec2::new(32.0, 26.0), Sense::click());
+                    let eye_resp = eye_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(if self.show_webhook_url { "Ocultar URL" } else { "Mostrar URL" });
                     let eye_bg = if eye_resp.hovered() {
                         Color32::from_rgb(26, 38, 54)
                     } else {
@@ -4731,7 +4739,7 @@ impl AionDashboardApp {
 
         render_card_container(
             ui,
-            &format!("Variáveis de Ambiente Ativas ({})", sorted_keys.len()),
+            &format!("Variáveis de Ambiente ({})", sorted_keys.len()),
             |p, c, col| draw_gear_icon(p, c, col),
             card_bg,
             card_border,
@@ -4764,8 +4772,19 @@ impl AionDashboardApp {
                                 );
 
                                 let mut cur_val = val;
-                                if ui.add(egui::TextEdit::singleline(&mut cur_val).desired_width(400.0)).changed() {
-                                    self.env_config.vars.insert(key, cur_val);
+                                let is_webhook = key == "DISCORD_WEBHOOK_URL";
+                                let is_secret = is_webhook
+                                    || key.contains("PASSWORD")
+                                    || key.contains("SECRET")
+                                    || key.contains("TOKEN");
+                                let edit = egui::TextEdit::singleline(&mut cur_val)
+                                    .desired_width(400.0)
+                                    .password(is_secret && !self.show_webhook_url);
+                                if ui.add(edit).changed() {
+                                    self.env_config.vars.insert(key.clone(), cur_val.clone());
+                                    if is_webhook {
+                                        self.webhook_url_input = cur_val;
+                                    }
                                 }
                                 ui.end_row();
                             }
@@ -5826,48 +5845,36 @@ fn draw_search_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
 }
 
 fn draw_eye_icon(painter: &egui::Painter, center: Pos2, open: bool, color: Color32) {
+    let steps = 9;
+    let mut upper = Vec::with_capacity(steps);
+    for i in 0..steps {
+        let t = i as f32 / (steps - 1) as f32;
+        let x = center.x - 7.0 + t * 14.0;
+        let y = center.y - 4.2 * (1.0 - (2.0 * t - 1.0).powi(2));
+        upper.push(Pos2::new(x, y));
+    }
+    for w in upper.windows(2) {
+        painter.line_segment([w[0], w[1]], Stroke::new(1.3, color));
+    }
+
+    let mut lower = Vec::with_capacity(steps);
+    for i in 0..steps {
+        let t = i as f32 / (steps - 1) as f32;
+        let x = center.x - 7.0 + t * 14.0;
+        let y = center.y + 4.2 * (1.0 - (2.0 * t - 1.0).powi(2));
+        lower.push(Pos2::new(x, y));
+    }
+    for w in lower.windows(2) {
+        painter.line_segment([w[0], w[1]], Stroke::new(1.3, color));
+    }
+
     if open {
-        let steps = 9;
-        let mut upper = Vec::with_capacity(steps);
-        for i in 0..steps {
-            let t = i as f32 / (steps - 1) as f32;
-            let x = center.x - 7.0 + t * 14.0;
-            let y = center.y - 4.2 * (1.0 - (2.0 * t - 1.0).powi(2));
-            upper.push(Pos2::new(x, y));
-        }
-        for w in upper.windows(2) {
-            painter.line_segment([w[0], w[1]], Stroke::new(1.3, color));
-        }
-
-        let mut lower = Vec::with_capacity(steps);
-        for i in 0..steps {
-            let t = i as f32 / (steps - 1) as f32;
-            let x = center.x - 7.0 + t * 14.0;
-            let y = center.y + 4.2 * (1.0 - (2.0 * t - 1.0).powi(2));
-            lower.push(Pos2::new(x, y));
-        }
-        for w in lower.windows(2) {
-            painter.line_segment([w[0], w[1]], Stroke::new(1.3, color));
-        }
-
         painter.circle_filled(center, 2.2, color);
     } else {
-        let steps = 9;
-        let mut lower = Vec::with_capacity(steps);
-        for i in 0..steps {
-            let t = i as f32 / (steps - 1) as f32;
-            let x = center.x - 7.0 + t * 14.0;
-            let y = center.y + 2.5 * (1.0 - (2.0 * t - 1.0).powi(2));
-            lower.push(Pos2::new(x, y));
-        }
-        for w in lower.windows(2) {
-            painter.line_segment([w[0], w[1]], Stroke::new(1.3, color));
-        }
-
         painter.line_segment(
             [
-                Pos2::new(center.x - 6.5, center.y - 5.0),
-                Pos2::new(center.x + 6.5, center.y + 5.0),
+                Pos2::new(center.x - 7.5, center.y - 5.5),
+                Pos2::new(center.x + 7.5, center.y + 5.5),
             ],
             Stroke::new(1.4, color),
         );
