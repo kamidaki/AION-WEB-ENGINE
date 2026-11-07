@@ -365,7 +365,8 @@ class AionApp {
     let isSoftwareGpu = false;
     let rendererName = '';
     try {
-      const gl = this.canvas.getContext('webgl2') || this.canvas.getContext('webgl');
+      const probeCanvas = document.createElement('canvas');
+      const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
       if (gl) {
         const dbg = gl.getExtension('WEBGL_debug_renderer_info');
         if (dbg) {
@@ -569,18 +570,35 @@ class AionApp {
 
     let backend = null;
     if (type === BackendType.WEBGPU && this.capabilities.webgpuAvailable) {
-      backend = new WebGPUBackend(this.canvas);
-    } else if (type === BackendType.WEBGL2 || (type === BackendType.WEBGPU && !this.capabilities.webgpuAvailable)) {
-      backend = new WebGL2Backend(this.canvas);
-      type = BackendType.WEBGL2;
-    } else {
-      backend = new WebGL1Backend(this.canvas);
-      type = BackendType.WEBGL1;
+      try {
+        backend = new WebGPUBackend(this.canvas);
+        await backend.initialize();
+        this.activeBackend = backend;
+        this.activeBackendType = BackendType.WEBGPU;
+        return;
+      } catch (gpuErr) {
+        console.warn('[Aion Web] WebGPU initialization failed, falling back to WebGL 2.0:', gpuErr);
+        type = BackendType.WEBGL2;
+      }
     }
 
+    if (type === BackendType.WEBGL2 || (type === BackendType.WEBGPU && !this.capabilities.webgpuAvailable)) {
+      try {
+        backend = new WebGL2Backend(this.canvas);
+        await backend.initialize();
+        this.activeBackend = backend;
+        this.activeBackendType = BackendType.WEBGL2;
+        return;
+      } catch (gl2Err) {
+        console.warn('[Aion Web] WebGL2 initialization failed, falling back to WebGL 1.0:', gl2Err);
+        type = BackendType.WEBGL1;
+      }
+    }
+
+    backend = new WebGL1Backend(this.canvas);
     await backend.initialize();
     this.activeBackend = backend;
-    this.activeBackendType = type;
+    this.activeBackendType = BackendType.WEBGL1;
   }
 
   async _initAfkSystem() {

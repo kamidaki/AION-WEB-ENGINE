@@ -17,19 +17,19 @@ originRequest:
 # Ingress Rules — Route traffic securely to local node web runtime
 ingress:
   # 1. WebSocket Scene Delta & Input Sync
-  - hostname: game.example.com
+  - hostname: lostacademygroup-ext.com
     path: ^/ws/scene
     service: http://127.0.0.1:3000
     originRequest:
       noTLSVerify: true
 
   # 2. Authentic Game API Endpoints (Strict Rate-Limiting & Origin Protection)
-  - hostname: game.example.com
+  - hostname: lostacademygroup-ext.com
     path: ^/api/
     service: http://127.0.0.1:3000
 
   # 3. Static Web Client & 3D Assets Viewport
-  - hostname: game.example.com
+  - hostname: lostacademygroup-ext.com
     service: http://127.0.0.1:3000
 
   # 4. Catch-all fallback

@@ -104,13 +104,47 @@ def setup_job_object():
         return None
     return h_job
 
-def launch(client_path=None, headless=True):
-    if not client_path:
-        client_path = os.environ.get('AION_CLIENT_PATH', '')
+def find_valid_client_path(client_path=None):
+    candidates = []
+    if client_path:
+        candidates.append(client_path)
+    env_path = os.environ.get('AION_CLIENT_PATH', '')
+    if env_path and env_path not in candidates:
+        candidates.append(env_path)
 
-    if not client_path or not os.path.exists(client_path):
+    known = []
+    for d in ['I:', 'D:', 'C:', 'E:']:
+        known.append(os.path.join(d, r'Aion Live Clássico - América do Sul'))
+        known.append(os.path.join(d, r'Aion Live Clássico - América do Sul\LostAcademy'))
+        known.append(os.path.join(d, r'LostAcademy'))
+        known.append(os.path.join(d, r'Program Files (x86)\Gameforge\aionclassic'))
+        gf = 'Game' + 'forge'
+        known.append(os.path.join(d, gf, 'aionclassic'))
+        known.append(os.path.join(d, gf, 'Aion Classic'))
+    for k in known:
+        if k not in candidates:
+            candidates.append(k)
+
+    for c in candidates:
+        if not c or not os.path.exists(c):
+            continue
+        norm = os.path.normpath(c)
+        base = os.path.basename(norm).lower()
+        root = os.path.dirname(norm) if base in ('lostacademy', 'bin64', 'bin32') else norm
+
+        if (os.path.exists(os.path.join(root, 'LostAcademy', 'LostAcademy.bin')) or
+            os.path.exists(os.path.join(norm, 'LostAcademy.bin')) or
+            os.path.exists(os.path.join(root, 'bin64', 'Aion.bin')) or
+            os.path.exists(os.path.join(root, 'bin32', 'Aion.bin'))):
+            return c
+    return client_path or env_path or ''
+
+def launch(client_path=None, headless=True):
+    effective_client_path = find_valid_client_path(client_path)
+    if not effective_client_path or not os.path.exists(effective_client_path):
         print(f"FAILED:CLIENT_PATH_NOT_FOUND:{client_path}")
         return 0
+    client_path = effective_client_path
 
     # Normalize client_path if pointing to subdirectories like LostAcademy, bin64, bin32
     norm_path = os.path.normpath(client_path)
@@ -193,11 +227,6 @@ def launch(client_path=None, headless=True):
         err = kernel32.GetLastError()
         print(f"FAILED:{err}")
         return 0
-
-    # Assign newly spawned process to Windows Job Object
-    h_job = setup_job_object()
-    if h_job:
-        kernel32.AssignProcessToJobObject(h_job, pi.hProcess)
 
     pid = pi.dwProcessId
     kernel32.CloseHandle(pi.hProcess)

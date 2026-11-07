@@ -709,6 +709,7 @@ impl AionDashboardApp {
             let num_cpus = sys.cpus().len().max(1) as f32;
             let mut game_pid: Option<u32> = None;
             let mut has_dispatched_start = false;
+            let mut preloading_game_ticks: u32 = 0;
 
             while run_clone.load(Ordering::Relaxed) {
                 let child_pid = {
@@ -779,8 +780,10 @@ impl AionDashboardApp {
                             if let Some(proc_val) = parsed.get("hostStatus").and_then(|h| h.get("process")) {
                                 if proc_val["running"].as_bool().unwrap_or(false) {
                                     host_status_process_running = true;
-                                    if let Some(pid_u) = proc_val["pid"].as_u64() {
-                                        game_pid = Some(pid_u as u32);
+                                    let pid_found = proc_val["pid"].as_u64().map(|p| p as u32)
+                                        .or_else(|| proc_val["pid"].as_str().and_then(|s| s.parse::<u32>().ok()));
+                                    if let Some(p) = pid_found {
+                                        game_pid = Some(p);
                                     }
                                 } else {
                                     game_pid = None;
@@ -845,6 +848,7 @@ impl AionDashboardApp {
                             {
                                 let mut t = tel_clone.lock().unwrap();
                                 t.state = LauncherState::PreloadingGame;
+                                preloading_game_ticks = 0;
                                 t.logs.push(format!(
                                     "[{}] SUCCESS ETAPA 2/3: Servidor Web Node.js operacional (ONLINE na porta {}).",
                                     chrono_time(), active_port
@@ -856,38 +860,74 @@ impl AionDashboardApp {
                             }
                             // Asynchronously dispatch game engine start
                             let p = active_port;
+                            let tel_dispatch = Arc::clone(&tel_clone);
+                            let client_display = client_proc_display_bg.clone();
                             thread::spawn(move || {
-                                let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/game/launch", p), "{}");
+                                match ureq_post_simple(&format!("http://127.0.0.1:{}/api/game/launch", p), "{}") {
+                                    Ok(resp) => {
+                                        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
+                                            if !parsed["success"].as_bool().unwrap_or(false) {
+                                                let err_msg = parsed["message"].as_str().unwrap_or("Falha ao inicializar executável.");
+                                                let mut t = tel_dispatch.lock().unwrap();
+                                                t.logs.push(format!(
+                                                    "[{}] ERROR   ETAPA 3/3: Falha no motor do jogo: {}. Verifique o caminho do cliente em Configurações.",
+                                                    chrono_time(), err_msg
+                                                ));
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        let mut t = tel_dispatch.lock().unwrap();
+                                        t.logs.push(format!(
+                                            "[{}] ERROR   ETAPA 3/3: Erro ao despachar comando para {}: {}",
+                                            chrono_time(), client_display, e
+                                        ));
+                                    }
+                                }
                             });
                         } else if current_state == LauncherState::PreloadingGame {
-                            // Step 2 Complete: Game engine startup initiated
-                            let mut t = tel_clone.lock().unwrap();
-                            t.state = LauncherState::Ready;
                             if host_status_process_running {
+                                let mut t = tel_clone.lock().unwrap();
+                                t.state = LauncherState::Ready;
+                                preloading_game_ticks = 0;
                                 t.logs.push(format!(
                                     "[{}] SUCCESS ETAPA 3/3: {} ativo e conectado ao runtime web.",
                                     chrono_time(), client_proc_display_bg
                                 ));
-                            } else {
                                 t.logs.push(format!(
-                                    "[{}] INFO    ETAPA 3/3: Runtime web pronto para receber instâncias do jogo.",
+                                    "[{}] SUCCESS Inicialização sequencial concluída. O servidor está ONLINE!",
                                     chrono_time()
                                 ));
-                            }
-                            t.logs.push(format!(
-                                "[{}] SUCCESS Inicialização sequencial concluída. O servidor está ONLINE!",
-                                chrono_time()
-                            ));
-                            if !has_dispatched_start {
-                                has_dispatched_start = true;
-                                discord_tel.dispatch(DiscordEvent::EngineStarted {
-                                    app_name: "AION WEB ENGINE".to_string(),
-                                    event_name: "Motor Inicializado com Sucesso".to_string(),
-                                    timestamp: chrono_time(),
-                                    version: "1.0.4".to_string(),
-                                    client_version: client_version_str_bg.clone(),
-                                    status: "ONLINE".to_string(),
-                                });
+                                if !has_dispatched_start {
+                                    has_dispatched_start = true;
+                                    discord_tel.dispatch(DiscordEvent::EngineStarted {
+                                        app_name: "AION WEB ENGINE".to_string(),
+                                        event_name: "Motor Inicializado com Sucesso".to_string(),
+                                        timestamp: chrono_time(),
+                                        version: "1.0.5".to_string(),
+                                        client_version: client_version_str_bg.clone(),
+                                        status: "ONLINE".to_string(),
+                                    });
+                                }
+                            } else {
+                                preloading_game_ticks += 1;
+                                if preloading_game_ticks >= 3 {
+                                    let mut t = tel_clone.lock().unwrap();
+                                    t.state = LauncherState::Ready;
+                                    preloading_game_ticks = 0;
+                                    t.logs.push(format!(
+                                        "[{}] ERROR   ETAPA 3/3: Motor do jogo ({}) não foi iniciado (status OCIOSO).",
+                                        chrono_time(), client_proc_display_bg
+                                    ));
+                                    t.logs.push(format!(
+                                        "[{}] WARN    Verifique o caminho do cliente em Configurações (AION_CLIENT_PATH).",
+                                        chrono_time()
+                                    ));
+                                    t.logs.push(format!(
+                                        "[{}] SUCCESS Servidor Web operacional, aguardando conexão do jogo.",
+                                        chrono_time()
+                                    ));
+                                }
                             }
                         }
                     } else if current_state == LauncherState::Ready {
@@ -1407,7 +1447,7 @@ impl AionDashboardApp {
             app_name: "AION WEB ENGINE".to_string(),
             event_name: "Reinicio do Motor Web Executado".to_string(),
             timestamp: chrono_time(),
-            version: "1.0.4".to_string(),
+            version: "1.0.5".to_string(),
             client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
             status: "REINICIANDO".to_string(),
         });
@@ -2150,25 +2190,42 @@ impl eframe::App for AionDashboardApp {
 
                 // Modal: Confirmation for Safe Exit & Multi-Stage Shutdown Sequencer
                 if self.shutdown_stage != ShutdownStage::None {
+                    let screen_rect = ctx.screen_rect();
+                    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("shutdown_stage_backdrop")))
+                        .rect_filled(screen_rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
+
                     egui::Window::new("Sequência de Encerramento Seguro")
+                        .title_bar(false)
                         .collapsible(false)
                         .resizable(false)
                         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                         .frame(
-                            egui::Frame::window(&ctx.style())
-                                .fill(Color32::from_rgb(11, 16, 25))
-                                .stroke(Stroke::new(1.0, cyan_neon)),
+                            egui::Frame::none()
+                                .fill(Color32::from_rgb(10, 14, 20))
+                                .stroke(Stroke::new(1.2, cyan_neon))
+                                .rounding(Rounding::same(12.0))
+                                .inner_margin(egui::Margin::symmetric(24.0, 20.0)),
                         )
                         .show(ctx, |ui| {
-                            ui.set_width(440.0);
+                            ui.set_width(460.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("[*]")
+                                        .font(egui::FontId::proportional(16.0))
+                                        .color(cyan_neon)
+                                        .strong(),
+                                );
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new("AION WEB ENGINE — Desligamento Seguro")
+                                        .font(egui::FontId::proportional(15.0))
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                );
+                            });
                             ui.add_space(8.0);
-                            ui.label(
-                                RichText::new("AION WEB ENGINE — Desligamento Seguro")
-                                    .font(egui::FontId::proportional(15.0))
-                                    .color(Color32::WHITE)
-                                    .strong(),
-                            );
-                            ui.add_space(8.0);
+                            ui.separator();
+                            ui.add_space(10.0);
 
                             match self.shutdown_stage {
                                 ShutdownStage::LockingAdmissions(started_at) => {
@@ -2299,40 +2356,70 @@ impl eframe::App for AionDashboardApp {
                         });
                     ctx.request_repaint();
                 } else if self.show_exit_confirmation {
-                    egui::Window::new("Confirmação de Encerramento Seguro")
+                    let screen_rect = ctx.screen_rect();
+                    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("exit_confirmation_backdrop")))
+                        .rect_filled(screen_rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
+
+                    egui::Window::new("exit_confirmation_modal")
+                        .title_bar(false)
                         .collapsible(false)
                         .resizable(false)
                         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                         .frame(
-                            egui::Frame::window(&ctx.style())
-                                .fill(Color32::from_rgb(11, 16, 25))
-                                .stroke(Stroke::new(1.0, win_border)),
+                            egui::Frame::none()
+                                .fill(Color32::from_rgb(10, 14, 20))
+                                .stroke(Stroke::new(1.2, Color32::from_rgb(239, 68, 68)))
+                                .rounding(Rounding::same(12.0))
+                                .inner_margin(egui::Margin::symmetric(24.0, 20.0)),
                         )
                         .show(ctx, |ui| {
-                            ui.set_width(420.0);
-                            ui.add_space(4.0);
+                            ui.set_width(460.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("[!]")
+                                        .font(egui::FontId::proportional(18.0))
+                                        .color(Color32::from_rgb(239, 68, 68))
+                                        .strong(),
+                                );
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new("Encerramento Seguro")
+                                        .font(egui::FontId::proportional(16.0))
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                );
+                            });
+                            ui.add_space(8.0);
+                            ui.separator();
+                            ui.add_space(12.0);
+
                             ui.label(
                                 RichText::new("Deseja iniciar a sequência de encerramento seguro?")
                                     .font(egui::FontId::proportional(14.0))
-                                    .color(Color32::WHITE)
+                                    .color(Color32::from_rgb(241, 245, 249))
                                     .strong(),
                             );
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.label(
-                                RichText::new("O motor realizará o bloqueio de admissões, desconexão segura de todos os jogadores, término limpo dos processos gráficos do Aion, notificação via Webhook Discord e desligamento do servidor.")
+                                RichText::new("O motor realizará o bloqueio de admissões, desconexão segura de todos os jogadores, término limpo dos processos do Aion, notificação via Webhook Discord e desligamento do servidor.")
                                     .font(egui::FontId::proportional(12.0))
                                     .color(text_muted),
                             );
-                            ui.add_space(16.0);
+                            ui.add_space(20.0);
+
                             ui.horizontal(|ui| {
-                                if ui
-                                    .button(
-                                        RichText::new("Encerrar Servidor")
-                                            .color(Color32::from_rgb(248, 113, 113))
-                                            .strong(),
-                                    )
-                                    .clicked()
-                                {
+                                let btn_confirm = egui::Button::new(
+                                    RichText::new("Encerrar Servidor")
+                                        .font(egui::FontId::proportional(13.0))
+                                        .color(Color32::WHITE)
+                                        .strong(),
+                                )
+                                .fill(Color32::from_rgb(185, 28, 28))
+                                .stroke(Stroke::new(1.0, Color32::from_rgb(239, 68, 68)))
+                                .rounding(Rounding::same(6.0))
+                                .min_size(Vec2::new(140.0, 32.0));
+
+                                if ui.add(btn_confirm).clicked() {
                                     let active_count = self.telemetry.lock().unwrap().online_players as usize;
                                     self.shutdown_players_disconnected = active_count;
                                     let port = self.telemetry.lock().unwrap().server_port;
@@ -2341,12 +2428,27 @@ impl eframe::App for AionDashboardApp {
                                     let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/admin/shutdown/lock-admissions", port), &body);
 
                                     self.shutdown_stage = ShutdownStage::LockingAdmissions(Instant::now());
+                                    self.show_exit_confirmation = false;
                                 }
-                                if ui.button("Cancelar").clicked() {
+
+                                ui.add_space(10.0);
+
+                                let btn_cancel = egui::Button::new(
+                                    RichText::new("Cancelar")
+                                        .font(egui::FontId::proportional(13.0))
+                                        .color(Color32::from_rgb(203, 213, 225))
+                                        .strong(),
+                                )
+                                .fill(Color32::from_rgb(30, 41, 59))
+                                .stroke(Stroke::new(1.0, Color32::from_rgb(71, 85, 105)))
+                                .rounding(Rounding::same(6.0))
+                                .min_size(Vec2::new(100.0, 32.0));
+
+                                if ui.add(btn_cancel).clicked() {
                                     self.show_exit_confirmation = false;
                                 }
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                         });
                 }
 
@@ -4494,19 +4596,24 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
-        ui.label(
-            RichText::new("Configurações Gerais do Sistema (.env)")
-                .font(egui::FontId::proportional(22.0))
-                .color(Color32::WHITE)
-                .strong(),
-        );
-        ui.label(
-            RichText::new("Acesso e edição de todos os parâmetros operacionais com persistência direta e validação em tempo real")
-                .font(egui::FontId::proportional(12.0))
-                .color(text_muted),
-        );
+        egui::ScrollArea::vertical()
+            .id_salt("settings_tab_scroll")
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("Configurações Gerais do Sistema (.env)")
+                        .font(egui::FontId::proportional(22.0))
+                        .color(Color32::WHITE)
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new("Acesso e edição de todos os parâmetros operacionais com persistência direta e validação em tempo real")
+                        .font(egui::FontId::proportional(12.0))
+                        .color(text_muted),
+                );
 
-        ui.add_space(14.0);
+                ui.add_space(14.0);
 
         // Card 1: Governança de Recursos
         render_card_container(
@@ -4679,7 +4786,7 @@ impl AionDashboardApp {
                                 app_name: "AION WEB ENGINE".to_string(),
                                 event_name: "Teste Manual de Notificacao Webhook".to_string(),
                                 timestamp: chrono_time(),
-                                version: "1.0.4".to_string(),
+                                version: "1.0.5".to_string(),
                                 client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
                                 status: "ONLINE".to_string(),
                             });
@@ -4792,6 +4899,7 @@ impl AionDashboardApp {
                 });
             },
         );
+            });
     }
 
     fn render_setup_wizard_modal(&mut self, ctx: &egui::Context) {

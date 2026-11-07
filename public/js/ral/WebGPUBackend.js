@@ -96,6 +96,9 @@ export class WebGPUBackend extends IRenderBackend {
 
     this.device = await adapter.requestDevice();
     this.context = this.canvas.getContext('webgpu');
+    if (!this.context) {
+      throw new Error('Canvas does not support WebGPU context (context returned null).');
+    }
     this.format = navigator.gpu.getPreferredCanvasFormat();
 
     this.context.configure({

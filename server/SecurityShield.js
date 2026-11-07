@@ -175,7 +175,8 @@ export class SecurityShield {
     if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' ||
         hostname === 'lostacademygroup' || hostname === 'lostacademygroup.local' ||
         hostname === 'lostacademygroup.com' || hostname === 'lostacademygroup-ext' ||
-        hostname === 'lostacademygroup-ext.com') {
+        hostname === 'lostacademygroup-ext.com' ||
+        hostname.endsWith('.lostacademygroup.com') || hostname.endsWith('.lostacademygroup-ext.com')) {
       return true;
     }
     if (hostname.startsWith('192.168.') || hostname.startsWith('10.') || hostname.startsWith('172.')) {
@@ -186,8 +187,8 @@ export class SecurityShield {
       if (allowed.includes(hostname)) return true;
     }
 
-    // If Cloudflare tunnel or proxy, check if CF-Ray header exists
-    if (req.headers['cf-ray']) {
+    // If Cloudflare tunnel or proxy, check if CF or proxy headers exist
+    if (req.headers['cf-ray'] || req.headers['cf-connecting-ip'] || req.headers['x-forwarded-host']) {
       return true;
     }
 

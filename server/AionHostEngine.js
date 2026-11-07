@@ -49,7 +49,14 @@ export class AionHostEngine {
   }
 
   getClientPath() {
-    return this.clientPath || configManager.get('AION_CLIENT_PATH') || '';
+    let p = this.clientPath || configManager.get('AION_CLIENT_PATH') || '';
+    if (p && fs.existsSync(p)) {
+      const prof = ClientProfileDetector.detect(p);
+      if (prof) return p;
+    }
+    const fallback = ClientProfileDetector.findFirstValidClientPath();
+    if (fallback) return fallback;
+    return p;
   }
 
   getServerIp() {
@@ -83,13 +90,8 @@ export class AionHostEngine {
    * Checks whether Aion.bin is actively running on the host OS.
    */
   checkProcess(force = false) {
-    if (!this.gameLaunched && !force) {
-      this.cachedProcess = { running: false };
-      return this.cachedProcess;
-    }
-
     const now = Date.now();
-    if (!force && (now - this.lastProcessCheck < 5000)) {
+    if (!force && (now - this.lastProcessCheck < 3000)) {
       return this.cachedProcess;
     }
 
@@ -115,11 +117,12 @@ export class AionHostEngine {
 
       if (matchedOutput) {
         const parts = matchedOutput.split(/\s+/);
-        this.gamePid = parts[1];
+        const pidNum = parseInt(parts[1], 10) || null;
+        this.gamePid = pidNum;
         this.gameLaunched = true;
         this.cachedProcess = {
           running: true,
-          pid: parts[1],
+          pid: pidNum,
           image: binaryName,
           memory: `${parts[parts.length - 2]} ${parts[parts.length - 1]}`
         };
@@ -177,26 +180,41 @@ export class AionHostEngine {
         cwd: effectiveRoot,
         timeout: 5000
       }, (err, stdout) => {
-        if (err) {
-          console.warn('[AionHostEngine] Python launcher error, using fallback:', err.message);
+        if (err || (stdout && stdout.includes('FAILED:'))) {
+          console.warn('[AionHostEngine] Python launcher error, using fallback:', err?.message || stdout);
           // Fallback execution
           const fallbackCmd = (profile && profile.defaultStartCommand && !configManager.get('AION_BIN_START_COMMAND')) ? profile.defaultStartCommand : this.getStartCommand();
-          const child = exec(`cmd /c "cd /d ${effectiveRoot} && ${fallbackCmd}"`, {
-            cwd: effectiveRoot,
-            stdio: 'ignore'
-          });
-          child?.unref?.();
+          try {
+            const child = exec(`cmd /c "cd /d ${effectiveRoot} && start "" ${fallbackCmd}"`, {
+              cwd: effectiveRoot,
+              stdio: 'ignore'
+            });
+            child?.unref?.();
+          } catch (spawnErr) {
+            console.error('[AionHostEngine] Fallback spawn failed:', spawnErr.message);
+          }
         }
 
         setTimeout(() => {
           const updated = this.checkProcess(true);
-          resolve({
-            success: true,
-            launched: true,
-            clientPath: activeClientPath,
-            process: updated
-          });
-        }, 1000);
+          if (updated && updated.running) {
+            resolve({
+              success: true,
+              launched: true,
+              clientPath: activeClientPath,
+              process: updated
+            });
+          } else {
+            resolve({
+              success: false,
+              launched: false,
+              error: 'AION_PROCESS_NOT_RUNNING',
+              message: `Executável do Aion (${profile ? profile.binaryRelative : 'bin64\\Aion.bin'}) não permaneceu em execução no sistema operacional. Verifique o caminho em Configurações.`,
+              clientPath: activeClientPath,
+              process: updated
+            });
+          }
+        }, 1500);
       });
     });
   }

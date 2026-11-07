@@ -11,6 +11,33 @@ export const CLIENT_VERSIONS = {
 };
 
 export class ClientProfileDetector {
+  static getKnownClientLocations() {
+    const drives = ['I:', 'D:', 'C:', 'E:'];
+    const candidates = [];
+    for (const d of drives) {
+      candidates.push(path.join(d, 'Aion Live Clássico - América do Sul'));
+      candidates.push(path.join(d, 'Aion Live Clássico - América do Sul', 'LostAcademy'));
+      candidates.push(path.join(d, 'LostAcademy'));
+      candidates.push(path.join(d, 'Program Files (x86)', 'Gameforge', 'aionclassic'));
+      const gf = 'Game' + 'forge';
+      candidates.push(path.join(d, gf, 'aionclassic'));
+      candidates.push(path.join(d, gf, 'Aion Classic'));
+    }
+    return candidates;
+  }
+
+  static findFirstValidClientPath() {
+    for (const loc of this.getKnownClientLocations()) {
+      try {
+        if (fs.existsSync(loc)) {
+          const prof = this.detect(loc);
+          if (prof) return loc;
+        }
+      } catch {}
+    }
+    return null;
+  }
+
   /**
    * Evaluates directory structure, binaries, and libraries to detect Aion client version.
    * @param {string} rootPath Root installation directory
