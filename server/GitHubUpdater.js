@@ -558,7 +558,8 @@ export class GitHubUpdater extends EventEmitter {
     });
   }
 
-  _downloadFile(urlStr, destPath, timeoutMs = 30000, maxRetries = 3, token = null) {
+  _downloadFile(urlStr, destPath, timeoutMs = 30000, maxRetries = 3, token = undefined) {
+    const effectiveToken = (token !== undefined) ? token : this.getConfig().token;
     return new Promise((resolve, reject) => {
       let attempts = 0;
 
@@ -572,8 +573,8 @@ export class GitHubUpdater extends EventEmitter {
         };
         // CRITICAL: Only send GitHub Bearer Authorization to api.github.com!
         // S3 / CDN redirects reject requests with 400 if Bearer token is forwarded.
-        if (token && parsed.hostname === 'api.github.com') {
-          headers['Authorization'] = `Bearer ${token}`;
+        if (effectiveToken && parsed.hostname === 'api.github.com') {
+          headers['Authorization'] = `Bearer ${effectiveToken}`;
         }
 
         const file = fs.createWriteStream(destPath);
@@ -584,7 +585,7 @@ export class GitHubUpdater extends EventEmitter {
             // Follow redirect: strip token if redirecting off api.github.com (e.g. AWS S3)
             const nextUrl = res.headers.location;
             const nextParsed = new URL(nextUrl, urlStr);
-            const forwardToken = (nextParsed.hostname === 'api.github.com') ? token : null;
+            const forwardToken = (nextParsed.hostname === 'api.github.com') ? effectiveToken : null;
             return this._downloadFile(nextUrl, destPath, timeoutMs, maxRetries, forwardToken).then(resolve).catch(reject);
           }
           if (res.statusCode !== 200) {
