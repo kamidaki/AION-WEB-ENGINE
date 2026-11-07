@@ -1,7 +1,9 @@
 // public/js/app.js
 // Aion Classic 5.0 — Web Client Orchestrator
 // Coordinates Minimal Loading Screen (Footer Progress Bar + Cinzel White Text),
-// Hardware RAL, Single-Session Lock, Settings Modal, Zero-Delay WebSocket Input, and Mobile Orientation.
+// Hardware RAL, Single-Session Lock, Zelda BOTW Sheikah Settings Modal,
+// Standalone Naked Corner HUD Icons, Server Disconnect & Auto-Reconnect,
+// Zero-Delay WebSocket Input, Mobile Landscape Orientation, and Touchpad/Joystick Controls.
 
 import { detectCapabilities, BackendType } from './ral/RAL.js';
 import { WebGPUBackend } from './ral/WebGPUBackend.js';
@@ -11,6 +13,8 @@ import { ClientSession } from './security/ClientSession.js';
 import { AssetCache } from './storage/AssetCache.js';
 import { AionScene } from './scene/AionScene.js';
 import { installClientProtection } from './security/ClientProtection.js';
+import { ConnectionMonitor } from './net/ConnectionMonitor.js';
+import { MobileControls } from './ui/MobileControls.js';
 
 class AionApp {
   constructor() {
@@ -22,14 +26,20 @@ class AionApp {
     this.session = null;
     this.scene = null;
     this.assets = null;
+    this.mobileControls = null;
 
     // Minimal Loading Screen DOM Elements (Requirement 1)
     this.loadingScreen = document.getElementById('loading-screen');
     this.loadingStatusText = document.getElementById('loading-status-text');
     this.loadingProgressBar = document.getElementById('loading-progress-bar');
 
-    // Corner Settings & Floating Modal DOM Elements (Requirement 8)
+    // Standalone Naked Corner Controls HUD (Requirement 1.1 & 1.4)
     this.btnSettingsCorner = document.getElementById('btn-settings-corner');
+    this.btnFullscreen = document.getElementById('btn-fullscreen-toggle');
+    this.iconFullscreenEnter = document.getElementById('icon-fullscreen-enter');
+    this.iconFullscreenExit = document.getElementById('icon-fullscreen-exit');
+
+    // Sheikah Slate Settings Modal (Requirement 3 & 8)
     this.settingsModal = document.getElementById('settings-modal');
     this.settingsModalWindow = document.getElementById('settings-modal-window');
     this.settingsModalHeader = document.getElementById('settings-modal-header');
@@ -38,10 +48,12 @@ class AionApp {
     this.btnSaveSettings = document.getElementById('btn-save-settings');
     this.modalGraphicsSelect = document.getElementById('modal-graphics-select');
     this.modalRendererSelect = document.getElementById('modal-renderer-select');
+    this.modalMobileToggle = document.getElementById('modal-mobile-toggle');
+    this.modalMobileOpacity = document.getElementById('modal-mobile-opacity');
     this.mobilePointerGroup = document.getElementById('mobile-pointer-group');
     this.modalPointerToggle = document.getElementById('modal-pointer-toggle');
 
-    // Mobile Orientation & Virtual Pointer Elements (Requirement 9)
+    // Mobile Orientation & Virtual Pointer Elements (Requirement 4 & 9)
     this.orientationOverlay = document.getElementById('mobile-orientation-overlay');
     this.virtualPointerLayer = document.getElementById('virtual-pointer-layer');
     this.virtualCursor = document.getElementById('virtual-cursor');
@@ -68,8 +80,32 @@ class AionApp {
     this.audioElements = new Set();
     this.audioMutedByFocus = false;
 
+    // Phase 2: Connection Monitor & Auto-Reconnect
+    this.connectionMonitor = new ConnectionMonitor({
+      statusEndpoint: '/api/game/status',
+      onDisconnect: (reason) => {
+        console.warn('[AionApp] Disconnect hook triggered:', reason);
+        if (this.scene) {
+          this.scene.pauseRendering();
+        }
+      },
+      onReconnectSuccess: async () => {
+        console.log('[AionApp] Connection restored. Resuming session and scene.');
+        if (this.session && this.session.sessionId) {
+          try {
+            await this.session.heartbeat();
+          } catch {}
+        }
+        if (this.scene) {
+          this.scene.reconnectWebSocket();
+          this.scene.resumeRendering();
+        }
+      }
+    });
+
     this._loadSavedSettings();
     this._bindEvents();
+    this._initFullscreenControls();
     this._initMobileOrientation();
     this._initAfkSystem();
     this._initAudioGovernance();
@@ -90,7 +126,73 @@ class AionApp {
           this.virtualPointerLayer.style.display = saved.pointer ? 'block' : 'none';
         }
       }
+      if (typeof saved.mobileControls === 'boolean' && this.modalMobileToggle) {
+        this.modalMobileToggle.checked = saved.mobileControls;
+      }
+      if (typeof saved.mobileOpacity === 'number' && this.modalMobileOpacity) {
+        this.modalMobileOpacity.value = Math.round(saved.mobileOpacity * 100);
+      }
     } catch {}
+  }
+
+  _initFullscreenControls() {
+    const updateFullscreenIcons = () => {
+      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+      if (this.iconFullscreenEnter && this.iconFullscreenExit) {
+        this.iconFullscreenEnter.style.display = isFs ? 'none' : 'block';
+        this.iconFullscreenExit.style.display = isFs ? 'block' : 'none';
+      }
+      if (this.btnFullscreen) {
+        this.btnFullscreen.title = isFs ? 'Sair da Tela Cheia' : 'Entrar em Tela Cheia';
+      }
+    };
+
+    if (this.btnFullscreen) {
+      this.btnFullscreen.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.toggleFullscreen();
+      });
+    }
+
+    document.addEventListener('fullscreenchange', updateFullscreenIcons);
+    document.addEventListener('webkitfullscreenchange', updateFullscreenIcons);
+    document.addEventListener('mozfullscreenchange', updateFullscreenIcons);
+    window.addEventListener('aion-fullscreen-change', updateFullscreenIcons);
+    updateFullscreenIcons();
+  }
+
+  toggleFullscreen() {
+    const target = document.getElementById('app-container') || document.documentElement;
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+    if (!isFs) {
+      if (target.requestFullscreen) {
+        target.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        });
+      } else if (target.webkitRequestFullscreen) {
+        target.webkitRequestFullscreen();
+      } else if (target.mozRequestFullScreen) {
+        target.mozRequestFullScreen();
+      }
+    } else {
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      } else if (document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      } else if (document.mozCancelFullScreen) {
+        document.mozCancelFullScreen();
+      }
+    }
+  }
+
+  isAnyModalOpen() {
+    const isVisible = (el) => el && el.style.display !== 'none' && el.style.display !== '';
+    return isVisible(this.settingsModal) || isVisible(this.diagnosticModal) || isVisible(this.blockerModal);
+  }
+
+  closeAllModals() {
+    if (this.settingsModal) this.settingsModal.style.display = 'none';
+    if (this.diagnosticModal) this.diagnosticModal.style.display = 'none';
   }
 
   _initAudioGovernance() {
@@ -149,7 +251,8 @@ class AionApp {
   _bindEvents() {
     // Open Settings Modal
     if (this.btnSettingsCorner) {
-      this.btnSettingsCorner.addEventListener('click', () => {
+      this.btnSettingsCorner.addEventListener('click', (e) => {
+        e.stopPropagation();
         if (this.settingsModal) this.settingsModal.style.display = 'flex';
       });
     }
@@ -168,6 +271,7 @@ class AionApp {
       let winStartX = 0, winStartY = 0;
 
       this.settingsModalHeader.addEventListener('mousedown', (e) => {
+        if (e.target.closest('button')) return;
         isDraggingModal = true;
         modalStartX = e.clientX;
         modalStartY = e.clientY;
@@ -190,17 +294,30 @@ class AionApp {
       });
     }
 
-    // Save Settings without restarting server game process (Requirement 7)
+    // Save Settings
     if (this.btnSaveSettings) {
       this.btnSaveSettings.addEventListener('click', async () => {
         const graphics = this.modalGraphicsSelect ? this.modalGraphicsSelect.value : 'HIGH';
         const renderer = this.modalRendererSelect ? this.modalRendererSelect.value : 'AUTO';
         const pointer = this.modalPointerToggle ? this.modalPointerToggle.checked : false;
+        const mobileControls = this.modalMobileToggle ? this.modalMobileToggle.checked : true;
+        const mobileOpacity = this.modalMobileOpacity ? parseInt(this.modalMobileOpacity.value, 10) / 100 : 0.85;
 
-        localStorage.setItem('aion_user_settings', JSON.stringify({ graphics, renderer, pointer }));
+        localStorage.setItem('aion_user_settings', JSON.stringify({
+          graphics,
+          renderer,
+          pointer,
+          mobileControls,
+          mobileOpacity
+        }));
 
         if (this.virtualPointerLayer) {
           this.virtualPointerLayer.style.display = pointer ? 'block' : 'none';
+        }
+
+        if (this.mobileControls) {
+          this.mobileControls.setEnabled(mobileControls);
+          this.mobileControls.setOpacity(mobileOpacity);
         }
 
         closeModal();
@@ -223,7 +340,7 @@ class AionApp {
       });
     }
 
-    // Diagnostic Modal Continue Button (Requirement 13/14)
+    // Diagnostic Modal Continue Button
     if (this.btnDiagContinue) {
       this.btnDiagContinue.addEventListener('click', () => {
         if (this.diagnosticModal) this.diagnosticModal.style.display = 'none';
@@ -231,7 +348,7 @@ class AionApp {
       });
     }
 
-    // Virtual Pointer Touchpad (Requirement 9)
+    // Virtual Pointer Touchpad (backward compatibility)
     if (this.virtualTouchpad && this.virtualCursor) {
       let curX = window.innerWidth / 2;
       let curY = window.innerHeight / 2;
@@ -260,7 +377,6 @@ class AionApp {
           this.virtualCursor.style.left = `${curX}px`;
           this.virtualCursor.style.top = `${curY}px`;
 
-          // Forward to scene
           if (this.scene) {
             const normX = curX / window.innerWidth;
             const normY = curY / window.innerHeight;
@@ -277,7 +393,6 @@ class AionApp {
       this.virtualTouchpad.addEventListener('touchend', (e) => {
         e.stopPropagation();
         if (!touchMoved && this.scene) {
-          // Tap to click at virtual pointer location
           const normX = curX / window.innerWidth;
           const normY = curY / window.innerHeight;
           this.scene._dispatchInputToHost({
@@ -305,7 +420,9 @@ class AionApp {
 
   _initMobileOrientation() {
     const checkOrientation = () => {
-      const isMobile = /Android|iPhone|iPad|iPod|webOS|Windows Phone/i.test(navigator.userAgent) || ('ontouchstart' in window);
+      const isMobile = /Android|iPhone|iPad|iPod|webOS|Windows Phone/i.test(navigator.userAgent) ||
+        ('ontouchstart' in window) ||
+        (navigator.maxTouchPoints && navigator.maxTouchPoints > 1);
       const isPortrait = window.innerHeight > window.innerWidth;
 
       if (this.mobilePointerGroup) {
@@ -315,6 +432,12 @@ class AionApp {
       if (isMobile && isPortrait) {
         if (this.orientationOverlay) this.orientationOverlay.style.display = 'flex';
         if (this.scene) this.scene.streamActive = false;
+        // Attempt orientation lock with silent fallback
+        try {
+          if (screen.orientation && screen.orientation.lock) {
+            screen.orientation.lock('landscape').catch(() => {});
+          }
+        } catch {}
       } else {
         if (this.orientationOverlay) this.orientationOverlay.style.display = 'none';
         if (this.scene) this.scene.streamActive = true;
@@ -344,7 +467,6 @@ class AionApp {
     const diagItems = [];
     let hasWarning = false;
 
-    // 1. Check Secure Context (LAN HTTP vs HTTPS)
     const isSecure = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (!isSecure) {
       hasWarning = true;
@@ -361,7 +483,6 @@ class AionApp {
       });
     }
 
-    // 2. Hardware Acceleration and GPU Renderer
     let isSoftwareGpu = false;
     let rendererName = '';
     try {
@@ -396,7 +517,6 @@ class AionApp {
       });
     }
 
-    // 3. WebGPU / WebGL Support
     if (this.capabilities.webgpuAvailable) {
       diagItems.push({ label: 'API Gráfica', status: 'WebGPU (120 FPS Ativo)', warn: false });
     } else if (this.capabilities.webgl2Available) {
@@ -406,7 +526,6 @@ class AionApp {
       diagItems.push({ label: 'API Gráfica', status: 'WebGL 1.0 Legado (Atualize o Navegador)', warn: true });
     }
 
-    // Populate UI
     if (this.diagnosticItems) {
       this.diagnosticItems.innerHTML = diagItems.map(item => `
         <div class="diag-item">
@@ -416,12 +535,11 @@ class AionApp {
       `).join('');
     }
 
-    // Show non-invasive recommendation if issues found and not yet dismissed in this tab
     const dismissed = sessionStorage.getItem('aion_diag_dismissed');
     if (hasWarning && !dismissed && this.diagnosticModal) {
       this.diagnosticModal.style.display = 'flex';
       sessionStorage.setItem('aion_diag_dismissed', '1');
-      return false; // User will click continue to advance
+      return false;
     }
 
     return true;
@@ -429,14 +547,10 @@ class AionApp {
 
   async start() {
     try {
-      // =========================================================================
-      // STAGE 1: PROBING GPU & VALIDATING ENVIRONMENT (Requirement 13/14)
-      // =========================================================================
       this._setProgress(15, 'INICIALIZANDO SUBSISTEMAS GRÁFICOS...');
       this.capabilities = await detectCapabilities();
       console.log('[Aion Web] Detected Capabilities:', this.capabilities);
 
-      // Disable unavailable backend options
       if (this.modalRendererSelect) {
         if (!this.capabilities.webgpuAvailable) {
           const opt = this.modalRendererSelect.querySelector('option[value="WebGPU"]');
@@ -449,9 +563,7 @@ class AionApp {
       }
 
       const proceed = await this._validateEnvironmentAndHardware();
-      if (!proceed) {
-        return; // Paused until user clicks continue on diagnostic modal
-      }
+      if (!proceed) return;
 
       await this._continueStartup();
     } catch (err) {
@@ -463,9 +575,6 @@ class AionApp {
 
   async _continueStartup() {
     try {
-      // =========================================================================
-      // STAGE 2: MMORPG SINGLE-SESSION AUTHENTICATION & EXCLUSIVE LOCK
-      // =========================================================================
       this._setProgress(35, 'AUTENTICANDO SESSÃO EXCLUSIVA...');
       if (!this.session) {
         this.session = new ClientSession({
@@ -479,35 +588,22 @@ class AionApp {
 
       if (!this.session.sessionId) {
         const sessionRes = await this.session.acquire();
-        if (!sessionRes.ok) {
-          return;
-        }
+        if (!sessionRes.ok) return;
       }
 
-      // =========================================================================
-      // STAGE 3: AUTHENTIC CRYENGINE ASSET DOWNLOAD & INTEGRITY CACHE
-      // =========================================================================
       this._setProgress(55, 'SINCRONIZANDO DADOS E CACHE DO JOGO...');
-
       const assetCache = new AssetCache({
         onProgress: (info) => {
           const mappedPct = 50 + Math.round(info.progress * 30);
           this._setProgress(mappedPct, (info.status || 'CARREGANDO RECURSOS...').toUpperCase());
         }
       });
-
       this.assets = await assetCache.loadAndVerifyAssets();
 
-      // =========================================================================
-      // STAGE 4: AUTONOMOUS AION HOST PROCESS INITIALIZATION (bin64\\Aion.bin)
-      // =========================================================================
       this._setProgress(82, 'CONECTANDO AO CLIENTE DO JOGO...');
-
       try {
         const statusRes = await fetch('/api/game/status');
         const statusData = await statusRes.json();
-
-        // Trigger autonomous launch if process is not running
         if (!statusData.process?.running) {
           this._setProgress(86, 'INICIANDO MOTOR NATIVO (AION.BIN)...');
           await fetch('/api/game/launch', { method: 'POST' });
@@ -516,11 +612,7 @@ class AionApp {
         console.warn('[Aion Web] Host process bridge notice:', e.message);
       }
 
-      // =========================================================================
-      // STAGE 5: INITIALIZE SELECTED GRAPHICS BACKEND & VIEWPORT
-      // =========================================================================
       this._setProgress(94, 'COMPILANDO SHADERS E CRIANDO VIEWPORT...');
-
       const savedSettings = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
       const targetBackendType = savedSettings.renderer && savedSettings.renderer !== 'AUTO'
         ? savedSettings.renderer
@@ -535,12 +627,14 @@ class AionApp {
       });
       window.scene = this.scene;
 
-      // =========================================================================
-      // STAGE 6: FINALIZE LOADING & SMOOTH FADE TO GAME SCREEN (Requirement 1)
-      // =========================================================================
-      this._setProgress(100, 'ENTRANDO EM ATREIA...');
+      // Initialize Mobile Touch Controls
+      this.mobileControls = new MobileControls(this.scene);
+      window.mobileControls = this.mobileControls;
 
-      // Fade loading screen smoothly into the game
+      // Start Connection Health Monitor
+      this.connectionMonitor.start();
+
+      this._setProgress(100, 'ENTRANDO EM ATREIA...');
       setTimeout(() => {
         this._fadeLoadingScreen();
       }, 600);
@@ -650,23 +744,19 @@ class AionApp {
   _enterAfk() {
     if (this.isAfk || !this.scene) return;
     this.isAfk = true;
-    console.log('[Aion Web] Inactivity detected (30s). Entering AFK/IDLE power-saving mode.');
+    console.log('[Aion Web] Inactivity detected. Entering AFK/IDLE power-saving mode.');
 
-    // 1. Pause Scene rendering and 0 FPS stream freeze
     this.scene.pauseRendering();
 
-    // 2. Show AFK overlay
     if (this.afkOverlay) {
       this.afkOverlay.classList.remove('fade-out');
       this.afkOverlay.style.display = 'flex';
     }
 
-    // Release pointer lock if active
     if (document.exitPointerLock && document.pointerLockElement) {
       try { document.exitPointerLock(); } catch {}
     }
 
-    // Mute audio in AFK power-saving mode (Requirement 7.2)
     if (this._handleAudioFocus) this._handleAudioFocus();
   }
 
@@ -674,7 +764,6 @@ class AionApp {
     if (!this.isAfk) return;
     console.log('[Aion Web] User interaction detected. Resuming from AFK/IDLE mode.');
 
-    // Smooth fade out
     if (this.afkOverlay) {
       this.afkOverlay.classList.add('fade-out');
       setTimeout(() => {
@@ -684,13 +773,11 @@ class AionApp {
       }, 400);
     }
 
-    // Resume rendering and streaming
     if (this.scene) {
       this.scene.resumeRendering();
     }
 
     this.isAfk = false;
-    // Restore audio when resuming from AFK
     if (this._handleAudioFocus) this._handleAudioFocus();
     this._resetAfkTimer();
   }

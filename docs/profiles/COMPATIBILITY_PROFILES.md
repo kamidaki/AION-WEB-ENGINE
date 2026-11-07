@@ -23,10 +23,10 @@ Clientes Aion Classic possuem arquivos de localização armazenados no diretóri
 1. Abra a pasta raiz de instalação do seu cliente Aion Classic.
 2. Navegue até a subpasta `L10N/`.
 3. Verifique os nomes das subpastas existentes:
-   - `L10N\ENG` ou `L10N\ENU` ➔ Configure `AION_LANG_PARAM=-lang:ENG` (ou `-lang:ENU`).
-   - `L10N\BRA` ➔ Configure `AION_LANG_PARAM=-lang:BRA`.
-   - `L10N\DEU` ➔ Configure `AION_LANG_PARAM=-lang:DEU`.
-   - `L10N\FRA` ➔ Configure `AION_LANG_PARAM=-lang:FRA`.
+   - `L10N\ENG` ou `L10N\ENU` -> Configure `AION_LANG_PARAM=-lang:ENG` (ou `-lang:ENU`).
+   - `L10N\BRA` -> Configure `AION_LANG_PARAM=-lang:BRA`.
+   - `L10N\DEU` -> Configure `AION_LANG_PARAM=-lang:DEU`.
+   - `L10N\FRA` -> Configure `AION_LANG_PARAM=-lang:FRA`.
 
 ---
 

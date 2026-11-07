@@ -28,6 +28,39 @@ flowchart LR
 
 ---
 
+## [1.1.0] — November 2026
+
+### High-Performance Rust Native Bridge (`aion_bridge.exe`)
+- **Python Runtime Elimination:** Completely eliminates Python interpreter dependency during web server and game client execution.
+- **Native Process Manager (`aion_bridge launch`):** Direct process startup via Win32 `CreateProcessW`, dynamic parameter injection, and encapsulation inside Windows Job Objects with cascade kill (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), eliminating orphan `Aion.bin` processes.
+- **Zero-Latency Input Dispatch (`aion_bridge input --daemon`):** Strict virtual key (VK) mapping and low-latency bidirectional streaming pipe via Win32 `PostMessageW`.
+- **Hardware-Accelerated Frame Capture (`aion_bridge capture`):** Direct Win32 shared memory access (`OpenFileMappingW` / `MapViewOfFile`) with multithreaded native Rust JPEG compression via `image` crate.
+
+### Sheikah BOTW Visual Redesign (Zelda Tears of the Kingdom / Breath of the Wild)
+- **Immersive Theme:** Deep slate background (`#070b10`), glowing Sheikah cyan (`#00e5ff`), and shrine gold (`#e5b042`).
+- **Ornamentation and Typography:** Geometric corner accents (`sheikah-corner`), pulsing telemetry rings, Cinzel typography for titles and Inter for technical readouts. Zero emojis across all code and logs.
+
+### Mobile Touchscreen Controls with Virtual Gamepad
+- **360° Virtual Analog Joystick:** Polar coordinate touch tracking with a 15% calibrated dead zone and continuous motion dispatch.
+- **Dedicated Touch Camera Zone:** Touch tracking with sensitivity curve and pinch-to-zoom gestures.
+- **Tactile Action Matrix:** Primary attack, jump, target lock, interact, and skill shortcuts.
+- **Landscape Orientation Guard:** Automatic orientation lock and responsive banner for mobile devices.
+
+### Authentic Aion Classic Cursors
+- **Visual Accuracy:** 68 authentic cursors extracted from `cursor.pak` and converted from DDS to 32x32 PNG with alpha integrity.
+- **Dynamic Cursor Manager (`CursorManager.js`):** In-game cursor states with precise CSS hotspots.
+
+### Fullscreen & Interaction Decoupling
+- **Autonomous HUD Controls:** Unbounded corner controls preventing canvas pointer-lock hijacking.
+- **Dedicated Fullscreen Toggle:** Expand/collapse SVG states preserving system shortcuts (`Alt+Tab`, `F11`, `Escape`).
+
+### Sheikah Network Resilience Monitor
+- **Continuous Health Tracking:** Active HTTP and WebSocket ping telemetry.
+- **Exponential Backoff with Jitter:** Thundering-herd mitigation (1.5s to 12s backoff).
+- **Sheikah Recovery Terminal:** Seamless disconnection screen with real-time status and manual retry.
+
+---
+
 ## [`v1.0.2-alpha`] — 2026-10-24
 
 ### 1. Authentic Aion Classic Client Screen Lifecycle Restoration

@@ -1,0 +1,745 @@
+// launcher/src/bridge_main.rs
+// Aion Classic Native Rust Bridge
+// High-performance Win32 Process Management, Shared-Memory Frame Capture & Zero-Latency Input Injection
+// Replaces Python runtime bridge with compiled native Rust architecture.
+
+#![cfg(windows)]
+#![allow(unused_imports, dead_code, non_upper_case_globals)]
+
+use std::env;
+use std::ffi::c_void;
+use std::io::{self, BufRead, Read, Write};
+use std::path::PathBuf;
+use std::ptr::null_mut;
+use serde_json::Value;
+
+// ── WIN32 TYPE DEFINITIONS & FFI ─────────────────────────────────────────────
+
+type HANDLE = *mut c_void;
+type HWND = *mut c_void;
+type BOOL = i32;
+type DWORD = u32;
+type WORD = u16;
+type LPCWSTR = *const u16;
+type LPWSTR = *mut u16;
+type LPCSTR = *const i8;
+type LPARAM = isize;
+type WPARAM = usize;
+type LRESULT = isize;
+
+#[repr(C)]
+struct RECT {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[repr(C)]
+struct POINT {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct STARTUPINFOW {
+    cb: DWORD,
+    lp_reserved: LPWSTR,
+    lp_desktop: LPWSTR,
+    lp_title: LPWSTR,
+    dw_x: DWORD,
+    dw_y: DWORD,
+    dw_x_size: DWORD,
+    dw_y_size: DWORD,
+    dw_x_count_chars: DWORD,
+    dw_y_count_chars: DWORD,
+    dw_fill_attribute: DWORD,
+    dw_flags: DWORD,
+    w_show_window: WORD,
+    cb_reserved2: WORD,
+    lp_reserved2: *mut u8,
+    h_std_input: HANDLE,
+    h_std_output: HANDLE,
+    h_std_error: HANDLE,
+}
+
+#[repr(C)]
+struct PROCESS_INFORMATION {
+    h_process: HANDLE,
+    h_thread: HANDLE,
+    dw_process_id: DWORD,
+    dw_thread_id: DWORD,
+}
+
+#[repr(C)]
+struct IO_COUNTERS {
+    read_operation_count: u64,
+    write_operation_count: u64,
+    other_operation_count: u64,
+    read_transfer_count: u64,
+    write_transfer_count: u64,
+    other_transfer_count: u64,
+}
+
+#[repr(C)]
+struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+    per_process_user_time_limit: i64,
+    per_job_user_time_limit: i64,
+    limit_flags: DWORD,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: DWORD,
+    affinity: usize,
+    priority_class: DWORD,
+    scheduling_class: DWORD,
+}
+
+#[repr(C)]
+struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+    basic_limit_information: JOBOBJECT_BASIC_LIMIT_INFORMATION,
+    io_info: IO_COUNTERS,
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_limit: usize,
+    peak_job_memory_limit: usize,
+}
+
+const STARTF_USESHOWWINDOW: DWORD = 0x00000001;
+const SW_HIDE: WORD = 0;
+const SW_SHOWNORMAL: WORD = 1;
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: DWORD = 0x00002000;
+const JobObjectExtendedLimitInformation: i32 = 9;
+const FILE_MAP_READ: DWORD = 0x0004;
+
+const WM_KEYDOWN: u32 = 0x0100;
+const WM_KEYUP: u32 = 0x0101;
+const WM_CHAR: u32 = 0x0102;
+const WM_SETFOCUS: u32 = 0x0007;
+const WM_ACTIVATE: u32 = 0x0006;
+const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_RBUTTONDOWN: u32 = 0x0204;
+const WM_RBUTTONUP: u32 = 0x0205;
+const WM_MBUTTONDOWN: u32 = 0x0207;
+const WM_MBUTTONUP: u32 = 0x0208;
+const WM_MOUSEWHEEL: u32 = 0x020A;
+
+const MK_LBUTTON: usize = 0x0001;
+const MK_RBUTTON: usize = 0x0002;
+const MK_MBUTTON: usize = 0x0010;
+
+const MOUSEEVENTF_MOVE: DWORD = 0x0001;
+const MOUSEEVENTF_LEFTDOWN: DWORD = 0x0002;
+const MOUSEEVENTF_LEFTUP: DWORD = 0x0004;
+const MOUSEEVENTF_RIGHTDOWN: DWORD = 0x0008;
+const MOUSEEVENTF_RIGHTUP: DWORD = 0x0010;
+const MOUSEEVENTF_MIDDLEDOWN: DWORD = 0x0020;
+const MOUSEEVENTF_MIDDLEUP: DWORD = 0x0040;
+const MOUSEEVENTF_WHEEL: DWORD = 0x0800;
+
+#[link(name = "kernel32")]
+#[link(name = "user32")]
+extern "system" {
+    fn CreateProcessW(
+        lp_application_name: LPCWSTR,
+        lp_command_line: LPWSTR,
+        lp_process_attributes: *mut c_void,
+        lp_thread_attributes: *mut c_void,
+        b_inherit_handles: BOOL,
+        dw_creation_flags: DWORD,
+        lp_environment: *mut c_void,
+        lp_current_directory: LPCWSTR,
+        lp_startup_info: *const STARTUPINFOW,
+        lp_process_information: *mut PROCESS_INFORMATION,
+    ) -> BOOL;
+
+    fn CreateJobObjectW(lp_job_attributes: *mut c_void, lp_name: LPCWSTR) -> HANDLE;
+    fn SetInformationJobObject(h_job: HANDLE, job_object_info_class: i32, lp_job_object_info: *const c_void, cb_job_object_info_length: DWORD) -> BOOL;
+    fn AssignProcessToJobObject(h_job: HANDLE, h_process: HANDLE) -> BOOL;
+    fn CloseHandle(h_object: HANDLE) -> BOOL;
+    fn GetLastError() -> DWORD;
+
+    fn OpenFileMappingA(dw_desired_access: DWORD, b_inherit_handle: BOOL, lp_name: LPCSTR) -> HANDLE;
+    fn MapViewOfFile(h_file_mapping_object: HANDLE, dw_desired_access: DWORD, dw_file_offset_high: DWORD, dw_file_offset_low: DWORD, dw_number_of_bytes_to_map: usize) -> *mut c_void;
+    fn UnmapViewOfFile(lp_base_address: *const c_void) -> BOOL;
+
+    fn FindWindowW(lp_class_name: LPCWSTR, lp_window_name: LPCWSTR) -> HWND;
+    fn EnumDesktopWindows(h_desktop: HANDLE, lpfn: extern "system" fn(HWND, LPARAM) -> BOOL, l_param: LPARAM) -> BOOL;
+    fn OpenDesktopW(lpsz_desktop: LPCWSTR, dw_flags: DWORD, f_inherit: BOOL, dw_desired_access: DWORD) -> HANDLE;
+    fn CloseDesktop(h_desktop: HANDLE) -> BOOL;
+    fn OpenWindowStationW(lpsz_win_sta: LPCWSTR, f_inherit: BOOL, dw_desired_access: DWORD) -> HANDLE;
+    fn CloseWindowStation(h_win_sta: HANDLE) -> BOOL;
+    fn EnumDesktopsW(h_win_sta: HANDLE, lp_enum_func: extern "system" fn(LPCWSTR, LPARAM) -> BOOL, l_param: LPARAM) -> BOOL;
+    fn SetThreadDesktop(h_desktop: HANDLE) -> BOOL;
+
+    fn IsWindow(h_wnd: HWND) -> BOOL;
+    fn IsWindowVisible(h_wnd: HWND) -> BOOL;
+    fn GetClientRect(h_wnd: HWND, lp_rect: *mut RECT) -> BOOL;
+    fn ClientToScreen(h_wnd: HWND, lp_point: *mut POINT) -> BOOL;
+    fn PostMessageW(h_wnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> BOOL;
+    fn SetCursorPos(x: i32, y: i32) -> BOOL;
+    fn mouse_event(dw_flags: DWORD, dx: DWORD, dy: DWORD, dw_data: DWORD, dw_extra_info: usize);
+    fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: DWORD, dw_extra_info: usize);
+    fn MapVirtualKeyW(u_code: u32, u_map_type: u32) -> u32;
+    fn VkKeyScanW(ch: u16) -> i16;
+    fn SetForegroundWindow(h_wnd: HWND) -> BOOL;
+    fn SetFocus(h_wnd: HWND) -> HWND;
+    fn BringWindowToTop(h_wnd: HWND) -> BOOL;
+    fn ShowWindow(h_wnd: HWND, n_cmd_show: i32) -> BOOL;
+    fn IsIconic(h_wnd: HWND) -> BOOL;
+    fn GetForegroundWindow() -> HWND;
+    fn GetWindowThreadProcessId(h_wnd: HWND, lpdw_process_id: *mut DWORD) -> DWORD;
+    fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
+    fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: DWORD, lp_exe_name: LPWSTR, lpdw_size: *mut DWORD) -> BOOL;
+}
+
+// ── HELPERS & STRING CONVERSIONS ─────────────────────────────────────────────
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+static mut CACHED_HWND: HWND = null_mut();
+
+fn get_process_name_for_hwnd(hwnd: HWND) -> String {
+    unsafe {
+        if hwnd.is_null() || IsWindow(hwnd) == 0 {
+            return String::new();
+        }
+        let mut pid: DWORD = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return String::new();
+        }
+        let h_proc = OpenProcess(0x1000, 0, pid);
+        if h_proc.is_null() {
+            return String::new();
+        }
+        let mut buf = vec![0u16; 1024];
+        let mut size: DWORD = 1024;
+        let mut res = String::new();
+        if QueryFullProcessImageNameW(h_proc, 0, buf.as_mut_ptr(), &mut size) != 0 {
+            res = String::from_utf16_lossy(&buf[..size as usize]).to_lowercase();
+        }
+        CloseHandle(h_proc);
+        res
+    }
+}
+
+fn is_aion_game_window(hwnd: HWND) -> bool {
+    unsafe {
+        if hwnd.is_null() || IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 {
+            return false;
+        }
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetClientRect(hwnd, &mut rect);
+        let w = rect.right - rect.left;
+        let h = rect.bottom - rect.top;
+        if w < 300 || h < 300 {
+            return false;
+        }
+
+        let proc_name = get_process_name_for_hwnd(hwnd);
+        if proc_name.is_empty() {
+            return false;
+        }
+
+        let base = proc_name.replace('\\', "/");
+        let last_seg = base.split('/').last().unwrap_or("");
+        let ignored = [
+            "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
+            "electron.exe", "code.exe", "node.exe", "powershell.exe", "cmd.exe",
+            "python.exe", "explorer.exe", "windowsterminal.exe", "antigravity.exe",
+            "cursor.exe"
+        ];
+        if ignored.contains(&last_seg) {
+            return false;
+        }
+
+        if last_seg == "aion.bin" || last_seg == "aion.exe" || last_seg == "lostacademy.bin" || last_seg == "lostacademy.exe" ||
+           proc_name.ends_with("\\aion.bin") || proc_name.ends_with("\\aion.exe") || proc_name.ends_with("\\lostacademy.bin") {
+            return true;
+        }
+
+        false
+    }
+}
+
+extern "system" fn enum_wnd_callback(hwnd: HWND, l_param: LPARAM) -> BOOL {
+    if is_aion_game_window(hwnd) {
+        unsafe {
+            *(l_param as *mut HWND) = hwnd;
+        }
+        return 0; // stop enum
+    }
+    1
+}
+
+extern "system" fn enum_desktop_callback(desk_name: LPCWSTR, l_param: LPARAM) -> BOOL {
+    unsafe {
+        let h_desk = OpenDesktopW(desk_name, 0, 0, 0x01FF);
+        if h_desk.is_null() {
+            return 1;
+        }
+        let mut matched: HWND = null_mut();
+        EnumDesktopWindows(h_desk, enum_wnd_callback, &mut matched as *mut HWND as LPARAM);
+        if !matched.is_null() {
+            SetThreadDesktop(h_desk);
+            *(l_param as *mut HWND) = matched;
+            return 0;
+        }
+        CloseDesktop(h_desk);
+        1
+    }
+}
+
+fn find_aion_window() -> HWND {
+    unsafe {
+        if !CACHED_HWND.is_null() && IsWindow(CACHED_HWND) != 0 && IsWindowVisible(CACHED_HWND) != 0 {
+            return CACHED_HWND;
+        }
+
+        // Direct class search
+        for cls in &["AIONClientWndClass1.0", "AION Client", "CryENGINE", "AIONClientWndClass1"] {
+            let wide_cls = to_wide(cls);
+            let h = FindWindowW(wide_cls.as_ptr(), null_mut());
+            if !h.is_null() && is_aion_game_window(h) {
+                CACHED_HWND = h;
+                return h;
+            }
+        }
+
+        // Desktop enumeration across WinSta0
+        let mut matched: HWND = null_mut();
+        let wide_winsta = to_wide("WinSta0");
+        let h_winsta = OpenWindowStationW(wide_winsta.as_ptr(), 0, 0x037F);
+        if !h_winsta.is_null() {
+            EnumDesktopsW(h_winsta, enum_desktop_callback, &mut matched as *mut HWND as LPARAM);
+            CloseWindowStation(h_winsta);
+        }
+
+        if !matched.is_null() {
+            CACHED_HWND = matched;
+            return matched;
+        }
+
+        null_mut()
+    }
+}
+
+fn make_lparam(x: i32, y: i32) -> LPARAM {
+    ((y << 16) | (x & 0xFFFF)) as LPARAM
+}
+
+fn resolve_key_code(event: &Value) -> u32 {
+    if let Some(kc) = event.get("keyCode").and_then(|v| v.as_u64()) {
+        if kc > 0 {
+            return kc as u32;
+        }
+    }
+    if let Some(key_str) = event.get("key").and_then(|v| v.as_str()) {
+        if key_str.chars().count() == 1 {
+            let ch = key_str.encode_utf16().next().unwrap_or(0);
+            let v = unsafe { VkKeyScanW(ch) } & 0xFF;
+            if v > 0 && v != 0xFF {
+                return v as u32;
+            }
+        }
+    }
+    if let Some(code_str) = event.get("code").and_then(|v| v.as_str()) {
+        if code_str.starts_with("Key") && code_str.len() == 4 {
+            return code_str.as_bytes()[3].to_ascii_uppercase() as u32;
+        }
+        if code_str.starts_with("Digit") && code_str.len() == 6 {
+            return code_str.as_bytes()[5] as u32;
+        }
+        match code_str {
+            "Space" => return 0x20,
+            "Enter" => return 0x0D,
+            "Escape" => return 0x1B,
+            "Tab" => return 0x09,
+            "Backspace" => return 0x08,
+            "ArrowLeft" => return 0x25,
+            "ArrowUp" => return 0x26,
+            "ArrowRight" => return 0x27,
+            "ArrowDown" => return 0x28,
+            "ShiftLeft" | "ShiftRight" => return 0x10,
+            "ControlLeft" | "ControlRight" => return 0x11,
+            "AltLeft" | "AltRight" => return 0x12,
+            _ => {}
+        }
+        if code_str.starts_with('F') && (code_str.len() == 2 || code_str.len() == 3) {
+            if let Ok(num) = code_str[1..].parse::<u32>() {
+                if (1..=12).contains(&num) {
+                    return 0x70 + (num - 1);
+                }
+            }
+        }
+    }
+    0
+}
+
+fn focus_aion_window(hwnd: HWND) {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg != hwnd {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, 9); // SW_RESTORE
+            }
+            SetForegroundWindow(hwnd);
+            BringWindowToTop(hwnd);
+            SetFocus(hwnd);
+        }
+    }
+}
+
+// ── INPUT DISPATCHER ─────────────────────────────────────────────────────────
+
+fn dispatch_event(event: &Value) -> bool {
+    let hwnd = find_aion_window();
+    if hwnd.is_null() {
+        return false;
+    }
+
+    let ev_type = match event.get("type").and_then(|v| v.as_str()) {
+        Some(t) => t,
+        None => return false,
+    };
+
+    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetClientRect(hwnd, &mut rect) };
+    let game_w = (rect.right - rect.left).max(1);
+    let game_h = (rect.bottom - rect.top).max(1);
+
+    let (x, y) = if let (Some(nx), Some(ny)) = (event.get("normX").and_then(|v| v.as_f64()), event.get("normY").and_then(|v| v.as_f64())) {
+        ((nx * game_w as f64) as i32, (ny * game_h as f64) as i32)
+    } else {
+        (
+            event.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+            event.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+        )
+    };
+
+    let lp = make_lparam(x, y);
+    let mut pt = POINT { x, y };
+    unsafe { ClientToScreen(hwnd, &mut pt) };
+
+    match ev_type {
+        "mousemove" => unsafe {
+            SetCursorPos(pt.x, pt.y);
+            let dx = event.get("deltaX").or_else(|| event.get("movementX")).and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
+            let dy = event.get("deltaY").or_else(|| event.get("movementY")).and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
+            if dx != 0 || dy != 0 {
+                mouse_event(MOUSEEVENTF_MOVE, dx as DWORD, dy as DWORD, 0, 0);
+            }
+            let buttons = event.get("buttons").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let mut wp: usize = 0;
+            if buttons & 1 != 0 { wp |= MK_LBUTTON; }
+            if buttons & 2 != 0 { wp |= MK_RBUTTON; }
+            if buttons & 4 != 0 { wp |= MK_MBUTTON; }
+            PostMessageW(hwnd, WM_MOUSEMOVE, wp, lp);
+        },
+        "mousedown" => unsafe {
+            focus_aion_window(hwnd);
+            SetCursorPos(pt.x, pt.y);
+            PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
+            PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+            let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
+            if btn == 2 {
+                mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+                PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lp);
+            } else if btn == 1 {
+                mouse_event(MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, 0);
+                PostMessageW(hwnd, WM_MBUTTONDOWN, MK_MBUTTON, lp);
+            } else {
+                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+            }
+        },
+        "mouseup" => unsafe {
+            SetCursorPos(pt.x, pt.y);
+            let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
+            if btn == 2 {
+                mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+                PostMessageW(hwnd, WM_RBUTTONUP, 0, lp);
+            } else if btn == 1 {
+                mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, 0);
+                PostMessageW(hwnd, WM_MBUTTONUP, 0, lp);
+            } else {
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                PostMessageW(hwnd, WM_LBUTTONUP, 0, lp);
+            }
+        },
+        "wheel" => unsafe {
+            let delta = event.get("deltaY").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let wheel_amt = if delta.abs() <= 10.0 { (-delta * 120.0) as i32 } else { -delta as i32 };
+            mouse_event(MOUSEEVENTF_WHEEL, 0, 0, wheel_amt as DWORD, 0);
+            let wp = ((wheel_amt as u32) << 16) as usize;
+            PostMessageW(hwnd, WM_MOUSEWHEEL, wp, lp);
+        },
+        "keydown" | "keyup" => unsafe {
+            focus_aion_window(hwnd);
+            let key_code = resolve_key_code(event);
+            if key_code > 0 {
+                let scan = MapVirtualKeyW(key_code, 0);
+                if ev_type == "keydown" {
+                    keybd_event(key_code as u8, scan as u8, 0, 0);
+                    let lp_k = (1 | (scan << 16)) as LPARAM;
+                    PostMessageW(hwnd, WM_KEYDOWN, key_code as WPARAM, lp_k);
+                } else {
+                    keybd_event(key_code as u8, scan as u8, 2, 0); // KEYEVENTF_KEYUP
+                    let lp_k = (1 | (scan << 16) | (1 << 30) | (1 << 31)) as LPARAM;
+                    PostMessageW(hwnd, WM_KEYUP, key_code as WPARAM, lp_k);
+                }
+            }
+        },
+        _ => return false,
+    }
+
+    true
+}
+
+// ── LAUNCH ENGINE ────────────────────────────────────────────────────────────
+
+fn setup_job_object() -> HANDLE {
+    unsafe {
+        let name = to_wide("Local\\AionWebPortJobGroup");
+        let h_job = CreateJobObjectW(null_mut(), name.as_ptr());
+        if h_job.is_null() {
+            return null_mut();
+        }
+
+        let mut info = std::mem::zeroed::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
+        info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
+        let ret = SetInformationJobObject(
+            h_job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as DWORD,
+        );
+
+        if ret == 0 {
+            CloseHandle(h_job);
+            return null_mut();
+        }
+
+        h_job
+    }
+}
+
+fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
+    let cp = client_path.unwrap_or("");
+    let path = if !cp.is_empty() {
+        PathBuf::from(cp)
+    } else {
+        match env::var("AION_CLIENT_PATH") {
+            Ok(p) if !p.trim().is_empty() => PathBuf::from(p),
+            _ => PathBuf::from("aionclassic"),
+        }
+    };
+
+    if !path.exists() {
+        println!("FAILED:CLIENT_PATH_NOT_FOUND:{:?}", path);
+        return 0;
+    }
+
+    let bin_path = if path.join("LostAcademy/LostAcademy.bin").exists() {
+        path.join("LostAcademy/LostAcademy.bin")
+    } else if path.join("LostAcademy.bin").exists() {
+        path.join("LostAcademy.bin")
+    } else if path.join("bin64/Aion.bin").exists() {
+        path.join("bin64/Aion.bin")
+    } else if path.join("bin32/Aion.bin").exists() {
+        path.join("bin32/Aion.bin")
+    } else {
+        path.join("bin64/Aion.bin")
+    };
+
+    let server_ip = env::var("AION_SERVER_IP").unwrap_or_else(|_| "127.0.0.1".into());
+    let login_port = env::var("AION_LOGIN_PORT").unwrap_or_else(|_| "2106".into());
+    let lang = env::var("AION_LANG_PARAM").unwrap_or_else(|_| "-lang:BRA".into());
+    let webport_flag = if headless { " -webPort" } else { "" };
+
+    let cmd_str = format!(
+        "\"{}\" -ip:{} -port:{} {} -cc:2 -dss -dce -probability -multithread{}",
+        bin_path.display(),
+        server_ip,
+        login_port,
+        lang,
+        webport_flag
+    );
+
+    let mut si = unsafe { std::mem::zeroed::<STARTUPINFOW>() };
+    si.cb = std::mem::size_of::<STARTUPINFOW>() as DWORD;
+    si.dw_flags = STARTF_USESHOWWINDOW;
+    si.w_show_window = if headless { SW_HIDE } else { SW_SHOWNORMAL };
+
+    let mut pi = unsafe { std::mem::zeroed::<PROCESS_INFORMATION>() };
+    let mut cmd_wide = to_wide(&cmd_str);
+    let work_dir_wide = to_wide(&path.to_string_lossy());
+
+    let ret = unsafe {
+        CreateProcessW(
+            null_mut(),
+            cmd_wide.as_mut_ptr(),
+            null_mut(),
+            null_mut(),
+            0,
+            0,
+            null_mut(),
+            work_dir_wide.as_ptr(),
+            &si,
+            &mut pi,
+        )
+    };
+
+    if ret == 0 {
+        let err = unsafe { GetLastError() };
+        println!("FAILED:{}", err);
+        return 0;
+    }
+
+    let h_job = setup_job_object();
+    if !h_job.is_null() {
+        unsafe {
+            AssignProcessToJobObject(h_job, pi.h_process);
+        }
+    }
+
+    let pid = pi.dw_process_id;
+    unsafe {
+        CloseHandle(pi.h_process);
+        CloseHandle(pi.h_thread);
+    }
+
+    println!("SUCCESS:{}", pid);
+    pid
+}
+
+// ── FRAME CAPTURE ────────────────────────────────────────────────────────────
+
+fn capture_from_shared_memory() -> Option<Vec<u8>> {
+    let map_name = b"Local\\AionFrameBuffer\0";
+    unsafe {
+        let h_map = OpenFileMappingA(FILE_MAP_READ, 0, map_name.as_ptr() as *const i8);
+        if h_map.is_null() {
+            return None;
+        }
+
+        let p_hdr = MapViewOfFile(h_map, FILE_MAP_READ, 0, 0, 36);
+        if p_hdr.is_null() {
+            CloseHandle(h_map);
+            return None;
+        }
+
+        let slice_hdr = std::slice::from_raw_parts(p_hdr as *const u8, 36);
+        let magic = u32::from_le_bytes(slice_hdr[0..4].try_into().unwrap());
+        let width = u32::from_le_bytes(slice_hdr[4..8].try_into().unwrap());
+        let height = u32::from_le_bytes(slice_hdr[8..12].try_into().unwrap());
+        let data_size = u32::from_le_bytes(slice_hdr[32..36].try_into().unwrap());
+
+        if magic != 0x41494F4E || width == 0 || height == 0 || data_size == 0 {
+            UnmapViewOfFile(p_hdr);
+            CloseHandle(h_map);
+            return None;
+        }
+
+        let total_size = 36 + data_size as usize;
+        UnmapViewOfFile(p_hdr);
+
+        let p_full = MapViewOfFile(h_map, FILE_MAP_READ, 0, 0, total_size);
+        if p_full.is_null() {
+            CloseHandle(h_map);
+            return None;
+        }
+
+        let pixel_ptr = (p_full as usize + 36) as *const u8;
+        let pixel_bytes = std::slice::from_raw_parts(pixel_ptr, data_size as usize);
+
+        // Convert BGRA to RGB buffer
+        let num_pixels = (width * height) as usize;
+        let mut rgb = Vec::with_capacity(num_pixels * 3);
+        for chunk in pixel_bytes.chunks_exact(4) {
+            rgb.push(chunk[2]); // R
+            rgb.push(chunk[1]); // G
+            rgb.push(chunk[0]); // B
+        }
+
+        UnmapViewOfFile(p_full);
+        CloseHandle(h_map);
+
+        // Encode as JPEG using image crate
+        let img = image::RgbImage::from_raw(width, height, rgb)?;
+        let mut out = io::Cursor::new(Vec::new());
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+        encoder.encode_image(&img).ok()?;
+
+        Some(out.into_inner())
+    }
+}
+
+// ── MAIN ENTRY POINT ─────────────────────────────────────────────────────────
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 || args[1] == "--help" || args[1] == "-h" || args[1] == "help" {
+        println!("Aion Native Bridge v{} (Lost Academy Group)", env!("CARGO_PKG_VERSION"));
+        println!("Usage: aion_bridge [launch|input|capture|version] [options]");
+        std::process::exit(0);
+    }
+
+    if args[1] == "--version" || args[1] == "-v" || args[1] == "version" {
+        println!("aion_bridge {}", env!("CARGO_PKG_VERSION"));
+        std::process::exit(0);
+    }
+
+    match args[1].as_str() {
+        "launch" => {
+            let client_path = args.get(2).map(|s| s.as_str());
+            let headless = !args.iter().any(|a| a == "--desktop");
+            let pid = launch_game(client_path, headless);
+            if pid == 0 {
+                std::process::exit(1);
+            }
+        }
+        "input" => {
+            if args.iter().any(|a| a == "--daemon") {
+                let stdin = io::stdin();
+                for line in stdin.lock().lines() {
+                    if let Ok(l) = line {
+                        let trimmed = l.trim();
+                        if !trimmed.is_empty() {
+                            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+                                dispatch_event(&val);
+                            }
+                        }
+                    }
+                }
+            } else {
+                let payload = args.get(2).cloned().unwrap_or_else(|| {
+                    let mut s = String::new();
+                    let _ = io::stdin().read_to_string(&mut s);
+                    s
+                });
+                if let Ok(val) = serde_json::from_str::<Value>(&payload) {
+                    dispatch_event(&val);
+                }
+            }
+        }
+        "capture" => {
+            if let Some(jpeg) = capture_from_shared_memory() {
+                let mut stdout = io::stdout().lock();
+                let _ = stdout.write_all(&jpeg);
+                let _ = stdout.flush();
+            } else {
+                std::process::exit(1);
+            }
+        }
+        _ => {
+            eprintln!("Unknown subcommand: {}", args[1]);
+            std::process::exit(1);
+        }
+    }
+}

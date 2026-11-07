@@ -41,6 +41,9 @@ export class ClientSession {
     if (typeof BroadcastChannel !== 'undefined') {
       this.channel = new BroadcastChannel('aion_session_bus');
       this.channel.onmessage = (event) => this._handleBroadcast(event);
+      if (typeof this.channel.unref === 'function') {
+        this.channel.unref();
+      }
     }
 
     // Refresh & Disconnect security: Warn on accidental page reload during active gameplay
@@ -173,6 +176,31 @@ export class ClientSession {
     }
   }
 
+  /**
+   * Proactively verifies session vitality or acquires a new session if expired.
+   */
+  async heartbeat() {
+    if (!this.sessionId) {
+      return this.acquire();
+    }
+    try {
+      const resp = await fetch('/api/session/heartbeat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: this.sessionId })
+      });
+      if (resp.ok) {
+        return { ok: true, sessionId: this.sessionId };
+      }
+      console.warn('[ClientSession] Session lease invalid on server. Re-acquiring exclusive lock...');
+      this.sessionId = null;
+      return this.acquire();
+    } catch (e) {
+      console.warn('[ClientSession] Heartbeat request failed:', e.message);
+      return { ok: false, error: e.message };
+    }
+  }
+
   _startHeartbeat() {
     this._stopHeartbeat();
     this.heartbeatTimer = setInterval(async () => {
@@ -248,5 +276,15 @@ export class ClientSession {
 
   release() {
     this.disconnect('USER_RELEASE');
+  }
+
+  close() {
+    this._stopHeartbeat();
+    if (this.channel) {
+      try {
+        this.channel.close();
+      } catch {}
+      this.channel = null;
+    }
   }
 }

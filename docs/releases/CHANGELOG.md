@@ -4,7 +4,40 @@
 
 ---
 
-## [1.0.3] — Novembro de 2026
+## [1.1.0] — Novembro de 2026
+
+### Núcleo Nativo de Alta Performance em Rust (`aion_bridge.exe`)
+- **Substituição da Camada de Runtime Python:** Eliminação completa da dependência do interpretador Python durante a execução do servidor web e cliente de jogo.
+- **Gerenciador de Processos Nativo (`aion_bridge launch`):** Inicialização direta via APIs Win32 (`CreateProcessW`), injeção de parâmetros dinâmicos e contenção em Windows Job Objects com terminação em cascata (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), impedindo processos órfãos (`Aion.bin`).
+- **Despacho de Input de Zero Latência (`aion_bridge input --daemon`):** Mapeamento estrito de teclas virtuais (VK) e injeção assíncrona por pipe bidirecional em streaming via Win32 `PostMessageW`.
+- **Captura Acelerada de Memória Compartilhada (`aion_bridge capture`):** Leitura direta da memória compartilhada Win32 (`OpenFileMappingW` / `MapViewOfFile`) com encoder JPEG multithread nativo em Rust via crate `image`, garantindo alto throughput com consumo mínimo de CPU.
+
+### Interface Visual Sheikah BOTW (Zelda Breath of the Wild / Tears of the Kingdom)
+- **Identidade Visual Imersiva:** Paleta temática em ardósia profunda (`#070b10`), ciano Sheikah luminescente (`#00e5ff`) e dourado de santuário (`#e5b042`).
+- **Ornamentação e Tipografia:** Cantoneiras estilizadas (`sheikah-corner`), anéis pulsantes de telemetria, tipografia Cinzel para títulos e Inter para leitura de dados.
+- **Zero Emojis e Zero ASCII Art:** Conformidade estrita com as regras de governança do repositório em todas as camadas visuais e logs.
+
+### Controles Mobile Touchscreen com Virtual Gamepad
+- **Joystick Analógico Virtual 360°:** Implementação tátil (`MobileControls.js`) com cálculo polar preciso, zona morta de 15% e despacho contínuo de movimento.
+- **Zona de Câmera Tátil:** Suporte a toque contínuo com ajuste de sensibilidade e gestos de pinça para zoom da câmera.
+- **Painel Tátil de Habilidades e Ações:** Botões táteis mapeados para ataque primário, salto, seleção de alvo, interação e atalhos de habilidades.
+- **Bloqueador e Trava de Orientação:** Notificação visual de bloqueio e trava em modo paisagem (*landscape*) para dispositivos móveis.
+
+### Cursores Autênticos Aion Classic
+- **Fidelidade Visual dos Cursores:** 68 cursores autênticos extraídos diretamente de `cursor.pak` e convertidos de DDS para PNG 32x32 com canal alfa 100% íntegro.
+- **Gerenciador Dinâmico (`CursorManager.js`):** Mapeamento de estados in-game (apontador padrão, combate, mover, interagir) com hotspots CSS calibrados no pixel exato.
+
+### Desacoplamento da Interação e Fullscreen
+- **Controles de Canto Autônomos:** Ícone de configurações posicionado na quina inferior esquerda desacoplado de containers, fundos ou molduras intrusivas.
+- **Botão Dedicado de Tela Cheia:** Alternância fluida com ícones vetoriais dinâmicos de expansão e recolhimento sem captura automática indesejada do ponteiro do mouse.
+- **Preservação de Teclas do Sistema:** Teclas `Alt+Tab`, `F11` e `Escape` preservadas e liberação automática do ponteiro ao perder foco (`blur`).
+
+### Monitor de Conexão e Resiliência Sheikah
+- **Monitoramento Contínuo:** Verificação ativa da integridade da conexão HTTP `/api/game/status` e WebSocket.
+- **Backoff Exponencial com Jitter:** Retentativas inteligentes espaçadas entre 1.5s e 12s para evitar efeito manada (*thundering herd*).
+- **Sheikah Terminal de Recuperação:** Tela de desconexão temática com status em tempo real e botão de retentativa manual.
+
+---
 
 ### Suporte Multi-Client Dinâmico (Aion Classic & Aion 4.8 Lost Academy)
 - **Detecção Heurística Universal:** Novo subsistema de detecção de perfil de cliente implementado em Rust (`client_profiles.rs`) e Node.js (`ClientProfileDetector.js`), identificando dinamicamente binários `Aion.bin`, `aion.bin`, `LostAcademy.bin`, `lostacademy.bin`, `version.dll` e `dxvk.conf` tanto na raiz do cliente quanto em subdiretórios dedicados (`LostAcademy`, `bin64`, `bin32`).

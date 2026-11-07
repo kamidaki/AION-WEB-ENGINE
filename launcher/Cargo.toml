@@ -1,6 +1,6 @@
 [package]
 name = "aion_web_port"
-version = "1.0.6"
+version = "1.1.0"
 edition = "2021"
 authors = ["Lost Academy Group"]
 description = "AION WEB ENGINE — Browser Port Server & Admin Dashboard Launcher"
@@ -8,6 +8,10 @@ description = "AION WEB ENGINE — Browser Port Server & Admin Dashboard Launche
 [[bin]]
 name = "aion_web_port"
 path = "src/main.rs"
+
+[[bin]]
+name = "aion_bridge"
+path = "src/bridge_main.rs"
 
 [dependencies]
 eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }

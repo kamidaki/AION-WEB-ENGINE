@@ -32,6 +32,7 @@ Pub.key
 
 # EXCEPTION: The authorized clean-room custom UI distribution package:
 !docs/distribution/ui-custom/z_UI_WebPort.pak
+!public/js/ui/
 
 # ------------------------------------------------------------------------------
 # 2. LOCAL / THIRD-PARTY SDK WORKSPACES & BINARY LIBRARIES

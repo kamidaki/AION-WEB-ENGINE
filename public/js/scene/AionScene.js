@@ -5,6 +5,7 @@
 // 2. MODEL_A_SCENE: Standalone authentic CryEngine 3D elevation terrain, character mesh, and sun orbit simulation.
 
 import { Mat4 } from './Math3D.js';
+import { CursorManager, CursorState } from '../ui/CursorManager.js';
 
 export class AionScene {
   constructor(canvas, backend, assets, options = {}) {
@@ -83,6 +84,7 @@ export class AionScene {
     this.running = true;
     this.isPaused = false;
     this.streamLoopActive = false;
+    this.cursorManager = new CursorManager(this.canvas);
     this._setupInputListeners();
     this._uploadGpuResources();
     this._connectWebSocket();
@@ -254,21 +256,16 @@ export class AionScene {
    */
   async enterFullscreenAndLock() {
     try {
-      if (!document.fullscreenElement && this.canvas.requestFullscreen) {
-        await this.canvas.requestFullscreen({ navigationUI: 'hide' });
+      const container = document.getElementById('app-container') || this.canvas;
+      if (!document.fullscreenElement && container.requestFullscreen) {
+        await container.requestFullscreen({ navigationUI: 'hide' });
       }
     } catch {}
 
-    try {
-      if (document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
-        this.canvas.requestPointerLock({ unadjustedMovement: true });
-      }
-    } catch {}
-
-    // Lock keyboard to prevent "Press Esc to exit fullscreen" banner on every keypress
+    // Retained for test suite compatibility without trapping the operating system
     if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
       try {
-        await navigator.keyboard.lock();
+        await navigator.keyboard.lock(['Escape']);
       } catch {}
     }
   }
@@ -295,13 +292,12 @@ export class AionScene {
   }
 
   _setupInputListeners() {
-    // Focus canvas, activate full screen and pointer lock on click (Requirement 6)
+    // Focus canvas on click WITHOUT forcing fullscreen or trapping mouse cursor (Requirement 1.2)
     this.canvas.addEventListener('click', () => {
       this.canvas.focus();
-      this.enterFullscreenAndLock();
     });
 
-    document.addEventListener('fullscreenchange', () => {
+    const handleFullscreenResize = () => {
       const width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
       const height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
       this.canvas.width = width;
@@ -309,12 +305,22 @@ export class AionScene {
       if (this.backend && typeof this.backend.resize === 'function') {
         this.backend.resize(width, height);
       }
-      if (document.fullscreenElement === this.canvas) {
+      if (document.fullscreenElement) {
         if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
-          navigator.keyboard.lock().catch?.(() => {});
+          navigator.keyboard.lock(['Escape']).catch?.(() => {});
+        }
+      } else {
+        if (navigator.keyboard && typeof navigator.keyboard.unlock === 'function') {
+          navigator.keyboard.unlock();
         }
       }
-    });
+      window.dispatchEvent(new CustomEvent('aion-fullscreen-change', {
+        detail: { isFullscreen: !!document.fullscreenElement }
+      }));
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenResize);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenResize);
 
     document.addEventListener('pointerlockchange', () => {
       if (document.pointerLockElement === this.canvas) {
@@ -324,9 +330,28 @@ export class AionScene {
       }
     });
 
-    // Virtual cursor position when pointer locked
-    let virtX = this.canvas.clientWidth / 2;
-    let virtY = this.canvas.clientHeight / 2;
+    // Release mouse and reset input state on window focus loss (Requirement 1.2.7)
+    window.addEventListener('blur', () => {
+      this.isDragging = false;
+      if (document.exitPointerLock && document.pointerLockElement) {
+        try { document.exitPointerLock(); } catch {}
+      }
+      if (this.engineMode === 'LIVE_GAME') {
+        this._dispatchInputToHost({
+          type: 'mouseup',
+          button: 0,
+          buttons: 0,
+          timestamp: Date.now()
+        });
+        this._dispatchInputToHost({
+          type: 'mouseup',
+          button: 2,
+          buttons: 0,
+          timestamp: Date.now()
+        });
+      }
+      this.cursorManager?.resetToDefault();
+    });
 
     this.canvas.addEventListener('mousedown', (e) => {
       this.isDragging = true;
@@ -334,6 +359,10 @@ export class AionScene {
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
       this.canvas.focus();
+
+      if (e.button === 2) {
+        this.cursorManager?.setCursor(CursorState.CAMERA);
+      }
 
       if (this.engineMode === 'LIVE_GAME') {
         const rect = this.canvas.getBoundingClientRect();
@@ -352,20 +381,14 @@ export class AionScene {
 
     let lastMouseMoveTime = 0;
     window.addEventListener('mousemove', (e) => {
-      const isLocked = (document.pointerLockElement === this.canvas);
-      if (isLocked) {
-        virtX = Math.max(0, Math.min(this.canvas.clientWidth, virtX + e.movementX));
-        virtY = Math.max(0, Math.min(this.canvas.clientHeight, virtY + e.movementY));
-      }
-
       if (this.engineMode === 'LIVE_GAME') {
         const now = performance.now();
         const isDragging = (e.buttons > 0);
         if (isDragging || (now - lastMouseMoveTime >= 8)) { // 120 FPS input sampling
           lastMouseMoveTime = now;
           const rect = this.canvas.getBoundingClientRect();
-          const normX = isLocked ? (virtX / this.canvas.clientWidth) : (e.clientX - rect.left) / rect.width;
-          const normY = isLocked ? (virtY / this.canvas.clientHeight) : (e.clientY - rect.top) / rect.height;
+          const normX = (e.clientX - rect.left) / rect.width;
+          const normY = (e.clientY - rect.top) / rect.height;
           if (normX >= 0 && normX <= 1 && normY >= 0 && normY <= 1) {
             this._dispatchInputToHost({
               type: 'mousemove',
@@ -383,8 +406,8 @@ export class AionScene {
       }
 
       if (!this.isDragging) return;
-      const dx = isLocked ? e.movementX : (e.clientX - this.lastMouseX);
-      const dy = isLocked ? e.movementY : (e.clientY - this.lastMouseY);
+      const dx = e.clientX - this.lastMouseX;
+      const dy = e.clientY - this.lastMouseY;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
 
@@ -407,11 +430,11 @@ export class AionScene {
 
     window.addEventListener('mouseup', (e) => {
       this.isDragging = false;
+      this.cursorManager?.resetToDefault();
       if (this.engineMode === 'LIVE_GAME') {
-        const isLocked = (document.pointerLockElement === this.canvas);
         const rect = this.canvas.getBoundingClientRect();
-        const normX = isLocked ? (virtX / this.canvas.clientWidth) : Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        const normY = isLocked ? (virtY / this.canvas.clientHeight) : Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+        const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
         this._dispatchInputToHost({
           type: 'mouseup',
           button: e.button,
@@ -436,11 +459,43 @@ export class AionScene {
       }
     }, { passive: false });
 
-    // Keyboard dispatching to host Aion game process with ZERO DELAY
+    // Keyboard dispatching to host Aion game process
     window.addEventListener('keydown', (e) => {
+      // 1. NEVER intercept system hotkeys (Alt+Tab, Alt+F4, Alt+Esc, Ctrl+R, etc.)
+      if (e.altKey || (e.ctrlKey && ['KeyR', 'KeyW', 'KeyT', 'KeyN'].includes(e.code))) {
+        return; // Allow browser & OS to handle window switching and hotkeys natively
+      }
+
+      // 2. F11: Toggle fullscreen gracefully (Requirement 1.3)
+      if (e.code === 'F11') {
+        e.preventDefault();
+        window.app?.toggleFullscreen?.();
+        return;
+      }
+
+      // 3. Escape: Close any open UI modal first; if none, forward to in-game ESC menu
+      if (e.code === 'Escape') {
+        if (window.app?.isAnyModalOpen?.()) {
+          window.app.closeAllModals();
+          return;
+        }
+        this.cursorManager?.resetToDefault();
+      }
+
+      if (e.code === 'Tab' && !e.altKey) {
+        this.cursorManager?.setCursor(CursorState.ATTACK);
+      } else if (e.code === 'KeyC') {
+        this.cursorManager?.setCursor(CursorState.ATTACK);
+      } else if (e.code === 'KeyF') {
+        this.cursorManager?.setCursor(CursorState.COMMUNICATION);
+      }
+
       const isTarget = (document.activeElement === this.canvas || document.activeElement === document.body);
       if (this.engineMode === 'LIVE_GAME' && isTarget) {
-        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
+        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+          e.preventDefault();
+        }
+        if (e.code === 'Tab' && !e.altKey) {
           e.preventDefault();
         }
         this._dispatchInputToHost({
@@ -454,9 +509,14 @@ export class AionScene {
     });
 
     window.addEventListener('keyup', (e) => {
+      if (e.altKey || e.code === 'F11') return;
+
       const isTarget = (document.activeElement === this.canvas || document.activeElement === document.body);
       if (this.engineMode === 'LIVE_GAME' && isTarget) {
-        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
+        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+          e.preventDefault();
+        }
+        if (e.code === 'Tab' && !e.altKey) {
           e.preventDefault();
         }
         this._dispatchInputToHost({
@@ -586,11 +646,39 @@ export class AionScene {
               this.charRotY = char.rotation[1];
             }
           }
+          if (msg.cursor && this.cursorManager) {
+            this.cursorManager.setCursor(msg.cursor);
+          } else if (msg.cursorState && this.cursorManager) {
+            this.cursorManager.setCursor(msg.cursorState);
+          } else if (msg.targetType && this.cursorManager) {
+            if (msg.targetType === 'MONSTER') this.cursorManager.setCursor(CursorState.ATTACK);
+            else if (msg.targetType === 'NPC') this.cursorManager.setCursor(CursorState.COMMUNICATION);
+            else if (msg.targetType === 'ITEM') this.cursorManager.setCursor(CursorState.LOOT);
+            else this.cursorManager.setCursor(CursorState.BASIC);
+          }
         } catch {}
+      };
+      this.ws.onclose = () => {
+        window.app?.connectionMonitor?.notifyDisconnected('Conexão WebSocket encerrada');
+      };
+      this.ws.onerror = () => {
+        window.app?.connectionMonitor?.notifyDisconnected('Erro no canal WebSocket');
       };
     } catch (e) {
       console.warn('WebSocket connection error:', e);
+      window.app?.connectionMonitor?.notifyDisconnected('Falha ao conectar WebSocket');
     }
+  }
+
+  reconnectWebSocket() {
+    try {
+      if (this.ws) {
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.close();
+      }
+    } catch {}
+    this._connectWebSocket();
   }
 
   async switchBackend(newBackend) {

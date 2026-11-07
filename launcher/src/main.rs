@@ -4379,10 +4379,11 @@ impl AionDashboardApp {
 
         // Metric chips
         ui.horizontal(|ui| {
+            let installed_ver = format!("v{} Oficial", env!("CARGO_PKG_VERSION"));
             render_metric_chip(
                 ui,
                 "Versão Instalada",
-                "v1.0.0 Oficial",
+                &installed_ver,
                 cyan_neon,
                 card_bg,
                 card_border,

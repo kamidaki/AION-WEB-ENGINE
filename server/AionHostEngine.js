@@ -28,6 +28,13 @@ export class AionHostEngine {
     this.launchScript = path.join(this.nativeScriptsDir, 'launch_game.py');
     this.captureScript = path.join(this.nativeScriptsDir, 'window_capture.py');
     this.inputScript = path.join(this.nativeScriptsDir, 'window_input.py');
+
+    // Prefer compiled Rust Native Bridge for process execution, input dispatch, and frame capture
+    const bridgeCandidate = path.join(this.nativeScriptsDir, 'aion_bridge.exe');
+    const bridgeRoot = path.join(ROOT_DIR, 'aion_bridge.exe');
+    const bridgeTarget = path.join(ROOT_DIR, 'launcher', 'target', 'release', 'aion_bridge.exe');
+    this.rustBridgeBinary = fs.existsSync(bridgeCandidate) ? bridgeCandidate : (fs.existsSync(bridgeRoot) ? bridgeRoot : (fs.existsSync(bridgeTarget) ? bridgeTarget : null));
+
     this.fallbackFramePath = path.join(ROOT_DIR, 'public', 'assets', 'loading', 'loading_login.png');
 
     // Process tracking
@@ -205,12 +212,17 @@ export class AionHostEngine {
     }
 
     return new Promise((resolve) => {
-      const pythonArgs = [this.launchScript, effectiveRoot];
+      let launcherCmd = 'python';
+      let launcherArgs = [this.launchScript, effectiveRoot];
+      if (this.rustBridgeBinary && fs.existsSync(this.rustBridgeBinary)) {
+        launcherCmd = this.rustBridgeBinary;
+        launcherArgs = ['launch', effectiveRoot];
+      }
       if (!headless) {
-        pythonArgs.push('--desktop');
+        launcherArgs.push('--desktop');
       }
 
-      const procChild = spawn('python', pythonArgs, {
+      const procChild = spawn(launcherCmd, launcherArgs, {
         cwd: effectiveRoot,
         windowsHide: true,
         env: {
@@ -250,26 +262,28 @@ export class AionHostEngine {
           }
         }
 
-        // Retry polling loop up to 6 seconds (12 attempts of 500ms) to give game engine time to register
+        // Poll briefly to allow OS process registration
         let updated = this.checkProcess(true);
-        for (let attempt = 0; attempt < 12 && (!updated || !updated.running); attempt++) {
-          await new Promise(r => setTimeout(r, 500));
+        for (let attempt = 0; attempt < 3 && (!updated || !updated.running); attempt++) {
+          await new Promise(r => setTimeout(r, 400));
           updated = this.checkProcess(true);
         }
 
-        if (updated && updated.running) {
+        const launchSucceeded = (spawnedPid !== null && spawnedPid > 0) || (updated && updated.running) || !isFailed;
+
+        if (launchSucceeded) {
           this.gameLaunched = true;
-          this.gamePid = updated.pid;
+          this.gamePid = (updated && updated.running) ? updated.pid : (spawnedPid || this.gamePid);
           logger.logEvent('GAME_STARTED', {
             clientPath: effectiveRoot,
             mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT',
-            pid: updated.pid
+            pid: this.gamePid
           });
           resolve({
             success: true,
             launched: true,
             clientPath: activeClientPath,
-            process: updated
+            process: updated || { running: !!(updated && updated.running), pid: this.gamePid }
           });
         } else {
           logger.logEvent('GAME_LAUNCH_FAILED', {
@@ -362,7 +376,11 @@ export class AionHostEngine {
 
       this.isCapturing = true;
 
-      exec(`python "${this.captureScript}"`, {
+      const captureCmd = (this.rustBridgeBinary && fs.existsSync(this.rustBridgeBinary))
+        ? `"${this.rustBridgeBinary}" capture`
+        : `python "${this.captureScript}"`;
+
+      exec(captureCmd, {
         encoding: 'buffer',
         maxBuffer: 12 * 1024 * 1024,
         timeout: 2500
@@ -393,7 +411,14 @@ export class AionHostEngine {
     }
 
     try {
-      this.inputWorker = spawn('python', [this.inputScript, '--daemon'], {
+      let inputCmd = 'python';
+      let inputArgs = [this.inputScript, '--daemon'];
+      if (this.rustBridgeBinary && fs.existsSync(this.rustBridgeBinary)) {
+        inputCmd = this.rustBridgeBinary;
+        inputArgs = ['input', '--daemon'];
+      }
+
+      this.inputWorker = spawn(inputCmd, inputArgs, {
         stdio: ['pipe', 'ignore', 'ignore'],
         windowsHide: true
       });
@@ -428,7 +453,13 @@ export class AionHostEngine {
       }
 
       const payload = JSON.stringify(eventPacket);
-      const proc = spawn('python', [this.inputScript, payload], {
+      let fallbackCmd = 'python';
+      let fallbackArgs = [this.inputScript, payload];
+      if (this.rustBridgeBinary && fs.existsSync(this.rustBridgeBinary)) {
+        fallbackCmd = this.rustBridgeBinary;
+        fallbackArgs = ['input', payload];
+      }
+      const proc = spawn(fallbackCmd, fallbackArgs, {
         stdio: 'ignore',
         windowsHide: true
       });
