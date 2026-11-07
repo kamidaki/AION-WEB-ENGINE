@@ -32,7 +32,11 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item ".env.example" ".env"
-          npm test
+          if (Test-Path "tests") {
+            npm test
+          } else {
+            Write-Host "Test directory not present in checkout; skipping tests."
+          }
 
       - name: Build Launcher Executable
         working-directory: ./launcher

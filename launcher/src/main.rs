@@ -489,6 +489,8 @@ struct AionDashboardApp {
     status_toast: Option<(String, bool, Instant)>,
     frame_count: u32,
     discord: DiscordWebhookService,
+    webhook_url_input: String,
+    show_webhook_url: bool,
     active_client_profile: Option<AionClientProfile>,
     memory_limit_gb: u32,
     cpu_cap_percent: u32,
@@ -630,6 +632,7 @@ impl AionDashboardApp {
         };
         let client_version_str = active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string();
         let discord = DiscordWebhookService::from_env(&root_dir);
+        let webhook_url_input = env_config.vars.get("DISCORD_WEBHOOK_URL").cloned().unwrap_or_default();
 
         // Pre-populate realistic sparkline baseline
         let mut initial_sparkline = Vec::with_capacity(30);
@@ -881,7 +884,7 @@ impl AionDashboardApp {
                                     app_name: "AION WEB ENGINE".to_string(),
                                     event_name: "Motor Inicializado com Sucesso".to_string(),
                                     timestamp: chrono_time(),
-                                    version: "1.0.3".to_string(),
+                                    version: "1.0.4".to_string(),
                                     client_version: client_version_str_bg.clone(),
                                     status: "ONLINE".to_string(),
                                 });
@@ -1121,6 +1124,8 @@ impl AionDashboardApp {
             status_toast: None,
             frame_count: 0,
             discord,
+            webhook_url_input,
+            show_webhook_url: false,
             active_client_profile,
             memory_limit_gb: 10,
             cpu_cap_percent: 95,
@@ -1401,7 +1406,7 @@ impl AionDashboardApp {
             app_name: "AION WEB ENGINE".to_string(),
             event_name: "Reinicio do Motor Web Executado".to_string(),
             timestamp: chrono_time(),
-            version: "1.0.3".to_string(),
+            version: "1.0.4".to_string(),
             client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
             status: "REINICIANDO".to_string(),
         });
@@ -1789,7 +1794,7 @@ impl eframe::App for AionDashboardApp {
                                     let tabs = [
                                         (SidebarTab::Overview, "Visão Geral"),
                                         (SidebarTab::Players, "Jogadores"),
-                                        (SidebarTab::StreamTv, "Stream TV"),
+                                        (SidebarTab::StreamTv, "Monitoria"),
                                         (SidebarTab::Network, "Rede"),
                                         (SidebarTab::Security, "Segurança"),
                                         (SidebarTab::GameClient, "Cliente de Jogo"),
@@ -2672,14 +2677,6 @@ impl AionDashboardApp {
                     .color(Color32::from_rgb(226, 232, 240))
                     .strong(),
             );
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new("Teto Rígido: 10 GB (Job Object / cgroups v2) · CPU Cap: 95%")
-                        .font(egui::FontId::proportional(11.0))
-                        .color(cyan_neon),
-                );
-            });
         });
 
         ui.add_space(8.0);
@@ -3077,7 +3074,7 @@ impl AionDashboardApp {
 
                 ui.add_space(14.0);
 
-                if render_action_button(ui, "Salvar Alterações de Jogadores", true, cyan_neon).clicked() {
+                if render_action_button(ui, "Salvar Jogadores", true, cyan_neon).clicked() {
                     self.save_current_env("Configurações de jogadores salvas no .env");
                 }
             },
@@ -3302,7 +3299,7 @@ impl AionDashboardApp {
         });
     }
 
-    // ── TAB: STREAM TV (DEDICATED FULL VIEW) ───────────────────────────────────
+    // ── TAB: MONITORIA ──────────────────────────────────────────────────────────
 
     fn render_stream_tv_tab(
         &mut self,
@@ -3314,79 +3311,38 @@ impl AionDashboardApp {
         text_dim: Color32,
     ) {
         ui.label(
-            RichText::new("Stream TV & Transmissão ao Vivo")
+            RichText::new("Monitoramento de Jogadores")
                 .font(egui::FontId::proportional(22.0))
                 .color(Color32::WHITE)
                 .strong(),
         );
         ui.label(
-            RichText::new("Monitoramento em tempo real do frame buffer offscreen, telemetria de renderização e diagnóstico WebRTC/WebSocket")
+            RichText::new("Espelho de tela de jogadores e telemetria de visualização em tempo real")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
 
         ui.add_space(14.0);
 
-        // Metric chips
-        ui.horizontal(|ui| {
-            render_mini_chip(
-                ui,
-                "Resolução",
-                "1920x1080 @ 120 FPS",
-                cyan_neon,
-                card_bg,
-                card_border,
-            );
-            ui.add_space(8.0);
-            render_mini_chip(
-                ui,
-                "Renderizador",
-                "WebCodecs / NVENC",
-                Color32::from_rgb(34, 197, 94),
-                card_bg,
-                card_border,
-            );
-            ui.add_space(8.0);
-            render_mini_chip(
-                ui,
-                "Latência de Entrega",
-                "< 8 ms (Ultra-Baixa)",
-                Color32::from_rgb(203, 213, 225),
-                card_bg,
-                card_border,
-            );
-            ui.add_space(8.0);
-            render_mini_chip(
-                ui,
-                "Transporte",
-                "Binary WebSocket Frame",
-                text_dim,
-                card_bg,
-                card_border,
-            );
-        });
-
-        ui.add_space(16.0);
-
         // Viewport Simulation Frame (Dark Obsidian Glassmorphism)
         render_card_container(
             ui,
-            "Painel de Monitoramento ao Vivo (Stream TV Viewport)",
+            "Painel de Monitoramento ao vivo",
             |p, c, col| draw_stream_tv_icon(p, c, col),
             card_bg,
             card_border,
             cyan_neon,
             |ui| {
                 ui.label(
-                    RichText::new("Espelho em tempo real da saída gráfica nativa do motor Aion sem impacto na GPU do servidor:")
+                    RichText::new("Espelho de tela de jogadores")
                         .font(egui::FontId::proportional(12.0))
                         .color(text_dim),
                 );
 
                 ui.add_space(10.0);
 
-                let vp_w = ui.available_width().min(920.0);
-                let vp_h = (vp_w * 9.0 / 16.0).min(380.0);
+                let vp_w = ui.available_width();
+                let vp_h = (vp_w * 9.0 / 16.0).clamp(320.0, 520.0);
                 let (vp_rect, _) = ui.allocate_exact_size(Vec2::new(vp_w, vp_h), Sense::hover());
 
                 ui.painter().rect(
@@ -3396,61 +3352,14 @@ impl AionDashboardApp {
                     Stroke::new(1.0, Color32::from_rgb(26, 38, 54)),
                 );
 
-                // Grid backdrop pattern
-                let step = 32.0;
-                let mut gx = vp_rect.min.x;
-                while gx < vp_rect.max.x {
-                    ui.painter().line_segment(
-                        [Pos2::new(gx, vp_rect.min.y), Pos2::new(gx, vp_rect.max.y)],
-                        Stroke::new(0.5, Color32::from_rgba_unmultiplied(255, 255, 255, 4)),
-                    );
-                    gx += step;
-                }
-                let mut gy = vp_rect.min.y;
-                while gy < vp_rect.max.y {
-                    ui.painter().line_segment(
-                        [Pos2::new(vp_rect.min.x, gy), Pos2::new(vp_rect.max.x, gy)],
-                        Stroke::new(0.5, Color32::from_rgba_unmultiplied(255, 255, 255, 4)),
-                    );
-                    gy += step;
-                }
-
-                // Watermark & Status Pill in Viewport
+                // Watermark in Viewport (No grid lines, no live badge)
                 ui.painter().text(
                     vp_rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "AION WEB ENGINE · MONITOR DE STREAM EM TEMPO REAL",
+                    "AION WEB ENGINE · MONITORAMENTO DE JOGADORES",
                     egui::FontId::proportional(13.0),
                     Color32::from_rgba_unmultiplied(255, 255, 255, 40),
                 );
-
-                let badge_rect = Rect::from_min_size(
-                    Pos2::new(vp_rect.min.x + 12.0, vp_rect.min.y + 12.0),
-                    Vec2::new(100.0, 24.0),
-                );
-                ui.painter().rect(
-                    badge_rect,
-                    Rounding::same(4.0),
-                    Color32::from_rgba_unmultiplied(34, 197, 94, 30),
-                    Stroke::new(1.0, Color32::from_rgb(34, 197, 94)),
-                );
-                ui.painter().text(
-                    badge_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "AO VIVO 120FPS",
-                    egui::FontId::proportional(10.5),
-                    Color32::from_rgb(34, 197, 94),
-                );
-
-                ui.add_space(14.0);
-
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Transmissão Ativa:").strong().color(Color32::WHITE));
-                    ui.label(RichText::new("Pipeline de Scene Delta Ativo (/ws/scene)").color(Color32::from_rgb(34, 197, 94)));
-                    ui.add_space(16.0);
-                    ui.label(RichText::new("Codec:").strong().color(Color32::WHITE));
-                    ui.label(RichText::new("H.264 / WebGPU RAL").color(text_dim));
-                });
             },
         );
     }
@@ -3471,12 +3380,16 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
-        ui.label(
-            RichText::new("Conectividade e Topologia de Rede")
-                .font(egui::FontId::proportional(22.0))
-                .color(Color32::WHITE)
-                .strong(),
-        );
+        egui::ScrollArea::vertical()
+            .id_salt("network_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("Conectividade e Topologia de Rede")
+                        .font(egui::FontId::proportional(22.0))
+                        .color(Color32::WHITE)
+                        .strong(),
+                );
         ui.label(
             RichText::new("Gerencie portas de escuta HTTP/WebSocket com auto-detecção, resolução mDNS na rede local e emulador Aion")
                 .font(egui::FontId::proportional(12.0))
@@ -3745,11 +3658,12 @@ impl AionDashboardApp {
 
                 ui.add_space(16.0);
 
-                if render_action_button(ui, "Salvar Configurações de Rede", true, cyan_neon).clicked() {
+                if render_action_button(ui, "Salvar Rede", true, cyan_neon).clicked() {
                     self.save_current_env("Configurações de rede salvas no .env");
                 }
             },
         );
+        });
     }
 
     // ── TAB 4: SEGURANÇA ───────────────────────────────────────────────────────
@@ -3954,7 +3868,7 @@ impl AionDashboardApp {
 
                 ui.add_space(16.0);
 
-                if render_action_button(ui, "Salvar Políticas de Segurança", true, cyan_neon).clicked() {
+                if render_action_button(ui, "Salvar Segurança", true, cyan_neon).clicked() {
                     self.save_current_env("Políticas de segurança salvas no .env");
                 }
             },
@@ -4103,7 +4017,7 @@ impl AionDashboardApp {
 
                 ui.add_space(16.0);
 
-                if render_action_button(ui, "Salvar Configurações do Cliente", true, cyan_neon).clicked() {
+                if render_action_button(ui, "Salvar Cliente", true, cyan_neon).clicked() {
                     self.save_current_env("Configurações do cliente salvas no .env");
                 }
             },
@@ -4421,7 +4335,7 @@ impl AionDashboardApp {
 
                 ui.add_space(16.0);
 
-                if render_action_button(ui, "Salvar Configurações do Atualizador", true, cyan_neon).clicked() {
+                if render_action_button(ui, "Salvar Atualizador", true, cyan_neon).clicked() {
                     self.save_current_env("Configurações do atualizador salvas no .env");
                 }
             },
@@ -4676,9 +4590,9 @@ impl AionDashboardApp {
 
                 ui.add_space(12.0);
 
-                if render_action_button(ui, "Aplicar Limites de Recursos Imediatamente", true, cyan_neon).clicked() {
+                if render_action_button(ui, "Aplicar Limites", true, cyan_neon).clicked() {
                     self.reapply_resource_limits(self.memory_limit_gb, self.cpu_cap_percent, self.cpu_affinity_mask);
-                    self.trigger_save_toast("Limites de CPU e RAM reaplicados ao Job Object com sucesso!", true);
+                    self.trigger_save_toast("Limites reaplicados com sucesso!", true);
                 }
             },
         );
@@ -4704,14 +4618,38 @@ impl AionDashboardApp {
                     }
                 });
 
-                ui.add_space(6.0);
+                ui.add_space(8.0);
 
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Endpoint Webhook:").strong().color(text_muted));
-                    ui.label(RichText::new(self.discord.masked_url()).font(egui::FontId::monospace(11.0)).color(Color32::from_rgb(203, 213, 225)));
+                    ui.label(RichText::new("URL do Webhook:").strong().color(text_muted));
+
+                    let edit_w = (ui.available_width() - 44.0).max(200.0);
+                    let edit = egui::TextEdit::singleline(&mut self.webhook_url_input)
+                        .hint_text("https://discord.com/api/webhooks/...")
+                        .password(!self.show_webhook_url)
+                        .desired_width(edit_w);
+                    ui.add(edit);
+
+                    let (eye_rect, eye_resp) = ui.allocate_exact_size(Vec2::new(32.0, 26.0), Sense::click());
+                    let eye_bg = if eye_resp.hovered() {
+                        Color32::from_rgb(26, 38, 54)
+                    } else {
+                        Color32::from_rgb(16, 24, 34)
+                    };
+                    ui.painter().rect(
+                        eye_rect,
+                        Rounding::same(4.0),
+                        eye_bg,
+                        Stroke::new(1.0, if eye_resp.hovered() { cyan_neon } else { Color32::from_rgb(30, 45, 60) }),
+                    );
+                    let eye_col = if self.show_webhook_url { cyan_neon } else { text_dim };
+                    draw_eye_icon(ui.painter(), eye_rect.center(), self.show_webhook_url, eye_col);
+                    if eye_resp.clicked() {
+                        self.show_webhook_url = !self.show_webhook_url;
+                    }
                 });
 
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.label(
                     RichText::new("Eventos monitorados: Inicialização/Reinício, Servidor Cheio (deduplicado), Sobrecarga sustentada de CPU/RAM > 90% por mais de 2 minutos, Violações de Segurança e Encerramento Seguro com resumo final.")
                         .font(egui::FontId::proportional(11.0))
@@ -4719,19 +4657,28 @@ impl AionDashboardApp {
                 );
 
                 ui.add_space(10.0);
-                if self.discord.is_enabled() {
-                    if render_action_button(ui, "Enviar Teste de Webhook", false, cyan_neon).clicked() {
-                        self.discord.dispatch(DiscordEvent::EngineStarted {
-                            app_name: "AION WEB ENGINE".to_string(),
-                            event_name: "Teste Manual de Notificacao Webhook".to_string(),
-                            timestamp: chrono_time(),
-                            version: "1.0.3".to_string(),
-                            client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
-                            status: "ONLINE".to_string(),
-                        });
-                        self.trigger_save_toast("Disparo de teste enviado ao Discord!", true);
+                ui.horizontal(|ui| {
+                    if render_action_button(ui, "Salvar Webhook", true, cyan_neon).clicked() {
+                        let clean_url = self.webhook_url_input.trim().to_string();
+                        self.set_env_str("DISCORD_WEBHOOK_URL", clean_url);
+                        self.save_current_env("Webhook salvo com sucesso!");
+                        self.discord = DiscordWebhookService::from_env(&self.root_dir);
                     }
-                }
+                    if self.discord.is_enabled() {
+                        ui.add_space(8.0);
+                        if render_action_button(ui, "Enviar Teste", false, cyan_neon).clicked() {
+                            self.discord.dispatch(DiscordEvent::EngineStarted {
+                                app_name: "AION WEB ENGINE".to_string(),
+                                event_name: "Teste Manual de Notificacao Webhook".to_string(),
+                                timestamp: chrono_time(),
+                                version: "1.0.4".to_string(),
+                                client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
+                                status: "ONLINE".to_string(),
+                            });
+                            self.trigger_save_toast("Disparo de teste enviado ao Discord!", true);
+                        }
+                    }
+                });
             },
         );
 
@@ -4767,8 +4714,11 @@ impl AionDashboardApp {
 
             ui.add_space(16.0);
 
-            if render_action_button(ui, "Salvar Todas as Configurações", true, cyan_neon).clicked() {
-                self.save_current_env("Todas as configurações foram salvas com sucesso!");
+            if render_action_button(ui, "Salvar Configurações", true, cyan_neon).clicked() {
+                let clean_url = self.webhook_url_input.trim().to_string();
+                self.set_env_str("DISCORD_WEBHOOK_URL", clean_url);
+                self.save_current_env("Configurações salvas com sucesso!");
+                self.discord = DiscordWebhookService::from_env(&self.root_dir);
             }
         });
 
@@ -5873,6 +5823,55 @@ fn draw_search_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
         ],
         Stroke::new(1.3, color),
     );
+}
+
+fn draw_eye_icon(painter: &egui::Painter, center: Pos2, open: bool, color: Color32) {
+    if open {
+        let steps = 9;
+        let mut upper = Vec::with_capacity(steps);
+        for i in 0..steps {
+            let t = i as f32 / (steps - 1) as f32;
+            let x = center.x - 7.0 + t * 14.0;
+            let y = center.y - 4.2 * (1.0 - (2.0 * t - 1.0).powi(2));
+            upper.push(Pos2::new(x, y));
+        }
+        for w in upper.windows(2) {
+            painter.line_segment([w[0], w[1]], Stroke::new(1.3, color));
+        }
+
+        let mut lower = Vec::with_capacity(steps);
+        for i in 0..steps {
+            let t = i as f32 / (steps - 1) as f32;
+            let x = center.x - 7.0 + t * 14.0;
+            let y = center.y + 4.2 * (1.0 - (2.0 * t - 1.0).powi(2));
+            lower.push(Pos2::new(x, y));
+        }
+        for w in lower.windows(2) {
+            painter.line_segment([w[0], w[1]], Stroke::new(1.3, color));
+        }
+
+        painter.circle_filled(center, 2.2, color);
+    } else {
+        let steps = 9;
+        let mut lower = Vec::with_capacity(steps);
+        for i in 0..steps {
+            let t = i as f32 / (steps - 1) as f32;
+            let x = center.x - 7.0 + t * 14.0;
+            let y = center.y + 2.5 * (1.0 - (2.0 * t - 1.0).powi(2));
+            lower.push(Pos2::new(x, y));
+        }
+        for w in lower.windows(2) {
+            painter.line_segment([w[0], w[1]], Stroke::new(1.3, color));
+        }
+
+        painter.line_segment(
+            [
+                Pos2::new(center.x - 6.5, center.y - 5.0),
+                Pos2::new(center.x + 6.5, center.y + 5.0),
+            ],
+            Stroke::new(1.4, color),
+        );
+    }
 }
 
 fn draw_sparkline(painter: &egui::Painter, rect: Rect, data: &[f32], stroke_color: Color32) {
