@@ -4,6 +4,16 @@
 
 ---
 
+## [1.1.1] — Novembro de 2026
+
+### Correção Crítica de Inicialização do Cliente e Resiliência de Sockets (WSAETIMEDOUT 10060)
+- **Desacoplamento de Job Object Efêmero no Bridge (`aion_bridge launch`):** Remoção de `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` em chamadas one-shot que causavam o encerramento prematuro imediato do binário do jogo (`Aion.bin` / `LostAcademy.bin`) pelo Windows assim que o utilitário bridge finalizava.
+- **Normalização e Compatibilidade Multi-Client no Rust Bridge:** Normalização robusta de caminhos raiz (`bin64`, `bin32`, `LostAcademy`), suporte a parâmetros de emulador do Lost Academy 4.8 e injeção transparente de comando customizado (`AION_BIN_START_COMMAND`).
+- **Resiliência e Headroom de Timeout HTTP no Launcher (`launcher`):** Aumento do timeout de leitura em chamadas de inicialização assíncrona (`/api/game/launch`) para 30 segundos e chamadas POST em geral para 15 segundos, eliminando o erro de timeout de socket Win32 `WSAETIMEDOUT (os error 10060)` decorrente do tempo de boot e verificação de hardware pelo DirectX/DXVK.
+- **Auditoria de Processo e Fallback no Host Engine (`AionHostEngine.js`):** Validação estrita do estado de execução do processo com polling rápido e ativação automática de fallback de inicialização apenas se o processo não responder no sistema operacional.
+
+---
+
 ## [1.1.0] — Novembro de 2026
 
 ### Núcleo Nativo de Alta Performance em Rust (`aion_bridge.exe`)

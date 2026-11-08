@@ -28,6 +28,16 @@ flowchart LR
 
 ---
 
+## [1.1.1] — November 2026
+
+### Critical Client Launch Fix & Socket Timeout Resilience (WSAETIMEDOUT 10060)
+- **Transient Job Object Decoupling in Rust Bridge (`aion_bridge launch`):** Removed `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` from transient CLI execution which inadvertently caused the Windows kernel to terminate the spawned game process (`Aion.bin`) as soon as `aion_bridge` exited.
+- **Path Normalization & Multi-Client Support in Bridge:** Added root directory resolution for subdirectories (`bin64`, `bin32`, `LostAcademy`), full support for Lost Academy 4.8 tokens and ports, and custom start command override (`AION_BIN_START_COMMAND`).
+- **Extended HTTP Request Timeouts in Launcher:** Raised asynchronous engine dispatch timeout to 30 seconds and default POST timeout to 15 seconds, preventing `WSAETIMEDOUT (os error 10060)` socket timeouts during DirectX/DXVK hardware initialization.
+- **Process State Verification & Fallback in Host Engine:** Improved OS PID verification and fallback dispatch when a client process fails to register.
+
+---
+
 ## [1.1.0] — November 2026
 
 ### High-Performance Rust Native Bridge (`aion_bridge.exe`)

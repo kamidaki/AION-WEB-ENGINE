@@ -502,59 +502,93 @@ fn dispatch_event(event: &Value) -> bool {
 
 // ── LAUNCH ENGINE ────────────────────────────────────────────────────────────
 
-fn setup_job_object() -> HANDLE {
-    unsafe {
-        let name = to_wide("Local\\AionWebPortJobGroup");
-        let h_job = CreateJobObjectW(null_mut(), name.as_ptr());
-        if h_job.is_null() {
-            return null_mut();
+fn find_valid_client_path(client_path: Option<&str>) -> PathBuf {
+    let cp = client_path.unwrap_or("");
+    let mut candidates = Vec::new();
+    if !cp.is_empty() {
+        candidates.push(PathBuf::from(cp));
+    }
+    if let Ok(env_p) = env::var("AION_CLIENT_PATH") {
+        let p = env_p.trim();
+        if !p.is_empty() {
+            candidates.push(PathBuf::from(p));
         }
+    }
 
-        let mut info = std::mem::zeroed::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
-        info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    for d in &["I:\\", "D:\\", "C:\\", "E:\\"] {
+        let base = PathBuf::from(d);
+        candidates.push(base.join("Aion Live Clássico - América do Sul"));
+        candidates.push(base.join("Aion Live Clássico - América do Sul").join("LostAcademy"));
+        candidates.push(base.join("LostAcademy"));
+        candidates.push(base.join("Program Files (x86)").join("Gameforge").join("aionclassic"));
+        candidates.push(base.join("Gameforge").join("aionclassic"));
+        candidates.push(base.join("Gameforge").join("Aion Classic"));
+    }
 
-        let ret = SetInformationJobObject(
-            h_job,
-            JobObjectExtendedLimitInformation,
-            &info as *const _ as *const c_void,
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as DWORD,
-        );
-
-        if ret == 0 {
-            CloseHandle(h_job);
-            return null_mut();
+    for c in &candidates {
+        if !c.exists() {
+            continue;
         }
+        let norm = c.clone();
+        let base_name = norm.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+        let root = if base_name == "lostacademy" || base_name == "bin64" || base_name == "bin32" {
+            norm.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| norm.clone())
+        } else {
+            norm.clone()
+        };
 
-        h_job
+        if root.join("LostAcademy").join("LostAcademy.bin").exists()
+            || norm.join("LostAcademy.bin").exists()
+            || root.join("bin64").join("Aion.bin").exists()
+            || root.join("bin32").join("Aion.bin").exists()
+            || norm.join("Aion.bin").exists()
+        {
+            return c.clone();
+        }
+    }
+
+    if !candidates.is_empty() {
+        candidates[0].clone()
+    } else {
+        PathBuf::from("aionclassic")
     }
 }
 
 fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
-    let cp = client_path.unwrap_or("");
-    let path = if !cp.is_empty() {
-        PathBuf::from(cp)
-    } else {
-        match env::var("AION_CLIENT_PATH") {
-            Ok(p) if !p.trim().is_empty() => PathBuf::from(p),
-            _ => PathBuf::from("aionclassic"),
-        }
-    };
+    let path = find_valid_client_path(client_path);
 
     if !path.exists() {
         println!("FAILED:CLIENT_PATH_NOT_FOUND:{:?}", path);
         return 0;
     }
 
-    let bin_path = if path.join("LostAcademy/LostAcademy.bin").exists() {
-        path.join("LostAcademy/LostAcademy.bin")
-    } else if path.join("LostAcademy.bin").exists() {
-        path.join("LostAcademy.bin")
-    } else if path.join("bin64/Aion.bin").exists() {
-        path.join("bin64/Aion.bin")
-    } else if path.join("bin32/Aion.bin").exists() {
-        path.join("bin32/Aion.bin")
+    let norm = path.clone();
+    let base_name = norm.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    let root_dir = if base_name == "lostacademy" || base_name == "bin64" || base_name == "bin32" {
+        norm.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| norm.clone())
     } else {
-        path.join("bin64/Aion.bin")
+        norm.clone()
+    };
+
+    let lost_sub = root_dir.join("LostAcademy").join("LostAcademy.bin");
+    let lost_direct = norm.join("LostAcademy.bin");
+    let bin64 = root_dir.join("bin64").join("Aion.bin");
+    let bin32 = root_dir.join("bin32").join("Aion.bin");
+    let direct_aion = norm.join("Aion.bin");
+
+    let (bin_path, is_lost_academy, working_dir) = if lost_sub.exists() {
+        (lost_sub, true, root_dir.clone())
+    } else if lost_direct.exists() {
+        let wd = if root_dir.join("dxvk.conf").exists() { root_dir.clone() } else { norm.clone() };
+        (lost_direct, true, wd)
+    } else if bin64.exists() {
+        (bin64, false, root_dir.clone())
+    } else if bin32.exists() {
+        (bin32, false, root_dir.clone())
+    } else if direct_aion.exists() {
+        (direct_aion, false, root_dir.clone())
+    } else {
+        (bin64, false, root_dir.clone())
     };
 
     let server_ip = env::var("AION_SERVER_IP").unwrap_or_else(|_| "127.0.0.1".into());
@@ -562,14 +596,45 @@ fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
     let lang = env::var("AION_LANG_PARAM").unwrap_or_else(|_| "-lang:BRA".into());
     let webport_flag = if headless { " -webPort" } else { "" };
 
-    let cmd_str = format!(
-        "\"{}\" -ip:{} -port:{} {} -cc:2 -dss -dce -probability -multithread{}",
-        bin_path.display(),
-        server_ip,
-        login_port,
-        lang,
-        webport_flag
-    );
+    let cmd_str = if let Ok(custom_cmd) = env::var("AION_BIN_START_COMMAND") {
+        if !custom_cmd.trim().is_empty() {
+            custom_cmd
+        } else if is_lost_academy {
+            format!(
+                "\"{}\" -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop{}",
+                bin_path.display(),
+                server_ip,
+                login_port,
+                webport_flag
+            )
+        } else {
+            format!(
+                "\"{}\" -ip:{} -port:{} {} -cc:2 -dss -dce -probability -multithread{}",
+                bin_path.display(),
+                server_ip,
+                login_port,
+                lang,
+                webport_flag
+            )
+        }
+    } else if is_lost_academy {
+        format!(
+            "\"{}\" -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop{}",
+            bin_path.display(),
+            server_ip,
+            login_port,
+            webport_flag
+        )
+    } else {
+        format!(
+            "\"{}\" -ip:{} -port:{} {} -cc:2 -dss -dce -probability -multithread{}",
+            bin_path.display(),
+            server_ip,
+            login_port,
+            lang,
+            webport_flag
+        )
+    };
 
     let mut si = unsafe { std::mem::zeroed::<STARTUPINFOW>() };
     si.cb = std::mem::size_of::<STARTUPINFOW>() as DWORD;
@@ -578,7 +643,7 @@ fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
 
     let mut pi = unsafe { std::mem::zeroed::<PROCESS_INFORMATION>() };
     let mut cmd_wide = to_wide(&cmd_str);
-    let work_dir_wide = to_wide(&path.to_string_lossy());
+    let work_dir_wide = to_wide(&working_dir.to_string_lossy());
 
     let ret = unsafe {
         CreateProcessW(
@@ -599,13 +664,6 @@ fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
         let err = unsafe { GetLastError() };
         println!("FAILED:{}", err);
         return 0;
-    }
-
-    let h_job = setup_job_object();
-    if !h_job.is_null() {
-        unsafe {
-            AssignProcessToJobObject(h_job, pi.h_process);
-        }
     }
 
     let pid = pi.dw_process_id;

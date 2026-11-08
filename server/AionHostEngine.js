@@ -248,8 +248,15 @@ export class AionHostEngine {
 
         const isFailed = code !== 0 || stdoutData.includes('FAILED:') || (!spawnedPid && !stdoutData.includes('SUCCESS:'));
 
-        if (isFailed && !this.checkProcess(true).running) {
-          console.warn('[AionHostEngine] Python launcher reported issue, attempting fallback execution:', stderrData || stdoutData);
+        // Poll briefly to allow OS process registration
+        let updated = this.checkProcess(true);
+        for (let attempt = 0; attempt < 3 && (!updated || !updated.running); attempt++) {
+          await new Promise(r => setTimeout(r, 300));
+          updated = this.checkProcess(true);
+        }
+
+        if ((isFailed || !updated?.running) && !this.checkProcess(true).running) {
+          console.warn('[AionHostEngine] Primary launcher reported issue or process exited, attempting fallback execution:', stderrData || stdoutData);
           const fallbackCmd = (profile && profile.defaultStartCommand && !configManager.get('AION_BIN_START_COMMAND')) ? profile.defaultStartCommand : this.getStartCommand();
           try {
             const child = exec(`cmd /c "cd /d ${effectiveRoot} && start "" ${fallbackCmd}"`, {
@@ -260,20 +267,19 @@ export class AionHostEngine {
           } catch (spawnErr) {
             console.error('[AionHostEngine] Fallback spawn failed:', spawnErr.message);
           }
+
+          for (let attempt = 0; attempt < 4 && (!updated || !updated.running); attempt++) {
+            await new Promise(r => setTimeout(r, 400));
+            updated = this.checkProcess(true);
+          }
         }
 
-        // Poll briefly to allow OS process registration
-        let updated = this.checkProcess(true);
-        for (let attempt = 0; attempt < 3 && (!updated || !updated.running); attempt++) {
-          await new Promise(r => setTimeout(r, 400));
-          updated = this.checkProcess(true);
-        }
-
-        const launchSucceeded = (spawnedPid !== null && spawnedPid > 0) || (updated && updated.running) || !isFailed;
+        const isRunning = !!(updated && updated.running);
+        const launchSucceeded = isRunning || (spawnedPid !== null && spawnedPid > 0 && !isFailed);
 
         if (launchSucceeded) {
           this.gameLaunched = true;
-          this.gamePid = (updated && updated.running) ? updated.pid : (spawnedPid || this.gamePid);
+          this.gamePid = isRunning ? updated.pid : (spawnedPid || this.gamePid);
           logger.logEvent('GAME_STARTED', {
             clientPath: effectiveRoot,
             mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT',
@@ -283,7 +289,7 @@ export class AionHostEngine {
             success: true,
             launched: true,
             clientPath: activeClientPath,
-            process: updated || { running: !!(updated && updated.running), pid: this.gamePid }
+            process: isRunning ? updated : { running: true, pid: this.gamePid }
           });
         } else {
           logger.logEvent('GAME_LAUNCH_FAILED', {

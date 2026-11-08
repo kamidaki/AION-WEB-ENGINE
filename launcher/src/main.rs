@@ -892,7 +892,7 @@ impl AionDashboardApp {
                             let tel_dispatch = Arc::clone(&tel_clone);
                             let client_display = client_proc_display_bg.clone();
                             thread::spawn(move || {
-                                match ureq_post_simple(&format!("http://127.0.0.1:{}/api/game/launch", p), "{}") {
+                                match ureq_post_simple_timeout(&format!("http://127.0.0.1:{}/api/game/launch", p), "{}", Duration::from_secs(30)) {
                                     Ok(resp) => {
                                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
                                             if !parsed["success"].as_bool().unwrap_or(false) {
@@ -933,7 +933,7 @@ impl AionDashboardApp {
                                         app_name: "AION WEB ENGINE".to_string(),
                                         event_name: "Motor Inicializado com Sucesso".to_string(),
                                         timestamp: chrono_time(),
-                                        version: "1.0.6".to_string(),
+                                        version: env!("CARGO_PKG_VERSION").to_string(),
                                         client_version: client_version_str_bg.clone(),
                                         status: "ONLINE".to_string(),
                                     });
@@ -1500,7 +1500,7 @@ impl AionDashboardApp {
             app_name: "AION WEB ENGINE".to_string(),
             event_name: "Reinicio do Motor Web Executado".to_string(),
             timestamp: chrono_time(),
-            version: "1.0.6".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
             status: "REINICIANDO".to_string(),
         });
@@ -4865,7 +4865,7 @@ impl AionDashboardApp {
                                 app_name: "AION WEB ENGINE".to_string(),
                                 event_name: "Teste Manual de Notificacao Webhook".to_string(),
                                 timestamp: chrono_time(),
-                                version: "1.0.6".to_string(),
+                                version: env!("CARGO_PKG_VERSION").to_string(),
                                 client_version: self.active_client_profile.as_ref().map(|p| p.version.short_name()).unwrap_or("Classic").to_string(),
                                 status: "ONLINE".to_string(),
                             });
@@ -6209,8 +6209,8 @@ fn ureq_get_simple(url: &str) -> std::io::Result<String> {
             format!("/{}", path)
         };
         let stream = std::net::TcpStream::connect(host_port)?;
-        stream.set_read_timeout(Some(Duration::from_millis(1500)))?;
-        stream.set_write_timeout(Some(Duration::from_millis(800)))?;
+        stream.set_read_timeout(Some(Duration::from_millis(3000)))?;
+        stream.set_write_timeout(Some(Duration::from_millis(1500)))?;
 
         use std::io::{Read, Write};
         let mut s = stream;
@@ -6233,6 +6233,10 @@ fn ureq_get_simple(url: &str) -> std::io::Result<String> {
 }
 
 fn ureq_post_simple(url: &str, body: &str) -> std::io::Result<String> {
+    ureq_post_simple_timeout(url, body, Duration::from_millis(15000))
+}
+
+fn ureq_post_simple_timeout(url: &str, body: &str, timeout: Duration) -> std::io::Result<String> {
     if let Some(stripped) = url.strip_prefix("http://") {
         let (host_port, path) = stripped.split_once('/').unwrap_or((stripped, ""));
         let req_path = if path.starts_with('/') {
@@ -6241,8 +6245,8 @@ fn ureq_post_simple(url: &str, body: &str) -> std::io::Result<String> {
             format!("/{}", path)
         };
         let stream = std::net::TcpStream::connect(host_port)?;
-        stream.set_read_timeout(Some(Duration::from_millis(2000)))?;
-        stream.set_write_timeout(Some(Duration::from_millis(1000)))?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(Duration::from_millis(5000)))?;
 
         use std::io::{Read, Write};
         let mut s = stream;
