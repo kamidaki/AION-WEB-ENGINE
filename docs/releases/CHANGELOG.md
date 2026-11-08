@@ -2,6 +2,31 @@
 ## Aion Classic 5.0 — Registro de Atualizações e Reconstrução AAA
 **Lost Academy Group — Engenharia de Software Comercial**
 
+## [1.1.3] — Novembro de 2026
+
+### Restauração Integral da Cadeia de Input, Áudio AFK CoreAudio, Adaptação Sheikah Terminal e Otimização Nativa em Rust
+- **Restauração Completa da Cadeia de Interação (`aion_bridge.exe`, `AionScene.js` & `MobileControls.js`):**
+  - Correção da descoberta de janelas ocultas (`SW_HIDE` / `-webPort`) em `is_aion_game_window` e `find_aion_window` (`bridge_main.rs` e `window_input.py`), que anteriormente descartavam a janela do jogo quando `IsWindowVisible(hwnd)` retornava `0`.
+  - Implementação de alinhamento dinâmico de coordenadas em kernel-space (`align_hidden_window_to_cursor` via `SetWindowPos` com `SWP_HIDEWINDOW | SWP_NOSENDCHANGING`), garantindo que chamadas internas `GetCursorPos` + `ScreenToClient` de `Aion.bin` / `CryInput.dll` / `Game.dll` resolvam exatamente para `(x, y)` da área cliente sem sequestrar ou deslocar o cursor físico do navegador.
+  - Emissão automática de `WM_MOUSEMOVE` prévio em cliques (`mousedown`) para atualização de estado hover (`CUIManager::OnMouseMove`) tanto em cliques desktop quanto em toques touchscreen.
+  - Suporte completo à digitação de texto via `WM_CHAR` para caracteres acentuados, maiúsculas e símbolos com Shift (`@`, `_`, `.`, `!`), além dos comandos `char`, `type_text` e `login` nativos em `aion_bridge.exe`.
+  - Correção de bloqueio de cliques no centro/direita da tela causado pela ativação indevida de `#mobile-camera-zone` em computadores desktop e restauração automática de foco de teclado para `#game-canvas`.
+- **Cursores Controlados pela Lógica Original do Jogo (`AionScene.js` & `CursorManager.js`):**
+  - Remoção de gatilhos artificiais que alteravam o cursor com base em teclas (`Tab`, `KeyC`, `KeyF`) e preservação estrita do estado de cursor informado pelo motor (`engineCursorState`).
+- **Sistema AFK e Governança de Áudio Nativo CoreAudio (`aion_bridge.exe`, `AionHostEngine.js`, `SceneServer.js` & `app.js`):**
+  - Silenciamento e restauração direta da sessão de áudio do processo nativo (`Aion.bin` / `LostAcademy.bin`) via COM WASAPI (`IMMDeviceEnumerator` -> `IAudioSessionManager2` -> `ISimpleAudioVolume::SetMute`) combinado com `WM_ACTIVATE`, pausando também elementos `<audio>`/`<video>` e contextos `AudioContext` no navegador durante a tela `"Clique na tela para retomar"`, sem duplicação de reprodução e preservando o volume anterior.
+- **Refinamentos Visuais BOTW (Ícone Fullscreen, Sheikah Terminal & Indicador Pulsante AFK):**
+  - Ícone SVG de Fullscreen alterado para branco (`#ffffff`) com contraste reforçado e estados `normal`, `hover`, `focus-visible` e `active`.
+  - Janela do Sheikah Terminal com translucidez real inspirada no Sheikah Slate de *The Legend of Zelda: Breath of the Wild* (`backdrop-filter: blur(10px) saturate(135%)` + scanlines holográficos em RGBA), permitindo visualizar parcialmente o ambiente do jogo sem reduzir a opacidade ou legibilidade dos textos e controles.
+  - Indicador visual AFK corrigido: núcleo central (`.afk-circle-core`) e anel externo (`.afk-circle-pulse`) em branco (`#ffffff`) pulsando em sincronia temporal unificada (`@keyframes afkUnifiedPulse`), acompanhados da seta central em verde (`#22c55e`).
+- **Adaptação Desktop vs Touchscreen e Opções Reativas no Sheikah Terminal (`index.html`, `app.js` & `AionScene.js`):**
+  - Ocultação completa da seção touchscreen (`#sheikah-touchscreen-section`) em computadores desktop sem tela sensível ao toque (`display: none`, zero espaço reservado, controles desabilitados contra ativação acidental) e exibição automática em dispositivos touchscreen e notebooks híbridos.
+  - Conexão em tempo real de todas as 5 opções do Sheikah Terminal: escala dinâmica de resolução em `setGraphicsQuality` (`LOW` 0.65x, `MEDIUM` 0.85x, `HIGH` 1.0x), troca a quente de renderizador RAL (`WebGPU`, `WebGL 2`, `WebGL 1`), ativação/desativação imediata do gamepad touch, opacidade em tempo real e ponteiro virtual.
+- **Centralização e Streaming de Quadros em Rust (`aion_bridge capture --daemon --fps=60`):**
+  - Implementação do modo daemon de streaming contínuo de quadros (Shared Memory `Local\AionFrameBuffer` + fallback GDI `PrintWindow`/`BitBlt`) diretamente em `aion_bridge.exe`, priorizando o binário nativo Rust em `AionHostEngine.js`.
+
+---
+
 ## [1.1.2] — Novembro de 2026
 
 ### Correção de Resolução de Binários Relativos, Sincronização de Cache e Timeout de Boot

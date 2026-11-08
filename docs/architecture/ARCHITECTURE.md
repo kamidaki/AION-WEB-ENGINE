@@ -56,8 +56,9 @@ flowchart TB
 - **Isolamento de AppData (`AppDataManager.js`):** Subdiretórios isolados para configuração, logs, temp, cache e dados persistentes sem poluir o diretório raiz.
 - **Firewall Geográfico (`GeoIPService.js`):** Permite conexões originadas no Brasil e bloqueia acessos externos não autorizados.
 
-### 2.3 Camada Nativa (`version.dll` + `Aion.bin`)
-- **Modo `-webPort`:** Criação da janela do jogo fora da área visível (`-32000, -32000`, `SW_HIDE`), supressão de chamadas destrutivas a `ExitProcess` em logouts individuais e captura contínua de frame buffer para telemetria administrativa.
+### 2.3 Camada Nativa (`aion_bridge.exe` + `version.dll` + `Aion.bin`)
+- **Modo `-webPort` e Alinhamento Offscreen em Kernel-Space:** Criação da janela do jogo oculta (`SW_HIDE`), supressão de chamadas destrutivas a `ExitProcess` em logouts individuais e alinhamento dinâmico de coordenadas em kernel-space (`align_hidden_window_to_cursor` em `aion_bridge.exe`), permitindo que `GetCursorPos` + `ScreenToClient` e `PostMessageW` operem com precisão sub-pixel sem mover o cursor físico do sistema operacional.
+- **Streaming de Quadros e Controle de Áudio CoreAudio em Rust (`aion_bridge.exe`):** Captura contínua a 60 FPS via memória compartilhada (`Local\AionFrameBuffer`) com fallback GDI (`PrintWindow`/`BitBlt`), injeção de teclado/mouse/texto (`WM_CHAR`) em modo daemon (`aion_bridge input --daemon`) e controle nativo de sessão de áudio WASAPI (`ISimpleAudioVolume::SetMute`) sincronizado com o estado AFK.
 
 ### 2.4 Launcher Desktop & Central Administrativa Nativa (Rust / egui)
 - **Central Administrativa Autônoma (`Aion Web Port.exe`):** Binário nativo compilado em Rust com framework gráfico `egui` (via `eframe`), integrando de forma 100% independente todas as operações anteriormente acessadas pelo painel web `/admin`, eliminando a necessidade de utilizar o navegador para administração do sistema.

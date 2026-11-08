@@ -25,7 +25,7 @@ fs.copyFileSync(launcherBin, path.join(ROOT_DIR, 'Aion Web Port.exe'));
 fs.copyFileSync(launcherBin, path.join(DIST_DIR, 'Aion Web Port.exe'));
 fs.copyFileSync(launcherBin, path.join(DIST_DIR, 'Aion.Web.Port.exe'));
 
-const zipName = 'AION-WEB-ENGINE-v1.1.2-windows-x64.zip';
+const zipName = 'AION-WEB-ENGINE-v1.1.3-windows-x64.zip';
 const zipPath = path.join(DIST_DIR, zipName);
 if (fs.existsSync(zipPath)) {
   fs.unlinkSync(zipPath);
@@ -56,8 +56,8 @@ console.log('  zip:              ', zipHash);
 
 // Update release_manifest.json
 const manifest = {
-  version: '1.1.2',
-  tag: 'webport-v1.1.2',
+  version: '1.1.3',
+  tag: 'webport-v1.1.3',
   releaseDate: new Date().toISOString(),
   channel: 'stable',
   minUpdaterVersion: '1.0.0',
@@ -87,4 +87,4 @@ const shaSums = [
 
 fs.writeFileSync(path.join(DIST_DIR, 'SHA256SUMS'), shaSums);
 
-console.log('[RELEASE BUILDER] Successfully built v1.1.2 distribution package!');
+console.log('[RELEASE BUILDER] Successfully built v1.1.3 distribution package!');

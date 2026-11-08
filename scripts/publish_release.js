@@ -7,8 +7,8 @@ const ROOT_DIR = process.cwd();
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const OWNER = 'kamidaki';
 const REPO = 'AION-WEB-ENGINE';
-const TAG = 'webport-v1.1.2';
-const NAME = 'AION WEB ENGINE webport-v1.1.2';
+const TAG = 'webport-v1.1.3';
+const NAME = 'AION WEB ENGINE webport-v1.1.3';
 
 // Retrieve GitHub Token via git credential helper
 function getGitHubToken() {
@@ -116,11 +116,12 @@ async function main() {
   // Release notes
   const releaseBody = `## AION WEB ENGINE ${TAG} — Release Oficial
 
-### Correção Crítica de Inicialização do Cliente e Resiliência de Sockets (WSAETIMEDOUT 10060)
-- **Desacoplamento de Job Object Efêmero no Bridge (\`aion_bridge launch\`):** Remoção de \`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\` em chamadas one-shot que causavam o encerramento prematuro imediato do binário do jogo (\`Aion.bin\` / \`LostAcademy.bin\`) pelo Windows assim que o utilitário bridge finalizava.
-- **Normalização e Compatibilidade Multi-Client no Rust Bridge:** Normalização robusta de caminhos raiz (\`bin64\`, \`bin32\`, \`LostAcademy\`), suporte a parâmetros de emulador do Lost Academy 4.8 e injeção transparente de comando customizado (\`AION_BIN_START_COMMAND\`).
-- **Resiliência e Headroom de Timeout HTTP no Launcher (\`launcher\`):** Aumento do timeout de leitura em chamadas de inicialização assíncrona (\`/api/game/launch\`) para 30 segundos e chamadas POST em geral para 15 segundos, eliminando o erro de timeout de socket Win32 \`WSAETIMEDOUT (os error 10060)\` decorrente do tempo de boot e verificação de hardware pelo DirectX/DXVK.
-- **Auditoria de Processo e Fallback no Host Engine (\`AionHostEngine.js\`):** Validação estrita do estado de execução do processo com polling rápido e ativação automática de fallback de inicialização apenas se o processo não responder no sistema operacional.
+### Restauração Completa de Interação Nativa, Áudio AFK CoreAudio, Adaptação Sheikah Terminal e Otimização Rust
+- **Restauração Crítica da Cadeia de Input e Descoberta de Janela Offscreen (\`aion_bridge.exe\` & \`AionScene.js\`):** Correção definitiva da localização de janelas ocultas (\`SW_HIDE\` / \`-webPort\`) em \`is_aion_game_window\` e \`find_aion_window\`, alinhamento dinâmico de coordenadas cliente/tela em kernel-space sem sequestrar o cursor físico do navegador, emissão precisa de \`WM_CHAR\` para digitação de texto (login, chat, símbolos acentuados/shift) e remoção de interceptação indevida de cliques pelo overlay mobile em desktops.
+- **Cursores Controlados pela Lógica Real do Jogo (\`AionScene.js\` & \`CursorManager.js\`):** Remoção de gatilhos artificiais de troca de cursor baseados em teclas (\`Tab\`, \`C\`, \`F\`) e preservação estrita dos estados originais de cursor reportados pelo motor do jogo.
+- **Sistema AFK Integrado com Silenciamento Nativo WASAPI CoreAudio (\`aion_bridge.exe\`, \`SceneServer.js\` & \`app.js\`):** Pausa e silenciamento automático da sessão de áudio nativa do processo \`Aion.bin\` / \`LostAcademy.bin\` via COM \`ISimpleAudioVolume\` + \`WM_ACTIVATE\` e de contextos WebAudio/HTMLMediaElement durante o estado AFK, restaurando a reprodução sem duplicação e preservando o volume original ao retomar.
+- **Refinamento Visual BOTW (Ícone Fullscreen Branco, Translucidez Real do Sheikah Terminal & Pulso Sincronizado AFK):** Ícone SVG de tela cheia em branco puro com alto contraste, janela do Sheikah Terminal com translucidez real estilo Sheikah Slate (\`backdrop-filter\` + scanlines holográficos), e indicador AFK com núcleo e anel brancos pulsando em sincronia temporal unificada com seta central verde.
+- **Adaptação Inteligente Desktop vs Touchscreen e Streaming Nativo em Rust:** Ocultação completa da seção touchscreen em computadores desktop sem tela de toque, detecção de dispositivos híbridos, conexão em tempo real de todas as opções do Sheikah Terminal (\`LOW\`/\`MEDIUM\`/\`HIGH\` render scale e troca live de backend RAL), e daemon de captura de quadros a 60 FPS integrado diretamente ao \`aion_bridge.exe\`.
 `;
 
   // Create Release on GitHub
@@ -149,7 +150,7 @@ async function main() {
   const filesToUpload = [
     'Aion.Web.Port.exe',
     'aion_bridge.exe',
-    'AION-WEB-ENGINE-v1.1.2-windows-x64.zip',
+    'AION-WEB-ENGINE-v1.1.3-windows-x64.zip',
     'release_manifest.json',
     'SHA256SUMS'
   ];

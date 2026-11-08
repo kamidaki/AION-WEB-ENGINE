@@ -7,7 +7,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/AION-WEB_ENGINE-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Aion Web Engine" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.0.3_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.0.3 Stable" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.1.3_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.1.3 Stable" />
   <img src="https://img.shields.io/badge/Distribui%C3%A7%C3%A3o-BYOC_(Bring_Your_Own_Client)-f59e0b?style=for-the-badge&logo=shield&logoColor=white" alt="BYOC" />
   <img src="https://img.shields.io/badge/Idioma_Oficial-Portugu%C3%AAs_Brasil-6366f1?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR" />
 </p>
@@ -156,7 +156,7 @@ O executável inclui suporte ao motor `GitHubUpdater`, que consulta lançamentos
 | **Emulador & DLL** | [`docs/reverse-engineering/EMULATOR_COMPATIBILITY.md`](docs/reverse-engineering/EMULATOR_COMPATIBILITY.md) | Contrato Java e exemplos de integração. |
 | **Version.dll** | [`docs/reverse-engineering/VERSION_DLL.md`](docs/reverse-engineering/VERSION_DLL.md) | Hooks C++ e modos de execução. |
 | **UI Customizada** | [`docs/distribution/ui-custom/README.md`](docs/distribution/ui-custom/README.md) | Pacote de interface `z_UI_WebPort.pak`. |
-| **Testes** | [`docs/testing/TESTING.md`](docs/testing/TESTING.md) | Suíte de testes automatizados (75 testes). |
+| **Testes** | [`docs/testing/TESTING.md`](docs/testing/TESTING.md) | Suíte de testes automatizados (97 testes). |
 | **Releases** | [`docs/releases/RELEASE_PROCESS.md`](docs/releases/RELEASE_PROCESS.md) | Fluxo oficial de versionamento e publicação. |
 | **Rede & Cloudflare** | [`docs/networking/CLOUDFLARE.md`](docs/networking/CLOUDFLARE.md) | Ingress com túneis Argo e proteção WAF. |
 | **Perfis & Idiomas** | [`docs/profiles/COMPATIBILITY_PROFILES.md`](docs/profiles/COMPATIBILITY_PROFILES.md) | Compatibilidade de clientes e parâmetros de idioma. |

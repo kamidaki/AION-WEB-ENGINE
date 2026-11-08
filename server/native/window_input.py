@@ -80,7 +80,7 @@ def get_process_name_for_hwnd(hwnd):
     return proc_name
 
 def is_aion_game_window(hwnd):
-    if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+    if not hwnd or not user32.IsWindow(hwnd):
         return False
     
     rect = RECT()
@@ -107,7 +107,7 @@ DESKTOPENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.LPCWSTR, wintypes.L
 
 def find_aion_window():
     global CACHED_HWND
-    if CACHED_HWND and user32.IsWindow(CACHED_HWND) and user32.IsWindowVisible(CACHED_HWND):
+    if CACHED_HWND and is_aion_game_window(CACHED_HWND):
         return CACHED_HWND
 
     # 1. Fast direct class lookups on current thread desktop

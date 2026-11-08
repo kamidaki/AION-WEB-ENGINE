@@ -18,6 +18,7 @@ webport-vMAJOR.MINOR.PATCH
 - `webport-v1.0.0` (Lançamento inicial oficial)
 - `webport-v1.0.1` (Correção de bug / hotfix)
 - `webport-v1.1.0` (Nova funcionalidade compatível)
+- `webport-v1.1.3` (Restauração completa de input nativo, CoreAudio AFK, Sheikah Terminal e otimização Rust)
 - `webport-v2.0.0` (Mudança estrutural incompatível)
 
 ### 1.2 Canais Não Finais e Experimentais (Ignorados pelo Canal Estável)

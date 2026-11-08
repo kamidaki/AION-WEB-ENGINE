@@ -28,6 +28,29 @@ flowchart LR
 
 ---
 
+## [1.1.3] — November 2026
+
+### Full Native Input Chain Restoration, CoreAudio AFK Mute, Sheikah Terminal Adaptation & Rust Daemon Optimization
+- **End-to-End Game Interaction & Offscreen Window Discovery (`aion_bridge.exe`, `AionScene.js` & `MobileControls.js`):**
+  - Fixed hidden `-webPort` window discovery (`SW_HIDE`) in `is_aion_game_window` and `find_aion_window` (`bridge_main.rs` and `window_input.py`), which previously rejected hidden game windows when `IsWindowVisible(hwnd)` returned `0`.
+  - Implemented kernel-space client-to-cursor coordinate alignment (`align_hidden_window_to_cursor` via `SetWindowPos` with `SWP_HIDEWINDOW | SWP_NOSENDCHANGING`), ensuring internal `GetCursorPos` + `ScreenToClient` calls inside `Aion.bin` / `CryInput.dll` / `Game.dll` resolve to the exact `(x, y)` client coordinates without hijacking the user's physical desktop cursor.
+  - Added automatic pre-click `WM_MOUSEMOVE` dispatch on `mousedown` and full `WM_CHAR` text input support for shifted symbols, uppercase characters, and login/chat fields.
+  - Eliminated desktop click interception by `#mobile-camera-zone` and restored automatic keyboard focus to `#game-canvas`.
+- **Authentic Game-Driven Cursors (`AionScene.js` & `CursorManager.js`):**
+  - Removed artificial key-triggered cursor heuristics (`Tab`, `KeyC`, `KeyF`) and preserved engine-reported cursor states (`engineCursorState`).
+- **AFK System & Native WASAPI CoreAudio Session Control (`aion_bridge.exe`, `AionHostEngine.js`, `SceneServer.js` & `app.js`):**
+  - Added native Windows Core Audio session muting (`IMMDeviceEnumerator` -> `IAudioSessionManager2` -> `ISimpleAudioVolume::SetMute`) + `WM_ACTIVATE` for `Aion.bin` / `LostAcademy.bin`, alongside browser `<audio>`/`<video>` and `AudioContext` suspension during AFK, restoring playback cleanly on resume without duplicate tracks or lost volume.
+- **BOTW Visual Refinements (White Fullscreen Icon, Translucent Sheikah Terminal & Unified AFK Pulse):**
+  - Updated `#btn-fullscreen-toggle` SVG icon to pure white (`#ffffff`) across `normal`, `hover`, `focus-visible`, and `active` states.
+  - Styled `.sheikah-slate-window` with authentic BOTW Sheikah Slate glassmorphic translucency (`backdrop-filter: blur(10px) saturate(135%)` + holographic scanlines) preserving full text and control legibility.
+  - Synchronized `.afk-circle-core` and `.afk-circle-pulse` in white (`#ffffff`) under a single `@keyframes afkUnifiedPulse` animation with a green play arrow (`#22c55e`).
+- **Desktop vs Touchscreen Adaptation & Reactive Sheikah Terminal Options:**
+  - Completely hid `#sheikah-touchscreen-section` on non-touch desktops (`display: none`, zero reserved space, disabled inputs) while dynamically exposing it on touch-capable and hybrid devices, and connected all 5 Sheikah Terminal controls to live runtime actions.
+- **Native Rust Frame Capture Daemon (`aion_bridge capture --daemon --fps=60`):**
+  - Implemented 60 FPS continuous frame streaming (`Local\AionFrameBuffer` shared memory + GDI `PrintWindow`/`BitBlt` fallback) directly in `aion_bridge.exe`.
+
+---
+
 ## [1.1.2] — November 2026
 
 ### Relative Binary Resolution, Immediate Process Cache Sync & Boot Timeout Alignment

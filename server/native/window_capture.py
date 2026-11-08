@@ -125,7 +125,7 @@ def get_process_name_for_hwnd(hwnd):
     return proc_name
 
 def is_aion_game_window(hwnd):
-    if not hwnd or not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd):
+    if not hwnd or not user32.IsWindow(hwnd):
         return False
     
     rect = RECT()

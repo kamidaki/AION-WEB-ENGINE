@@ -333,7 +333,14 @@ export class AionHostEngine {
     }
 
     try {
-      this.captureWorker = spawn('python', [this.captureScript, '--daemon', '--fps=60'], {
+      let captureCmd = 'python';
+      let captureArgs = [this.captureScript, '--daemon', '--fps=60'];
+      if (this.rustBridgeBinary && fs.existsSync(this.rustBridgeBinary)) {
+        captureCmd = this.rustBridgeBinary;
+        captureArgs = ['capture', '--daemon', '--fps=60'];
+      }
+
+      this.captureWorker = spawn(captureCmd, captureArgs, {
         stdio: ['ignore', 'pipe', 'ignore'],
         windowsHide: true
       });
@@ -462,6 +469,10 @@ export class AionHostEngine {
   dispatchInput(eventPacket) {
     if (!eventPacket || typeof eventPacket !== 'object') return false;
 
+    if (eventPacket.type === 'audio_mute') {
+      this.audioMuted = Boolean(eventPacket.muted);
+    }
+
     try {
       const worker = this._ensureInputWorker();
       if (worker && worker.stdin && worker.stdin.writable) {
@@ -486,6 +497,12 @@ export class AionHostEngine {
       console.warn('[AionHostEngine] Input dispatch error:', e.message);
       return false;
     }
+  }
+
+  setAudioMuted(muted) {
+    const targetMute = Boolean(muted);
+    this.audioMuted = targetMute;
+    return this.dispatchInput({ type: 'audio_mute', muted: targetMute });
   }
 
   async performLogin(username, password) {

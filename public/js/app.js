@@ -48,6 +48,7 @@ class AionApp {
     this.btnSaveSettings = document.getElementById('btn-save-settings');
     this.modalGraphicsSelect = document.getElementById('modal-graphics-select');
     this.modalRendererSelect = document.getElementById('modal-renderer-select');
+    this.touchscreenSection = document.getElementById('sheikah-touchscreen-section');
     this.modalMobileToggle = document.getElementById('modal-mobile-toggle');
     this.modalMobileOpacity = document.getElementById('modal-mobile-opacity');
     this.mobilePointerGroup = document.getElementById('mobile-pointer-group');
@@ -76,9 +77,13 @@ class AionApp {
     this.afkTimer = null;
     this.isAfk = false;
 
-    // Audio Governance (Requirement 7.2)
+    // Audio Governance (Requirement 7.2 & Phase 4 AFK Audio)
     this.audioElements = new Set();
+    this.audioContexts = new Set();
+    this.mediaSavedStates = new WeakMap();
     this.audioMutedByFocus = false;
+    this._lastHostAudioMuted = false;
+    this._touchCapabilityDetected = MobileControls.hasTouchscreenCapability();
 
     // Phase 2: Connection Monitor & Auto-Reconnect
     this.connectionMonitor = new ConnectionMonitor({
@@ -111,7 +116,55 @@ class AionApp {
     this._initAudioGovernance();
   }
 
+  hasTouchscreenCapability() {
+    return Boolean(this._touchCapabilityDetected || MobileControls.hasTouchscreenCapability());
+  }
+
+  _syncTouchscreenSectionVisibility() {
+    const hasTouch = this.hasTouchscreenCapability();
+    if (this.touchscreenSection) {
+      if (hasTouch) {
+        this.touchscreenSection.hidden = false;
+        this.touchscreenSection.classList.remove('touchscreen-hidden');
+        this.touchscreenSection.style.display = 'flex';
+      } else {
+        this.touchscreenSection.hidden = true;
+        this.touchscreenSection.classList.add('touchscreen-hidden');
+        this.touchscreenSection.style.display = 'none';
+      }
+    }
+    if (this.mobilePointerGroup) {
+      this.mobilePointerGroup.style.display = hasTouch ? 'flex' : 'none';
+    }
+    if (!hasTouch) {
+      if (this.modalMobileToggle) {
+        this.modalMobileToggle.checked = false;
+        this.modalMobileToggle.disabled = true;
+      }
+      if (this.modalMobileOpacity) {
+        this.modalMobileOpacity.disabled = true;
+      }
+      if (this.modalPointerToggle) {
+        this.modalPointerToggle.checked = false;
+        this.modalPointerToggle.disabled = true;
+      }
+      if (this.virtualPointerLayer) {
+        this.virtualPointerLayer.style.display = 'none';
+      }
+      if (this.mobileControls) {
+        this.mobileControls.setEnabled(false);
+      }
+    } else {
+      if (this.modalMobileToggle) this.modalMobileToggle.disabled = false;
+      if (this.modalMobileOpacity) this.modalMobileOpacity.disabled = false;
+      if (this.modalPointerToggle) this.modalPointerToggle.disabled = false;
+    }
+  }
+
   _loadSavedSettings() {
+    this._syncTouchscreenSectionVisibility();
+    const hasTouch = this.hasTouchscreenCapability();
+    const isPrimaryTouch = MobileControls.isPrimaryTouchDevice();
     try {
       const saved = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
       if (saved.graphics && this.modalGraphicsSelect) {
@@ -120,17 +173,27 @@ class AionApp {
       if (saved.renderer && this.modalRendererSelect) {
         this.modalRendererSelect.value = saved.renderer;
       }
-      if (typeof saved.pointer === 'boolean' && this.modalPointerToggle) {
-        this.modalPointerToggle.checked = saved.pointer;
-        if (this.virtualPointerLayer) {
-          this.virtualPointerLayer.style.display = saved.pointer ? 'block' : 'none';
+      if (hasTouch) {
+        const pointerEnabled = typeof saved.pointer === 'boolean' ? saved.pointer : false;
+        if (this.modalPointerToggle) {
+          this.modalPointerToggle.checked = pointerEnabled;
         }
-      }
-      if (typeof saved.mobileControls === 'boolean' && this.modalMobileToggle) {
-        this.modalMobileToggle.checked = saved.mobileControls;
-      }
-      if (typeof saved.mobileOpacity === 'number' && this.modalMobileOpacity) {
-        this.modalMobileOpacity.value = Math.round(saved.mobileOpacity * 100);
+        if (this.virtualPointerLayer) {
+          this.virtualPointerLayer.style.display = pointerEnabled ? 'block' : 'none';
+        }
+        const mobileEnabled = (typeof saved.mobileControls === 'boolean' && saved.touchPreferenceExplicit === true)
+          ? saved.mobileControls
+          : isPrimaryTouch;
+        if (this.modalMobileToggle) {
+          this.modalMobileToggle.checked = mobileEnabled;
+        }
+        if (typeof saved.mobileOpacity === 'number' && this.modalMobileOpacity) {
+          this.modalMobileOpacity.value = Math.round(saved.mobileOpacity * 100);
+        }
+      } else {
+        if (this.modalMobileToggle) this.modalMobileToggle.checked = false;
+        if (this.modalPointerToggle) this.modalPointerToggle.checked = false;
+        if (this.virtualPointerLayer) this.virtualPointerLayer.style.display = 'none';
       }
     } catch {}
   }
@@ -151,6 +214,8 @@ class AionApp {
       this.btnFullscreen.addEventListener('click', (e) => {
         e.stopPropagation();
         this.toggleFullscreen();
+        this.btnFullscreen.blur();
+        this.canvas?.focus?.();
       });
     }
 
@@ -193,13 +258,74 @@ class AionApp {
   closeAllModals() {
     if (this.settingsModal) this.settingsModal.style.display = 'none';
     if (this.diagnosticModal) this.diagnosticModal.style.display = 'none';
+    this.canvas?.focus?.();
+  }
+
+  _syncHostAudioMute(shouldMute) {
+    const muteFlag = Boolean(shouldMute);
+    if (this._lastHostAudioMuted === muteFlag && !this.isAfk) return;
+    this._lastHostAudioMuted = muteFlag;
+
+    if (this.scene && this.scene.ws && this.scene.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.scene.ws.send(JSON.stringify({
+          type: 'AFK_STATE',
+          isAfk: muteFlag
+        }));
+      } catch {}
+    }
+
+    const packet = {
+      type: 'audio_mute',
+      muted: muteFlag,
+      timestamp: Date.now()
+    };
+
+    if (this.scene && typeof this.scene._dispatchInputToHost === 'function') {
+      this.scene._dispatchInputToHost(packet);
+    } else {
+      try {
+        fetch('/api/game/input', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(packet)
+        }).catch(() => {});
+      } catch {}
+    }
   }
 
   _initAudioGovernance() {
+    const self = this;
+    const NativeAudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (NativeAudioCtx && !NativeAudioCtx.__aionWrapped) {
+      const WrappedAudioContext = function (...args) {
+        const ctx = new NativeAudioCtx(...args);
+        self.audioContexts.add(ctx);
+        if (self.audioMutedByFocus || self.isAfk) {
+          ctx.suspend?.().catch(() => {});
+        }
+        return ctx;
+      };
+      WrappedAudioContext.prototype = NativeAudioCtx.prototype;
+      WrappedAudioContext.__aionWrapped = true;
+      window.AudioContext = WrappedAudioContext;
+      if (window.webkitAudioContext) window.webkitAudioContext = WrappedAudioContext;
+    }
+
     const registerAudio = (el) => {
       if (el instanceof HTMLMediaElement) {
         this.audioElements.add(el);
-        if (this.audioMutedByFocus) el.muted = true;
+        if (this.audioMutedByFocus || this.isAfk) {
+          if (!this.mediaSavedStates.has(el)) {
+            this.mediaSavedStates.set(el, {
+              volume: el.volume,
+              muted: el.muted,
+              wasPlaying: !el.paused && !el.ended
+            });
+          }
+          el.muted = true;
+          try { el.pause(); } catch {}
+        }
       }
     };
 
@@ -216,8 +342,7 @@ class AionApp {
 
     this._handleAudioFocus = () => {
       const isVisible = !document.hidden;
-      const isFocused = document.hasFocus ? document.hasFocus() : true;
-      const shouldMute = !isVisible || !isFocused || this.isAfk;
+      const shouldMute = !isVisible || this.isAfk;
 
       if (!isVisible && this.scene) {
         this.scene.pauseRendering();
@@ -226,43 +351,170 @@ class AionApp {
       }
 
       this.audioMutedByFocus = shouldMute;
+      this._syncHostAudioMute(shouldMute);
 
       this.audioElements.forEach(el => {
-        try { el.muted = shouldMute; } catch {}
+        try {
+          if (shouldMute) {
+            if (!this.mediaSavedStates.has(el)) {
+              this.mediaSavedStates.set(el, {
+                volume: el.volume,
+                muted: el.muted,
+                wasPlaying: !el.paused && !el.ended
+              });
+            }
+            el.muted = true;
+            if (!el.paused) {
+              el.pause();
+            }
+          } else {
+            const saved = this.mediaSavedStates.get(el);
+            if (saved) {
+              el.volume = typeof saved.volume === 'number' ? saved.volume : el.volume;
+              el.muted = Boolean(saved.muted);
+              this.mediaSavedStates.delete(el);
+              if (saved.wasPlaying && el.paused) {
+                el.play().catch(() => {});
+              }
+            } else {
+              el.muted = false;
+            }
+          }
+        } catch {}
       });
 
-      if (this.audioContext && this.audioContext.state !== 'closed') {
-        if (shouldMute && this.audioContext.state === 'running') {
-          this.audioContext.suspend().catch(() => {});
-        } else if (!shouldMute && this.audioContext.state === 'suspended') {
-          this.audioContext.resume().catch(() => {});
+      const allContexts = new Set(this.audioContexts);
+      if (this.audioContext) allContexts.add(this.audioContext);
+      allContexts.forEach(ctx => {
+        if (!ctx || ctx.state === 'closed') return;
+        if (shouldMute && ctx.state === 'running') {
+          ctx.suspend().catch(() => {});
+        } else if (!shouldMute && ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
         }
-      }
+      });
     };
 
     document.addEventListener('visibilitychange', this._handleAudioFocus);
     window.addEventListener('blur', this._handleAudioFocus);
     window.addEventListener('focus', this._handleAudioFocus);
     window.addEventListener('pagehide', () => {
-      this.audioElements.forEach(el => { try { el.muted = true; } catch {} });
+      this._syncHostAudioMute(true);
+      this.audioElements.forEach(el => { try { el.muted = true; el.pause(); } catch {} });
     });
   }
 
+  async _applySettingsLive({ persist = false, touchExplicit = false } = {}) {
+    const hasTouch = this.hasTouchscreenCapability();
+    const graphics = this.modalGraphicsSelect ? this.modalGraphicsSelect.value : 'HIGH';
+    const renderer = this.modalRendererSelect ? this.modalRendererSelect.value : 'AUTO';
+    const pointer = (hasTouch && this.modalPointerToggle) ? Boolean(this.modalPointerToggle.checked) : false;
+    const mobileControls = (hasTouch && this.modalMobileToggle) ? Boolean(this.modalMobileToggle.checked) : false;
+    const mobileOpacity = this.modalMobileOpacity
+      ? Math.max(0.2, Math.min(1.0, parseInt(this.modalMobileOpacity.value, 10) / 100))
+      : 0.85;
+
+    if (this.scene && typeof this.scene.setGraphicsQuality === 'function') {
+      this.scene.setGraphicsQuality(graphics);
+    }
+
+    if (renderer && renderer !== 'AUTO' && this.capabilities && this.scene && renderer !== this.activeBackendType) {
+      try {
+        await this._initBackend(renderer);
+        await this.scene.switchBackend(this.activeBackend);
+      } catch (err) {
+        console.warn('[AionApp] Live renderer switch notice:', err?.message || err);
+      }
+    }
+
+    if (this.virtualPointerLayer) {
+      this.virtualPointerLayer.style.display = (hasTouch && pointer) ? 'block' : 'none';
+    }
+
+    if (this.mobileControls) {
+      this.mobileControls.setEnabled(hasTouch && mobileControls);
+      this.mobileControls.setOpacity(mobileOpacity);
+    }
+
+    if (persist) {
+      try {
+        const prev = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
+        localStorage.setItem('aion_user_settings', JSON.stringify({
+          graphics,
+          renderer,
+          pointer,
+          mobileControls,
+          mobileOpacity,
+          touchPreferenceExplicit: Boolean(touchExplicit || prev.touchPreferenceExplicit)
+        }));
+      } catch {}
+    }
+  }
+
   _bindEvents() {
+    // Dynamically detect hybrid touchscreen input if user touches screen
+    const onFirstTouch = (e) => {
+      if (e.type === 'touchstart' || e.pointerType === 'touch') {
+        if (!this._touchCapabilityDetected) {
+          this._touchCapabilityDetected = true;
+          this._syncTouchscreenSectionVisibility();
+        }
+      }
+    };
+    window.addEventListener('touchstart', onFirstTouch, { passive: true });
+    window.addEventListener('pointerdown', onFirstTouch, { passive: true });
+
     // Open Settings Modal
     if (this.btnSettingsCorner) {
       this.btnSettingsCorner.addEventListener('click', (e) => {
         e.stopPropagation();
+        this._syncTouchscreenSectionVisibility();
         if (this.settingsModal) this.settingsModal.style.display = 'flex';
+        this.btnSettingsCorner.blur();
       });
     }
 
-    // Close Settings Modal
-    const closeModal = () => {
+    // Close / Cancel Settings Modal
+    const closeModal = (restoreSaved = false) => {
+      if (restoreSaved) {
+        this._loadSavedSettings();
+        this._applySettingsLive({ persist: false });
+      }
       if (this.settingsModal) this.settingsModal.style.display = 'none';
+      this.canvas?.focus?.();
     };
-    if (this.btnCloseSettings) this.btnCloseSettings.addEventListener('click', closeModal);
-    if (this.btnCancelSettings) this.btnCancelSettings.addEventListener('click', closeModal);
+    if (this.btnCloseSettings) this.btnCloseSettings.addEventListener('click', () => closeModal(false));
+    if (this.btnCancelSettings) this.btnCancelSettings.addEventListener('click', () => closeModal(true));
+
+    // Real-time interactive listeners for all Sheikah Terminal controls (Phase 6.2 & 6.3)
+    if (this.modalGraphicsSelect) {
+      this.modalGraphicsSelect.addEventListener('change', () => {
+        this._applySettingsLive({ persist: true });
+      });
+    }
+    if (this.modalRendererSelect) {
+      this.modalRendererSelect.addEventListener('change', () => {
+        this._applySettingsLive({ persist: true });
+      });
+    }
+    if (this.modalMobileToggle) {
+      this.modalMobileToggle.addEventListener('change', () => {
+        this._applySettingsLive({ persist: true, touchExplicit: true });
+      });
+    }
+    if (this.modalMobileOpacity) {
+      this.modalMobileOpacity.addEventListener('input', () => {
+        this._applySettingsLive({ persist: false });
+      });
+      this.modalMobileOpacity.addEventListener('change', () => {
+        this._applySettingsLive({ persist: true });
+      });
+    }
+    if (this.modalPointerToggle) {
+      this.modalPointerToggle.addEventListener('change', () => {
+        this._applySettingsLive({ persist: true, touchExplicit: true });
+      });
+    }
 
     // Draggable Settings Modal Window
     if (this.settingsModalHeader && this.settingsModalWindow) {
@@ -297,30 +549,8 @@ class AionApp {
     // Save Settings
     if (this.btnSaveSettings) {
       this.btnSaveSettings.addEventListener('click', async () => {
-        const graphics = this.modalGraphicsSelect ? this.modalGraphicsSelect.value : 'HIGH';
-        const renderer = this.modalRendererSelect ? this.modalRendererSelect.value : 'AUTO';
-        const pointer = this.modalPointerToggle ? this.modalPointerToggle.checked : false;
-        const mobileControls = this.modalMobileToggle ? this.modalMobileToggle.checked : true;
-        const mobileOpacity = this.modalMobileOpacity ? parseInt(this.modalMobileOpacity.value, 10) / 100 : 0.85;
-
-        localStorage.setItem('aion_user_settings', JSON.stringify({
-          graphics,
-          renderer,
-          pointer,
-          mobileControls,
-          mobileOpacity
-        }));
-
-        if (this.virtualPointerLayer) {
-          this.virtualPointerLayer.style.display = pointer ? 'block' : 'none';
-        }
-
-        if (this.mobileControls) {
-          this.mobileControls.setEnabled(mobileControls);
-          this.mobileControls.setOpacity(mobileOpacity);
-        }
-
-        closeModal();
+        await this._applySettingsLive({ persist: true, touchExplicit: this.hasTouchscreenCapability() });
+        closeModal(false);
       });
     }
 
@@ -420,16 +650,11 @@ class AionApp {
 
   _initMobileOrientation() {
     const checkOrientation = () => {
-      const isMobile = /Android|iPhone|iPad|iPod|webOS|Windows Phone/i.test(navigator.userAgent) ||
-        ('ontouchstart' in window) ||
-        (navigator.maxTouchPoints && navigator.maxTouchPoints > 1);
+      this._syncTouchscreenSectionVisibility();
+      const isPrimaryMobile = MobileControls.isPrimaryTouchDevice();
       const isPortrait = window.innerHeight > window.innerWidth;
 
-      if (this.mobilePointerGroup) {
-        this.mobilePointerGroup.style.display = isMobile ? 'flex' : 'none';
-      }
-
-      if (isMobile && isPortrait) {
+      if (isPrimaryMobile && isPortrait) {
         if (this.orientationOverlay) this.orientationOverlay.style.display = 'flex';
         if (this.scene) this.scene.streamActive = false;
         // Attempt orientation lock with silent fallback
@@ -440,7 +665,7 @@ class AionApp {
         } catch {}
       } else {
         if (this.orientationOverlay) this.orientationOverlay.style.display = 'none';
-        if (this.scene) this.scene.streamActive = true;
+        if (this.scene && !this.isAfk) this.scene.streamActive = true;
       }
     };
 
@@ -623,13 +848,19 @@ class AionApp {
       // Start Viewport Scene
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
         sessionId: this.session.sessionId,
-        engineMode: 'LIVE_GAME'
+        engineMode: 'LIVE_GAME',
+        graphicsQuality: savedSettings.graphics || 'HIGH'
       });
       window.scene = this.scene;
 
       // Initialize Mobile Touch Controls
       this.mobileControls = new MobileControls(this.scene);
       window.mobileControls = this.mobileControls;
+      this._syncTouchscreenSectionVisibility();
+      if (this.modalMobileToggle) {
+        this.modalMobileToggle.checked = this.mobileControls.enabled;
+      }
+      this.canvas?.focus?.();
 
       // Start Connection Health Monitor
       this.connectionMonitor.start();
@@ -717,17 +948,25 @@ class AionApp {
       });
     }
 
-    const activityEvents = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel'];
-    const onUserActivity = () => {
-      if (this.isAfk) {
-        this._resumeFromAfk();
-      } else {
-        this._resetAfkTimer();
-      }
-    };
+    const resumeEvents = ['mousedown', 'keydown', 'touchstart'];
+    const timerResetEvents = ['mousemove', 'wheel'];
 
-    activityEvents.forEach(evt => {
-      window.addEventListener(evt, onUserActivity, { passive: true });
+    resumeEvents.forEach(evt => {
+      window.addEventListener(evt, () => {
+        if (this.isAfk) {
+          this._resumeFromAfk();
+        } else {
+          this._resetAfkTimer();
+        }
+      }, { passive: true });
+    });
+
+    timerResetEvents.forEach(evt => {
+      window.addEventListener(evt, () => {
+        if (!this.isAfk) {
+          this._resetAfkTimer();
+        }
+      }, { passive: true });
     });
 
     this._resetAfkTimer();
@@ -762,6 +1001,7 @@ class AionApp {
 
   _resumeFromAfk() {
     if (!this.isAfk) return;
+    this.isAfk = false;
     console.log('[Aion Web] User interaction detected. Resuming from AFK/IDLE mode.');
 
     if (this.afkOverlay) {
@@ -777,9 +1017,9 @@ class AionApp {
       this.scene.resumeRendering();
     }
 
-    this.isAfk = false;
     if (this._handleAudioFocus) this._handleAudioFocus();
     this._resetAfkTimer();
+    this.canvas?.focus?.();
   }
 
   _showBlockerModal(err) {

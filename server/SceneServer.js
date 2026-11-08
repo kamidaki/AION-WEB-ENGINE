@@ -45,6 +45,7 @@ export class SceneServer {
       ws,
       sessionId,
       accountId,
+      isAfk: false,
       lastInputTime: Date.now(),
       cameraOrbit: { azimuth: 45.0, elevation: 20.0, distance: 14.0 },
       characterPos: { x: 0.0, y: 2.23, z: 0.0 },
@@ -109,7 +110,29 @@ export class SceneServer {
   }
 
   handleClientMessage(clientState, msg) {
+    if (msg.type === 'AFK_STATE') {
+      clientState.isAfk = Boolean(msg.isAfk);
+      if (!clientState.isAfk) {
+        clientState.lastInputTime = Date.now();
+      }
+      const allAfk = Array.from(this.clients.values()).every((c) => c.isAfk);
+      if (this.hostEngine && typeof this.hostEngine.setAudioMuted === 'function') {
+        this.hostEngine.setAudioMuted(allAfk);
+      }
+      if (clientState.ws && clientState.ws.readyState === clientState.ws.OPEN) {
+        try {
+          clientState.ws.send(JSON.stringify({
+            type: 'AFK_STATE_SYNC',
+            isAfk: clientState.isAfk,
+            audioMuted: allAfk
+          }));
+        } catch {}
+      }
+      return;
+    }
+
     if (msg.type === 'INPUT_GAME' && msg.event) {
+      clientState.lastInputTime = Date.now();
       if (this.hostEngine) {
         this.hostEngine.dispatchInput(msg.event);
       }

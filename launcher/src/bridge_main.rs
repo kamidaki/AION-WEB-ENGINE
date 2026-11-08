@@ -1,22 +1,29 @@
 // launcher/src/bridge_main.rs
 // Aion Classic Native Rust Bridge
-// High-performance Win32 Process Management, Shared-Memory Frame Capture & Zero-Latency Input Injection
+// High-performance Win32 Process Management, Shared-Memory/GDI Frame Capture,
+// CoreAudio AFK Session Control & Zero-Latency Input Injection
 // Replaces Python runtime bridge with compiled native Rust architecture.
 
 #![cfg(windows)]
-#![allow(unused_imports, dead_code, non_upper_case_globals)]
+#![allow(unused_imports, dead_code, non_upper_case_globals, non_snake_case)]
 
 use std::env;
 use std::ffi::c_void;
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use std::ptr::null_mut;
+use std::thread;
+use std::time::{Duration, Instant};
 use serde_json::Value;
 
 // ── WIN32 TYPE DEFINITIONS & FFI ─────────────────────────────────────────────
 
 type HANDLE = *mut c_void;
 type HWND = *mut c_void;
+type HDC = *mut c_void;
+type HBITMAP = *mut c_void;
+type HGDIOBJ = *mut c_void;
+type HCURSOR = *mut c_void;
 type BOOL = i32;
 type DWORD = u32;
 type WORD = u16;
@@ -26,6 +33,16 @@ type LPCSTR = *const i8;
 type LPARAM = isize;
 type WPARAM = usize;
 type LRESULT = isize;
+type HRESULT = i32;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GUID {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
 
 #[repr(C)]
 struct RECT {
@@ -39,6 +56,29 @@ struct RECT {
 struct POINT {
     x: i32,
     y: i32,
+}
+
+#[repr(C)]
+struct CURSORINFO {
+    cb_size: DWORD,
+    flags: DWORD,
+    h_cursor: HCURSOR,
+    pt_screen_pos: POINT,
+}
+
+#[repr(C)]
+struct BITMAPINFOHEADER {
+    bi_size: DWORD,
+    bi_width: i32,
+    bi_height: i32,
+    bi_planes: WORD,
+    bi_bit_count: WORD,
+    bi_compression: DWORD,
+    bi_size_image: DWORD,
+    bi_x_pels_per_meter: i32,
+    bi_y_pels_per_meter: i32,
+    bi_clr_used: DWORD,
+    bi_clr_important: DWORD,
 }
 
 #[repr(C)]
@@ -112,11 +152,12 @@ const CREATE_NEW_PROCESS_GROUP: DWORD = 0x00000200;
 const JobObjectExtendedLimitInformation: i32 = 9;
 const FILE_MAP_READ: DWORD = 0x0004;
 
+const WM_ACTIVATE: u32 = 0x0006;
+const WM_SETFOCUS: u32 = 0x0007;
+const WM_KILLFOCUS: u32 = 0x0008;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_KEYUP: u32 = 0x0101;
 const WM_CHAR: u32 = 0x0102;
-const WM_SETFOCUS: u32 = 0x0007;
-const WM_ACTIVATE: u32 = 0x0006;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
@@ -128,6 +169,8 @@ const WM_MOUSEWHEEL: u32 = 0x020A;
 
 const MK_LBUTTON: usize = 0x0001;
 const MK_RBUTTON: usize = 0x0002;
+const MK_SHIFT: usize = 0x0004;
+const MK_CONTROL: usize = 0x0008;
 const MK_MBUTTON: usize = 0x0010;
 
 const MOUSEEVENTF_MOVE: DWORD = 0x0001;
@@ -139,8 +182,18 @@ const MOUSEEVENTF_MIDDLEDOWN: DWORD = 0x0020;
 const MOUSEEVENTF_MIDDLEUP: DWORD = 0x0040;
 const MOUSEEVENTF_WHEEL: DWORD = 0x0800;
 
+const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOZORDER: u32 = 0x0004;
+const SWP_NOACTIVATE: u32 = 0x0010;
+const SWP_HIDEWINDOW: u32 = 0x0080;
+const SWP_NOSENDCHANGING: u32 = 0x0400;
+
+const SRCCOPY: DWORD = 0x00CC0020;
+
 #[link(name = "kernel32")]
 #[link(name = "user32")]
+#[link(name = "gdi32")]
+#[link(name = "ole32")]
 extern "system" {
     fn CreateProcessW(
         lp_application_name: LPCWSTR,
@@ -177,9 +230,13 @@ extern "system" {
     fn IsWindow(h_wnd: HWND) -> BOOL;
     fn IsWindowVisible(h_wnd: HWND) -> BOOL;
     fn GetClientRect(h_wnd: HWND, lp_rect: *mut RECT) -> BOOL;
+    fn GetWindowRect(h_wnd: HWND, lp_rect: *mut RECT) -> BOOL;
     fn ClientToScreen(h_wnd: HWND, lp_point: *mut POINT) -> BOOL;
     fn PostMessageW(h_wnd: HWND, msg: u32, w_param: WPARAM, l_param: LPARAM) -> BOOL;
     fn SetCursorPos(x: i32, y: i32) -> BOOL;
+    fn GetCursorPos(lp_point: *mut POINT) -> BOOL;
+    fn GetCursorInfo(pci: *mut CURSORINFO) -> BOOL;
+    fn SetWindowPos(h_wnd: HWND, h_wnd_insert_after: HWND, x: i32, y: i32, cx: i32, cy: i32, u_flags: u32) -> BOOL;
     fn mouse_event(dw_flags: DWORD, dx: DWORD, dy: DWORD, dw_data: DWORD, dw_extra_info: usize);
     fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: DWORD, dw_extra_info: usize);
     fn MapVirtualKeyW(u_code: u32, u_map_type: u32) -> u32;
@@ -193,9 +250,23 @@ extern "system" {
     fn GetWindowThreadProcessId(h_wnd: HWND, lpdw_process_id: *mut DWORD) -> DWORD;
     fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
     fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: DWORD, lp_exe_name: LPWSTR, lpdw_size: *mut DWORD) -> BOOL;
+
+    fn GetDC(h_wnd: HWND) -> HDC;
+    fn ReleaseDC(h_wnd: HWND, h_dc: HDC) -> i32;
+    fn PrintWindow(h_wnd: HWND, hdc_blt: HDC, n_flags: u32) -> BOOL;
+    fn CreateCompatibleDC(hdc: HDC) -> HDC;
+    fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HBITMAP;
+    fn SelectObject(hdc: HDC, h: HGDIOBJ) -> HGDIOBJ;
+    fn BitBlt(hdc: HDC, x: i32, y: i32, cx: i32, cy: i32, hdc_src: HDC, x1: i32, y1: i32, rop: DWORD) -> BOOL;
+    fn GetDIBits(hdc: HDC, hbm: HBITMAP, start: u32, c_lines: u32, lpv_bits: *mut c_void, lpbmi: *mut BITMAPINFOHEADER, usage: u32) -> i32;
+    fn DeleteObject(ho: HGDIOBJ) -> BOOL;
+    fn DeleteDC(hdc: HDC) -> BOOL;
+
+    fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: DWORD) -> HRESULT;
+    fn CoCreateInstance(rclsid: *const GUID, p_unk_outer: *mut c_void, dw_cls_context: DWORD, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT;
 }
 
-// ── HELPERS & STRING CONVERSIONS ─────────────────────────────────────────────
+// ── HELPERS & WINDOW DISCOVERY ───────────────────────────────────────────────
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -203,13 +274,8 @@ fn to_wide(s: &str) -> Vec<u16> {
 
 static mut CACHED_HWND: HWND = null_mut();
 
-fn get_process_name_for_hwnd(hwnd: HWND) -> String {
+fn get_process_name_for_pid(pid: DWORD) -> String {
     unsafe {
-        if hwnd.is_null() || IsWindow(hwnd) == 0 {
-            return String::new();
-        }
-        let mut pid: DWORD = 0;
-        GetWindowThreadProcessId(hwnd, &mut pid);
         if pid == 0 {
             return String::new();
         }
@@ -228,9 +294,47 @@ fn get_process_name_for_hwnd(hwnd: HWND) -> String {
     }
 }
 
+fn get_process_name_for_hwnd(hwnd: HWND) -> String {
+    unsafe {
+        if hwnd.is_null() || IsWindow(hwnd) == 0 {
+            return String::new();
+        }
+        let mut pid: DWORD = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        get_process_name_for_pid(pid)
+    }
+}
+
+fn is_aion_binary_name(proc_name: &str) -> bool {
+    if proc_name.is_empty() {
+        return false;
+    }
+    let base = proc_name.replace('\\', "/");
+    let last_seg = base.split('/').last().unwrap_or("");
+    let ignored = [
+        "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
+        "electron.exe", "code.exe", "node.exe", "powershell.exe", "cmd.exe",
+        "python.exe", "explorer.exe", "windowsterminal.exe", "antigravity.exe",
+        "cursor.exe"
+    ];
+    if ignored.contains(&last_seg) {
+        return false;
+    }
+    last_seg == "aion.bin"
+        || last_seg == "aion.exe"
+        || last_seg == "lostacademy.bin"
+        || last_seg == "lostacademy.exe"
+        || proc_name.ends_with("\\aion.bin")
+        || proc_name.ends_with("\\aion.exe")
+        || proc_name.ends_with("\\lostacademy.bin")
+}
+
+/// Validates whether `hwnd` is the Aion Classic main game window.
+/// Note: In `-webPort` headless mode, `version.dll` hides the window (`SW_HIDE`),
+/// so `IsWindowVisible(hwnd)` returns 0. We MUST NOT reject hidden Aion windows.
 fn is_aion_game_window(hwnd: HWND) -> bool {
     unsafe {
-        if hwnd.is_null() || IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 {
+        if hwnd.is_null() || IsWindow(hwnd) == 0 {
             return false;
         }
         let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
@@ -242,28 +346,7 @@ fn is_aion_game_window(hwnd: HWND) -> bool {
         }
 
         let proc_name = get_process_name_for_hwnd(hwnd);
-        if proc_name.is_empty() {
-            return false;
-        }
-
-        let base = proc_name.replace('\\', "/");
-        let last_seg = base.split('/').last().unwrap_or("");
-        let ignored = [
-            "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
-            "electron.exe", "code.exe", "node.exe", "powershell.exe", "cmd.exe",
-            "python.exe", "explorer.exe", "windowsterminal.exe", "antigravity.exe",
-            "cursor.exe"
-        ];
-        if ignored.contains(&last_seg) {
-            return false;
-        }
-
-        if last_seg == "aion.bin" || last_seg == "aion.exe" || last_seg == "lostacademy.bin" || last_seg == "lostacademy.exe" ||
-           proc_name.ends_with("\\aion.bin") || proc_name.ends_with("\\aion.exe") || proc_name.ends_with("\\lostacademy.bin") {
-            return true;
-        }
-
-        false
+        is_aion_binary_name(&proc_name)
     }
 }
 
@@ -297,11 +380,11 @@ extern "system" fn enum_desktop_callback(desk_name: LPCWSTR, l_param: LPARAM) ->
 
 fn find_aion_window() -> HWND {
     unsafe {
-        if !CACHED_HWND.is_null() && IsWindow(CACHED_HWND) != 0 && IsWindowVisible(CACHED_HWND) != 0 {
+        if !CACHED_HWND.is_null() && is_aion_game_window(CACHED_HWND) {
             return CACHED_HWND;
         }
 
-        // Direct class search
+        // 1. Direct class search (matches both visible and hidden -webPort windows)
         for cls in &["AIONClientWndClass1.0", "AION Client", "CryENGINE", "AIONClientWndClass1"] {
             let wide_cls = to_wide(cls);
             let h = FindWindowW(wide_cls.as_ptr(), null_mut());
@@ -311,7 +394,7 @@ fn find_aion_window() -> HWND {
             }
         }
 
-        // Desktop enumeration across WinSta0
+        // 2. Desktop enumeration across WinSta0
         let mut matched: HWND = null_mut();
         let wide_winsta = to_wide("WinSta0");
         let h_winsta = OpenWindowStationW(wide_winsta.as_ptr(), 0, 0x037F);
@@ -330,7 +413,7 @@ fn find_aion_window() -> HWND {
 }
 
 fn make_lparam(x: i32, y: i32) -> LPARAM {
-    ((y << 16) | (x & 0xFFFF)) as LPARAM
+    (((y & 0xFFFF) << 16) | (x & 0xFFFF)) as LPARAM
 }
 
 fn resolve_key_code(event: &Value) -> u32 {
@@ -357,10 +440,16 @@ fn resolve_key_code(event: &Value) -> u32 {
         }
         match code_str {
             "Space" => return 0x20,
-            "Enter" => return 0x0D,
+            "Enter" | "NumpadEnter" => return 0x0D,
             "Escape" => return 0x1B,
             "Tab" => return 0x09,
             "Backspace" => return 0x08,
+            "Delete" => return 0x2E,
+            "Insert" => return 0x2D,
+            "Home" => return 0x24,
+            "End" => return 0x23,
+            "PageUp" => return 0x21,
+            "PageDown" => return 0x22,
             "ArrowLeft" => return 0x25,
             "ArrowUp" => return 0x26,
             "ArrowRight" => return 0x27,
@@ -381,32 +470,362 @@ fn resolve_key_code(event: &Value) -> u32 {
     0
 }
 
-fn focus_aion_window(hwnd: HWND) {
+/// Aligns the hidden `-webPort` window in kernel space so that `GetCursorPos` + `ScreenToClient`
+/// inside `Aion.bin` resolves to the exact `(x, y)` client coordinates without moving the user's
+/// physical desktop mouse cursor or showing the hidden window.
+fn align_hidden_window_to_cursor(hwnd: HWND, client_x: i32, client_y: i32) {
     unsafe {
-        let fg = GetForegroundWindow();
-        if fg != hwnd {
-            if IsIconic(hwnd) != 0 {
-                ShowWindow(hwnd, 9); // SW_RESTORE
-            }
-            SetForegroundWindow(hwnd);
-            BringWindowToTop(hwnd);
-            SetFocus(hwnd);
+        let mut cur_pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut cur_pt) == 0 {
+            return;
         }
+        let mut win_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut client_zero = POINT { x: 0, y: 0 };
+        GetWindowRect(hwnd, &mut win_rect);
+        ClientToScreen(hwnd, &mut client_zero);
+
+        let border_x = client_zero.x - win_rect.left;
+        let border_y = client_zero.y - win_rect.top;
+
+        let target_win_x = cur_pt.x - client_x - border_x;
+        let target_win_y = cur_pt.y - client_y - border_y;
+
+        if (win_rect.left - target_win_x).abs() > 1 || (win_rect.top - target_win_y).abs() > 1 {
+            SetWindowPos(
+                hwnd,
+                1 as HWND, // HWND_BOTTOM
+                target_win_x,
+                target_win_y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING,
+            );
+        }
+    }
+}
+
+fn focus_aion_window(hwnd: HWND, is_visible: bool) {
+    unsafe {
+        if is_visible {
+            let fg = GetForegroundWindow();
+            if fg != hwnd {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, 9); // SW_RESTORE
+                }
+                SetForegroundWindow(hwnd);
+                BringWindowToTop(hwnd);
+                SetFocus(hwnd);
+            }
+        }
+        PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
+        PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+    }
+}
+
+fn type_text_to_hwnd(hwnd: HWND, text: &str) {
+    unsafe {
+        PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
+        PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+        for ch in text.encode_utf16() {
+            PostMessageW(hwnd, WM_CHAR, ch as WPARAM, 1);
+            thread::sleep(Duration::from_millis(18));
+        }
+    }
+}
+
+fn perform_login(hwnd: HWND, username: &str, password: &str) -> bool {
+    if username.is_empty() || password.is_empty() {
+        return false;
+    }
+    unsafe {
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetClientRect(hwnd, &mut rect);
+        let game_w = (rect.right - rect.left).max(1);
+        let game_h = (rect.bottom - rect.top).max(1);
+
+        PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
+        PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+
+        // 1. Click Account input field
+        let acc_x = (0.5228 * game_w as f64) as i32;
+        let acc_y = (0.4450 * game_h as f64) as i32;
+        if IsWindowVisible(hwnd) == 0 {
+            align_hidden_window_to_cursor(hwnd, acc_x, acc_y);
+        }
+        let lp_acc = make_lparam(acc_x, acc_y);
+        PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_acc);
+        thread::sleep(Duration::from_millis(30));
+        PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp_acc);
+        thread::sleep(Duration::from_millis(30));
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, lp_acc);
+        thread::sleep(Duration::from_millis(60));
+
+        // Clear existing text
+        for _ in 0..24 {
+            PostMessageW(hwnd, WM_KEYDOWN, 0x08, 1);
+            PostMessageW(hwnd, WM_KEYUP, 0x08, 0xC0000001u32 as isize);
+        }
+        thread::sleep(Duration::from_millis(40));
+        type_text_to_hwnd(hwnd, username);
+        thread::sleep(Duration::from_millis(60));
+
+        // 2. Click Password input field
+        let pwd_x = (0.5228 * game_w as f64) as i32;
+        let pwd_y = (0.4680 * game_h as f64) as i32;
+        if IsWindowVisible(hwnd) == 0 {
+            align_hidden_window_to_cursor(hwnd, pwd_x, pwd_y);
+        }
+        let lp_pwd = make_lparam(pwd_x, pwd_y);
+        PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_pwd);
+        thread::sleep(Duration::from_millis(30));
+        PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp_pwd);
+        thread::sleep(Duration::from_millis(30));
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, lp_pwd);
+        thread::sleep(Duration::from_millis(60));
+
+        type_text_to_hwnd(hwnd, password);
+        thread::sleep(Duration::from_millis(80));
+
+        // 3. Submit via OK button + Enter
+        let ok_x = (0.5003 * game_w as f64) as i32;
+        let ok_y = (0.4980 * game_h as f64) as i32;
+        if IsWindowVisible(hwnd) == 0 {
+            align_hidden_window_to_cursor(hwnd, ok_x, ok_y);
+        }
+        let lp_ok = make_lparam(ok_x, ok_y);
+        PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_ok);
+        thread::sleep(Duration::from_millis(30));
+        PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp_ok);
+        thread::sleep(Duration::from_millis(30));
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, lp_ok);
+        thread::sleep(Duration::from_millis(40));
+
+        let enter_scan = MapVirtualKeyW(0x0D, 0);
+        PostMessageW(hwnd, WM_KEYDOWN, 0x0D, ((enter_scan << 16) | 1) as LPARAM);
+        thread::sleep(Duration::from_millis(30));
+        PostMessageW(hwnd, WM_KEYUP, 0x0D, (0xC0000000u32 | (enter_scan << 16) | 1) as isize);
+    }
+    true
+}
+
+// ── CORE AUDIO SESSION MUTE FOR AFK STATE (WASAPI COM) ───────────────────────
+
+const CLSID_MMDeviceEnumerator: GUID = GUID {
+    data1: 0xBCDE0395,
+    data2: 0xE52F,
+    data3: 0x467C,
+    data4: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E],
+};
+
+const IID_IMMDeviceEnumerator: GUID = GUID {
+    data1: 0xA95664D2,
+    data2: 0x9614,
+    data3: 0x4F35,
+    data4: [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6],
+};
+
+const IID_IAudioSessionManager2: GUID = GUID {
+    data1: 0x77AA99A0,
+    data2: 0x1BD6,
+    data3: 0x484F,
+    data4: [0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F],
+};
+
+const IID_IAudioSessionControl2: GUID = GUID {
+    data1: 0xBFB7FF88,
+    data2: 0x7239,
+    data3: 0x4FC9,
+    data4: [0x8F, 0xA2, 0x07, 0xC9, 0x50, 0xBE, 0x9C, 0x6D],
+};
+
+const IID_ISimpleAudioVolume: GUID = GUID {
+    data1: 0x87CE5498,
+    data2: 0x68D6,
+    data3: 0x44E5,
+    data4: [0x92, 0x15, 0x6D, 0xA4, 0x7E, 0xF8, 0x83, 0xD8],
+};
+
+unsafe fn com_release(unk: *mut c_void) {
+    if !unk.is_null() {
+        let vtbl = *(unk as *const *const usize);
+        let release: extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(*vtbl.add(2));
+        release(unk);
+    }
+}
+
+unsafe fn com_query_interface(unk: *mut c_void, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+    let vtbl = *(unk as *const *const usize);
+    let qi: extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
+        std::mem::transmute(*vtbl.add(0));
+    qi(unk, riid, ppv)
+}
+
+/// Mutes or unmutes the Aion host process audio session in Windows Core Audio (WASAPI)
+/// without altering its master volume scalar or causing duplicate playback on resume.
+fn set_aion_audio_mute(mute: bool) -> bool {
+    let hwnd = find_aion_window();
+    let mut target_pid: DWORD = 0;
+    unsafe {
+        if !hwnd.is_null() {
+            GetWindowThreadProcessId(hwnd, &mut target_pid);
+            if mute {
+                PostMessageW(hwnd, WM_ACTIVATE, 0, 0);
+                PostMessageW(hwnd, WM_KILLFOCUS, 0, 0);
+            } else {
+                PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
+                PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+            }
+        }
+
+        let _ = CoInitializeEx(null_mut(), 0); // COINIT_MULTITHREADED
+        let mut p_enum: *mut c_void = null_mut();
+        let hr = CoCreateInstance(
+            &CLSID_MMDeviceEnumerator,
+            null_mut(),
+            23, // CLSCTX_ALL
+            &IID_IMMDeviceEnumerator,
+            &mut p_enum,
+        );
+        if hr < 0 || p_enum.is_null() {
+            return false;
+        }
+
+        let mut muted_any = false;
+        for role in 0..=2u32 {
+            let enum_vtbl = *(p_enum as *const *const usize);
+            let get_default_endpoint: extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> HRESULT =
+                std::mem::transmute(*enum_vtbl.add(4));
+
+            let mut p_device: *mut c_void = null_mut();
+            if get_default_endpoint(p_enum, 0, role, &mut p_device) < 0 || p_device.is_null() {
+                continue;
+            }
+
+            let dev_vtbl = *(p_device as *const *const usize);
+            let activate: extern "system" fn(*mut c_void, *const GUID, DWORD, *mut c_void, *mut *mut c_void) -> HRESULT =
+                std::mem::transmute(*dev_vtbl.add(3));
+
+            let mut p_mgr2: *mut c_void = null_mut();
+            if activate(p_device, &IID_IAudioSessionManager2, 23, null_mut(), &mut p_mgr2) >= 0 && !p_mgr2.is_null() {
+                let mgr_vtbl = *(p_mgr2 as *const *const usize);
+                let get_session_enum: extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT =
+                    std::mem::transmute(*mgr_vtbl.add(5));
+
+                let mut p_sess_enum: *mut c_void = null_mut();
+                if get_session_enum(p_mgr2, &mut p_sess_enum) >= 0 && !p_sess_enum.is_null() {
+                    let se_vtbl = *(p_sess_enum as *const *const usize);
+                    let get_count: extern "system" fn(*mut c_void, *mut i32) -> HRESULT =
+                        std::mem::transmute(*se_vtbl.add(3));
+                    let get_session: extern "system" fn(*mut c_void, i32, *mut *mut c_void) -> HRESULT =
+                        std::mem::transmute(*se_vtbl.add(4));
+
+                    let mut count: i32 = 0;
+                    if get_count(p_sess_enum, &mut count) >= 0 {
+                        for i in 0..count {
+                            let mut p_ctrl: *mut c_void = null_mut();
+                            if get_session(p_sess_enum, i, &mut p_ctrl) >= 0 && !p_ctrl.is_null() {
+                                let mut p_ctrl2: *mut c_void = null_mut();
+                                if com_query_interface(p_ctrl, &IID_IAudioSessionControl2, &mut p_ctrl2) >= 0
+                                    && !p_ctrl2.is_null()
+                                {
+                                    let c2_vtbl = *(p_ctrl2 as *const *const usize);
+                                    let get_pid: extern "system" fn(*mut c_void, *mut DWORD) -> HRESULT =
+                                        std::mem::transmute(*c2_vtbl.add(14));
+                                    let mut sess_pid: DWORD = 0;
+                                    if get_pid(p_ctrl2, &mut sess_pid) >= 0 && sess_pid != 0 {
+                                        let proc_name = get_process_name_for_pid(sess_pid);
+                                        if (target_pid != 0 && sess_pid == target_pid)
+                                            || is_aion_binary_name(&proc_name)
+                                        {
+                                            let mut p_vol: *mut c_void = null_mut();
+                                            if com_query_interface(p_ctrl, &IID_ISimpleAudioVolume, &mut p_vol) >= 0
+                                                && !p_vol.is_null()
+                                            {
+                                                let vol_vtbl = *(p_vol as *const *const usize);
+                                                let set_mute: extern "system" fn(*mut c_void, BOOL, *const GUID) -> HRESULT =
+                                                    std::mem::transmute(*vol_vtbl.add(5));
+                                                if set_mute(p_vol, if mute { 1 } else { 0 }, null_mut()) >= 0 {
+                                                    muted_any = true;
+                                                }
+                                                com_release(p_vol);
+                                            }
+                                        }
+                                    }
+                                    com_release(p_ctrl2);
+                                }
+                                com_release(p_ctrl);
+                            }
+                        }
+                    }
+                    com_release(p_sess_enum);
+                }
+                com_release(p_mgr2);
+            }
+            com_release(p_device);
+        }
+
+        com_release(p_enum);
+        muted_any
     }
 }
 
 // ── INPUT DISPATCHER ─────────────────────────────────────────────────────────
 
 fn dispatch_event(event: &Value) -> bool {
+    let ev_type = match event.get("type").and_then(|v| v.as_str()) {
+        Some(t) => t,
+        None => return false,
+    };
+
+    if ev_type == "audio_mute" {
+        let muted = event.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
+        return set_aion_audio_mute(muted);
+    }
+
     let hwnd = find_aion_window();
     if hwnd.is_null() {
         return false;
     }
 
-    let ev_type = match event.get("type").and_then(|v| v.as_str()) {
-        Some(t) => t,
-        None => return false,
-    };
+    if ev_type == "login" {
+        let u = event.get("username").and_then(|v| v.as_str()).unwrap_or("");
+        let p = event.get("password").and_then(|v| v.as_str()).unwrap_or("");
+        return perform_login(hwnd, u, p);
+    }
+
+    if ev_type == "type_text" {
+        if let Some(txt) = event.get("text").and_then(|v| v.as_str()) {
+            type_text_to_hwnd(hwnd, txt);
+            return true;
+        }
+        return false;
+    }
+
+    if ev_type == "char" {
+        if let Some(ch_str) = event.get("char").or_else(|| event.get("key")).and_then(|v| v.as_str()) {
+            if let Some(ch) = ch_str.encode_utf16().next() {
+                unsafe {
+                    PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
+                    PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+                    PostMessageW(hwnd, WM_CHAR, ch as WPARAM, 1);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if ev_type == "logout_player" {
+        unsafe {
+            let esc_scan = MapVirtualKeyW(0x1B, 0);
+            PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
+            PostMessageW(hwnd, WM_KEYDOWN, 0x1B, ((esc_scan << 16) | 1) as LPARAM);
+            PostMessageW(hwnd, WM_KEYUP, 0x1B, (0xC0000000u32 | (esc_scan << 16) | 1) as isize);
+        }
+        return true;
+    }
+
+    let is_visible = unsafe { IsWindowVisible(hwnd) != 0 };
 
     let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     unsafe { GetClientRect(hwnd, &mut rect) };
@@ -414,7 +833,10 @@ fn dispatch_event(event: &Value) -> bool {
     let game_h = (rect.bottom - rect.top).max(1);
 
     let (x, y) = if let (Some(nx), Some(ny)) = (event.get("normX").and_then(|v| v.as_f64()), event.get("normY").and_then(|v| v.as_f64())) {
-        ((nx * game_w as f64) as i32, (ny * game_h as f64) as i32)
+        let clamped_x = nx.clamp(0.0, 1.0);
+        let clamped_y = ny.clamp(0.0, 1.0);
+        (((clamped_x * game_w as f64).round() as i32).clamp(0, game_w - 1),
+         ((clamped_y * game_h as f64).round() as i32).clamp(0, game_h - 1))
     } else {
         (
             event.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
@@ -428,11 +850,15 @@ fn dispatch_event(event: &Value) -> bool {
 
     match ev_type {
         "mousemove" => unsafe {
-            SetCursorPos(pt.x, pt.y);
-            let dx = event.get("deltaX").or_else(|| event.get("movementX")).and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
-            let dy = event.get("deltaY").or_else(|| event.get("movementY")).and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
-            if dx != 0 || dy != 0 {
-                mouse_event(MOUSEEVENTF_MOVE, dx as DWORD, dy as DWORD, 0, 0);
+            if is_visible {
+                SetCursorPos(pt.x, pt.y);
+                let dx = event.get("deltaX").or_else(|| event.get("movementX")).and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
+                let dy = event.get("deltaY").or_else(|| event.get("movementY")).and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
+                if dx != 0 || dy != 0 {
+                    mouse_event(MOUSEEVENTF_MOVE, dx as DWORD, dy as DWORD, 0, 0);
+                }
+            } else {
+                align_hidden_window_to_cursor(hwnd, x, y);
             }
             let buttons = event.get("buttons").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             let mut wp: usize = 0;
@@ -442,55 +868,104 @@ fn dispatch_event(event: &Value) -> bool {
             PostMessageW(hwnd, WM_MOUSEMOVE, wp, lp);
         },
         "mousedown" => unsafe {
-            focus_aion_window(hwnd);
-            SetCursorPos(pt.x, pt.y);
-            PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
-            PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+            focus_aion_window(hwnd, is_visible);
+            if is_visible {
+                SetCursorPos(pt.x, pt.y);
+            } else {
+                align_hidden_window_to_cursor(hwnd, x, y);
+            }
+            // Ensure Aion UI updates hover widget at (x, y) prior to button down
+            PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp);
+
             let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
             if btn == 2 {
-                mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+                if is_visible {
+                    mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+                }
                 PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lp);
             } else if btn == 1 {
-                mouse_event(MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, 0);
+                if is_visible {
+                    mouse_event(MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, 0);
+                }
                 PostMessageW(hwnd, WM_MBUTTONDOWN, MK_MBUTTON, lp);
             } else {
-                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                if is_visible {
+                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                }
                 PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp);
             }
         },
         "mouseup" => unsafe {
-            SetCursorPos(pt.x, pt.y);
+            if is_visible {
+                SetCursorPos(pt.x, pt.y);
+            } else {
+                align_hidden_window_to_cursor(hwnd, x, y);
+            }
             let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
             if btn == 2 {
-                mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+                if is_visible {
+                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+                }
                 PostMessageW(hwnd, WM_RBUTTONUP, 0, lp);
             } else if btn == 1 {
-                mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, 0);
+                if is_visible {
+                    mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, 0);
+                }
                 PostMessageW(hwnd, WM_MBUTTONUP, 0, lp);
             } else {
-                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                if is_visible {
+                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                }
                 PostMessageW(hwnd, WM_LBUTTONUP, 0, lp);
             }
         },
         "wheel" => unsafe {
+            if !is_visible {
+                align_hidden_window_to_cursor(hwnd, x, y);
+            }
             let delta = event.get("deltaY").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let wheel_amt = if delta.abs() <= 10.0 { (-delta * 120.0) as i32 } else { -delta as i32 };
-            mouse_event(MOUSEEVENTF_WHEEL, 0, 0, wheel_amt as DWORD, 0);
-            let wp = ((wheel_amt as u32) << 16) as usize;
+            if is_visible {
+                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, wheel_amt as DWORD, 0);
+            }
+            let wp = ((wheel_amt as i16 as u16 as u32) << 16) as usize;
             PostMessageW(hwnd, WM_MOUSEWHEEL, wp, lp);
         },
         "keydown" | "keyup" => unsafe {
-            focus_aion_window(hwnd);
+            focus_aion_window(hwnd, is_visible);
+            let ctrl = event.get("ctrlKey").and_then(|v| v.as_bool()).unwrap_or(false);
+            let alt = event.get("altKey").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            // Handle shifted/symbol/unicode printable characters on keydown via WM_CHAR
+            if ev_type == "keydown" && !ctrl && !alt {
+                if let Some(ch_str) = event.get("char").or_else(|| event.get("key")).and_then(|v| v.as_str()) {
+                    if ch_str.chars().count() == 1 {
+                        let ch = ch_str.chars().next().unwrap();
+                        let is_unshifted_alnum = ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == ' ';
+                        if !is_unshifted_alnum && !ch.is_control() {
+                            if let Some(u16_ch) = ch_str.encode_utf16().next() {
+                                PostMessageW(hwnd, WM_CHAR, u16_ch as WPARAM, 1);
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+
             let key_code = resolve_key_code(event);
             if key_code > 0 {
                 let scan = MapVirtualKeyW(key_code, 0);
                 if ev_type == "keydown" {
-                    keybd_event(key_code as u8, scan as u8, 0, 0);
+                    if is_visible {
+                        keybd_event(key_code as u8, scan as u8, 0, 0);
+                    }
                     let lp_k = (1 | (scan << 16)) as LPARAM;
                     PostMessageW(hwnd, WM_KEYDOWN, key_code as WPARAM, lp_k);
                 } else {
-                    keybd_event(key_code as u8, scan as u8, 2, 0); // KEYEVENTF_KEYUP
-                    let lp_k = (1 | (scan << 16) | (1 << 30) | (1 << 31)) as LPARAM;
+                    if is_visible {
+                        keybd_event(key_code as u8, scan as u8, 2, 0); // KEYEVENTF_KEYUP
+                    }
+                    let lp_k = (1u32 | (scan << 16) | (1u32 << 30) | (1u32 << 31)) as isize;
                     PostMessageW(hwnd, WM_KEYUP, key_code as WPARAM, lp_k);
                 }
             }
@@ -745,7 +1220,7 @@ fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
     pid
 }
 
-// ── FRAME CAPTURE ────────────────────────────────────────────────────────────
+// ── FRAME CAPTURE (SHARED MEMORY + GDI FALLBACK + DAEMON STREAMING) ──────────
 
 fn capture_from_shared_memory() -> Option<Vec<u8>> {
     let map_name = b"Local\\AionFrameBuffer\0";
@@ -785,7 +1260,6 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
         let pixel_ptr = (p_full as usize + 36) as *const u8;
         let pixel_bytes = std::slice::from_raw_parts(pixel_ptr, data_size as usize);
 
-        // Convert BGRA to RGB buffer
         let num_pixels = (width * height) as usize;
         let mut rgb = Vec::with_capacity(num_pixels * 3);
         for chunk in pixel_bytes.chunks_exact(4) {
@@ -797,7 +1271,6 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
         UnmapViewOfFile(p_full);
         CloseHandle(h_map);
 
-        // Encode as JPEG using image crate
         let img = image::RgbImage::from_raw(width, height, rgb)?;
         let mut out = io::Cursor::new(Vec::new());
         let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
@@ -807,13 +1280,130 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
     }
 }
 
+fn capture_window_gdi() -> Option<Vec<u8>> {
+    let hwnd = find_aion_window();
+    if hwnd.is_null() {
+        return None;
+    }
+
+    unsafe {
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetClientRect(hwnd, &mut rect);
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+
+        let hwnd_dc = GetDC(hwnd);
+        if hwnd_dc.is_null() {
+            return None;
+        }
+        let mem_dc = CreateCompatibleDC(hwnd_dc);
+        let bitmap = CreateCompatibleBitmap(hwnd_dc, width, height);
+        let old_bmp = SelectObject(mem_dc, bitmap);
+
+        let mut printed = PrintWindow(hwnd, mem_dc, 2);
+        if printed == 0 {
+            printed = PrintWindow(hwnd, mem_dc, 1);
+        }
+        if printed == 0 {
+            BitBlt(mem_dc, 0, 0, width, height, hwnd_dc, 0, 0, SRCCOPY);
+        }
+
+        let mut bmi = BITMAPINFOHEADER {
+            bi_size: std::mem::size_of::<BITMAPINFOHEADER>() as DWORD,
+            bi_width: width,
+            bi_height: -height, // top-down DIB
+            bi_planes: 1,
+            bi_bit_count: 32,
+            bi_compression: 0,
+            bi_size_image: 0,
+            bi_x_pels_per_meter: 0,
+            bi_y_pels_per_meter: 0,
+            bi_clr_used: 0,
+            bi_clr_important: 0,
+        };
+
+        let mut buffer = vec![0u8; (width * height * 4) as usize];
+        GetDIBits(
+            mem_dc,
+            bitmap,
+            0,
+            height as u32,
+            buffer.as_mut_ptr() as *mut c_void,
+            &mut bmi,
+            0,
+        );
+
+        SelectObject(mem_dc, old_bmp);
+        DeleteObject(bitmap);
+        DeleteDC(mem_dc);
+        ReleaseDC(hwnd, hwnd_dc);
+
+        let mut max_lum: u8 = 0;
+        let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+        for chunk in buffer.chunks_exact(4) {
+            let r = chunk[2];
+            let g = chunk[1];
+            let b = chunk[0];
+            if r > max_lum { max_lum = r; }
+            if g > max_lum { max_lum = g; }
+            if b > max_lum { max_lum = b; }
+            rgb.push(r);
+            rgb.push(g);
+            rgb.push(b);
+        }
+
+        if max_lum <= 5 {
+            return None;
+        }
+
+        let img = image::RgbImage::from_raw(width as u32, height as u32, rgb)?;
+        let mut out = io::Cursor::new(Vec::new());
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+        encoder.encode_image(&img).ok()?;
+
+        Some(out.into_inner())
+    }
+}
+
+fn capture_frame() -> Option<Vec<u8>> {
+    if let Some(frame) = capture_from_shared_memory() {
+        return Some(frame);
+    }
+    capture_window_gdi()
+}
+
+fn stream_frames(fps: u32) {
+    let target_fps = fps.clamp(1, 240);
+    let interval = Duration::from_secs_f64(1.0 / target_fps as f64);
+    let mut stdout = io::stdout().lock();
+
+    loop {
+        let start = Instant::now();
+        if let Some(data) = capture_frame() {
+            if !data.is_empty() {
+                let len_be = (data.len() as u32).to_be_bytes();
+                if stdout.write_all(&len_be).is_err() || stdout.write_all(&data).is_err() || stdout.flush().is_err() {
+                    break;
+                }
+            }
+        }
+        let elapsed = start.elapsed();
+        if elapsed < interval {
+            thread::sleep(interval - elapsed);
+        }
+    }
+}
+
 // ── MAIN ENTRY POINT ─────────────────────────────────────────────────────────
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 || args[1] == "--help" || args[1] == "-h" || args[1] == "help" {
         println!("Aion Native Bridge v{} (Lost Academy Group)", env!("CARGO_PKG_VERSION"));
-        println!("Usage: aion_bridge [launch|input|capture|version] [options]");
+        println!("Usage: aion_bridge [launch|input|capture|audio-mute|version] [options]");
         std::process::exit(0);
     }
 
@@ -856,13 +1446,28 @@ fn main() {
             }
         }
         "capture" => {
-            if let Some(jpeg) = capture_from_shared_memory() {
+            let is_daemon = args.iter().any(|a| a == "--daemon" || a == "--stream");
+            let mut target_fps: u32 = 60;
+            for arg in &args {
+                if let Some(fps_str) = arg.strip_prefix("--fps=") {
+                    if let Ok(parsed) = fps_str.parse::<u32>() {
+                        target_fps = parsed;
+                    }
+                }
+            }
+            if is_daemon {
+                stream_frames(target_fps);
+            } else if let Some(jpeg) = capture_frame() {
                 let mut stdout = io::stdout().lock();
                 let _ = stdout.write_all(&jpeg);
                 let _ = stdout.flush();
             } else {
                 std::process::exit(1);
             }
+        }
+        "audio-mute" => {
+            let mute = args.get(2).map(|s| s == "true" || s == "1").unwrap_or(false);
+            set_aion_audio_mute(mute);
         }
         _ => {
             eprintln!("Unknown subcommand: {}", args[1]);

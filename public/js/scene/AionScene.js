@@ -84,7 +84,11 @@ export class AionScene {
     this.running = true;
     this.isPaused = false;
     this.streamLoopActive = false;
+    this.graphicsQuality = options.graphicsQuality || 'HIGH';
+    this.renderScale = 1.0;
+    this.engineCursorState = CursorState.BASIC;
     this.cursorManager = new CursorManager(this.canvas);
+    this.setGraphicsQuality(this.graphicsQuality);
     this._setupInputListeners();
     this._uploadGpuResources();
     this._connectWebSocket();
@@ -92,6 +96,37 @@ export class AionScene {
 
     this.lastFrameTime = performance.now();
     this._frameLoop();
+  }
+
+  setGraphicsQuality(quality) {
+    const q = String(quality || 'HIGH').toUpperCase();
+    this.graphicsQuality = ['LOW', 'MEDIUM', 'HIGH'].includes(q) ? q : 'HIGH';
+    if (this.graphicsQuality === 'LOW') {
+      this.renderScale = 0.65;
+      this.lighting.fogDensity = 0.0012;
+    } else if (this.graphicsQuality === 'MEDIUM') {
+      this.renderScale = 0.85;
+      this.lighting.fogDensity = 0.0008;
+    } else {
+      this.renderScale = 1.0;
+      this.lighting.fogDensity = 0.0006;
+    }
+    this._syncCanvasResolution(true);
+  }
+
+  _syncCanvasResolution(force = false) {
+    if (!this.canvas) return;
+    const cssWidth = Math.max(1, this.canvas.clientWidth || window.innerWidth || 1280);
+    const cssHeight = Math.max(1, this.canvas.clientHeight || window.innerHeight || 720);
+    const targetWidth = Math.max(1, Math.round(cssWidth * this.renderScale));
+    const targetHeight = Math.max(1, Math.round(cssHeight * this.renderScale));
+    if (force || this.canvas.width !== targetWidth || this.canvas.height !== targetHeight) {
+      this.canvas.width = targetWidth;
+      this.canvas.height = targetHeight;
+      if (this.backend && typeof this.backend.resize === 'function') {
+        this.backend.resize(targetWidth, targetHeight);
+      }
+    }
   }
 
   setEngineMode(mode) {
@@ -429,8 +464,15 @@ export class AionScene {
     });
 
     window.addEventListener('mouseup', (e) => {
+      const wasRightDrag = (this.isDragging && this.dragButton === 2) || e.button === 2;
       this.isDragging = false;
-      this.cursorManager?.resetToDefault();
+      if (wasRightDrag) {
+        if (this.engineCursorState && this.engineCursorState !== CursorState.BASIC) {
+          this.cursorManager?.setCursor(this.engineCursorState);
+        } else {
+          this.cursorManager?.resetToDefault();
+        }
+      }
       if (this.engineMode === 'LIVE_GAME') {
         const rect = this.canvas.getBoundingClientRect();
         const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -449,15 +491,34 @@ export class AionScene {
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       if (this.engineMode === 'LIVE_GAME') {
+        const rect = this.canvas.getBoundingClientRect();
+        const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
         this._dispatchInputToHost({
           type: 'wheel',
           deltaY: e.deltaY > 0 ? 1 : -1,
+          normX,
+          normY,
           timestamp: Date.now()
         });
       } else {
         this.distance = Math.max(5.0, Math.min(80.0, this.distance + e.deltaY * 0.03));
       }
     }, { passive: false });
+
+    const isGameKeyboardTarget = () => {
+      if (window.app?.isAnyModalOpen?.() || window.app?.isAfk) return false;
+      const active = document.activeElement;
+      if (!active) return true;
+      const tag = (active.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) {
+        return false;
+      }
+      if (tag === 'BUTTON' && active !== this.canvas) {
+        try { this.canvas.focus(); } catch {}
+      }
+      return true;
+    };
 
     // Keyboard dispatching to host Aion game process
     window.addEventListener('keydown', (e) => {
@@ -479,30 +540,27 @@ export class AionScene {
           window.app.closeAllModals();
           return;
         }
-        this.cursorManager?.resetToDefault();
       }
 
-      if (e.code === 'Tab' && !e.altKey) {
-        this.cursorManager?.setCursor(CursorState.ATTACK);
-      } else if (e.code === 'KeyC') {
-        this.cursorManager?.setCursor(CursorState.ATTACK);
-      } else if (e.code === 'KeyF') {
-        this.cursorManager?.setCursor(CursorState.COMMUNICATION);
-      }
-
-      const isTarget = (document.activeElement === this.canvas || document.activeElement === document.body);
-      if (this.engineMode === 'LIVE_GAME' && isTarget) {
-        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      if (this.engineMode === 'LIVE_GAME' && isGameKeyboardTarget()) {
+        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.code)) {
           e.preventDefault();
         }
         if (e.code === 'Tab' && !e.altKey) {
           e.preventDefault();
         }
+        const printableChar = (e.key && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey)
+          ? e.key
+          : '';
         this._dispatchInputToHost({
           type: 'keydown',
           key: e.key,
+          char: printableChar,
           code: e.code,
           keyCode: e.keyCode,
+          shiftKey: !!e.shiftKey,
+          ctrlKey: !!e.ctrlKey,
+          altKey: !!e.altKey,
           timestamp: Date.now()
         });
       }
@@ -511,9 +569,8 @@ export class AionScene {
     window.addEventListener('keyup', (e) => {
       if (e.altKey || e.code === 'F11') return;
 
-      const isTarget = (document.activeElement === this.canvas || document.activeElement === document.body);
-      if (this.engineMode === 'LIVE_GAME' && isTarget) {
-        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      if (this.engineMode === 'LIVE_GAME' && isGameKeyboardTarget()) {
+        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.code)) {
           e.preventDefault();
         }
         if (e.code === 'Tab' && !e.altKey) {
@@ -524,6 +581,9 @@ export class AionScene {
           key: e.key,
           code: e.code,
           keyCode: e.keyCode,
+          shiftKey: !!e.shiftKey,
+          ctrlKey: !!e.ctrlKey,
+          altKey: !!e.altKey,
           timestamp: Date.now()
         });
       }
@@ -647,14 +707,17 @@ export class AionScene {
             }
           }
           if (msg.cursor && this.cursorManager) {
+            this.engineCursorState = msg.cursor;
             this.cursorManager.setCursor(msg.cursor);
           } else if (msg.cursorState && this.cursorManager) {
+            this.engineCursorState = msg.cursorState;
             this.cursorManager.setCursor(msg.cursorState);
           } else if (msg.targetType && this.cursorManager) {
-            if (msg.targetType === 'MONSTER') this.cursorManager.setCursor(CursorState.ATTACK);
-            else if (msg.targetType === 'NPC') this.cursorManager.setCursor(CursorState.COMMUNICATION);
-            else if (msg.targetType === 'ITEM') this.cursorManager.setCursor(CursorState.LOOT);
-            else this.cursorManager.setCursor(CursorState.BASIC);
+            if (msg.targetType === 'MONSTER') this.engineCursorState = CursorState.ATTACK;
+            else if (msg.targetType === 'NPC') this.engineCursorState = CursorState.COMMUNICATION;
+            else if (msg.targetType === 'ITEM') this.engineCursorState = CursorState.LOOT;
+            else this.engineCursorState = CursorState.BASIC;
+            this.cursorManager.setCursor(this.engineCursorState);
           }
         } catch {}
       };
@@ -730,16 +793,10 @@ export class AionScene {
   _render() {
     if (!this.backend || this.backend.disposed) return;
 
-    // Canvas resize handling
-    const width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
-    const height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
-      if (typeof this.backend.resize === 'function') {
-        this.backend.resize(width, height);
-      }
-    }
+    // Canvas resize handling (honors graphicsQuality renderScale)
+    this._syncCanvasResolution(false);
+    const width = this.canvas.width;
+    const height = this.canvas.height;
 
     if (this.engineMode === 'LIVE_GAME') {
       // 1. LIVE HOST GAME VIEWPORT: Render full-screen quad textured with authentic Aion buffer

@@ -7,7 +7,7 @@ export class MobileControls {
   constructor(scene, options = {}) {
     this.scene = scene;
     this.enabled = false;
-    this.opacity = options.opacity || 0.85;
+    this.opacity = typeof options.opacity === 'number' ? options.opacity : 0.85;
     this.scale = options.scale || 1.0;
     this.deadzone = 0.15; // 15% center deadzone
 
@@ -15,8 +15,11 @@ export class MobileControls {
     this.activeMovementKeys = new Set();
     this.joystickPointerId = null;
     this.cameraPointerId = null;
+    this.cameraStartX = 0;
+    this.cameraStartY = 0;
     this.cameraLastX = 0;
     this.cameraLastY = 0;
+    this.cameraDragStarted = false;
     this.pinchInitialDist = 0;
 
     // DOM Elements
@@ -36,24 +39,50 @@ export class MobileControls {
     this._detectMobileAndInit();
   }
 
-  _detectMobileAndInit() {
-    const isMobileDevice = /Android|iPhone|iPad|iPod|webOS|Windows Phone/i.test(navigator.userAgent) ||
-      ('ontouchstart' in window) ||
-      (navigator.maxTouchPoints && navigator.maxTouchPoints > 1);
+  static hasTouchscreenCapability() {
+    const touchPoints = (typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number')
+      ? navigator.maxTouchPoints
+      : 0;
+    const coarseAny = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+      ? (window.matchMedia('(any-pointer: coarse)').matches || window.matchMedia('(pointer: coarse)').matches)
+      : false;
+    const mobileUA = typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod|webOS|Windows Phone|Mobile|Tablet/i.test(navigator.userAgent || '');
+    return Boolean((touchPoints > 0 && coarseAny) || mobileUA);
+  }
 
-    // Read stored preference
-    try {
-      const saved = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
-      if (typeof saved.mobileControls === 'boolean') {
-        this.enabled = saved.mobileControls;
-      } else {
-        this.enabled = isMobileDevice;
+  static isPrimaryTouchDevice() {
+    const primaryCoarse = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+    const primaryFine = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+      ? window.matchMedia('(pointer: fine)').matches
+      : false;
+    const mobileUA = typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod|webOS|Windows Phone/i.test(navigator.userAgent || '');
+    return Boolean(mobileUA || (primaryCoarse && !primaryFine));
+  }
+
+  _detectMobileAndInit() {
+    const hasTouch = MobileControls.hasTouchscreenCapability();
+    const isPrimaryTouch = MobileControls.isPrimaryTouchDevice();
+
+    if (!hasTouch) {
+      this.enabled = false;
+    } else {
+      try {
+        const saved = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
+        if (typeof saved.mobileControls === 'boolean' && saved.touchPreferenceExplicit === true) {
+          this.enabled = saved.mobileControls;
+        } else {
+          this.enabled = isPrimaryTouch;
+        }
+        if (typeof saved.mobileOpacity === 'number') {
+          this.opacity = saved.mobileOpacity;
+        }
+      } catch {
+        this.enabled = isPrimaryTouch;
       }
-      if (typeof saved.mobileOpacity === 'number') {
-        this.opacity = saved.mobileOpacity;
-      }
-    } catch {
-      this.enabled = isMobileDevice;
     }
 
     this._setupListeners();
@@ -85,10 +114,11 @@ export class MobileControls {
     // 1. Virtual Analog Joystick (Left Side)
     if (this.joystickBase && this.joystickThumb) {
       const onJoystickStart = (e) => {
-        if (this.joystickPointerId !== null) return;
+        if (!this.enabled || this.joystickPointerId !== null) return;
         this.joystickPointerId = e.pointerId;
-        this.joystickThumb.setPointerCapture(e.pointerId);
+        try { this.joystickThumb.setPointerCapture(e.pointerId); } catch {}
         e.stopPropagation();
+        this.scene?.canvas?.focus?.();
         this._updateJoystick(e);
       };
 
@@ -113,32 +143,23 @@ export class MobileControls {
       window.addEventListener('pointercancel', onJoystickEnd);
     }
 
-    // 2. Camera Rotation & Pinch Zoom (Right Touch Zone)
+    // 2. Camera Rotation, Tap-to-Click & Pinch Zoom (Right Touch Zone)
     if (this.cameraZone) {
       this.activeCameraPointers = new Map();
 
       this.cameraZone.addEventListener('pointerdown', (e) => {
+        if (!this.enabled) return;
+        this.scene?.canvas?.focus?.();
         this.activeCameraPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         e.stopPropagation();
 
         if (this.activeCameraPointers.size === 1) {
           this.cameraPointerId = e.pointerId;
+          this.cameraStartX = e.clientX;
+          this.cameraStartY = e.clientY;
           this.cameraLastX = e.clientX;
           this.cameraLastY = e.clientY;
-
-          if (this.scene && this.scene.engineMode === 'LIVE_GAME') {
-            const rect = this.scene.canvas.getBoundingClientRect();
-            const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-            this.scene._dispatchInputToHost({
-              type: 'mousedown',
-              button: 2,
-              buttons: 2,
-              normX,
-              normY,
-              timestamp: Date.now()
-            });
-          }
+          this.cameraDragStarted = false;
         } else if (this.activeCameraPointers.size === 2) {
           const pts = Array.from(this.activeCameraPointers.values());
           this.pinchInitialDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -146,10 +167,9 @@ export class MobileControls {
       });
 
       window.addEventListener('pointermove', (e) => {
-        if (!this.activeCameraPointers.has(e.pointerId)) return;
+        if (!this.enabled || !this.activeCameraPointers.has(e.pointerId)) return;
         e.stopPropagation();
 
-        const oldPt = this.activeCameraPointers.get(e.pointerId);
         this.activeCameraPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
         if (this.activeCameraPointers.size >= 2) {
@@ -174,8 +194,28 @@ export class MobileControls {
           return;
         }
 
-        // Single-finger camera orbit
+        // Single-finger camera orbit (initiates right-click drag once movement threshold is exceeded)
         if (e.pointerId !== this.cameraPointerId) return;
+        const totalDist = Math.hypot(e.clientX - this.cameraStartX, e.clientY - this.cameraStartY);
+        if (!this.cameraDragStarted && totalDist >= 6) {
+          this.cameraDragStarted = true;
+          if (this.scene && this.scene.engineMode === 'LIVE_GAME') {
+            const rect = this.scene.canvas.getBoundingClientRect();
+            const normX = Math.max(0, Math.min(1, (this.cameraStartX - rect.left) / rect.width));
+            const normY = Math.max(0, Math.min(1, (this.cameraStartY - rect.top) / rect.height));
+            this.scene._dispatchInputToHost({
+              type: 'mousedown',
+              button: 2,
+              buttons: 2,
+              normX,
+              normY,
+              timestamp: Date.now()
+            });
+          }
+        }
+
+        if (!this.cameraDragStarted) return;
+
         const dx = e.clientX - this.cameraLastX;
         const dy = e.clientY - this.cameraLastY;
         this.cameraLastX = e.clientX;
@@ -216,15 +256,39 @@ export class MobileControls {
             const rect = this.scene.canvas.getBoundingClientRect();
             const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
             const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-            this.scene._dispatchInputToHost({
-              type: 'mouseup',
-              button: 2,
-              buttons: 0,
-              normX,
-              normY,
-              timestamp: Date.now()
-            });
+
+            if (this.cameraDragStarted) {
+              this.scene._dispatchInputToHost({
+                type: 'mouseup',
+                button: 2,
+                buttons: 0,
+                normX,
+                normY,
+                timestamp: Date.now()
+              });
+            } else {
+              // Tap without drag -> forward genuine left-click interaction to the game UI/world
+              this.scene._dispatchInputToHost({
+                type: 'mousedown',
+                button: 0,
+                buttons: 1,
+                normX,
+                normY,
+                timestamp: Date.now()
+              });
+              setTimeout(() => {
+                this.scene?._dispatchInputToHost({
+                  type: 'mouseup',
+                  button: 0,
+                  buttons: 0,
+                  normX,
+                  normY,
+                  timestamp: Date.now()
+                });
+              }, 35);
+            }
           }
+          this.cameraDragStarted = false;
         } else if (this.activeCameraPointers.size === 1) {
           const remainingId = this.activeCameraPointers.keys().next().value;
           const pt = this.activeCameraPointers.get(remainingId);
@@ -252,7 +316,9 @@ export class MobileControls {
     if (!btnEl) return;
 
     btnEl.addEventListener('pointerdown', (e) => {
+      if (!this.enabled) return;
       e.stopPropagation();
+      this.scene?.canvas?.focus?.();
       btnEl.classList.add('active');
       if (this.scene) {
         if (mouseButton !== null && mouseButton !== undefined) {

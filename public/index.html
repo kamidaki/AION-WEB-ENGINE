@@ -84,22 +84,24 @@
             </select>
           </div>
 
-          <div class="sheikah-section-title">CONTROLES TOUCHSCREEN & MOBILE</div>
+          <div id="sheikah-touchscreen-section" class="sheikah-touchscreen-section">
+            <div class="sheikah-section-title">CONTROLES TOUCHSCREEN & MOBILE</div>
 
-          <div class="sheikah-field">
-            <label for="modal-mobile-toggle" class="sheikah-label">Controles Touchscreen na Tela:</label>
-            <input type="checkbox" id="modal-mobile-toggle" class="sheikah-checkbox" checked>
-          </div>
+            <div class="sheikah-field" id="field-mobile-toggle">
+              <label for="modal-mobile-toggle" class="sheikah-label">Controles Touchscreen na Tela:</label>
+              <input type="checkbox" id="modal-mobile-toggle" class="sheikah-checkbox" checked>
+            </div>
 
-          <div class="sheikah-field">
-            <label for="modal-mobile-opacity" class="sheikah-label">Opacidade dos Controles:</label>
-            <input type="range" id="modal-mobile-opacity" class="sheikah-range" min="20" max="100" value="85">
-          </div>
+            <div class="sheikah-field" id="field-mobile-opacity">
+              <label for="modal-mobile-opacity" class="sheikah-label">Opacidade dos Controles:</label>
+              <input type="range" id="modal-mobile-opacity" class="sheikah-range" min="20" max="100" value="85">
+            </div>
 
-          <!-- Compatibility element for test suite -->
-          <div class="setting-group mobile-only-group" id="mobile-pointer-group" style="display: none;">
-            <label for="modal-pointer-toggle">Ativar ponteiro:</label>
-            <input type="checkbox" id="modal-pointer-toggle" class="custom-checkbox">
+            <!-- Compatibility element for test suite & virtual pointer toggle -->
+            <div class="sheikah-field setting-group mobile-only-group" id="mobile-pointer-group">
+              <label for="modal-pointer-toggle" class="sheikah-label">Ponteiro Virtual Touchscreen:</label>
+              <input type="checkbox" id="modal-pointer-toggle" class="sheikah-checkbox custom-checkbox">
+            </div>
           </div>
 
           <div class="sheikah-notice">
