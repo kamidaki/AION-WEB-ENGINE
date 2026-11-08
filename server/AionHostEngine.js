@@ -80,7 +80,7 @@ export class AionHostEngine {
 
   getStartCommand() {
     return this.startCommand || configManager.get('AION_BIN_START_COMMAND') ||
-      'set PATHEXT=%PATHEXT%;.BIN && start "" bin64\\Aion.bin -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort';
+      'bin64\\Aion.bin -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort';
   }
 
   _loadFallbackFrame() {
@@ -259,7 +259,11 @@ export class AionHostEngine {
           console.warn('[AionHostEngine] Primary launcher reported issue or process exited, attempting fallback execution:', stderrData || stdoutData);
           const fallbackCmd = (profile && profile.defaultStartCommand && !configManager.get('AION_BIN_START_COMMAND')) ? profile.defaultStartCommand : this.getStartCommand();
           try {
-            const child = exec(`cmd /c "cd /d ${effectiveRoot} && start "" ${fallbackCmd}"`, {
+            let cmdToRun = fallbackCmd.trim();
+            if (!cmdToRun.toLowerCase().startsWith('start ') && !cmdToRun.toLowerCase().startsWith('cmd')) {
+              cmdToRun = `start "" ${cmdToRun}`;
+            }
+            const child = exec(`cmd /c "cd /d ${effectiveRoot} && ${cmdToRun}"`, {
               cwd: effectiveRoot,
               stdio: 'ignore'
             });
@@ -280,6 +284,13 @@ export class AionHostEngine {
         if (launchSucceeded) {
           this.gameLaunched = true;
           this.gamePid = isRunning ? updated.pid : (spawnedPid || this.gamePid);
+          this.cachedProcess = isRunning ? updated : {
+            running: true,
+            pid: this.gamePid,
+            image: (profile && profile.binaryRelative) || 'aion.bin',
+            memory: 'Ativo'
+          };
+          this.lastProcessCheck = Date.now();
           logger.logEvent('GAME_STARTED', {
             clientPath: effectiveRoot,
             mode: headless ? 'HEADLESS_WEB_PORT' : 'DESKTOP_CLIENT',
@@ -289,7 +300,7 @@ export class AionHostEngine {
             success: true,
             launched: true,
             clientPath: activeClientPath,
-            process: isRunning ? updated : { running: true, pid: this.gamePid }
+            process: this.cachedProcess
           });
         } else {
           logger.logEvent('GAME_LAUNCH_FAILED', {

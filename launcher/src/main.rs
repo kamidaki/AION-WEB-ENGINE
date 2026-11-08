@@ -902,6 +902,15 @@ impl AionDashboardApp {
                                                     "[{}] ERROR   ETAPA 3/3: Falha no motor do jogo: {}. Verifique o caminho do cliente em Configurações.",
                                                     chrono_time(), err_msg
                                                 ));
+                                            } else {
+                                                let spawned_pid = parsed["process"]["pid"].as_u64().map(|x| x as u32);
+                                                let mut t = tel_dispatch.lock().unwrap();
+                                                if let Some(spid) = spawned_pid {
+                                                    t.logs.push(format!(
+                                                        "[{}] SUCCESS ETAPA 3/3: {} despachado com sucesso (PID {}).",
+                                                        chrono_time(), client_display, spid
+                                                    ));
+                                                }
                                             }
                                         }
                                     }
@@ -940,7 +949,7 @@ impl AionDashboardApp {
                                 }
                             } else {
                                 preloading_game_ticks += 1;
-                                if preloading_game_ticks >= 8 {
+                                if preloading_game_ticks >= 15 {
                                     let mut t = tel_clone.lock().unwrap();
                                     t.state = LauncherState::Ready;
                                     preloading_game_ticks = 0;
@@ -6208,7 +6217,11 @@ fn ureq_get_simple(url: &str) -> std::io::Result<String> {
         } else {
             format!("/{}", path)
         };
-        let stream = std::net::TcpStream::connect(host_port)?;
+        let stream = if let Ok(addr) = host_port.parse::<std::net::SocketAddr>() {
+            std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(5000))?
+        } else {
+            std::net::TcpStream::connect(host_port)?
+        };
         stream.set_read_timeout(Some(Duration::from_millis(3000)))?;
         stream.set_write_timeout(Some(Duration::from_millis(1500)))?;
 
@@ -6244,7 +6257,11 @@ fn ureq_post_simple_timeout(url: &str, body: &str, timeout: Duration) -> std::io
         } else {
             format!("/{}", path)
         };
-        let stream = std::net::TcpStream::connect(host_port)?;
+        let stream = if let Ok(addr) = host_port.parse::<std::net::SocketAddr>() {
+            std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(5000))?
+        } else {
+            std::net::TcpStream::connect(host_port)?
+        };
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(Duration::from_millis(5000)))?;
 

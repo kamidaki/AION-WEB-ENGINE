@@ -108,6 +108,7 @@ const STARTF_USESHOWWINDOW: DWORD = 0x00000001;
 const SW_HIDE: WORD = 0;
 const SW_SHOWNORMAL: WORD = 1;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: DWORD = 0x00002000;
+const CREATE_NEW_PROCESS_GROUP: DWORD = 0x00000200;
 const JobObjectExtendedLimitInformation: i32 = 9;
 const FILE_MAP_READ: DWORD = 0x0004;
 
@@ -596,44 +597,94 @@ fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
     let lang = env::var("AION_LANG_PARAM").unwrap_or_else(|_| "-lang:BRA".into());
     let webport_flag = if headless { " -webPort" } else { "" };
 
-    let cmd_str = if let Ok(custom_cmd) = env::var("AION_BIN_START_COMMAND") {
-        if !custom_cmd.trim().is_empty() {
-            custom_cmd
-        } else if is_lost_academy {
-            format!(
-                "\"{}\" -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop{}",
-                bin_path.display(),
-                server_ip,
-                login_port,
-                webport_flag
-            )
+    let (target_bin, cmd_str) = if let Ok(custom_cmd) = env::var("AION_BIN_START_COMMAND") {
+        let trimmed = custom_cmd.trim();
+        if !trimmed.is_empty() {
+            let (exe_part, rest_args) = if trimmed.starts_with('"') {
+                if let Some(end_quote) = trimmed[1..].find('"') {
+                    (&trimmed[1..=end_quote], trimmed[end_quote + 2..].trim())
+                } else {
+                    (trimmed, "")
+                }
+            } else {
+                trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""))
+            };
+
+            let mut resolved_exe = PathBuf::from(exe_part);
+            if !resolved_exe.is_absolute() {
+                let candidates = [
+                    working_dir.join(exe_part),
+                    root_dir.join(exe_part),
+                    root_dir.join("bin64").join(exe_part),
+                    root_dir.join("bin32").join(exe_part),
+                    root_dir.join("LostAcademy").join(exe_part),
+                ];
+                let mut found = None;
+                for cand in &candidates {
+                    if cand.exists() {
+                        found = Some(cand.clone());
+                        break;
+                    }
+                }
+                resolved_exe = found.unwrap_or_else(|| {
+                    if bin_path.exists() {
+                        bin_path.clone()
+                    } else {
+                        working_dir.join(exe_part)
+                    }
+                });
+            }
+
+            let mut full = if rest_args.is_empty() {
+                format!("\"{}\"", resolved_exe.display())
+            } else {
+                format!("\"{}\" {}", resolved_exe.display(), rest_args)
+            };
+
+            if headless && !full.contains("-webPort") {
+                full.push_str(" -webPort");
+            }
+            (resolved_exe, full)
         } else {
-            format!(
-                "\"{}\" -ip:{} -port:{} {} -cc:2 -dss -dce -probability -multithread{}",
-                bin_path.display(),
-                server_ip,
-                login_port,
-                lang,
-                webport_flag
-            )
+            let default_cmd = if is_lost_academy {
+                format!(
+                    "\"{}\" -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop{}",
+                    bin_path.display(),
+                    server_ip,
+                    login_port,
+                    webport_flag
+                )
+            } else {
+                format!(
+                    "\"{}\" -ip:{} -port:{} {} -cc:2 -dss -dce -probability -multithread{}",
+                    bin_path.display(),
+                    server_ip,
+                    login_port,
+                    lang,
+                    webport_flag
+                )
+            };
+            (bin_path.clone(), default_cmd)
         }
     } else if is_lost_academy {
-        format!(
+        let cmd = format!(
             "\"{}\" -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop{}",
             bin_path.display(),
             server_ip,
             login_port,
             webport_flag
-        )
+        );
+        (bin_path.clone(), cmd)
     } else {
-        format!(
+        let cmd = format!(
             "\"{}\" -ip:{} -port:{} {} -cc:2 -dss -dce -probability -multithread{}",
             bin_path.display(),
             server_ip,
             login_port,
             lang,
             webport_flag
-        )
+        );
+        (bin_path.clone(), cmd)
     };
 
     let mut si = unsafe { std::mem::zeroed::<STARTUPINFOW>() };
@@ -645,20 +696,38 @@ fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
     let mut cmd_wide = to_wide(&cmd_str);
     let work_dir_wide = to_wide(&working_dir.to_string_lossy());
 
-    let ret = unsafe {
+    let mut ret = unsafe {
         CreateProcessW(
             null_mut(),
             cmd_wide.as_mut_ptr(),
             null_mut(),
             null_mut(),
             0,
-            0,
+            CREATE_NEW_PROCESS_GROUP,
             null_mut(),
             work_dir_wide.as_ptr(),
             &si,
             &mut pi,
         )
     };
+
+    if ret == 0 && target_bin.exists() {
+        let app_name_wide = to_wide(&target_bin.to_string_lossy());
+        ret = unsafe {
+            CreateProcessW(
+                app_name_wide.as_ptr(),
+                cmd_wide.as_mut_ptr(),
+                null_mut(),
+                null_mut(),
+                0,
+                CREATE_NEW_PROCESS_GROUP,
+                null_mut(),
+                work_dir_wide.as_ptr(),
+                &si,
+                &mut pi,
+            )
+        };
+    }
 
     if ret == 0 {
         let err = unsafe { GetLastError() };

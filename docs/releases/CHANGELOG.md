@@ -2,6 +2,15 @@
 ## Aion Classic 5.0 — Registro de Atualizações e Reconstrução AAA
 **Lost Academy Group — Engenharia de Software Comercial**
 
+## [1.1.2] — Novembro de 2026
+
+### Correção de Resolução de Binários Relativos, Sincronização de Cache e Timeout de Boot
+- **Resolução de Caminhos Relativos no Bridge Nativo (`aion_bridge launch`):** Correção de falha Win32 `ERROR_FILE_NOT_FOUND (os error 2)` quando `AION_BIN_START_COMMAND` contém executável com caminho relativo (ex: `bin64\Aion.bin`). Agora o executável é resolvido para seu caminho absoluto de forma canônica antes de ser despachado para `CreateProcessW`.
+- **Desacoplamento de Grupo de Processos Win32:** Adição de flag `CREATE_NEW_PROCESS_GROUP` para garantir que o processo do cliente `Aion.bin` não seja afetado pelo ciclo de vida do bridge.
+- **Sincronização Imediata de Cache de Processo (`AionHostEngine.js`):** Atualização instantânea de `this.cachedProcess` e `this.lastProcessCheck` na confirmação de boot do jogo, impedindo que requisições ao endpoint `/api/admin/metrics` retornem status ocioso por cache defasado.
+- **Correção da Sintaxe de Fallback CMD (`AionHostEngine.js`):** Correção da formatação de comandos executados via `cmd /c` prevenindo falhas de execução no interpretador do Windows.
+- **Alinhamento de Janela de Timeout no Launcher (`launcher`):** Ajuste da janela de tolerância de inicialização para 15 ciclos (30s) alinhada com o timeout HTTP do motor, com confirmação e logging explícito do PID do cliente no console de execução.
+
 ---
 
 ## [1.1.1] — Novembro de 2026

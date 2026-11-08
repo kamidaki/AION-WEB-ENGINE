@@ -28,6 +28,17 @@ flowchart LR
 
 ---
 
+## [1.1.2] — November 2026
+
+### Relative Binary Resolution, Immediate Process Cache Sync & Boot Timeout Alignment
+- **Canonical Relative Executable Resolution in Bridge (`aion_bridge launch`):** Fixed Win32 `ERROR_FILE_NOT_FOUND (os error 2)` when `AION_BIN_START_COMMAND` contains relative executable paths (e.g. `bin64\Aion.bin`). The executable token is now canonicalized to an absolute path prior to invoking `CreateProcessW`.
+- **Win32 Process Group Decoupling:** Added `CREATE_NEW_PROCESS_GROUP` flag to decouple the spawned game client from transient bridge lifecycle signals.
+- **Immediate Process Cache Refresh in Host Engine (`AionHostEngine.js`):** Immediately populates `this.cachedProcess` and updates `this.lastProcessCheck` upon launch confirmation, preventing subsequent `/api/admin/metrics` polls from returning a stale idle process status.
+- **Robust CMD Fallback Syntax (`AionHostEngine.js`):** Fixed CMD command execution formatting preventing shell syntax failures during fallback execution.
+- **Launcher Timeout Window Alignment (`launcher`):** Increased preloading ticks to 15 (30s) to align with backend engine boot timeout and added explicit PID logging upon successful engine dispatch.
+
+---
+
 ## [1.1.1] — November 2026
 
 ### Critical Client Launch Fix & Socket Timeout Resilience (WSAETIMEDOUT 10060)

@@ -7,8 +7,8 @@ const ROOT_DIR = process.cwd();
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const OWNER = 'kamidaki';
 const REPO = 'AION-WEB-ENGINE';
-const TAG = 'webport-v1.1.1';
-const NAME = 'AION WEB ENGINE webport-v1.1.1';
+const TAG = 'webport-v1.1.2';
+const NAME = 'AION WEB ENGINE webport-v1.1.2';
 
 // Retrieve GitHub Token via git credential helper
 function getGitHubToken() {
@@ -149,7 +149,7 @@ async function main() {
   const filesToUpload = [
     'Aion.Web.Port.exe',
     'aion_bridge.exe',
-    'AION-WEB-ENGINE-v1.1.1-windows-x64.zip',
+    'AION-WEB-ENGINE-v1.1.2-windows-x64.zip',
     'release_manifest.json',
     'SHA256SUMS'
   ];
