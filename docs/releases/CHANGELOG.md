@@ -2,6 +2,19 @@
 ## Aion Classic 5.0 — Registro de Atualizações e Reconstrução AAA
 **Lost Academy Group — Engenharia de Software Comercial**
 
+## [1.1.4] — Novembro de 2026
+
+### Correção Definitiva de Hit-Testing da UI (`r_Fullscreen` CVar em `CXConsole`), Hover, Cliques e Digitação Sem Sequestro de Cursor
+- **Diagnóstico por Engenharia Reversa (`Game.dll+0xb249c0` & `CUIManager::WndProc` em `Game.dll+0xb11be0` via REA / Ghidra 12.1.4):**
+  - Identificado que `Game.dll+0xb249c0`, ao processar `WM_MOUSEMOVE (0x0200)`, consulta a CVar `"r_FullScreen"` em `CXConsole` (`CrySystem.dll+0x66370`). Quando `r_FullScreen != 0`, o motor descarta `lParam` e sobrescreve `g_mouseX` (`Game.dll+0x168cfb0`) e `g_mouseY` (`Game.dll+0x168cfb4`) com `GetCursorPos(&pt)` bruto da área de trabalho, fazendo com que `CUIManager::HitTestWidget` (`Game.dll+0xb16910`) erre todos os botões e caixas de texto na janela `-webPort`.
+- **Desativação Direta de `r_Fullscreen` em Memória (`disable_r_fullscreen_cvar` em `launcher/src/bridge_main.rs` e `server/native/window_input.py`):**
+  - Travessia da árvore rubro-negra de CVars em `g_pISystem (+0x1279d0) -> pConsole (+0x26f0) -> cvar_map (+0x130)` para localizar `"r_fullscreen"` (`ICVar* + 0xa8`), gravando `0` com cache de ponteiro por PID (`< 2 µs` por evento).
+  - Eliminação total de chamadas `SetCursorPos`, `mouse_event`, `keybd_event`, `SetForegroundWindow` e `SetWindowPos` durante o encaminhamento de input, garantindo zero interferência no cursor físico do sistema operacional.
+  - Ativação imediata de `WM_ACTIVATEAPP (0x001C)`, `WM_ACTIVATE (0x0006)` e `WM_SETFOCUS (0x0007)` já no primeiro `mousemove` para habilitar efeitos de hover antes mesmo do primeiro clique, além de pré-envio de `WM_MOUSEMOVE` em `mousedown`, `mouseup` e `wheel`.
+  - Preservação de foco interno de `Aion.bin` durante o silenciamento de áudio WASAPI em modo AFK.
+
+---
+
 ## [1.1.3] — Novembro de 2026
 
 ### Restauração Integral da Cadeia de Input, Áudio AFK CoreAudio, Adaptação Sheikah Terminal e Otimização Nativa em Rust

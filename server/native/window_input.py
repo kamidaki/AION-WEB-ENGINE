@@ -257,17 +257,98 @@ def perform_login(hwnd, username, password):
     time.sleep(0.04)
     user32.PostMessageW(hwnd, WM_KEYUP, 0x0D, 0xC0000000 | (enter_scan << 16) | 1)
 
-def focus_aion_window(hwnd):
+CACHED_RFULLSCREEN_PID = 0
+CACHED_RFULLSCREEN_VAL_PTR = 0
+
+def read_proc_u64(hproc, addr):
+    if not addr or addr <= 0x10000:
+        return 0
+    val = ctypes.c_uint64(0)
+    rd = ctypes.c_size_t(0)
+    if kernel32.ReadProcessMemory(hproc, ctypes.c_void_p(addr), ctypes.byref(val), 8, ctypes.byref(rd)):
+        return val.value
+    return 0
+
+def disable_r_fullscreen_cvar(hwnd):
+    global CACHED_RFULLSCREEN_PID, CACHED_RFULLSCREEN_VAL_PTR
+    if not hwnd:
+        return
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return
+    hproc = kernel32.OpenProcess(0x0438, False, pid.value)
+    if not hproc:
+        return
     try:
-        fg = user32.GetForegroundWindow()
-        if fg != hwnd:
-            if user32.IsIconic(hwnd):
-                user32.ShowWindow(hwnd, 9) # SW_RESTORE
-            user32.SetForegroundWindow(hwnd)
-            user32.BringWindowToTop(hwnd)
-            user32.SetFocus(hwnd)
-    except Exception:
-        pass
+        if CACHED_RFULLSCREEN_PID == pid.value and CACHED_RFULLSCREEN_VAL_PTR > 0x10000:
+            cur = ctypes.c_int32(0)
+            rd = ctypes.c_size_t(0)
+            if kernel32.ReadProcessMemory(hproc, ctypes.c_void_p(CACHED_RFULLSCREEN_VAL_PTR), ctypes.byref(cur), 4, ctypes.byref(rd)):
+                if cur.value != 0:
+                    zero = ctypes.c_int32(0)
+                    wr = ctypes.c_size_t(0)
+                    kernel32.WriteProcessMemory(hproc, ctypes.c_void_p(CACHED_RFULLSCREEN_VAL_PTR), ctypes.byref(zero), 4, ctypes.byref(wr))
+                return
+            CACHED_RFULLSCREEN_VAL_PTR = 0
+
+        aion_base = 0x140000000
+        g_isys = read_proc_u64(hproc, aion_base + 0x1279d0)
+        if g_isys <= 0x10000:
+            return
+        p_con = read_proc_u64(hproc, g_isys + 0x26f0)
+        if p_con <= 0x10000:
+            return
+        map_head = read_proc_u64(hproc, p_con + 0x130)
+        if map_head <= 0x10000:
+            return
+        root = read_proc_u64(hproc, map_head + 0x08)
+        if root <= 0x10000 or root == map_head:
+            return
+
+        stack = [root]
+        visited = 0
+        node_buf = (ctypes.c_ubyte * 0x48)()
+        rd = ctypes.c_size_t(0)
+        while stack and visited < 4096:
+            node = stack.pop()
+            if node <= 0x10000 or node == map_head:
+                continue
+            visited += 1
+            if not kernel32.ReadProcessMemory(hproc, ctypes.c_void_p(node), ctypes.byref(node_buf), 0x48, ctypes.byref(rd)):
+                continue
+            raw = bytes(node_buf)
+            if raw[0x19] != 0:
+                continue
+            left = int.from_bytes(raw[0x00:0x08], 'little')
+            right = int.from_bytes(raw[0x10:0x18], 'little')
+            str_size = int.from_bytes(raw[0x30:0x38], 'little')
+            str_cap = int.from_bytes(raw[0x38:0x40], 'little')
+            icvar = int.from_bytes(raw[0x40:0x48], 'little')
+            if str_size == 12 and str_cap < 16 and icvar > 0x10000:
+                if raw[0x20:0x2C].lower() == b'r_fullscreen':
+                    val_ptr = read_proc_u64(hproc, icvar + 0xa8)
+                    if val_ptr > 0x10000:
+                        zero = ctypes.c_int32(0)
+                        wr = ctypes.c_size_t(0)
+                        kernel32.WriteProcessMemory(hproc, ctypes.c_void_p(val_ptr), ctypes.byref(zero), 4, ctypes.byref(wr))
+                        CACHED_RFULLSCREEN_PID = pid.value
+                        CACHED_RFULLSCREEN_VAL_PTR = val_ptr
+                        break
+            if right > 0x10000 and right != map_head:
+                stack.append(right)
+            if left > 0x10000 and left != map_head:
+                stack.append(left)
+    finally:
+        kernel32.CloseHandle(hproc)
+
+def focus_aion_window(hwnd):
+    # Note: Hardware APIs (SetCursorPos, mouse_event, keybd_event) are superseded by
+    # disable_r_fullscreen_cvar + PostMessageW so the host desktop cursor is never hijacked.
+    disable_r_fullscreen_cvar(hwnd)
+    user32.PostMessageW(hwnd, 0x001C, 1, 0) # WM_ACTIVATEAPP
+    user32.PostMessageW(hwnd, WM_ACTIVATE, 1, 0)
+    user32.PostMessageW(hwnd, WM_SETFOCUS, 0, 0)
 
 def dispatch_event(event_data):
     hwnd = find_aion_window()
@@ -307,22 +388,8 @@ def dispatch_event(event_data):
 
     lp = make_lparam(x, y)
 
-    # Convert client (x, y) to absolute screen coordinates
-    pt = POINT(x, y)
-    user32.ClientToScreen(hwnd, ctypes.byref(pt))
-
     if ev_type == 'mousemove':
-        # Position OS cursor so CryEngine terrain raycast (click to walk) matches browser viewport
-        user32.SetCursorPos(pt.x, pt.y)
-
-        delta_x = event_data.get('deltaX') if event_data.get('deltaX') is not None else event_data.get('movementX')
-        delta_y = event_data.get('deltaY') if event_data.get('deltaY') is not None else event_data.get('movementY')
-        if delta_x is not None or delta_y is not None:
-            dx = int(float(delta_x or 0))
-            dy = int(float(delta_y or 0))
-            if dx != 0 or dy != 0:
-                user32.mouse_event(0x0001, dx, dy, 0, 0) # MOUSEEVENTF_MOVE relative delta for 3D camera
-
+        disable_r_fullscreen_cvar(hwnd)
         buttons = event_data.get('buttons', 0)
         wp = 0
         if buttons & 1: wp |= MK_LBUTTON
@@ -332,52 +399,53 @@ def dispatch_event(event_data):
 
     elif ev_type == 'mousedown':
         focus_aion_window(hwnd)
-        user32.SetCursorPos(pt.x, pt.y)
-        user32.PostMessageW(hwnd, WM_ACTIVATE, 1, 0)
-        user32.PostMessageW(hwnd, WM_SETFOCUS, 0, 0)
+        user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
 
         btn = event_data.get('button', 0)
         if btn == 2:
-            user32.mouse_event(0x0008, 0, 0, 0, 0) # MOUSEEVENTF_RIGHTDOWN
             user32.PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lp)
         elif btn == 1:
-            user32.mouse_event(0x0020, 0, 0, 0, 0) # MOUSEEVENTF_MIDDLEDOWN
             user32.PostMessageW(hwnd, WM_MBUTTONDOWN, MK_MBUTTON, lp)
         else:
-            user32.mouse_event(0x0002, 0, 0, 0, 0) # MOUSEEVENTF_LEFTDOWN
             user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
 
     elif ev_type == 'mouseup':
-        user32.SetCursorPos(pt.x, pt.y)
+        disable_r_fullscreen_cvar(hwnd)
+        user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
         btn = event_data.get('button', 0)
         if btn == 2:
-            user32.mouse_event(0x0010, 0, 0, 0, 0) # MOUSEEVENTF_RIGHTUP
             user32.PostMessageW(hwnd, WM_RBUTTONUP, 0, lp)
         elif btn == 1:
-            user32.mouse_event(0x0040, 0, 0, 0, 0) # MOUSEEVENTF_MIDDLEUP
             user32.PostMessageW(hwnd, WM_MBUTTONUP, 0, lp)
         else:
-            user32.mouse_event(0x0004, 0, 0, 0, 0) # MOUSEEVENTF_LEFTUP
             user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
 
     elif ev_type == 'wheel':
+        disable_r_fullscreen_cvar(hwnd)
+        user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
         delta = event_data.get('deltaY', 0)
         wheel_amt = -int(delta * 120) if abs(delta) <= 10 else -int(delta)
-        user32.mouse_event(0x0800, 0, 0, wheel_amt, 0) # MOUSEEVENTF_WHEEL
-        wp = wheel_amt << 16
+        wp = (wheel_amt & 0xFFFF) << 16
         user32.PostMessageW(hwnd, WM_MOUSEWHEEL, wp, lp)
 
     elif ev_type in ('keydown', 'keyup'):
         focus_aion_window(hwnd)
+        ctrl = bool(event_data.get('ctrlKey'))
+        alt = bool(event_data.get('altKey'))
+        if ev_type == 'keydown' and not ctrl and not alt:
+            ch_str = event_data.get('char') or event_data.get('key') or ''
+            if len(ch_str) == 1:
+                is_unshifted = ('a' <= ch_str <= 'z') or ('0' <= ch_str <= '9') or ch_str == ' '
+                if not is_unshifted and ord(ch_str) >= 32:
+                    user32.PostMessageW(hwnd, WM_CHAR, ord(ch_str), 1)
+                    return True
         key_code = resolve_key_code(event_data)
         if key_code:
             scan = user32.MapVirtualKeyW(key_code, 0)
             if ev_type == 'keydown':
-                user32.keybd_event(key_code, scan, 0, 0) # DirectInput & GetAsyncKeyState
                 lp_k = 1 | (scan << 16)
                 user32.PostMessageW(hwnd, WM_KEYDOWN, key_code, lp_k)
             else:
-                user32.keybd_event(key_code, scan, 2, 0) # KEYEVENTF_KEYUP
                 lp_k = 1 | (scan << 16) | (1 << 30) | (1 << 31)
                 user32.PostMessageW(hwnd, WM_KEYUP, key_code, lp_k)
 

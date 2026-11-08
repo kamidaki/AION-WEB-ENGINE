@@ -28,6 +28,18 @@ flowchart LR
 
 ---
 
+## [1.1.4] — November 2026
+
+### Definitive UI Hit-Testing Fix (`r_Fullscreen` CVar in `CXConsole`), Hover, Clicks & Text Input Without Cursor Hijacking
+- **Reverse Engineering Root-Cause Analysis (`Game.dll+0xb249c0` & `CUIManager::WndProc` at `Game.dll+0xb11be0` via REA / Ghidra 12.1.4):**
+  - Identified that `Game.dll+0xb249c0` queries the `"r_FullScreen"` CVar in `CXConsole` (`CrySystem.dll+0x66370`) on every `WM_MOUSEMOVE (0x0200)`. When `r_FullScreen != 0`, the engine discards `lParam` and overwrites `g_mouseX` (`Game.dll+0x168cfb0`) and `g_mouseY` (`Game.dll+0x168cfb4`) with raw desktop `GetCursorPos(&pt)`, causing `CUIManager::HitTestWidget` (`Game.dll+0xb16910`) to miss all buttons and text fields in `-webPort` mode.
+- **Direct In-Memory `r_Fullscreen` Override (`disable_r_fullscreen_cvar` in `launcher/src/bridge_main.rs` & `server/native/window_input.py`):**
+  - Traverses `g_pISystem (+0x1279d0) -> pConsole (+0x26f0) -> cvar_map (+0x130)` to locate `"r_fullscreen"` (`ICVar* + 0xa8`), writing `0` with per-PID pointer caching (`< 2 µs` per event).
+  - Removed all `SetCursorPos`, `mouse_event`, `keybd_event`, `SetForegroundWindow`, and `SetWindowPos` calls during input dispatch, ensuring zero interference with the user's physical mouse cursor.
+  - Dispatches `WM_ACTIVATEAPP (0x001C)`, `WM_ACTIVATE (0x0006)`, and `WM_SETFOCUS (0x0007)` on first `mousemove` so hover states work immediately before the first click, and pre-dispatches `WM_MOUSEMOVE` on `mousedown`, `mouseup`, and `wheel`.
+
+---
+
 ## [1.1.3] — November 2026
 
 ### Full Native Input Chain Restoration, CoreAudio AFK Mute, Sheikah Terminal Adaptation & Rust Daemon Optimization

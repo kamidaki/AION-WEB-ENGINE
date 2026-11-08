@@ -155,6 +155,7 @@ const FILE_MAP_READ: DWORD = 0x0004;
 const WM_ACTIVATE: u32 = 0x0006;
 const WM_SETFOCUS: u32 = 0x0007;
 const WM_KILLFOCUS: u32 = 0x0008;
+const WM_ACTIVATEAPP: u32 = 0x001C;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_KEYUP: u32 = 0x0101;
 const WM_CHAR: u32 = 0x0102;
@@ -250,6 +251,27 @@ extern "system" {
     fn GetWindowThreadProcessId(h_wnd: HWND, lpdw_process_id: *mut DWORD) -> DWORD;
     fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
     fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: DWORD, lp_exe_name: LPWSTR, lpdw_size: *mut DWORD) -> BOOL;
+    fn ReadProcessMemory(
+        h_process: HANDLE,
+        lp_base_address: *const c_void,
+        lp_buffer: *mut c_void,
+        n_size: usize,
+        lp_number_of_bytes_read: *mut usize,
+    ) -> BOOL;
+    fn WriteProcessMemory(
+        h_process: HANDLE,
+        lp_base_address: *mut c_void,
+        lp_buffer: *const c_void,
+        n_size: usize,
+        lp_number_of_bytes_written: *mut usize,
+    ) -> BOOL;
+    fn K32EnumProcessModulesEx(
+        h_process: HANDLE,
+        lph_module: *mut HANDLE,
+        cb: DWORD,
+        lpcb_needed: *mut DWORD,
+        dw_filter_flag: DWORD,
+    ) -> BOOL;
 
     fn GetDC(h_wnd: HWND) -> HDC;
     fn ReleaseDC(h_wnd: HWND, h_dc: HDC) -> i32;
@@ -378,8 +400,23 @@ extern "system" fn enum_desktop_callback(desk_name: LPCWSTR, l_param: LPARAM) ->
     }
 }
 
+fn ensure_interactive_desktop() {
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut pt) == 0 {
+            let wide_default = to_wide("Default");
+            let h_desk = OpenDesktopW(wide_default.as_ptr(), 0, 0, 0x01FF);
+            if !h_desk.is_null() {
+                SetThreadDesktop(h_desk);
+            }
+        }
+    }
+}
+
 fn find_aion_window() -> HWND {
     unsafe {
+        ensure_interactive_desktop();
+
         if !CACHED_HWND.is_null() && is_aion_game_window(CACHED_HWND) {
             return CACHED_HWND;
         }
@@ -470,53 +507,219 @@ fn resolve_key_code(event: &Value) -> u32 {
     0
 }
 
-/// Aligns the hidden `-webPort` window in kernel space so that `GetCursorPos` + `ScreenToClient`
-/// inside `Aion.bin` resolves to the exact `(x, y)` client coordinates without moving the user's
-/// physical desktop mouse cursor or showing the hidden window.
-fn align_hidden_window_to_cursor(hwnd: HWND, client_x: i32, client_y: i32) {
-    unsafe {
-        let mut cur_pt = POINT { x: 0, y: 0 };
-        if GetCursorPos(&mut cur_pt) == 0 {
-            return;
-        }
-        let mut win_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        let mut client_zero = POINT { x: 0, y: 0 };
-        GetWindowRect(hwnd, &mut win_rect);
-        ClientToScreen(hwnd, &mut client_zero);
+static mut CACHED_RFULLSCREEN_PID: DWORD = 0;
+static mut CACHED_RFULLSCREEN_VAL_PTR: usize = 0;
 
-        let border_x = client_zero.x - win_rect.left;
-        let border_y = client_zero.y - win_rect.top;
-
-        let target_win_x = cur_pt.x - client_x - border_x;
-        let target_win_y = cur_pt.y - client_y - border_y;
-
-        if (win_rect.left - target_win_x).abs() > 1 || (win_rect.top - target_win_y).abs() > 1 {
-            SetWindowPos(
-                hwnd,
-                1 as HWND, // HWND_BOTTOM
-                target_win_x,
-                target_win_y,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING,
-            );
-        }
+unsafe fn read_proc_u64(h_proc: HANDLE, addr: usize) -> usize {
+    if addr <= 0x10000 {
+        return 0;
+    }
+    let mut val: u64 = 0;
+    let mut read_bytes: usize = 0;
+    if ReadProcessMemory(
+        h_proc,
+        addr as *const c_void,
+        &mut val as *mut u64 as *mut c_void,
+        8,
+        &mut read_bytes,
+    ) != 0
+        && read_bytes == 8
+    {
+        val as usize
+    } else {
+        0
     }
 }
 
-fn focus_aion_window(hwnd: HWND, is_visible: bool) {
+/// Disables `r_Fullscreen` (`"r_Fullscreen"` CVar in `CXConsole`) inside `Aion.bin` so that
+/// `Game.dll+0xb249c0` uses the exact `(x, y)` coordinates from `WM_MOUSEMOVE` `lParam`
+/// instead of overwriting `g_mouseX`/`g_mouseY` (`Game.dll+0x168cfb0`) with `GetCursorPos(&pt)`.
+fn disable_r_fullscreen_cvar(hwnd: HWND) {
     unsafe {
-        if is_visible {
-            let fg = GetForegroundWindow();
-            if fg != hwnd {
-                if IsIconic(hwnd) != 0 {
-                    ShowWindow(hwnd, 9); // SW_RESTORE
+        if hwnd.is_null() {
+            return;
+        }
+        let mut pid: DWORD = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return;
+        }
+
+        // PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION
+        let h_proc = OpenProcess(0x0438, 0, pid);
+        if h_proc.is_null() {
+            return;
+        }
+
+        if CACHED_RFULLSCREEN_PID == pid && CACHED_RFULLSCREEN_VAL_PTR > 0x10000 {
+            let mut cur_val: i32 = 0;
+            let mut read_bytes: usize = 0;
+            if ReadProcessMemory(
+                h_proc,
+                CACHED_RFULLSCREEN_VAL_PTR as *const c_void,
+                &mut cur_val as *mut i32 as *mut c_void,
+                4,
+                &mut read_bytes,
+            ) != 0
+                && read_bytes == 4
+            {
+                if cur_val != 0 {
+                    let zero: i32 = 0;
+                    let mut written: usize = 0;
+                    WriteProcessMemory(
+                        h_proc,
+                        CACHED_RFULLSCREEN_VAL_PTR as *mut c_void,
+                        &zero as *const i32 as *const c_void,
+                        4,
+                        &mut written,
+                    );
                 }
-                SetForegroundWindow(hwnd);
-                BringWindowToTop(hwnd);
-                SetFocus(hwnd);
+                CloseHandle(h_proc);
+                return;
+            }
+            CACHED_RFULLSCREEN_VAL_PTR = 0;
+        }
+
+        let mut h_mod: HANDLE = null_mut();
+        let mut needed: DWORD = 0;
+        let aion_base = if K32EnumProcessModulesEx(
+            h_proc,
+            &mut h_mod,
+            std::mem::size_of::<HANDLE>() as DWORD,
+            &mut needed,
+            0x03,
+        ) != 0
+            && !h_mod.is_null()
+        {
+            h_mod as usize
+        } else {
+            0x140000000usize
+        };
+
+        let g_p_isystem = read_proc_u64(h_proc, aion_base + 0x1279d0);
+        if g_p_isystem <= 0x10000 {
+            CloseHandle(h_proc);
+            return;
+        }
+
+        let p_console = read_proc_u64(h_proc, g_p_isystem + 0x26f0);
+        if p_console <= 0x10000 {
+            CloseHandle(h_proc);
+            return;
+        }
+
+        let map_head = read_proc_u64(h_proc, p_console + 0x130);
+        if map_head <= 0x10000 {
+            CloseHandle(h_proc);
+            return;
+        }
+
+        let root = read_proc_u64(h_proc, map_head + 0x08);
+        if root <= 0x10000 || root == map_head {
+            CloseHandle(h_proc);
+            return;
+        }
+
+        let mut stack = Vec::with_capacity(64);
+        stack.push(root);
+        let mut visited: usize = 0;
+
+        while let Some(node) = stack.pop() {
+            if node <= 0x10000 || node == map_head || visited > 4096 {
+                continue;
+            }
+            visited += 1;
+
+            let mut node_buf = [0u8; 0x48];
+            let mut read_bytes: usize = 0;
+            if ReadProcessMemory(
+                h_proc,
+                node as *const c_void,
+                node_buf.as_mut_ptr() as *mut c_void,
+                0x48,
+                &mut read_bytes,
+            ) == 0
+                || read_bytes < 0x48
+            {
+                continue;
+            }
+
+            if node_buf[0x19] != 0 {
+                continue; // _Isnil
+            }
+
+            let left = u64::from_le_bytes(node_buf[0x00..0x08].try_into().unwrap()) as usize;
+            let right = u64::from_le_bytes(node_buf[0x10..0x18].try_into().unwrap()) as usize;
+            let str_size = u64::from_le_bytes(node_buf[0x30..0x38].try_into().unwrap()) as usize;
+            let str_cap = u64::from_le_bytes(node_buf[0x38..0x40].try_into().unwrap()) as usize;
+            let icvar = u64::from_le_bytes(node_buf[0x40..0x48].try_into().unwrap()) as usize;
+
+            if str_size == 12 && icvar > 0x10000 {
+                let mut key_bytes = [0u8; 12];
+                let mut key_ok = false;
+                if str_cap < 16 {
+                    key_bytes.copy_from_slice(&node_buf[0x20..0x2C]);
+                    key_ok = true;
+                } else {
+                    let str_ptr = u64::from_le_bytes(node_buf[0x20..0x28].try_into().unwrap()) as usize;
+                    if str_ptr > 0x10000 {
+                        let mut k_read: usize = 0;
+                        if ReadProcessMemory(
+                            h_proc,
+                            str_ptr as *const c_void,
+                            key_bytes.as_mut_ptr() as *mut c_void,
+                            12,
+                            &mut k_read,
+                        ) != 0
+                            && k_read == 12
+                        {
+                            key_ok = true;
+                        }
+                    }
+                }
+
+                if key_ok && key_bytes.eq_ignore_ascii_case(b"r_fullscreen") {
+                    let val_ptr = read_proc_u64(h_proc, icvar + 0xa8);
+                    if val_ptr > 0x10000 {
+                        let zero: i32 = 0;
+                        let mut written: usize = 0;
+                        WriteProcessMemory(
+                            h_proc,
+                            val_ptr as *mut c_void,
+                            &zero as *const i32 as *const c_void,
+                            4,
+                            &mut written,
+                        );
+                        CACHED_RFULLSCREEN_PID = pid;
+                        CACHED_RFULLSCREEN_VAL_PTR = val_ptr;
+                        break;
+                    }
+                }
+            }
+
+            if right > 0x10000 && right != map_head {
+                stack.push(right);
+            }
+            if left > 0x10000 && left != map_head {
+                stack.push(left);
             }
         }
+
+        CloseHandle(h_proc);
+    }
+}
+
+/// Aligns hidden `-webPort` window coordinates by ensuring `r_Fullscreen` is `0` in `CXConsole`,
+/// so `Game.dll+0xb249c0` reads client `(x, y)` directly from `WM_MOUSEMOVE` `lParam` without
+/// moving the user's physical mouse cursor or altering window placement.
+fn align_hidden_window_to_cursor(hwnd: HWND, _client_x: i32, _client_y: i32) {
+    disable_r_fullscreen_cvar(hwnd);
+}
+
+fn focus_aion_window(hwnd: HWND, _is_visible: bool) {
+    unsafe {
+        disable_r_fullscreen_cvar(hwnd);
+        PostMessageW(hwnd, WM_ACTIVATEAPP, 1, 0);
         PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
         PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
     }
@@ -524,8 +727,7 @@ fn focus_aion_window(hwnd: HWND, is_visible: bool) {
 
 fn type_text_to_hwnd(hwnd: HWND, text: &str) {
     unsafe {
-        PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
-        PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+        focus_aion_window(hwnd, false);
         for ch in text.encode_utf16() {
             PostMessageW(hwnd, WM_CHAR, ch as WPARAM, 1);
             thread::sleep(Duration::from_millis(18));
@@ -543,15 +745,12 @@ fn perform_login(hwnd: HWND, username: &str, password: &str) -> bool {
         let game_w = (rect.right - rect.left).max(1);
         let game_h = (rect.bottom - rect.top).max(1);
 
-        PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
-        PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+        focus_aion_window(hwnd, false);
 
         // 1. Click Account input field
-        let acc_x = (0.5228 * game_w as f64) as i32;
-        let acc_y = (0.4450 * game_h as f64) as i32;
-        if IsWindowVisible(hwnd) == 0 {
-            align_hidden_window_to_cursor(hwnd, acc_x, acc_y);
-        }
+        let acc_x = (0.5208 * game_w as f64) as i32;
+        let acc_y = (0.4444 * game_h as f64) as i32;
+        align_hidden_window_to_cursor(hwnd, acc_x, acc_y);
         let lp_acc = make_lparam(acc_x, acc_y);
         PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_acc);
         thread::sleep(Duration::from_millis(30));
@@ -560,21 +759,25 @@ fn perform_login(hwnd: HWND, username: &str, password: &str) -> bool {
         PostMessageW(hwnd, WM_LBUTTONUP, 0, lp_acc);
         thread::sleep(Duration::from_millis(60));
 
-        // Clear existing text
+        // Move caret to end and clear existing text
+        let end_scan = MapVirtualKeyW(0x23, 0);
+        PostMessageW(hwnd, WM_KEYDOWN, 0x23, ((end_scan << 16) | 1) as LPARAM);
+        PostMessageW(hwnd, WM_KEYUP, 0x23, (0xC0000000u32 | (end_scan << 16) | 1) as isize);
+        thread::sleep(Duration::from_millis(15));
+        let bs_scan = MapVirtualKeyW(0x08, 0);
         for _ in 0..24 {
-            PostMessageW(hwnd, WM_KEYDOWN, 0x08, 1);
-            PostMessageW(hwnd, WM_KEYUP, 0x08, 0xC0000001u32 as isize);
+            PostMessageW(hwnd, WM_KEYDOWN, 0x08, ((bs_scan << 16) | 1) as LPARAM);
+            PostMessageW(hwnd, WM_KEYUP, 0x08, (0xC0000000u32 | (bs_scan << 16) | 1) as isize);
+            thread::sleep(Duration::from_millis(5));
         }
         thread::sleep(Duration::from_millis(40));
         type_text_to_hwnd(hwnd, username);
         thread::sleep(Duration::from_millis(60));
 
         // 2. Click Password input field
-        let pwd_x = (0.5228 * game_w as f64) as i32;
-        let pwd_y = (0.4680 * game_h as f64) as i32;
-        if IsWindowVisible(hwnd) == 0 {
-            align_hidden_window_to_cursor(hwnd, pwd_x, pwd_y);
-        }
+        let pwd_x = (0.5208 * game_w as f64) as i32;
+        let pwd_y = (0.4676 * game_h as f64) as i32;
+        align_hidden_window_to_cursor(hwnd, pwd_x, pwd_y);
         let lp_pwd = make_lparam(pwd_x, pwd_y);
         PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_pwd);
         thread::sleep(Duration::from_millis(30));
@@ -583,15 +786,22 @@ fn perform_login(hwnd: HWND, username: &str, password: &str) -> bool {
         PostMessageW(hwnd, WM_LBUTTONUP, 0, lp_pwd);
         thread::sleep(Duration::from_millis(60));
 
+        PostMessageW(hwnd, WM_KEYDOWN, 0x23, ((end_scan << 16) | 1) as LPARAM);
+        PostMessageW(hwnd, WM_KEYUP, 0x23, (0xC0000000u32 | (end_scan << 16) | 1) as isize);
+        thread::sleep(Duration::from_millis(15));
+        for _ in 0..24 {
+            PostMessageW(hwnd, WM_KEYDOWN, 0x08, ((bs_scan << 16) | 1) as LPARAM);
+            PostMessageW(hwnd, WM_KEYUP, 0x08, (0xC0000000u32 | (bs_scan << 16) | 1) as isize);
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(40));
         type_text_to_hwnd(hwnd, password);
         thread::sleep(Duration::from_millis(80));
 
         // 3. Submit via OK button + Enter
-        let ok_x = (0.5003 * game_w as f64) as i32;
-        let ok_y = (0.4980 * game_h as f64) as i32;
-        if IsWindowVisible(hwnd) == 0 {
-            align_hidden_window_to_cursor(hwnd, ok_x, ok_y);
-        }
+        let ok_x = (0.5000 * game_w as f64) as i32;
+        let ok_y = (0.4981 * game_h as f64) as i32;
+        align_hidden_window_to_cursor(hwnd, ok_x, ok_y);
         let lp_ok = make_lparam(ok_x, ok_y);
         PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_ok);
         thread::sleep(Duration::from_millis(30));
@@ -668,12 +878,8 @@ fn set_aion_audio_mute(mute: bool) -> bool {
     unsafe {
         if !hwnd.is_null() {
             GetWindowThreadProcessId(hwnd, &mut target_pid);
-            if mute {
-                PostMessageW(hwnd, WM_ACTIVATE, 0, 0);
-                PostMessageW(hwnd, WM_KILLFOCUS, 0, 0);
-            } else {
-                PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
-                PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+            if !mute {
+                focus_aion_window(hwnd, false);
             }
         }
 
@@ -771,6 +977,8 @@ fn set_aion_audio_mute(mute: bool) -> bool {
 
 // ── INPUT DISPATCHER ─────────────────────────────────────────────────────────
 
+static mut LAST_FOCUSED_HWND: HWND = null_mut();
+
 fn dispatch_event(event: &Value) -> bool {
     let ev_type = match event.get("type").and_then(|v| v.as_str()) {
         Some(t) => t,
@@ -805,8 +1013,7 @@ fn dispatch_event(event: &Value) -> bool {
         if let Some(ch_str) = event.get("char").or_else(|| event.get("key")).and_then(|v| v.as_str()) {
             if let Some(ch) = ch_str.encode_utf16().next() {
                 unsafe {
-                    PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
-                    PostMessageW(hwnd, WM_SETFOCUS, 0, 0);
+                    focus_aion_window(hwnd, false);
                     PostMessageW(hwnd, WM_CHAR, ch as WPARAM, 1);
                 }
                 return true;
@@ -818,7 +1025,7 @@ fn dispatch_event(event: &Value) -> bool {
     if ev_type == "logout_player" {
         unsafe {
             let esc_scan = MapVirtualKeyW(0x1B, 0);
-            PostMessageW(hwnd, WM_ACTIVATE, 1, 0);
+            focus_aion_window(hwnd, false);
             PostMessageW(hwnd, WM_KEYDOWN, 0x1B, ((esc_scan << 16) | 1) as LPARAM);
             PostMessageW(hwnd, WM_KEYUP, 0x1B, (0xC0000000u32 | (esc_scan << 16) | 1) as isize);
         }
@@ -845,18 +1052,12 @@ fn dispatch_event(event: &Value) -> bool {
     };
 
     let lp = make_lparam(x, y);
-    let mut pt = POINT { x, y };
-    unsafe { ClientToScreen(hwnd, &mut pt) };
 
     match ev_type {
         "mousemove" => unsafe {
-            if is_visible {
-                SetCursorPos(pt.x, pt.y);
-                let dx = event.get("deltaX").or_else(|| event.get("movementX")).and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
-                let dy = event.get("deltaY").or_else(|| event.get("movementY")).and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
-                if dx != 0 || dy != 0 {
-                    mouse_event(MOUSEEVENTF_MOVE, dx as DWORD, dy as DWORD, 0, 0);
-                }
+            if LAST_FOCUSED_HWND != hwnd {
+                focus_aion_window(hwnd, is_visible);
+                LAST_FOCUSED_HWND = hwnd;
             } else {
                 align_hidden_window_to_cursor(hwnd, x, y);
             }
@@ -869,70 +1070,43 @@ fn dispatch_event(event: &Value) -> bool {
         },
         "mousedown" => unsafe {
             focus_aion_window(hwnd, is_visible);
-            if is_visible {
-                SetCursorPos(pt.x, pt.y);
-            } else {
-                align_hidden_window_to_cursor(hwnd, x, y);
-            }
-            // Ensure Aion UI updates hover widget at (x, y) prior to button down
+            LAST_FOCUSED_HWND = hwnd;
+            align_hidden_window_to_cursor(hwnd, x, y);
+            // Ensure Aion UI updates g_mouseX / g_mouseY hover widget at (x, y) prior to button down
             PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp);
 
             let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
             if btn == 2 {
-                if is_visible {
-                    mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
-                }
                 PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lp);
             } else if btn == 1 {
-                if is_visible {
-                    mouse_event(MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, 0);
-                }
                 PostMessageW(hwnd, WM_MBUTTONDOWN, MK_MBUTTON, lp);
             } else {
-                if is_visible {
-                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-                }
                 PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp);
             }
         },
         "mouseup" => unsafe {
-            if is_visible {
-                SetCursorPos(pt.x, pt.y);
-            } else {
-                align_hidden_window_to_cursor(hwnd, x, y);
-            }
+            align_hidden_window_to_cursor(hwnd, x, y);
+            PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp);
             let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
             if btn == 2 {
-                if is_visible {
-                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
-                }
                 PostMessageW(hwnd, WM_RBUTTONUP, 0, lp);
             } else if btn == 1 {
-                if is_visible {
-                    mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, 0);
-                }
                 PostMessageW(hwnd, WM_MBUTTONUP, 0, lp);
             } else {
-                if is_visible {
-                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-                }
                 PostMessageW(hwnd, WM_LBUTTONUP, 0, lp);
             }
         },
         "wheel" => unsafe {
-            if !is_visible {
-                align_hidden_window_to_cursor(hwnd, x, y);
-            }
+            align_hidden_window_to_cursor(hwnd, x, y);
+            PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp);
             let delta = event.get("deltaY").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let wheel_amt = if delta.abs() <= 10.0 { (-delta * 120.0) as i32 } else { -delta as i32 };
-            if is_visible {
-                mouse_event(MOUSEEVENTF_WHEEL, 0, 0, wheel_amt as DWORD, 0);
-            }
             let wp = ((wheel_amt as i16 as u16 as u32) << 16) as usize;
             PostMessageW(hwnd, WM_MOUSEWHEEL, wp, lp);
         },
         "keydown" | "keyup" => unsafe {
             focus_aion_window(hwnd, is_visible);
+            LAST_FOCUSED_HWND = hwnd;
             let ctrl = event.get("ctrlKey").and_then(|v| v.as_bool()).unwrap_or(false);
             let alt = event.get("altKey").and_then(|v| v.as_bool()).unwrap_or(false);
 
@@ -956,15 +1130,9 @@ fn dispatch_event(event: &Value) -> bool {
             if key_code > 0 {
                 let scan = MapVirtualKeyW(key_code, 0);
                 if ev_type == "keydown" {
-                    if is_visible {
-                        keybd_event(key_code as u8, scan as u8, 0, 0);
-                    }
                     let lp_k = (1 | (scan << 16)) as LPARAM;
                     PostMessageW(hwnd, WM_KEYDOWN, key_code as WPARAM, lp_k);
                 } else {
-                    if is_visible {
-                        keybd_event(key_code as u8, scan as u8, 2, 0); // KEYEVENTF_KEYUP
-                    }
                     let lp_k = (1u32 | (scan << 16) | (1u32 << 30) | (1u32 << 31)) as isize;
                     PostMessageW(hwnd, WM_KEYUP, key_code as WPARAM, lp_k);
                 }
@@ -1400,6 +1568,7 @@ fn stream_frames(fps: u32) {
 // ── MAIN ENTRY POINT ─────────────────────────────────────────────────────────
 
 fn main() {
+    ensure_interactive_desktop();
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 || args[1] == "--help" || args[1] == "-h" || args[1] == "help" {
         println!("Aion Native Bridge v{} (Lost Academy Group)", env!("CARGO_PKG_VERSION"));

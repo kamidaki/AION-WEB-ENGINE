@@ -367,21 +367,29 @@ export class AionScene {
 
     // Release mouse and reset input state on window focus loss (Requirement 1.2.7)
     window.addEventListener('blur', () => {
+      const wasDragging = this.isDragging;
       this.isDragging = false;
       if (document.exitPointerLock && document.pointerLockElement) {
         try { document.exitPointerLock(); } catch {}
       }
-      if (this.engineMode === 'LIVE_GAME') {
+      if (wasDragging && this.engineMode === 'LIVE_GAME') {
+        const rect = this.canvas.getBoundingClientRect();
+        const normX = rect.width > 0 ? Math.max(0, Math.min(1, (this.lastMouseX - rect.left) / rect.width)) : 0.5;
+        const normY = rect.height > 0 ? Math.max(0, Math.min(1, (this.lastMouseY - rect.top) / rect.height)) : 0.5;
         this._dispatchInputToHost({
           type: 'mouseup',
           button: 0,
           buttons: 0,
+          normX,
+          normY,
           timestamp: Date.now()
         });
         this._dispatchInputToHost({
           type: 'mouseup',
           button: 2,
           buttons: 0,
+          normX,
+          normY,
           timestamp: Date.now()
         });
       }
