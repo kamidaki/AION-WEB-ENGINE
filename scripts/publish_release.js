@@ -145,9 +145,8 @@ async function main() {
     }
   }
 
-  // Assets to upload
+  // Assets to upload (GitHub replaces spaces with dots, so Aion.Web.Port.exe is the canonical asset)
   const filesToUpload = [
-    'Aion Web Port.exe',
     'Aion.Web.Port.exe',
     'aion_bridge.exe',
     'AION-WEB-ENGINE-v1.1.1-windows-x64.zip',
@@ -162,9 +161,10 @@ async function main() {
       continue;
     }
 
-    // Check if asset already exists on the release and delete it before uploading
-    if (release.assets && release.assets.length > 0) {
-      const existingAsset = release.assets.find(a => a.name === fileName);
+    // Always fetch fresh release info to know current asset list
+    const freshRelease = await requestJson('GET', `https://api.github.com/repos/${OWNER}/${REPO}/releases/${release.id}`);
+    if (freshRelease.assets && freshRelease.assets.length > 0) {
+      const existingAsset = freshRelease.assets.find(a => a.name === fileName);
       if (existingAsset) {
         console.log(`[PUBLISHER] Deleting old asset ${fileName} (ID ${existingAsset.id})...`);
         await requestJson('DELETE', `https://api.github.com/repos/${OWNER}/${REPO}/releases/assets/${existingAsset.id}`);
