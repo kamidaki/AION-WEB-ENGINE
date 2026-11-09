@@ -1776,7 +1776,7 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
         let stride = width * 4;
 
         // Use native WIC SIMD JPEG encoder (8ms @ 1080p, zero byte copies)
-        let mut jpeg_buf = vec![0u8; (width * height).min(1024 * 1024) as usize];
+        let mut jpeg_buf = vec![0u8; (width * height).max(2 * 1024 * 1024) as usize];
         let bytes_written = wic_encode_bgra_to_jpeg(
             pixel_ptr,
             width,
@@ -1864,7 +1864,7 @@ fn capture_window_gdi() -> Option<Vec<u8>> {
         ReleaseDC(hwnd, hwnd_dc);
 
         let stride = (width * 4) as u32;
-        let mut jpeg_buf = vec![0u8; (width * height).min(1024 * 1024) as usize];
+        let mut jpeg_buf = vec![0u8; (width * height).max(2 * 1024 * 1024) as usize];
         let bytes_written = wic_encode_bgra_to_jpeg(
             buffer.as_ptr(),
             width as u32,

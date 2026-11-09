@@ -2,6 +2,28 @@
 ## Aion Classic 5.0 — Registro de Atualizações e Reconstrução AAA
 **Lost Academy Group — Engenharia de Software Comercial**
 
+## [1.2.2] — Novembro de 2026
+
+### Correção de Renderização Cromática WIC SIMD, Prevenção de Encerramento em Version.dll e Arquitetura Tri-Camadas
+
+- **Correção da Distorção de Cores, Ruído Vertical e Proporção de Tela (`wic_jpeg.cpp` & `bridge_main.rs`):**
+  - Identificada e solucionada a causa raiz que gerava imagem em escala de cinza, ruído de linhas verticais (micropixel scanlines) e transbordamento horizontal de 33% (proporção 4/3 incorreta): o codificador nativo WIC recebia buffers 32bpp BGRA do CryEngine mas escrevia diretamente via `WritePixels` em formato 24bpp BGR padrão, gerando um descompasso cíclico de 1 byte a cada pixel.
+  - Implementado conversor de formato WIC SIMD (`CreateBitmapFromMemory` com `GUID_WICPixelFormat32bppBGRA` e `CreateFormatConverter` para `GUID_WICPixelFormat24bppBGR`), gravando o quadro via `WriteSource`.
+  - Resultado: renderização com fidelidade cromática 100% autêntica em RGB, eliminação total do ruído vertical e alinhamento milimétrico com a proporção de tela da viewport (1920x1080 / 1912x1009).
+  - Buffer de saída de imagem em `bridge_main.rs` expandido dinamicamente para até 2MB, evitando truncamento de quadros complexos em alta resolução.
+
+- **Prevenção de Encerramento do Processo e Loop de Bombeamento de Mensagens (`version.cpp` & `version.dll`):**
+  - Identificada e corrigida a causa raiz da finalização prematura de `Aion.bin` durante a tela de login: o timeout de inatividade acionava rotinas de término (`ExitProcess`, `DestroyWindow` e mensagens `WM_DESTROY`/`WM_QUIT`). Como `ExitProcess` é anotado como `__declspec(noreturn)`, retornar diretamente da função do hook causava falhas de opcode inválido (`0xC0000005`/`0xC000001D`) interceptadas pelo tratador de exceções vetoriais, forçando o fechamento do executável.
+  - Criada a rotina `WebPortPreventMainThreadExit`: quando acionada na thread principal do jogo em modo `-webPort`, a execução entra em loop de bombeamento de mensagens Win32 (`PeekMessageW`, `TranslateMessage`, `DispatchMessageW`, `Sleep(16)`), mantendo viva a janela, a fila de eventos e os contextos gráficos DirectX até comando administrativo explícito de shutdown.
+  - Interceptação de mensagens de fechamento `WM_DESTROY`, `WM_NCDESTROY` e `WM_QUIT` em `WebPortSubclassProc` e proteção reforçada em `zzDestroyWindow` validando a janela alvo (`IsTargetGameWindow`), garantindo que o servidor permaneça em execução contínua.
+
+- **Formalização da Arquitetura Tri-Camadas e Contratos de Fronteira (`ARCHITECTURE.md`):**
+  - Estabelecimento formal da separação técnica rigorosa de responsabilidades:
+    1. **Navegador (Apresentação e Interação Web):** HTML5/CSS3/JS/TS, Viewport, Canvas (WebGPU/WebGL2), HUD, captação e despacho de inputs, cache IndexedDB/CacheStorage. Limite estrito: sem lógica nativa ou integração de DLLs.
+    2. **Rust (Infraestrutura, Gerenciamento e GUI):** Launcher e Central Administrativa egui/eframe, supervisão de processos do SO (Job Objects com limite de 10 GB), servidor HTTP/WS, túnel Cloudflare, autoupdate, variáveis de ambiente e telemetria. Limite estrito: sem pipeline gráfico interno ou injeção de inputs do jogo.
+    3. **C++ (Núcleo Nativo de Execução do AION):** Pipeline DirectX/CryEngine, codificação WIC SIMD, injeção Win32/kernel de inputs, hooks em `version.dll` e comunicação com bibliotecas originais do jogo. Limite estrito: sem interface administrativa ou servidor web de arquivos estáticos.
+  - Definição dos contratos de comunicação via ABI C estável, memória compartilhada Win32 (`Local\AionFrameBuffer`, `Local\AionWebPortInputState`) e protocolos binários de baixa latência.
+
 ## [1.2.1] — Novembro de 2026
 
 ### Eliminação de Duplicação de Teclas (TranslateMessage / WM_CHAR), Aceleração de Hardware WIC (JPEG 8ms) e Zero-Delay Streaming

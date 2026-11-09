@@ -90,14 +90,42 @@ extern "C" int wic_encode_bgra_to_jpeg(
     pFrame->Initialize(pPropertyBag);
     pFrame->SetSize(width, height);
 
-    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
-    pFrame->SetPixelFormat(&format);
+    WICPixelFormatGUID targetFormat = GUID_WICPixelFormat24bppBGR;
+    pFrame->SetPixelFormat(&targetFormat);
 
     uint32_t bufferSize = stride * height;
-    hr = pFrame->WritePixels(height, stride, bufferSize, (BYTE*)pBgra);
-    if (SUCCEEDED(hr)) {
-        pFrame->Commit();
-        pEncoder->Commit();
+    IWICBitmap* pBitmap = nullptr;
+    hr = g_pWicFactory->CreateBitmapFromMemory(
+        width,
+        height,
+        GUID_WICPixelFormat32bppBGRA,
+        stride,
+        bufferSize,
+        (BYTE*)pBgra,
+        &pBitmap
+    );
+
+    IWICFormatConverter* pConverter = nullptr;
+    if (SUCCEEDED(hr) && pBitmap) {
+        hr = g_pWicFactory->CreateFormatConverter(&pConverter);
+        if (SUCCEEDED(hr) && pConverter) {
+            hr = pConverter->Initialize(
+                pBitmap,
+                GUID_WICPixelFormat24bppBGR,
+                WICBitmapDitherTypeNone,
+                NULL,
+                0.0,
+                WICBitmapPaletteTypeCustom
+            );
+        }
+    }
+
+    if (SUCCEEDED(hr) && pConverter) {
+        hr = pFrame->WriteSource(pConverter, NULL);
+        if (SUCCEEDED(hr)) {
+            pFrame->Commit();
+            pEncoder->Commit();
+        }
     }
 
     int encodedBytes = 0;
@@ -115,6 +143,9 @@ extern "C" int wic_encode_bgra_to_jpeg(
             }
         }
     }
+
+    if (pConverter) pConverter->Release();
+    if (pBitmap) pBitmap->Release();
 
     if (pPropertyBag) pPropertyBag->Release();
     pFrame->Release();

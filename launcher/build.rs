@@ -1,5 +1,6 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows" {
+        println!("cargo:rerun-if-changed=src/wic_jpeg.cpp");
         cc::Build::new()
             .cpp(true)
             .file("src/wic_jpeg.cpp")

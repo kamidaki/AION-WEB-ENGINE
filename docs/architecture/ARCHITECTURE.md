@@ -83,3 +83,99 @@ flowchart TB
 - **Caça Automática de Portas:** Varredura dinâmica entre as portas 3000 e 3050 em caso de colisões (`EADDRINUSE`), com sincronização imediata com a interface gráfica e clientes conectados.
 - **Blindagem Anti-Spoofing de Proxy:** Bloqueio de cabeçalhos `CF-Connecting-IP` originados de estações da rede local, aceitando proxies exclusivamente em `127.0.0.1` e faixas CIDR legítimas da Cloudflare Edge.
 
+---
+
+## 3. Estrutura Tri-Camadas e Contratos de Fronteira Tecnológica
+
+A engenharia do sistema estabelece uma separação rigorosa de responsabilidades entre três camadas tecnológicas fundamentais: **Navegador**, **Rust** e **C++**. Cada tecnologia opera estritamente dentro de seu domínio técnico, sem usurpar ou duplicar funções das demais camadas.
+
+```mermaid
+flowchart LR
+    subgraph Layer1 ["1. Navegador (Web)"]
+        direction TB
+        DOM["HTML5 / CSS3 / HUD"]
+        WebCanvas["Canvas WebGPU / WebGL2"]
+        InputCap["Captura de Eventos DOM"]
+        LocalCache["IndexedDB / CacheStorage"]
+    end
+
+    subgraph Layer2 ["2. Rust (Infraestrutura)"]
+        direction TB
+        LauncherGUI["GUI Desktop (egui/eframe)"]
+        ProcSupervisor["Supervisão de Processos"]
+        HttpServer["Servidor HTTP / WebSocket"]
+        Cloudflare["Túnel Cloudflare & Rede"]
+        AutoUpdate["Autoupdate & Telemetria"]
+    end
+
+    subgraph Layer3 ["3. C++ (Núcleo Nativo AION)"]
+        direction TB
+        CryDX["Pipeline DirectX / CryEngine"]
+        WIC["WIC SIMD Color / Frame Encoder"]
+        InputInjection["Injeção Win32 / Kernel Input"]
+        VersionHook["version.dll / Detours Hooks"]
+        ClientLibs["Game.dll / CrySystem.dll"]
+    end
+
+    Layer1 <-->|"Inputs / Apresentação Gráfica"| Layer3
+    Layer2 <-->|"Supervisão / ABI C / Memória Comp."| Layer3
+    Layer1 <-->|"HTTP / WS / Sessões / Config"| Layer2
+```
+
+### 3.1 NAVEGADOR — Interface Web e Execução Visual
+O navegador é responsável exclusivamente pela camada de apresentação visual e interação do usuário:
+- **Interface e Elementos de Apresentação:** Estrutura HTML5, folhas de estilo CSS3 e controladores JavaScript/TypeScript.
+- **Apresentação Gráfica:** Viewport Web, elemento Canvas e renderização dos quadros e recursos gerados pelo núcleo nativo via WebGPU / WebGL 2.0.
+- **Interface de Usuário (HUD e Menus):** HUD original, caixas de diálogo, inventários, barras de habilidades e elementos gráficos de tela.
+- **Captação de Eventos de Entrada:** Escuta de eventos nativos do DOM para teclado (`keydown`/`keyup`), mouse (`mousemove`, `mousedown`, `mouseup`, `wheel`) e controles/gamepads.
+- **Encaminhamento de Entradas:** Serialização de baixa latência e encaminhamento imediato dos inputs para o núcleo C++ através da interface de comunicação definida.
+- **Gerenciamento de Viewport:** Redimensionamento responsivo, fullscreen dinâmico e adaptação às dimensões do dispositivo.
+- **Comunicação Web:** Troca de mensagens de infraestrutura com os serviços de orquestração para obtenção de metadados e configuração de sessão.
+- **Armazenamento e Cache Local:** Persistência de preferências de interface e cache de recursos estáticos via IndexedDB e CacheStorage quando apropriado.
+
+**Limite Estrito do Navegador:** O navegador não executa lógica interna do CryEngine, compilação de código nativo, manipulação de ponteiros de memória do jogo nem integração direta com DLLs. Ele atua como terminal de alta fidelidade para apresentação do conteúdo processado pelo núcleo C++.
+
+### 3.2 RUST — Gerenciamento, Infraestrutura e GUI
+Rust é responsável pela fundação operacional, governança de processos e interface de administração do sistema:
+- **Interface Gráfica de Gestão (GUI):** Interface nativa Obsidian Glassmorphism desenvolvida com framework `egui` / `eframe` no executável `Aion Web Port.exe`.
+- **Supervisão do Ciclo de Vida:** Inicialização, monitoramento de saúde e encerramento controlado de todos os processos da solução (`node.exe`, `Aion.bin`).
+- **Governança de Recursos do SO:** Gestão de limites de memória (teto de 10 GB) e contenção de consumo via Windows Job Objects e Linux cgroups v2 com prevenção a processos órfãos (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`).
+- **Serviços de Rede e Infraestrutura:** Servidor HTTP/HTTPS, roteamento WebSocket, resolução mDNS e integração com túneis Cloudflare.
+- **Gerenciamento de Configuração:** Manipulação de variáveis de ambiente (`.env`), parâmetros de rede, alocação dinâmica de portas (3000-3050) e certificados TLS.
+- **Monitoramento e Telemetria:** Coleta em tempo real de consumo de CPU, memória RAM, latência e estatísticas de jogadores conectados.
+- **Painel Administrativo e Fila de Espera:** Governança de tickets, liberação de jogadores e auditoria operacional.
+- **Distribuição e Atualizações:** Sistema de autoupdate com verificação e aplicação de patches via GitHub Releases.
+- **Supervisão do Módulo C++:** Invocação e monitoramento de `aion_bridge.exe` e `Aion.bin`, gerindo sua inicialização com parâmetros apropriados (`-webPort`).
+
+**Limite Estrito de Rust:** Rust não implementa o pipeline gráfico interno do CryEngine, rotinas de renderização DirectX, injeção de mensagens na janela Win32 do jogo, hooks de DLL ou lógica de jogabilidade nativa.
+
+### 3.3 C++ — Núcleo Nativo de Execução do AION
+C++ nativo Windows é responsável por toda a infraestrutura técnica vinculada à execução real do cliente Aion Classic:
+- **Pipeline Gráfico e Renderização Nativa:** Criação e manutenção de contextos gráficos DirectX/CryEngine, processamento de geometria, shaders e buffers de vídeo.
+- **Conversão de Formato e Codificação de Quadros:** Extração dos buffers de tela do CryEngine e codificação via Windows Imaging Component (WIC) com aceleração SIMD AVX2 (`wic_jpeg.cpp`), garantindo fidelidade cromática 24bpp BGR a partir de fontes 32bpp BGRA sem distorções de proporção ou ruído vertical.
+- **Processamento e Injeção de Entradas:** Recepção dos eventos oriundos da camada Web e injeção atômica no CryEngine via mensagens Win32 (`PostMessageW`, `SendMessageW`, `WM_KEYDOWN`, `WM_KEYUP`, `WM_CHAR`) e sincronização instantânea através da memória compartilhada `Local\AionWebPortInputState`.
+- **Alinhamento em Kernel-Space:** Reposicionamento atômico de janelas offscreen via `SetWindowPos` garantindo precisão matemática para `GetCursorPos` e `ScreenToClient` em modo headless.
+- **Interceptação e Proteção com Version.dll:** Hooking em nível de binário via Microsoft Detours interceptando `ExitProcess`, `TerminateProcess`, `RtlExitUserProcess` e `NtTerminateProcess`. Em modo `-webPort`, a thread principal executa loop contínuo de bombeamento de mensagens (`WebPortPreventMainThreadExit`) mantendo janelas e contextos gráficos vivos contra timeouts de inatividade do CryEngine.
+- **Interoperabilidade com DLLs Originais:** Carregamento seguro e comunicação com as bibliotecas autênticas do cliente (`Game.dll`, `CrySystem.dll`, `CryNetwork.dll`, `CryPhysics.dll`).
+- **Gerenciamento de Memória Nativa e Threads:** Alocação de memória de baixa latência e execução multithread segura para o motor do jogo.
+
+**Limite Estrito de C++:** C++ não assume tarefas de interface gráfica administrativa de usuário, gerenciamento de túneis Cloudflare, autoupdate de aplicação ou gerenciamento de servidores web de arquivos estáticos.
+
+### 3.4 Contratos de Comunicação entre Camadas
+
+A interoperabilidade entre as três camadas fundamenta-se em contratos com fronteiras explícitas e tipos primitivos de dados:
+
+1. **Navegador ↔ C++:**
+   - **Inputs:** Eventos serializados em formato binário de 8 bytes despachados via canal direto ou WebSocket, convertidos em mensagens Win32 pelo bridge C++.
+   - **Quadros de Vídeo:** Buffers compactados em JPEG/SIMD entregues em memória compartilhada / stream direto, decodificados no navegador via `createImageBitmap` e transferidos diretamente para texturas WebGPU/WebGL2 sem repassagem por camadas intermediárias.
+
+2. **Rust ↔ C++:**
+   - **Ciclo de Vida e Supervisão:** Rust instancia os binários C++ vinculando-os ao Windows Job Object e monitora seus identificadores de processo (PID) e códigos de saída.
+   - **Memória Compartilhada e Sincronização:** Memória compartilhada Win32 (`Local\AionFrameBuffer`, `Local\AionWebPortInputState`) e eventos nomeados Win32 (`Local\AionWebPortReturnToLoginEvent`).
+   - **ABI C Estável:** Funções exportadas com convenção `extern "C"` e tipos de tamanho fixo (`uint32_t`, `const uint8_t*`) para chamadas diretas quando vinculadas estaticamente.
+
+3. **Navegador ↔ Rust:**
+   - **Serviços HTTP/REST e WebSocket:** Troca de dados de autenticação, provisionamento de sessões de usuário, handshake de parâmetros operacionais e telemetria de conectividade.
+   - **Isolamento de Sessão:** Controle de acesso por chave de sessão com isolamento estrito prevenindo colisões ou visibilidade cruzada entre clientes.
+
+
