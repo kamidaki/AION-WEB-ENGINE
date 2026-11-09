@@ -20,6 +20,7 @@ webport-vMAJOR.MINOR.PATCH
 - `webport-v1.1.0` (Nova funcionalidade compatível)
 - `webport-v1.1.3` (Restauração completa de input nativo, CoreAudio AFK, Sheikah Terminal e otimização Rust)
 - `webport-v1.1.4` (Correção definitiva de hit-testing `r_Fullscreen` em `Game.dll`, hover, cliques e digitação sem sequestro de cursor)
+- `webport-v1.2.0` (AAA+ Directive: input sub-ms, 3D raycast, 120 FPS, WebGPU/WebGL2, multi-sessão 100+ e proteção Version.dll)
 - `webport-v2.0.0` (Mudança estrutural incompatível)
 
 ### 1.2 Canais Não Finais e Experimentais (Ignorados pelo Canal Estável)

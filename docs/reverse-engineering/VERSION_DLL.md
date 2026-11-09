@@ -79,28 +79,63 @@ static BOOL WINAPI zzShowWindow(HWND hWnd, int nCmdShow) {
 }
 ```
 
-### 2.3 Interceptação de `ExitProcess` e `TerminateProcess`
-Para proteger o processo hospedeiro quando um jogador fecha o navegador ou desconecta:
+### 2.3 Interceptação de `ExitProcess`, `TerminateProcess`, `RtlExitUserProcess` e `NtTerminateProcess`
+Para proteger o processo hospedeiro quando um jogador fecha o navegador ou desconecta em modo multi-sessão:
 
 ```cpp
-static decltype(ExitProcess)* real_ExitProcess = ExitProcess;
-static void WINAPI zzExitProcess(UINT uExitCode) {
-    if (s_isWebPort) {
-        // Falhas críticas e crashes (código != 0) são repassados ao sistema operacional
-        if (uExitCode != 0) {
-            OutputDebugStringA("[AION_VERSION_DLL] WebPort: Fatal non-zero exit code. Forwarding to ExitProcess.\n");
-            real_ExitProcess(uExitCode);
-            return;
-        }
+// Estrutura de memória compartilhada de entrada e governança de sessão (1024 bytes)
+struct AionWebPortInputState {
+    uint32_t magic;                    // 0x57454250 ('WEBP')
+    uint32_t version;                  // 2
+    uint32_t focusIsolated;            // 1 se a janela do jogo detém o foco
+    int32_t  virtualX;                 // Coordenada X virtual do mouse
+    int32_t  virtualY;                 // Coordenada Y virtual do mouse
+    uint32_t mouseButtons;             // Bitmask (1=L, 2=R, 4=M)
+    uint32_t modifiers;                // Shift, Ctrl, Alt
+    uint8_t  keyStates[256];           // Tabela de 256 teclas virtuais Win32
+    uint32_t returnToLoginRequested;   // 1 se logout de jogador foi interceptado
+    uint32_t exitInterceptCount;       // Contador de tentativas de encerramento
+    uint32_t adminShutdownAllowed;     // 1 para permitir shutdown legítimo
+    uint32_t lastExitCode;             // Código de saída interceptado
+    char     activeSessionId[64];      // ID da sessão ativa
+    uint8_t  reserved[684];
+};
 
-        // Logout limpo de usuário (uExitCode == 0):
-        // ExitProcess é [[noreturn]]; retornar corromperia a pilha do chamador.
-        // Em vez disso, finaliza a thread chamadora preservando o processo compartilhado Aion.bin.
-        OutputDebugStringA("[AION_VERSION_DLL] WebPort: Intercepted clean ExitProcess(0). Preserving shared host.\n");
-        ExitThread(0);
-        return;
+static bool HandleSharedProcessExitAttempt(UINT uExitCode, const char* functionName) {
+    if (!g_isWebPortMode) return false;
+
+    // Se encerramento administrativo foi autorizado, permite o encerramento real do processo
+    if (g_pSharedState && g_pSharedState->adminShutdownAllowed == 1) return false;
+    HANDLE hAdminEvent = OpenEventW(SYNCHRONIZE, FALSE, L"Local\\AionWebPortAdminShutdown");
+    if (hAdminEvent) { CloseHandle(hAdminEvent); return false; }
+
+    // Intercepta encerramento individual provocado por saída de jogador
+    if (g_pSharedState) {
+        g_pSharedState->exitInterceptCount++;
+        g_pSharedState->returnToLoginRequested = 1;
+        g_pSharedState->lastExitCode = uExitCode;
     }
-    real_ExitProcess(uExitCode);
+
+    HANDLE hLoginEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\AionWebPortReturnToLoginEvent");
+    if (hLoginEvent) {
+        SetEvent(hLoginEvent);
+        CloseHandle(hLoginEvent);
+    }
+
+    // Se for worker thread secundária, finaliza apenas a thread chamadora
+    DWORD mainThreadId = GetMainThreadId();
+    if (GetCurrentThreadId() != mainThreadId) {
+        ExitThread(0);
+        return true;
+    }
+
+    // Se for a main thread da UI, drena mensagens e preserva o loop da engine
+    MSG msg;
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return true;
 }
 ```
 
@@ -110,9 +145,16 @@ Exportação pública para que o servidor Node.js ou ferramentas administrativas
 ```cpp
 extern "C" __declspec(dllexport) void WINAPI RequestHostShutdown(UINT uExitCode) {
     OutputDebugStringA("[AION_VERSION_DLL] WebPort: Administrative Host Shutdown requested.\n");
+    if (g_pSharedState) {
+        g_pSharedState->adminShutdownAllowed = 1;
+    }
     if (real_ExitProcess) {
         real_ExitProcess(uExitCode);
     } else {
+        ExitProcess(uExitCode);
+    }
+}
+```
         ExitProcess(uExitCode);
     }
 }

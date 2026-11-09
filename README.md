@@ -7,7 +7,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/AION-WEB_ENGINE-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Aion Web Engine" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.1.4_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.1.4 Stable" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.2.0_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.2.0 Stable" />
   <img src="https://img.shields.io/badge/Distribui%C3%A7%C3%A3o-BYOC_(Bring_Your_Own_Client)-f59e0b?style=for-the-badge&logo=shield&logoColor=white" alt="BYOC" />
   <img src="https://img.shields.io/badge/Idioma_Oficial-Portugu%C3%AAs_Brasil-6366f1?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR" />
 </p>
@@ -39,10 +39,12 @@ flowchart LR
 ```
 
 ### Principais Pilares Arquiteturais:
-1. **Render Abstraction Layer (RAL):** Renderização direta no navegador utilizando pipeline WebGPU nativo com fallback automático para WebGL 2.0.
-2. **Entrada de Latência Zero (Zero-Delay Bridge):** Mapeamento direto de coordenadas de tela e eventos de teclado/mouse via WebSocket para o processo hospedeiro.
-3. **Lock Estrito de Sessão Única:** Proteção contra sessões duplicadas (`ERR_SESSION_ALREADY_ACTIVE`), evitando clonagem de contas e múltiplas abas simultâneas.
-4. **Modo Dual da Version.dll:** Permite ao cliente funcionar tanto no modo convencional desktop (quando aberto diretamente) quanto em modo `-webPort` (janela offscreen, supressão de crashes por logout individual).
+1. **Render Abstraction Layer (RAL) de Alta Fidelidade:** Renderização direta no navegador utilizando pipeline WebGPU nativo com fallback automático para WebGL 2.0 (código legado WebGL 1.0 completamente removido), tone mapping ACES filmic, sRGB, normal mapping e filtro anisotrópico 16x.
+2. **Entrada de Latência Zero Sub-Milissegundo:** Memória compartilhada Win32 `Local\AionWebPortInputState` (1024 bytes) mantendo sincronismo instantâneo de estados de mouse, teclado e cursor com `version.dll`, daemon Rust (`aion_bridge.exe`) e Python bridge (< 0.25 ms de latência).
+3. **Interação 3D e Ground Click-to-Move:** Raycasting matemático de tela para o mundo 3D (`Mat4.screenToWorldRay`) com diferenciação hierárquica entre interface (UI), NPCs, jogadores, objetos interativos e terreno.
+4. **Isolamento de Foco e Multi-Monitor:** Bloqueio imediato de eventos de entrada e liberação de teclas ao perder o foco da janela ou aba (`window.blur`, `visibilitychange`), impedindo comandos acidentais no segundo monitor.
+5. **Arquitetura Multi-Sessão (100+ Jogadores Concorrentes):** Isolamento integral de inventário, progresso, câmera, entrada e posição por sessão com barreira estrita contra acesso cruzado (`ERR_CROSS_SESSION_FORBIDDEN`).
+6. **Modo Dual e Proteção de Processo da Version.dll:** Interceptação segura via Detours de `ExitProcess`, `TerminateProcess`, `RtlExitUserProcess` e `NtTerminateProcess`, protegendo o PID compartilhado de `Aion.bin` contra finalização indevida em saídas individuais de jogadores.
 
 ---
 
@@ -156,7 +158,7 @@ O executável inclui suporte ao motor `GitHubUpdater`, que consulta lançamentos
 | **Emulador & DLL** | [`docs/reverse-engineering/EMULATOR_COMPATIBILITY.md`](docs/reverse-engineering/EMULATOR_COMPATIBILITY.md) | Contrato Java e exemplos de integração. |
 | **Version.dll** | [`docs/reverse-engineering/VERSION_DLL.md`](docs/reverse-engineering/VERSION_DLL.md) | Hooks C++ e modos de execução. |
 | **UI Customizada** | [`docs/distribution/ui-custom/README.md`](docs/distribution/ui-custom/README.md) | Pacote de interface `z_UI_WebPort.pak`. |
-| **Testes** | [`docs/testing/TESTING.md`](docs/testing/TESTING.md) | Suíte de testes automatizados (97 testes). |
+| **Testes** | [`docs/testing/TESTING.md`](docs/testing/TESTING.md) | Suíte de testes automatizados (105 testes). |
 | **Releases** | [`docs/releases/RELEASE_PROCESS.md`](docs/releases/RELEASE_PROCESS.md) | Fluxo oficial de versionamento e publicação. |
 | **Rede & Cloudflare** | [`docs/networking/CLOUDFLARE.md`](docs/networking/CLOUDFLARE.md) | Ingress com túneis Argo e proteção WAF. |
 | **Perfis & Idiomas** | [`docs/profiles/COMPATIBILITY_PROFILES.md`](docs/profiles/COMPATIBILITY_PROFILES.md) | Compatibilidade de clientes e parâmetros de idioma. |

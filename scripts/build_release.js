@@ -6,11 +6,15 @@ import { execSync } from 'child_process';
 const ROOT_DIR = process.cwd();
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf-8'));
+const VERSION = pkg.version;
+const TAG = `webport-v${VERSION}`;
+
 if (!fs.existsSync(DIST_DIR)) {
   fs.mkdirSync(DIST_DIR, { recursive: true });
 }
 
-console.log('[RELEASE BUILDER] Compiling Rust binaries (aion_web_port & aion_bridge)...');
+console.log(`[RELEASE BUILDER] Compiling Rust binaries (aion_web_port & aion_bridge) for v${VERSION}...`);
 execSync('cargo build --release --manifest-path launcher/Cargo.toml', { stdio: 'inherit' });
 
 const bridgeBin = path.join(ROOT_DIR, 'launcher', 'target', 'release', 'aion_bridge.exe');
@@ -25,7 +29,7 @@ fs.copyFileSync(launcherBin, path.join(ROOT_DIR, 'Aion Web Port.exe'));
 fs.copyFileSync(launcherBin, path.join(DIST_DIR, 'Aion Web Port.exe'));
 fs.copyFileSync(launcherBin, path.join(DIST_DIR, 'Aion.Web.Port.exe'));
 
-const zipName = 'AION-WEB-ENGINE-v1.1.4-windows-x64.zip';
+const zipName = `AION-WEB-ENGINE-v${VERSION}-windows-x64.zip`;
 const zipPath = path.join(DIST_DIR, zipName);
 if (fs.existsSync(zipPath)) {
   fs.unlinkSync(zipPath);
@@ -56,8 +60,8 @@ console.log('  zip:              ', zipHash);
 
 // Update release_manifest.json
 const manifest = {
-  version: '1.1.4',
-  tag: 'webport-v1.1.4',
+  version: VERSION,
+  tag: TAG,
   releaseDate: new Date().toISOString(),
   channel: 'stable',
   minUpdaterVersion: '1.0.0',
@@ -87,4 +91,4 @@ const shaSums = [
 
 fs.writeFileSync(path.join(DIST_DIR, 'SHA256SUMS'), shaSums);
 
-console.log('[RELEASE BUILDER] Successfully built v1.1.4 distribution package!');
+console.log(`[RELEASE BUILDER] Successfully built v${VERSION} distribution package!`);
