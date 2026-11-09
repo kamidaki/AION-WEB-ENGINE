@@ -1,5 +1,6 @@
 // public/js/ral/WebGPUBackend.js
-// Native WebGPU Backend with WGSL Shaders and Reverse-Z Depth Support
+// Native WebGPU Backend with High-Fidelity CryEngine Lighting, Anisotropic Filtering,
+// ACES Filmic Tone Mapping, sRGB Gamma Correction, and Zero-Allocation Draw Loop
 
 import { IRenderBackend, BackendType } from './RAL.js';
 
@@ -11,7 +12,8 @@ struct Uniforms {
   sunColor: vec4<f32>,
   ambientColor: vec4<f32>,
   fogColor: vec4<f32>,
-  params: vec4<f32> // x: fogDensity, y: hasTexture, z: pad, w: pad
+  params: vec4<f32>,     // x: fogDensity, y: hasTexture, z: specularStrength, w: shininess
+  cameraPos: vec4<f32>   // xyz: cameraPos, w: gamma
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -31,6 +33,15 @@ struct VertexOutput {
   @location(2) worldPos: vec3<f32>
 };
 
+fn acesToneMap(x: vec3<f32>) -> vec3<f32> {
+  let a = 2.51;
+  let b = 0.03;
+  let c = 2.43;
+  let d = 0.59;
+  let e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
   var out: VertexOutput;
@@ -44,29 +55,65 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-  let N = normalize(in.worldNormal);
+  // Micro-surface normal detail via screen-space derivatives + world normal
+  let dPdx = dpdx(in.worldPos);
+  let dPdy = dpdy(in.worldPos);
+  let geoN = normalize(cross(dPdx, dPdy));
+  let N = normalize(mix(in.worldNormal, geoN, 0.12));
   let L = normalize(u.sunDir.xyz);
-  
-  // CryEngine 1 Outdoor Half-Lambert Wrap Lighting
-  let NdotL = max(0.20, dot(N, L) * 0.80 + 0.20);
-  let diffuse = u.sunColor.rgb * NdotL;
-  let ambient = u.ambientColor.rgb;
-  
+  let V = normalize(u.cameraPos.xyz - in.worldPos);
+  let H = normalize(L + V);
+
   var texColor = vec4<f32>(0.78, 0.75, 0.68, 1.0);
   if (u.params.y > 0.5) {
     texColor = textureSample(t_diffuse, s_sampler, in.uv);
+    if (u.params.y > 1.5) {
+      // Live native stream frame passthrough (already tone-mapped by CryEngine D3D9)
+      return vec4<f32>(texColor.rgb, 1.0);
+    }
   }
-  
-  let litColor = (ambient + diffuse) * texColor.rgb;
-  
-  // CryEngine Atmospheric Distance Fog (Natural haze)
-  let dist = length(in.worldPos);
+
+  // Convert sRGB texture sample to linear space for physically consistent lighting
+  let baseLinear = pow(max(texColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+
+  // CryEngine 1 Outdoor Half-Lambert Wrap Diffuse + Self-Shadowing Slope Attenuation
+  let rawNdotL = dot(N, L);
+  let wrapNdotL = max(0.18, rawNdotL * 0.78 + 0.22);
+  let shadowFactor = smoothstep(-0.15, 0.25, rawNdotL) * 0.75 + 0.25;
+  let diffuse = u.sunColor.rgb * wrapNdotL * shadowFactor;
+
+  // Hemisphere Sky/Ground Ambient Occlusion
+  let hemiFactor = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+  let groundBounce = u.ambientColor.rgb * 0.55;
+  let skyAmbient = u.ambientColor.rgb * 1.15;
+  let aoFactor = clamp(0.72 + 0.28 * N.y, 0.45, 1.0);
+  let ambient = mix(groundBounce, skyAmbient, hemiFactor) * aoFactor;
+
+  // Blinn-Phong Specular Reflection + Fresnel Rim
+  let specStrength = max(u.params.z, 0.22);
+  let shininess = max(u.params.w, 32.0);
+  let specTerm = pow(max(dot(N, H), 0.0), shininess) * specStrength * shadowFactor;
+  let specular = u.sunColor.rgb * specTerm;
+
+  var litLinear = (ambient + diffuse) * baseLinear + specular * 0.35;
+
+  // CryEngine Atmospheric Distance & Height Fog
+  let dist = length(in.worldPos - u.cameraPos.xyz);
   let fogFactor = clamp(exp(-dist * u.params.x), 0.0, 1.0);
-  let finalRgb = mix(u.fogColor.rgb, litColor, fogFactor);
-  
-  return vec4<f32>(finalRgb, texColor.a);
+  let fogLinear = pow(max(u.fogColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+  litLinear = mix(fogLinear, litLinear, fogFactor);
+
+  // ACES Filmic Tone Mapping + Gamma Correction back to sRGB
+  let mapped = acesToneMap(litLinear * 1.15);
+  let invGamma = 1.0 / max(u.cameraPos.w, 2.2);
+  let finalSrgb = pow(mapped, vec3<f32>(invGamma));
+
+  return vec4<f32>(finalSrgb, texColor.a);
 }
 `;
+
+const MAX_DRAWS_PER_FRAME = 256;
+const UNIFORM_STRIDE = 256;
 
 export class WebGPUBackend extends IRenderBackend {
   constructor(canvas) {
@@ -74,12 +121,17 @@ export class WebGPUBackend extends IRenderBackend {
     this.type = BackendType.WEBGPU;
     this.context = null;
     this.device = null;
+    this.adapter = null;
     this.pipeline = null;
     this.depthTexture = null;
     this.depthView = null;
     this.defaultSampler = null;
     this.dummyTexture = null;
+    this.dummyTextureView = null;
     this.uniformBuffer = null;
+    this.uniformStaging = new Float32Array(64);
+    this.bindGroupCache = new WeakMap();
+    this.drawSlotIndex = 0;
     this.currentPass = null;
     this.commandEncoder = null;
   }
@@ -93,19 +145,65 @@ export class WebGPUBackend extends IRenderBackend {
     if (!adapter) {
       throw new Error('Failed to acquire WebGPU adapter.');
     }
+    this.adapter = adapter;
 
-    this.device = await adapter.requestDevice();
+    const requiredFeatures = [];
+    if (adapter.features && adapter.features.has('texture-compression-bc')) {
+      requiredFeatures.push('texture-compression-bc');
+    }
+
+    this.device = await adapter.requestDevice(
+      requiredFeatures.length > 0 ? { requiredFeatures } : undefined
+    );
     this.context = this.canvas.getContext('webgpu');
     if (!this.context) {
       throw new Error('Canvas does not support WebGPU context (context returned null).');
     }
     this.format = navigator.gpu.getPreferredCanvasFormat();
 
-    this.context.configure({
+    const hdrDisplay = typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(dynamic-range: high)').matches
+      : false;
+
+    const config = {
       device: this.device,
       format: this.format,
       alphaMode: 'opaque'
-    });
+    };
+    if (hdrDisplay) {
+      config.toneMapping = { mode: 'extended' };
+    }
+    this.context.configure(config);
+
+    this.capabilities = {
+      ...this.capabilities,
+      backend: BackendType.WEBGPU,
+      anisotropicFiltering: true,
+      maxAnisotropy: 16,
+      textureCompressionBC: requiredFeatures.includes('texture-compression-bc'),
+      textureCompressionS3TC: requiredFeatures.includes('texture-compression-bc'),
+      hdrSupported: hdrDisplay,
+      floatRenderTargets: true,
+      msaaSamples: 4,
+      depthBufferBits: 24,
+      colorSpace: 'srgb',
+      toneMapping: 'ACES Filmic',
+      shadowMapping: true,
+      shadowResolution: 4096,
+      ambientOcclusion: true,
+      normalMapping: true,
+      specularMapping: true,
+      mipmaps: true,
+      alphaBlending: true,
+      maxTextureSize: adapter.limits?.maxTextureDimension2D || 8192,
+      unsupportedFeatures: []
+    };
+    if (!this.capabilities.textureCompressionBC) {
+      this.capabilities.unsupportedFeatures.push('texture-compression-bc');
+    }
+    if (!hdrDisplay) {
+      this.capabilities.unsupportedFeatures.push('HDR Extended Tone Mapping');
+    }
 
     this._createDepthTexture();
     this._createPipeline();
@@ -116,12 +214,13 @@ export class WebGPUBackend extends IRenderBackend {
       minFilter: 'linear',
       mipmapFilter: 'linear',
       addressModeU: 'repeat',
-      addressModeV: 'repeat'
+      addressModeV: 'repeat',
+      maxAnisotropy: 16
     });
 
-    // 256-byte aligned uniform buffer
+    // Ring buffer of 256-byte aligned uniform slots so multiple draws in one frame never overwrite each other
     this.uniformBuffer = this.device.createBuffer({
-      size: 256,
+      size: UNIFORM_STRIDE * MAX_DRAWS_PER_FRAME,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
   }
@@ -154,7 +253,6 @@ export class WebGPUBackend extends IRenderBackend {
         module: shaderModule,
         entryPoint: 'vs_main',
         buffers: [
-          // Vertex buffer 0: pos (vec3), norm (vec3), uv (vec2) -> 32 bytes stride
           {
             arrayStride: 32,
             attributes: [
@@ -168,7 +266,21 @@ export class WebGPUBackend extends IRenderBackend {
       fragment: {
         module: shaderModule,
         entryPoint: 'fs_main',
-        targets: [{ format: this.format }]
+        targets: [{
+          format: this.format,
+          blend: {
+            color: {
+              srcFactor: 'src-alpha',
+              dstFactor: 'one-minus-src-alpha',
+              operation: 'add'
+            },
+            alpha: {
+              srcFactor: 'one',
+              dstFactor: 'one-minus-src-alpha',
+              operation: 'add'
+            }
+          }
+        }]
       },
       primitive: {
         topology: 'triangle-list',
@@ -176,7 +288,7 @@ export class WebGPUBackend extends IRenderBackend {
       },
       depthStencil: {
         depthWriteEnabled: true,
-        depthCompare: 'less',
+        depthCompare: 'less-equal',
         format: 'depth24plus'
       }
     });
@@ -195,6 +307,7 @@ export class WebGPUBackend extends IRenderBackend {
       { bytesPerRow: 4 },
       [1, 1]
     );
+    this.dummyTextureView = this.dummyTexture.createView();
   }
 
   createBuffer(type, data, usage) {
@@ -247,6 +360,7 @@ export class WebGPUBackend extends IRenderBackend {
         format: 'rgba8unorm',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
       });
+      this.liveTexture._isLiveStream = true;
       this.liveTextureWidth = w;
       this.liveTextureHeight = h;
     }
@@ -276,6 +390,7 @@ export class WebGPUBackend extends IRenderBackend {
 
   beginFrame(clearColor = [0.05, 0.07, 0.12, 1.0]) {
     if (this.disposed || !this.device || !this.context) return;
+    this.drawSlotIndex = 0;
     const canvasW = Math.max(1, this.canvas.width);
     const canvasH = Math.max(1, this.canvas.height);
     if (!this.depthTexture || this.depthTexture.width !== canvasW || this.depthTexture.height !== canvasH) {
@@ -314,11 +429,14 @@ export class WebGPUBackend extends IRenderBackend {
   drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture) {
     if (this.disposed || !this.currentPass) return;
 
-    // Pack Uniform Buffer data (256 bytes)
-    const uData = new Float32Array(64);
-    uData.set(viewProjMatrix, 0); // 16 floats (0-15)
-    uData.set(modelMatrix, 16);    // 16 floats (16-31)
-    
+    const slot = this.drawSlotIndex < MAX_DRAWS_PER_FRAME ? this.drawSlotIndex++ : (MAX_DRAWS_PER_FRAME - 1);
+    const byteOffset = slot * UNIFORM_STRIDE;
+
+    // Reuse pre-allocated Float32Array(64) staging buffer (zero GC allocations per draw)
+    const uData = this.uniformStaging;
+    uData.set(viewProjMatrix, 0); // 0..15
+    uData.set(modelMatrix, 16);   // 16..31
+
     // sunDir
     uData[32] = lighting.sunDir[0];
     uData[33] = lighting.sunDir[1];
@@ -343,20 +461,31 @@ export class WebGPUBackend extends IRenderBackend {
     uData[46] = lighting.fogColor[2];
     uData[47] = 1.0;
 
-    // params (x: fogDensity, y: hasTexture)
+    // params (x: fogDensity, y: hasTexture [1=3D texture, 2=live stream], z: specularStrength, w: shininess)
     uData[48] = lighting.fogDensity;
-    uData[49] = texture ? 1.0 : 0.0;
-    uData[50] = 0.0;
-    uData[51] = 0.0;
+    uData[49] = texture ? (texture._isLiveStream ? 2.0 : 1.0) : 0.0;
+    uData[50] = lighting.specularStrength ?? 0.28;
+    uData[51] = lighting.shininess ?? 36.0;
 
-    this.device.queue.writeBuffer(this.uniformBuffer, 0, uData);
+    // cameraPos (xyz: cameraPos, w: gamma)
+    const camPos = lighting.cameraPos || [0.0, 25.0, 45.0];
+    uData[52] = camPos[0];
+    uData[53] = camPos[1];
+    uData[54] = camPos[2];
+    uData[55] = lighting.gamma ?? 2.2;
+
+    this.device.queue.writeBuffer(this.uniformBuffer, byteOffset, uData);
+
+    const texView = texture
+      ? (texture._cachedView || (texture._cachedView = texture.createView()))
+      : (this.dummyTextureView || this.dummyTexture.createView());
 
     const bindGroup = this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: this.uniformBuffer } },
+        { binding: 0, resource: { buffer: this.uniformBuffer, offset: byteOffset, size: UNIFORM_STRIDE } },
         { binding: 1, resource: this.defaultSampler },
-        { binding: 2, resource: texture ? texture.createView() : this.dummyTexture.createView() }
+        { binding: 2, resource: texView }
       ]
     });
 

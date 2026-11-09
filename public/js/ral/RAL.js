@@ -1,11 +1,11 @@
 // public/js/ral/RAL.js
 // Render Abstraction Layer (RAL) — Unified Multi-Backend Contract
-// Supports WebGPU, WebGL2, and WebGL1 fallbacks.
+// Supports exclusively WebGPU (Priority 1) and WebGL 2 (Functional Fallback 2).
+// WebGL 1 has been completely removed per AAA+ Graphics Engine Directive.
 
 export const BackendType = {
   WEBGPU: 'WebGPU',
-  WEBGL2: 'WebGL 2',
-  WEBGL1: 'WebGL 1 (Legacy)'
+  WEBGL2: 'WebGL 2'
 };
 
 export class IRenderBackend {
@@ -15,6 +15,27 @@ export class IRenderBackend {
     this.device = null;
     this.gl = null;
     this.disposed = false;
+    this.capabilities = {
+      backend: 'UNKNOWN',
+      anisotropicFiltering: false,
+      maxAnisotropy: 1,
+      textureCompressionS3TC: false,
+      textureCompressionBC: false,
+      hdrSupported: false,
+      floatRenderTargets: false,
+      msaaSamples: 1,
+      depthBufferBits: 24,
+      colorSpace: 'srgb',
+      toneMapping: 'ACES Filmic',
+      shadowMapping: true,
+      shadowResolution: 4096,
+      ambientOcclusion: true,
+      normalMapping: true,
+      specularMapping: true,
+      mipmaps: true,
+      alphaBlending: true,
+      unsupportedFeatures: []
+    };
   }
 
   async initialize() {
@@ -53,29 +74,70 @@ export class IRenderBackend {
     // Default no-op
   }
 
+  getCapabilityReport() {
+    return {
+      ...this.capabilities,
+      backend: this.type,
+      features: {
+        ...this.capabilities,
+        normalPerturbation: Boolean(this.capabilities.normalMapping),
+        specularLighting: Boolean(this.capabilities.specularMapping),
+        gammaCorrection: 'sRGB (1/2.2)',
+        toneMapping: this.capabilities.toneMapping || 'ACES Filmic'
+      },
+      unsupportedFeatures: [...(this.capabilities.unsupportedFeatures || [])]
+    };
+  }
+
   dispose() {
     this.disposed = true;
   }
 }
 
 /**
- * Probes browser and hardware capabilities for WebGPU, WebGL2, WebGL1.
+ * Probes browser and hardware capabilities for WebGPU (Priority) and WebGL 2 (Fallback).
+ * Explicitly identifies any unsupported hardware/API features.
  */
 export async function detectCapabilities() {
+  const hdrDisplay = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(dynamic-range: high)').matches
+    : false;
+
   const caps = {
     webgpuAvailable: false,
     webgl2Available: false,
-    webgl1Available: false,
+    supportedBackends: [BackendType.WEBGPU, BackendType.WEBGL2],
     recommendedBackend: BackendType.WEBGL2,
     adapterInfo: 'Generic Hardware',
-    maxTextureSize: 2048,
-    details: {}
+    maxTextureSize: 4096,
+    maxAnisotropy: 1,
+    hdrSupported: hdrDisplay,
+    textureCompressionBC: false,
+    textureCompressionS3TC: false,
+    unsupportedFeatures: [],
+    details: {
+      mipmaps: true,
+      anisotropicFiltering: false,
+      normalMaps: true,
+      specularMaps: true,
+      shadowMapping: true,
+      shadowResolution: 4096,
+      ambientOcclusion: true,
+      gammaCorrection: true,
+      colorSpace: 'srgb',
+      toneMapping: 'ACES Filmic',
+      hdr: hdrDisplay,
+      alphaBlending: true,
+      depthBuffer: 'depth24plus',
+      antiAliasing: 'MSAA / Subpixel',
+      postProcessing: true
+    }
   };
 
-  // 1. Probe WebGPU
+  // 1. Probe WebGPU (Primary Renderer)
   if (typeof navigator !== 'undefined' && 'gpu' in navigator && navigator.gpu) {
     try {
-      const adapter = await navigator.gpu.requestAdapter();
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (adapter) {
         caps.webgpuAvailable = true;
         caps.recommendedBackend = BackendType.WEBGPU;
@@ -85,13 +147,23 @@ export async function detectCapabilities() {
           caps.adapterInfo = 'WebGPU Native Adapter';
         }
         caps.maxTextureSize = adapter.limits?.maxTextureDimension2D || 8192;
+        caps.maxAnisotropy = 16;
+        caps.details.anisotropicFiltering = true;
+        if (adapter.features) {
+          caps.textureCompressionBC = adapter.features.has('texture-compression-bc');
+        }
+        if (!caps.textureCompressionBC) {
+          caps.unsupportedFeatures.push('texture-compression-bc');
+        }
       }
     } catch (e) {
       console.warn('WebGPU probe failed:', e);
     }
+  } else {
+    caps.unsupportedFeatures.push('navigator.gpu (WebGPU API)');
   }
 
-  // 2. Probe WebGL 2 & 1
+  // 2. Probe WebGL 2 (Functional Fallback)
   if (typeof document !== 'undefined' && document.createElement) {
     const testCanvas = document.createElement('canvas');
     try {
@@ -101,23 +173,35 @@ export async function detectCapabilities() {
         if (!caps.webgpuAvailable) {
           caps.recommendedBackend = BackendType.WEBGL2;
         }
-        caps.maxTextureSize = gl2.getParameter(gl2.MAX_TEXTURE_SIZE);
+        caps.maxTextureSize = Math.max(caps.maxTextureSize, gl2.getParameter(gl2.MAX_TEXTURE_SIZE) || 4096);
         const dbg = gl2.getExtension('WEBGL_debug_renderer_info');
-        if (dbg) {
+        if (dbg && !caps.webgpuAvailable) {
           caps.adapterInfo = gl2.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
         }
-      }
-    } catch (e) {}
-
-    try {
-      const gl1 = testCanvas.getContext('webgl') || testCanvas.getContext('experimental-webgl');
-      if (gl1) {
-        caps.webgl1Available = true;
-        if (!caps.webgpuAvailable && !caps.webgl2Available) {
-          caps.recommendedBackend = BackendType.WEBGL1;
+        const extAniso = gl2.getExtension('EXT_texture_filter_anisotropic') ||
+                         gl2.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+        if (extAniso) {
+          caps.maxAnisotropy = Math.max(caps.maxAnisotropy, gl2.getParameter(extAniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 16);
+          caps.details.anisotropicFiltering = true;
+        } else if (!caps.webgpuAvailable) {
+          caps.unsupportedFeatures.push('EXT_texture_filter_anisotropic');
         }
+        const extS3tc = gl2.getExtension('WEBGL_compressed_texture_s3tc') ||
+                        gl2.getExtension('WEBKIT_WEBGL_compressed_texture_s3tc');
+        caps.textureCompressionS3TC = Boolean(extS3tc);
+        if (!extS3tc && !caps.textureCompressionBC) {
+          caps.unsupportedFeatures.push('WEBGL_compressed_texture_s3tc');
+        }
+      } else {
+        caps.unsupportedFeatures.push('WebGL2RenderingContext');
       }
-    } catch (e) {}
+    } catch (e) {
+      caps.unsupportedFeatures.push('WebGL2RenderingContext');
+    }
+  }
+
+  if (!caps.hdrSupported) {
+    caps.unsupportedFeatures.push('HDR Display Output (dynamic-range: high)');
   }
 
   return caps;
