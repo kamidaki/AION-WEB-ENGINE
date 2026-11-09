@@ -29,11 +29,12 @@ export class AionHostEngine {
     this.captureScript = path.join(this.nativeScriptsDir, 'window_capture.py');
     this.inputScript = path.join(this.nativeScriptsDir, 'window_input.py');
 
-    // Prefer compiled Rust Native Bridge for process execution, input dispatch, and frame capture
+    // Prefer compiled C++ Native Execution Core Bridge for process execution, input dispatch, and frame capture
     const bridgeCandidate = path.join(this.nativeScriptsDir, 'aion_bridge.exe');
     const bridgeRoot = path.join(ROOT_DIR, 'aion_bridge.exe');
     const bridgeTarget = path.join(ROOT_DIR, 'launcher', 'target', 'release', 'aion_bridge.exe');
-    this.rustBridgeBinary = fs.existsSync(bridgeCandidate) ? bridgeCandidate : (fs.existsSync(bridgeRoot) ? bridgeRoot : (fs.existsSync(bridgeTarget) ? bridgeTarget : null));
+    this.nativeBridgeBinary = fs.existsSync(bridgeCandidate) ? bridgeCandidate : (fs.existsSync(bridgeRoot) ? bridgeRoot : (fs.existsSync(bridgeTarget) ? bridgeTarget : null));
+    this.rustBridgeBinary = this.nativeBridgeBinary;
 
     this.fallbackFramePath = path.join(ROOT_DIR, 'public', 'assets', 'loading', 'loading_login.png');
 

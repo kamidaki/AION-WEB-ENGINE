@@ -1,14 +1,14 @@
 {
   "version": "1.2.2",
   "tag": "webport-v1.2.2",
-  "releaseDate": "2026-11-09T18:55:03.194Z",
+  "releaseDate": "2026-11-09T21:40:24.748Z",
   "channel": "stable",
   "minUpdaterVersion": "1.0.0",
   "files": {
-    "Aion Web Port.exe": "24897354a5517c01448a80bba5e2111b50edd4879e9cb743b663aa1dca8f3270",
-    "Aion.Web.Port.exe": "24897354a5517c01448a80bba5e2111b50edd4879e9cb743b663aa1dca8f3270",
-    "aion_bridge.exe": "bc1536a5d472f05f2b5e6934eed6fbc7b5e1eaf722e5deb3034e214b7de1b56f",
-    "AION-WEB-ENGINE-v1.2.2-windows-x64.zip": "1dbddbb0cab624585ecf7bfb2cefaf6ca8bbe9a082f371fc5c1055c4590446b2"
+    "Aion Web Port.exe": "68c913fb086d792c204fbcc65ed2bcb3b439535d52b8f67510510d6189db4be5",
+    "Aion.Web.Port.exe": "68c913fb086d792c204fbcc65ed2bcb3b439535d52b8f67510510d6189db4be5",
+    "aion_bridge.exe": "c6e5a779b950a69035afa5252e2c839a67425bdaed50df23efa754f489a5abb5",
+    "AION-WEB-ENGINE-v1.2.2-windows-x64.zip": "9c75674384a8c69e60f2d5db181d26515ae842b4649b0a8f5bd84d195e991f15"
   },
   "compatibility": {
     "minNodeVersion": "18.0.0",

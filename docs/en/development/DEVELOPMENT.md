@@ -69,38 +69,41 @@ AION-WEB-ENGINE/
 
 ---
 
-## 2. Compiling Native Binaries (Rust & C++)
+## 2. Compiling Native Binaries (C++ & Rust)
 
-The native infrastructure consists of two high-performance executables:
-1. `Aion Web Port.exe`: Autonomous administrative launcher and graphical control center.
-2. `aion_bridge.exe`: Native daemon for process supervision, shared memory, and input bridging.
+The native infrastructure consists of two high-performance executables with strictly separated responsibilities:
+1. `Aion Web Port.exe` (Rust): Autonomous administrative launcher, process governance, and operational GUI.
+2. `aion_bridge.exe` (C++): Native game execution core, WIC SIMD graphics pipeline, kernel-space offscreen alignment, input injection, and shared memory synchronization with `version.dll`.
 
 ### 2.1 Compilation Prerequisites
+- **MSVC C++ Build Tools:** Visual Studio 2022 C++ Build Tools (provides `cl.exe` and Windows 10/11 SDK to compile `server/native/aion_bridge.cpp` and `launcher/src/wic_jpeg.cpp`).
 - **Rust Toolchain:** `rustc` 1.80+ and `cargo` installed (`rustup default stable-x86_64-pc-windows-msvc`).
-- **MSVC C++ Build Tools:** Visual Studio 2022 C++ Build Tools (provides `cl.exe` and Windows 10/11 SDK for `wic_jpeg.cpp`).
 
 ### 2.2 Release Build Pipeline
 Run in PowerShell from the repository root:
 
 ```powershell
-# 1. Navigate to the launcher directory
+# 1. Compile native C++ core (aion_bridge.exe)
+.\scripts\build_cpp_bridge.bat
+
+# 2. Compile Rust administrative launcher (Aion Web Port.exe)
 cd launcher
+cargo build --release --bin aion_web_port
+cd ..
 
-# 2. Build both binaries in optimized release mode
-cargo build --release
-
-# 3. Copy the primary executable to the repository root
-Copy-Item target\release\aion_web_port.exe "..\Aion Web Port.exe" -Force
-
-# 4. Synchronize aion_bridge into the server native directory
-Copy-Item target\release\aion_bridge.exe "..\server\native\aion_bridge.exe" -Force
+# 3. Synchronize primary executable to repository root
+Copy-Item launcher\target\release\aion_web_port.exe "Aion Web Port.exe" -Force
+Copy-Item launcher\target\release\aion_web_port.exe "dist\Aion Web Port.exe" -Force
 ```
 
-### 2.3 Integrated C++ Compilation (`wic_jpeg.cpp`)
-The `launcher/build.rs` build script automatically compiles the native WIC format converter:
-- Invokes the Microsoft C++ compiler through the `cc` crate.
-- Statically links Windows Imaging Component libraries: `ole32.lib`, `windowscodecs.lib`, and `oleaut32.lib`.
-- Enables SIMD AVX2 acceleration for ~8 ms JPEG frame encoding without intermediate memory copying.
+### 2.3 Automated Release Packaging
+To build and package the full distribution package in a single command:
+
+```powershell
+node scripts/build_release.js
+```
+
+The script compiles the C++ native core via `scripts/build_cpp_bridge.bat`, builds the Rust launcher via `cargo build --release`, computes SHA-256 digests, and generates the distribution zip package in `dist/`.
 
 ---
 
@@ -115,13 +118,13 @@ npm test
 
 Expected output confirms 100% success with zero failed or skipped tests:
 ```text
-ℹ tests 107
-ℹ suites 5
-ℹ pass 107
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 0
-ℹ todo 0
+[INFO] tests 107
+[INFO] suites 5
+[INFO] pass 107
+[INFO] fail 0
+[INFO] cancelled 0
+[INFO] skipped 0
+[INFO] todo 0
 ```
 
 ### 3.1 Executing Specific Suites:

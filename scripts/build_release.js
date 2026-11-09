@@ -14,14 +14,19 @@ if (!fs.existsSync(DIST_DIR)) {
   fs.mkdirSync(DIST_DIR, { recursive: true });
 }
 
-console.log(`[RELEASE BUILDER] Compiling Rust binaries (aion_web_port & aion_bridge) for v${VERSION}...`);
+console.log(`[RELEASE BUILDER] Compiling C++ native bridge (aion_bridge.exe) for v${VERSION}...`);
+const buildCppBat = path.join(ROOT_DIR, 'scripts', 'build_cpp_bridge.bat');
+if (fs.existsSync(buildCppBat)) {
+  execSync(`cmd.exe /c "${buildCppBat}"`, { stdio: 'inherit' });
+}
+
+console.log(`[RELEASE BUILDER] Compiling Rust launcher binary (aion_web_port) for v${VERSION}...`);
 execSync('cargo build --release --manifest-path launcher/Cargo.toml', { stdio: 'inherit' });
 
-const bridgeBin = path.join(ROOT_DIR, 'launcher', 'target', 'release', 'aion_bridge.exe');
+const bridgeBin = path.join(ROOT_DIR, 'server', 'native', 'aion_bridge.exe');
 const launcherBin = path.join(ROOT_DIR, 'launcher', 'target', 'release', 'aion_web_port.exe');
 
 // Copy binaries to canonical repository locations
-fs.copyFileSync(bridgeBin, path.join(ROOT_DIR, 'server', 'native', 'aion_bridge.exe'));
 fs.copyFileSync(bridgeBin, path.join(DIST_DIR, 'aion_bridge.exe'));
 fs.copyFileSync(bridgeBin, path.join(ROOT_DIR, 'aion_bridge.exe')); // temporary for zip root
 

@@ -59,11 +59,11 @@ flowchart TB
 - **Isolamento de AppData (`AppDataManager.js`):** Subdiretórios isolados para configuração, logs, temp, cache e dados persistentes sem poluir o diretório raiz.
 - **Firewall Geográfico (`GeoIPService.js`):** Permite conexões originadas no Brasil e bloqueia acessos externos não autorizados.
 
-### 2.3 Camada Nativa (`aion_bridge.exe` + `version.dll` + `Aion.bin`)
-- **Memória Compartilhada de Input (`Local\AionWebPortInputState`):** Bloco Win32 de 1024 bytes compartilhado entre `version.dll`, daemon Rust (`aion_bridge.exe`) e Python bridge, sincronizando atômica e instantaneamente o estado das 256 teclas, botões do mouse e coordenadas virtuais sem lock de sistema operacional.
+### 2.3 Camada Nativa C++ (`aion_bridge.exe` + `version.dll` + `Aion.bin`)
+- **Memória Compartilhada de Input (`Local\AionWebPortInputState`):** Bloco Win32 de 1024 bytes compartilhado entre `version.dll`, daemon nativo C++ (`server/native/aion_bridge.exe`) e bridge de entrada, sincronizando atômica e instantaneamente o estado das 256 teclas, botões do mouse e coordenadas virtuais sem lock de sistema operacional.
 - **Proteção do Processo Compartilhado (`version.dll`):** Interceptação via Detours de `ExitProcess`, `TerminateProcess`, `RtlExitUserProcess` e `NtTerminateProcess`. Em modo `-webPort`, requisições de saída de jogador não encerram o processo `Aion.bin`, sinalizando `Local\AionWebPortReturnToLoginEvent` e preservando a estabilidade das demais sessões ativas.
-- **Modo `-webPort` e Alinhamento Offscreen em Kernel-Space:** Criação da janela do jogo oculta (`SW_HIDE`), desativação da CVar `r_Fullscreen` diretamente na árvore de memória de `CXConsole`, e alinhamento dinâmico de coordenadas em kernel-space (`align_hidden_window_to_cursor` em `aion_bridge.exe`), permitindo que `GetCursorPos` + `ScreenToClient` e `PostMessageW` operem com precisão sub-pixel sem mover o cursor físico do sistema operacional.
-- **Streaming de Quadros e Controle de Áudio CoreAudio em Rust (`aion_bridge.exe`):** Captura contínua a 60/120 FPS via memória compartilhada (`Local\AionFrameBuffer`) com fallback GDI (`PrintWindow`/`BitBlt`), injeção de teclado/mouse/texto (`WM_CHAR`) em modo daemon (`aion_bridge input --daemon`) e controle nativo de sessão de áudio WASAPI (`ISimpleAudioVolume::SetMute`) sincronizado com o estado AFK.
+- **Modo `-webPort` e Alinhamento Offscreen em Kernel-Space:** Criação da janela do jogo oculta (`SW_HIDE`), desativação da CVar `r_Fullscreen` diretamente na árvore de memória de `CXConsole`, e alinhamento dinâmico de coordenadas em kernel-space (`AlignHiddenWindowToCursor` em `aion_bridge.cpp`), permitindo que `GetCursorPos` + `ScreenToClient` e `PostMessageW` operem com precisão sub-pixel sem mover o cursor físico do sistema operacional.
+- **Streaming de Quadros e Controle de Áudio CoreAudio em C++ (`aion_bridge.exe`):** Captura contínua a 60/120 FPS via memória compartilhada (`Local\AionFrameBuffer`) com fallback GDI (`PrintWindow`/`BitBlt`), codificação WIC SIMD AVX2 BGRA->BGR 24bpp (`wic_jpeg.cpp`), injeção de teclado/mouse/texto (`WM_CHAR`) em modo daemon (`aion_bridge input --daemon`) e controle nativo de sessão de áudio WASAPI (`ISimpleAudioVolume::SetMute`) sincronizado com o estado AFK.
 
 ### 2.4 Launcher Desktop & Central Administrativa Nativa (Rust / egui)
 - **Central Administrativa Autônoma (`Aion Web Port.exe`):** Binário nativo compilado em Rust com framework gráfico `egui` (via `eframe`), integrando de forma 100% independente todas as operações anteriormente acessadas pelo painel web `/admin`, eliminando a necessidade de utilizar o navegador para administração do sistema.
@@ -165,16 +165,16 @@ C++ nativo Windows é responsável por toda a infraestrutura técnica vinculada 
 
 A interoperabilidade entre as três camadas fundamenta-se em contratos com fronteiras explícitas e tipos primitivos de dados:
 
-1. **Navegador ↔ C++:**
+1. **Navegador <-> C++:**
    - **Inputs:** Eventos serializados em formato binário de 8 bytes despachados via canal direto ou WebSocket, convertidos em mensagens Win32 pelo bridge C++.
    - **Quadros de Vídeo:** Buffers compactados em JPEG/SIMD entregues em memória compartilhada / stream direto, decodificados no navegador via `createImageBitmap` e transferidos diretamente para texturas WebGPU/WebGL2 sem repassagem por camadas intermediárias.
 
-2. **Rust ↔ C++:**
+2. **Rust <-> C++:**
    - **Ciclo de Vida e Supervisão:** Rust instancia os binários C++ vinculando-os ao Windows Job Object e monitora seus identificadores de processo (PID) e códigos de saída.
    - **Memória Compartilhada e Sincronização:** Memória compartilhada Win32 (`Local\AionFrameBuffer`, `Local\AionWebPortInputState`) e eventos nomeados Win32 (`Local\AionWebPortReturnToLoginEvent`).
    - **ABI C Estável:** Funções exportadas com convenção `extern "C"` e tipos de tamanho fixo (`uint32_t`, `const uint8_t*`) para chamadas diretas quando vinculadas estaticamente.
 
-3. **Navegador ↔ Rust:**
+3. **Navegador <-> Rust:**
    - **Serviços HTTP/REST e WebSocket:** Troca de dados de autenticação, provisionamento de sessões de usuário, handshake de parâmetros operacionais e telemetria de conectividade.
    - **Isolamento de Sessão:** Controle de acesso por chave de sessão com isolamento estrito prevenindo colisões ou visibilidade cruzada entre clientes.
 

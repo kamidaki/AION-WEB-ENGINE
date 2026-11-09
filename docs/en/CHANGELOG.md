@@ -26,6 +26,21 @@ flowchart LR
     V04 --> V10["v1.0.0-alpha: Public Governance & Bilingual Docs<br/>Mermaid Diagrams + Animated SVGs + PT-BR/EN"]
 ```
 
+## [1.2.2] — November 2026
+
+### Tri-Layer Architecture, Native C++ Bridge Migration, WIC SIMD Color Correction & Version.dll Protection
+
+- **Migration of Native Execution Core to C++ (`server/native/aion_bridge.cpp` & `scripts/build_cpp_bridge.bat`):**
+  - Fully migrated the native game execution bridge from Rust to C++ Win32 (`aion_bridge.cpp` + `wic_jpeg.cpp`), enforcing strict technological boundaries.
+  - Implemented Win32 input injection, kernel-space cursor alignment (`AlignHiddenWindowToCursor`), runtime memory patching of `r_Fullscreen = 0` in `CXConsole`, GDI and shared memory frame capture, and atomic synchronization with `Local\AionWebPortInputState` (1024 bytes).
+  - Created standalone MSVC build script `scripts/build_cpp_bridge.bat` compiling with `/O2 /EHsc /std:c++17`.
+
+- **Visual Rendering Defects Resolved (`wic_jpeg.cpp`):**
+  - Eliminated grayscale output, vertical micro-pixel scanlines, and 33% horizontal viewport stretching via WIC SIMD format conversion (`GUID_WICPixelFormat32bppBGRA` -> `GUID_WICPixelFormat24bppBGR`).
+
+- **Version.dll Lifetime Protection (`version.cpp`):**
+  - Integrated `WebPortPreventMainThreadExit` Win32 message pump keeping window and DirectX contexts alive across idle login timeouts.
+
 ---
 
 ## [1.2.0] — November 2026
@@ -198,7 +213,7 @@ flowchart LR
 - **Legal Compliance & Contribution Governance:** Added `TERMS_OF_USE.md`, `PRIVACY_POLICY.md`, `LEGAL_AND_COMPLIANCE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `DISCORD_RULES.md`, `GITHUB_SECURITY_GUIDE.md`, `.github/CODEOWNERS`, and `.github/PULL_REQUEST_TEMPLATE.md`.
 
 ### 2. Native `Aion Cloud Manager` (`Aion Game Cloud.exe`), Zero Mock Data & 60s Safe Restart
-- **Native Rust Win32 / GDI+ Desktop Interface (`1380 x 880` + Maximize/Restore Control):** Version cards with configurable artwork, 0% idle CPU consumption, unified `▶ Iniciar Client` button (disabled when online), red `■ Parar` button, clean unboxed status typography, formatted `Detalhes` modal, and integrated `aioncloud.properties` editor inside the GUI.
+- **Native Rust Win32 / GDI+ Desktop Interface (`1380 x 880` + Maximize/Restore Control):** Version cards with configurable artwork, 0% idle CPU consumption, unified `> Iniciar Client` button (disabled when online), red `■ Parar` button, clean unboxed status typography, formatted `Detalhes` modal, and integrated `aioncloud.properties` editor inside the GUI.
 - **100% Real Telemetry & Emulator State Gating:** Complete elimination of mock data; while the emulator (`LoginServer :2106` and `GameServer :7777`) is offline, no `GameServer` player/session counts are displayed.
 - **60s Safe Client Restart:** When restarting an instance with online players, triggers the `GameServer` loopback API (`127.0.0.1:7778/api/cloud/safe-client-restart`), broadcasting an on-screen countdown message for 60 seconds via `ThreadPoolManager`, saving all characters, and executing `kick` before confirming restart readiness.
 - **Universal Dynamic DLL Porter (`5.0`, `4.8 LostAcademy`, `4.6`, `7.7`, `2.7`):** Direct `PE32+`/`PE32` header and export table inspection (`CreateGameInstance`, `CreateSystemInterface`, `Create3DEngine`, `PackageRenderConstructor`) without requiring C++ client source code.

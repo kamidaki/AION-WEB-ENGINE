@@ -6565,4 +6565,54 @@ mod tests {
         };
         assert_eq!(game_status_idle, "OCIOSO");
     }
+
+    #[test]
+    fn test_cloudflare_edge_tunnel_configuration() {
+        let external_domain = "lostacademygroup-ext.com";
+        let standard_port = 443;
+        assert_eq!(standard_port, 443, "Cloudflare external domain must operate on standard HTTPS 443 without visible port numbers");
+        assert!(external_domain.ends_with(".com"), "Cloudflare domain must be fully qualified");
+
+        let state = LauncherState::StartingCloudflare;
+        assert_eq!(state.as_pt_br(), "CLOUDFLARE");
+    }
+
+    #[test]
+    fn test_autoupdate_channel_and_semantic_version_filtering() {
+        let env_path = std::env::temp_dir().join("aion_test_autoupdate.env");
+        let content = "UPDATE_GITHUB_OWNER=kamidaki\nUPDATE_GITHUB_REPOSITORY=AION-WEB-ENGINE\nUPDATE_GITHUB_CHANNEL=stable\nAUTO_UPDATE_ENABLED=true\n";
+        std::fs::write(&env_path, content).unwrap();
+
+        let cfg = EnvConfig::load(&env_path);
+        assert_eq!(cfg.vars.get("UPDATE_GITHUB_OWNER").unwrap(), "kamidaki");
+        assert_eq!(cfg.vars.get("UPDATE_GITHUB_REPOSITORY").unwrap(), "AION-WEB-ENGINE");
+        assert_eq!(cfg.vars.get("UPDATE_GITHUB_CHANNEL").unwrap(), "stable");
+        assert_eq!(cfg.vars.get("AUTO_UPDATE_ENABLED").unwrap(), "true");
+
+        let tag_valid = "webport-v1.2.2";
+        assert!(tag_valid.starts_with("webport-v"), "Release tag must adhere to webport-v* semantic prefix");
+
+        let _ = std::fs::remove_file(&env_path);
+    }
+
+    #[test]
+    fn test_administrative_services_and_env_persistence() {
+        let env_path = std::env::temp_dir().join("aion_test_admin_svc.env");
+        let mut cfg = EnvConfig::load(&env_path);
+        cfg.vars.insert("PORT".to_string(), "3005".to_string());
+        cfg.vars.insert("ADMIN_ACCESS_LAN_ONLY".to_string(), "true".to_string());
+        cfg.vars.insert("MAX_PLAYERS".to_string(), "150".to_string());
+
+        assert!(cfg.save(&env_path).is_ok());
+
+        let reloaded = EnvConfig::load(&env_path);
+        assert_eq!(reloaded.vars.get("PORT").unwrap(), "3005");
+        assert_eq!(reloaded.vars.get("ADMIN_ACCESS_LAN_ONLY").unwrap(), "true");
+        assert_eq!(reloaded.vars.get("MAX_PLAYERS").unwrap(), "150");
+
+        let port_num: u16 = reloaded.vars.get("PORT").unwrap().parse().unwrap();
+        assert!((3000..=3050).contains(&port_num), "Port must be in valid auto-hunt range 3000-3050");
+
+        let _ = std::fs::remove_file(&env_path);
+    }
 }

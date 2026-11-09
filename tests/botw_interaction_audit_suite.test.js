@@ -313,6 +313,18 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
     assert.ok(bridgeRs.includes('set_aion_audio_mute'), 'bridge_main.rs must implement CoreAudio session mute for AFK');
     assert.ok(bridgeRs.includes('stream_frames'), 'bridge_main.rs must implement native frame streaming daemon');
 
+    // Verify C++ Native Bridge Implementation (Tri-Layer Architecture Mandate)
+    const bridgeCppPath = path.join(ROOT_DIR, 'server', 'native', 'aion_bridge.cpp');
+    assert.ok(fs.existsSync(bridgeCppPath), 'server/native/aion_bridge.cpp must exist as C++ native core');
+    const bridgeCpp = fs.readFileSync(bridgeCppPath, 'utf-8');
+    assert.ok(bridgeCpp.includes('IsAionGameWindow'), 'aion_bridge.cpp must implement IsAionGameWindow');
+    assert.ok(bridgeCpp.includes('AlignHiddenWindowToCursor'), 'aion_bridge.cpp must implement AlignHiddenWindowToCursor');
+    assert.ok(bridgeCpp.includes('DisableRFullscreenCvar'), 'aion_bridge.cpp must implement DisableRFullscreenCvar');
+    assert.ok(bridgeCpp.includes('WM_CHAR'), 'aion_bridge.cpp must dispatch WM_CHAR');
+    assert.ok(bridgeCpp.includes('SetAionAudioMute'), 'aion_bridge.cpp must implement SetAionAudioMute WASAPI control');
+    assert.ok(bridgeCpp.includes('StreamFrames'), 'aion_bridge.cpp must implement StreamFrames daemon');
+    assert.ok(bridgeCpp.includes('wic_encode_bgra_to_jpeg'), 'aion_bridge.cpp must call WIC SIMD JPEG encoder');
+
     // Verify AionHostEngine prioritizes aion_bridge.exe for capture daemon
     const hostEnginePath = path.join(ROOT_DIR, 'server', 'AionHostEngine.js');
     const hostEngine = fs.readFileSync(hostEnginePath, 'utf-8');

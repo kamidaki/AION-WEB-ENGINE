@@ -17,6 +17,12 @@
   - Criada a rotina `WebPortPreventMainThreadExit`: quando acionada na thread principal do jogo em modo `-webPort`, a execução entra em loop de bombeamento de mensagens Win32 (`PeekMessageW`, `TranslateMessage`, `DispatchMessageW`, `Sleep(16)`), mantendo viva a janela, a fila de eventos e os contextos gráficos DirectX até comando administrativo explícito de shutdown.
   - Interceptação de mensagens de fechamento `WM_DESTROY`, `WM_NCDESTROY` e `WM_QUIT` em `WebPortSubclassProc` e proteção reforçada em `zzDestroyWindow` validando a janela alvo (`IsTargetGameWindow`), garantindo que o servidor permaneça em execução contínua.
 
+- **Migração do Bridge Nativo para C++ (`server/native/aion_bridge.cpp` & `scripts/build_cpp_bridge.bat`):**
+  - Migração completa do núcleo nativo de execução do jogo de Rust para C++ Win32 (`aion_bridge.cpp` e `wic_jpeg.cpp`), consolidando a separação estrita de camadas.
+  - Implementação nativa de injeção de inputs Win32, alinhamento de coordenadas em kernel-space (`AlignHiddenWindowToCursor`), desativação dinâmica de `r_Fullscreen` na árvore de memória de `CXConsole`, captura de tela GDI/memória compartilhada, e sincronização atômica com `Local\AionWebPortInputState` (1024 bytes).
+  - Script de compilação standalone `scripts/build_cpp_bridge.bat` gerando `server/native/aion_bridge.exe` via MSVC C++ com otimizações `/O2 /EHsc /std:c++17`.
+  - Atualização do pipeline de release `scripts/build_release.js` para compilar o núcleo C++ antes do launcher Rust.
+
 - **Formalização da Arquitetura Tri-Camadas e Contratos de Fronteira (`ARCHITECTURE.md`):**
   - Estabelecimento formal da separação técnica rigorosa de responsabilidades:
     1. **Navegador (Apresentação e Interação Web):** HTML5/CSS3/JS/TS, Viewport, Canvas (WebGPU/WebGL2), HUD, captação e despacho de inputs, cache IndexedDB/CacheStorage. Limite estrito: sem lógica nativa ou integração de DLLs.
