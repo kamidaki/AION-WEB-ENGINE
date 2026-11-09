@@ -338,6 +338,7 @@ struct SharedTelemetry {
     detailed_queue: Vec<QueueTicketInfo>,
     process_tree: Vec<ProcessTreeNodeInfo>,
     uptime_seconds: u64,
+    game_pid: Option<u32>,
 }
 
 struct EnvConfig {
@@ -687,6 +688,7 @@ impl AionDashboardApp {
                 },
             ],
             uptime_seconds: 0,
+            game_pid: None,
         }));
 
         let should_run = Arc::new(AtomicBool::new(true));
@@ -717,7 +719,10 @@ impl AionDashboardApp {
                     guard.as_ref().map(|c: &Child| c.id())
                 };
 
-                let refresh_kind = ProcessRefreshKind::new().with_cpu().with_memory();
+                let refresh_kind = ProcessRefreshKind::new()
+                    .with_cpu()
+                    .with_memory()
+                    .with_exe(sysinfo::UpdateKind::OnlyIfNotSet);
 
                 let mut total_cpu: f32 = 0.0;
                 let mut total_ram_bytes: u64 = 0;
@@ -727,6 +732,13 @@ impl AionDashboardApp {
                     let node_pid = Pid::from_u32(c_pid);
                     let mut pids_to_track = vec![self_pid, node_pid];
 
+                    // Check if launch thread or node API has already discovered game_pid
+                    if game_pid.is_none() {
+                        if let Some(shared_gpid) = { tel_clone.lock().unwrap().game_pid } {
+                            game_pid = Some(shared_gpid);
+                        }
+                    }
+
                     // If game_pid is not yet known, inspect OS process list directly
                     if game_pid.is_none() {
                         sys.refresh_processes_specifics(
@@ -735,8 +747,13 @@ impl AionDashboardApp {
                         );
                         for (pid, proc) in sys.processes() {
                             let name = proc.name().to_string_lossy().to_lowercase();
-                            if name == "aion.bin" || name == "lostacademy.bin" {
+                            if name == "aion.bin"
+                                || name == "lostacademy.bin"
+                                || name.contains("aion.bin")
+                                || name.contains("lostacademy.bin")
+                            {
                                 game_pid = Some(pid.as_u32());
+                                tel_clone.lock().unwrap().game_pid = game_pid;
                                 break;
                             }
                         }
@@ -800,12 +817,14 @@ impl AionDashboardApp {
                                         .or_else(|| proc_val["pid"].as_str().and_then(|s| s.parse::<u32>().ok()));
                                     if let Some(p) = pid_found {
                                         game_pid = Some(p);
+                                        tel_clone.lock().unwrap().game_pid = Some(p);
                                     }
                                 } else {
                                     // If OS still confirms process is alive, preserve game_pid
                                     if let Some(g_pid) = game_pid {
                                         if sys.process(Pid::from_u32(g_pid)).is_none() {
                                             game_pid = None;
+                                            tel_clone.lock().unwrap().game_pid = None;
                                         }
                                     }
                                 }
@@ -906,6 +925,7 @@ impl AionDashboardApp {
                                                 let spawned_pid = parsed["process"]["pid"].as_u64().map(|x| x as u32);
                                                 let mut t = tel_dispatch.lock().unwrap();
                                                 if let Some(spid) = spawned_pid {
+                                                    t.game_pid = Some(spid);
                                                     t.logs.push(format!(
                                                         "[{}] SUCCESS ETAPA 3/3: {} despachado com sucesso (PID {}).",
                                                         chrono_time(), client_display, spid
@@ -949,7 +969,7 @@ impl AionDashboardApp {
                                 }
                             } else {
                                 preloading_game_ticks += 1;
-                                if preloading_game_ticks >= 15 {
+                                if preloading_game_ticks >= 45 {
                                     let mut t = tel_clone.lock().unwrap();
                                     t.state = LauncherState::Ready;
                                     preloading_game_ticks = 0;
@@ -1475,6 +1495,7 @@ impl AionDashboardApp {
 
         let mut t = self.telemetry.lock().unwrap();
         t.is_server_online = false;
+        t.game_pid = None;
         t.state = LauncherState::Stopped;
         t.cpu_usage_pct = 0.0;
         t.online_players = 0;
