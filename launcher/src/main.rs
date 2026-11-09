@@ -234,6 +234,35 @@ fn load_icon_texture(
     None
 }
 
+#[cfg(windows)]
+fn is_pid_alive_os(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    extern "system" {
+        fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> *mut std::ffi::c_void;
+        fn GetExitCodeProcess(hProcess: *mut std::ffi::c_void, lpExitCode: *mut u32) -> i32;
+        fn CloseHandle(hObject: *mut std::ffi::c_void) -> i32;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut exit_code: u32 = 0;
+        let ok = GetExitCodeProcess(handle, &mut exit_code);
+        let _ = CloseHandle(handle);
+        ok != 0 && exit_code == STILL_ACTIVE
+    }
+}
+
+#[cfg(not(windows))]
+fn is_pid_alive_os(pid: u32) -> bool {
+    pid > 0
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LauncherState {
     Stopped,
@@ -735,7 +764,9 @@ impl AionDashboardApp {
                     // Check if launch thread or node API has already discovered game_pid
                     if game_pid.is_none() {
                         if let Some(shared_gpid) = { tel_clone.lock().unwrap().game_pid } {
-                            game_pid = Some(shared_gpid);
+                            if is_pid_alive_os(shared_gpid) {
+                                game_pid = Some(shared_gpid);
+                            }
                         }
                     }
 
@@ -760,7 +791,18 @@ impl AionDashboardApp {
                     }
 
                     if let Some(g_pid) = game_pid {
-                        pids_to_track.push(Pid::from_u32(g_pid));
+                        if is_pid_alive_os(g_pid) {
+                            if sys.process(Pid::from_u32(g_pid)).is_none() {
+                                sys.refresh_processes_specifics(
+                                    sysinfo::ProcessesToUpdate::All,
+                                    refresh_kind,
+                                );
+                            }
+                            pids_to_track.push(Pid::from_u32(g_pid));
+                        } else {
+                            game_pid = None;
+                            tel_clone.lock().unwrap().game_pid = None;
+                        }
                     }
 
                     sys.refresh_processes_specifics(
@@ -816,15 +858,19 @@ impl AionDashboardApp {
                                     let pid_found = proc_val["pid"].as_u64().map(|p| p as u32)
                                         .or_else(|| proc_val["pid"].as_str().and_then(|s| s.parse::<u32>().ok()));
                                     if let Some(p) = pid_found {
-                                        game_pid = Some(p);
-                                        tel_clone.lock().unwrap().game_pid = Some(p);
+                                        if is_pid_alive_os(p) {
+                                            game_pid = Some(p);
+                                            tel_clone.lock().unwrap().game_pid = Some(p);
+                                        }
                                     }
                                 } else {
-                                    // If OS still confirms process is alive, preserve game_pid
+                                    // If OS still confirms process is alive, preserve game_pid!
                                     if let Some(g_pid) = game_pid {
-                                        if sys.process(Pid::from_u32(g_pid)).is_none() {
+                                        if !is_pid_alive_os(g_pid) {
                                             game_pid = None;
                                             tel_clone.lock().unwrap().game_pid = None;
+                                        } else {
+                                            host_status_process_running = true;
                                         }
                                     }
                                 }
@@ -883,9 +929,7 @@ impl AionDashboardApp {
                     let current_state = { tel_clone.lock().unwrap().state };
 
                     let is_game_running_on_os = if let Some(g_pid) = game_pid {
-                        sys.process(Pid::from_u32(g_pid))
-                            .map(|p| p.memory() > 0 || p.cpu_usage() > 0.0)
-                            .unwrap_or(false)
+                        is_pid_alive_os(g_pid)
                     } else {
                         false
                     };
@@ -2736,14 +2780,14 @@ impl AionDashboardApp {
                     );
 
                     // Button Label Text
-                    let btn_label = if is_online {
-                        "Parar Servidor"
-                    } else if state == LauncherState::StartingWebServer {
+                    let btn_label = if state == LauncherState::StartingWebServer {
                         "Iniciando Web..."
                     } else if state == LauncherState::PreloadingGame {
                         "Iniciando Motor..."
                     } else if state == LauncherState::Stopping {
                         "Parando..."
+                    } else if is_online {
+                        "Parar Servidor"
                     } else {
                         "Iniciar Servidor"
                     };
@@ -2757,7 +2801,9 @@ impl AionDashboardApp {
                     );
 
                     if btn_resp.clicked() {
-                        if is_online {
+                        if state == LauncherState::StartingWebServer || state == LauncherState::PreloadingGame {
+                            // Already in progress, ignore click to avoid racing
+                        } else if is_online {
                             self.stop_web_server();
                         } else if state == LauncherState::Stopped || state == LauncherState::Error {
                             self.start_web_server();
@@ -2767,14 +2813,14 @@ impl AionDashboardApp {
                     ui.add_space(16.0);
 
                     // Status line below button
-                    let status_desc = if is_online {
-                        "O servidor está online e operacional"
-                    } else if state == LauncherState::StartingWebServer {
+                    let status_desc = if state == LauncherState::StartingWebServer {
                         "ETAPA 1/3: Inicializando servidor web e API Node.js..."
                     } else if state == LauncherState::PreloadingGame {
                         "ETAPA 2/3: Inicializando motor de jogo Win32 (Aion.bin)..."
                     } else if state == LauncherState::Stopping {
                         "Finalizando processos e liberando portas de rede..."
+                    } else if is_online {
+                        "O servidor está online e operacional"
                     } else {
                         "O servidor está parado no momento"
                     };
