@@ -150,7 +150,9 @@ const SW_SHOWNORMAL: WORD = 1;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: DWORD = 0x00002000;
 const CREATE_NEW_PROCESS_GROUP: DWORD = 0x00000200;
 const JobObjectExtendedLimitInformation: i32 = 9;
+const PAGE_READWRITE: DWORD = 0x0004;
 const FILE_MAP_READ: DWORD = 0x0004;
+const FILE_MAP_ALL_ACCESS: DWORD = 0x000F001F;
 
 const WM_ACTIVATE: u32 = 0x0006;
 const WM_SETFOCUS: u32 = 0x0007;
@@ -215,6 +217,14 @@ extern "system" {
     fn CloseHandle(h_object: HANDLE) -> BOOL;
     fn GetLastError() -> DWORD;
 
+    fn CreateFileMappingA(
+        h_file: HANDLE,
+        lp_file_mapping_attributes: *mut c_void,
+        fl_protect: DWORD,
+        dw_maximum_size_high: DWORD,
+        dw_maximum_size_low: DWORD,
+        lp_name: LPCSTR,
+    ) -> HANDLE;
     fn OpenFileMappingA(dw_desired_access: DWORD, b_inherit_handle: BOOL, lp_name: LPCSTR) -> HANDLE;
     fn MapViewOfFile(h_file_mapping_object: HANDLE, dw_desired_access: DWORD, dw_file_offset_high: DWORD, dw_file_offset_low: DWORD, dw_number_of_bytes_to_map: usize) -> *mut c_void;
     fn UnmapViewOfFile(lp_base_address: *const c_void) -> BOOL;
@@ -507,8 +517,78 @@ fn resolve_key_code(event: &Value) -> u32 {
     0
 }
 
+#[repr(C)]
+struct AionWebPortInputState {
+    magic: u32,
+    version: u32,
+    virtual_x: i32,
+    virtual_y: i32,
+    client_width: i32,
+    client_height: i32,
+    mouse_buttons: u32,
+    modifiers: u32,
+    key_states: [u8; 256],
+    active_hcursor: u64,
+    cursor_visible: i32,
+    cursor_shape_id: u32,
+    intercepted_exit_count: u32,
+    last_exit_reason: u32,
+    return_to_login_requested: u32,
+    focus_isolated: u32,
+    last_input_timestamp_ms: u64,
+    active_session_id: [u8; 64],
+    reserved: [u8; 632],
+}
+
+static mut SHARED_INPUT_MAP_HANDLE: HANDLE = null_mut();
+static mut SHARED_INPUT_STATE_PTR: *mut AionWebPortInputState = null_mut();
+
+unsafe fn get_shared_input_state() -> *mut AionWebPortInputState {
+    if !SHARED_INPUT_STATE_PTR.is_null() {
+        return SHARED_INPUT_STATE_PTR;
+    }
+    let map_name = b"Local\\AionWebPortInputState\0";
+    let h_map = CreateFileMappingA(
+        usize::MAX as HANDLE,
+        null_mut(),
+        PAGE_READWRITE,
+        0,
+        std::mem::size_of::<AionWebPortInputState>() as DWORD,
+        map_name.as_ptr() as *const i8,
+    );
+    if !h_map.is_null() {
+        let p_view = MapViewOfFile(
+            h_map,
+            FILE_MAP_ALL_ACCESS,
+            0,
+            0,
+            std::mem::size_of::<AionWebPortInputState>(),
+        ) as *mut AionWebPortInputState;
+        if !p_view.is_null() {
+            if (*p_view).magic != 0x41494E50 {
+                std::ptr::write_bytes(p_view as *mut u8, 0, std::mem::size_of::<AionWebPortInputState>());
+                (*p_view).magic = 0x41494E50;
+                (*p_view).version = 1;
+                (*p_view).virtual_x = 960;
+                (*p_view).virtual_y = 540;
+                (*p_view).client_width = 1920;
+                (*p_view).client_height = 1080;
+                (*p_view).cursor_visible = 1;
+                (*p_view).cursor_shape_id = 1;
+                (*p_view).focus_isolated = 1;
+            }
+            SHARED_INPUT_MAP_HANDLE = h_map;
+            SHARED_INPUT_STATE_PTR = p_view;
+            return SHARED_INPUT_STATE_PTR;
+        }
+        CloseHandle(h_map);
+    }
+    null_mut()
+}
+
 static mut CACHED_RFULLSCREEN_PID: DWORD = 0;
 static mut CACHED_RFULLSCREEN_VAL_PTR: usize = 0;
+static mut CACHED_RFULLSCREEN_CHECK_COUNTER: u32 = 0;
 
 unsafe fn read_proc_u64(h_proc: HANDLE, addr: usize) -> usize {
     if addr <= 0x10000 {
@@ -543,6 +623,13 @@ fn disable_r_fullscreen_cvar(hwnd: HWND) {
         GetWindowThreadProcessId(hwnd, &mut pid);
         if pid == 0 {
             return;
+        }
+
+        if CACHED_RFULLSCREEN_PID == pid && CACHED_RFULLSCREEN_VAL_PTR > 0x10000 {
+            CACHED_RFULLSCREEN_CHECK_COUNTER = CACHED_RFULLSCREEN_CHECK_COUNTER.wrapping_add(1);
+            if (CACHED_RFULLSCREEN_CHECK_COUNTER & 0xFF) != 0 {
+                return;
+            }
         }
 
         // PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION
@@ -979,20 +1066,125 @@ fn set_aion_audio_mute(mute: bool) -> bool {
 
 static mut LAST_FOCUSED_HWND: HWND = null_mut();
 
+fn print_shared_status(ack_exit: bool) {
+    unsafe {
+        let p_state = get_shared_input_state();
+        if p_state.is_null() {
+            println!("{{\"active\":false}}");
+            return;
+        }
+        let cursor_shape_id = (*p_state).cursor_shape_id;
+        let active_hcursor = (*p_state).active_hcursor;
+        let intercepted_exit_count = (*p_state).intercepted_exit_count;
+        let last_exit_reason = (*p_state).last_exit_reason;
+        let return_to_login = (*p_state).return_to_login_requested;
+        let focus_isolated = (*p_state).focus_isolated;
+        let vx = (*p_state).virtual_x;
+        let vy = (*p_state).virtual_y;
+        if ack_exit {
+            (*p_state).return_to_login_requested = 0;
+        }
+        let sess_arr = (*p_state).active_session_id;
+        let mut sess_len = 0;
+        while sess_len < 64 && sess_arr[sess_len] != 0 {
+            sess_len += 1;
+        }
+        let sess_str = String::from_utf8_lossy(&sess_arr[..sess_len]);
+        println!(
+            "{{\"active\":true,\"cursorShapeId\":{},\"activeHCursor\":{},\"interceptedExitCount\":{},\"lastExitReason\":{},\"returnToLoginRequested\":{},\"focusIsolated\":{},\"virtualX\":{},\"virtualY\":{},\"activeSessionId\":\"{}\"}}",
+            cursor_shape_id,
+            active_hcursor,
+            intercepted_exit_count,
+            last_exit_reason,
+            return_to_login != 0,
+            focus_isolated != 0,
+            vx,
+            vy,
+            sess_str
+        );
+    }
+}
+
 fn dispatch_event(event: &Value) -> bool {
     let ev_type = match event.get("type").and_then(|v| v.as_str()) {
         Some(t) => t,
         None => return false,
     };
 
+    if ev_type == "status" {
+        let ack = event.get("ackExit").and_then(|v| v.as_bool()).unwrap_or(false);
+        print_shared_status(ack);
+        return true;
+    }
+
     if ev_type == "audio_mute" {
         let muted = event.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
         return set_aion_audio_mute(muted);
     }
 
+    unsafe {
+        let p_state = get_shared_input_state();
+        if !p_state.is_null() {
+            if let Some(sess_id) = event.get("sessionId").and_then(|v| v.as_str()) {
+                let bytes = sess_id.as_bytes();
+                let copy_len = bytes.len().min(63);
+                let mut sess_buf = [0u8; 64];
+                sess_buf[..copy_len].copy_from_slice(&bytes[..copy_len]);
+                (*p_state).active_session_id = sess_buf;
+            }
+        }
+    }
+
     let hwnd = find_aion_window();
     if hwnd.is_null() {
         return false;
+    }
+
+    if ev_type == "blur" || ev_type == "release_all" {
+        unsafe {
+            let p_state = get_shared_input_state();
+            let mut vx = 960;
+            let mut vy = 540;
+            if !p_state.is_null() {
+                vx = (*p_state).virtual_x;
+                vy = (*p_state).virtual_y;
+                (*p_state).focus_isolated = 0;
+                (*p_state).mouse_buttons = 0;
+                (*p_state).modifiers = 0;
+                let prev_keys = (*p_state).key_states;
+                (*p_state).key_states = [0u8; 256];
+                for k in 0..256 {
+                    if prev_keys[k] != 0 {
+                        let scan = MapVirtualKeyW(k as u32, 0);
+                        let lp_k = (1u32 | (scan << 16) | (1u32 << 30) | (1u32 << 31)) as isize;
+                        PostMessageW(hwnd, WM_KEYUP, k as WPARAM, lp_k);
+                    }
+                }
+            }
+            let lp = make_lparam(vx, vy);
+            PostMessageW(hwnd, WM_LBUTTONUP, 0, lp);
+            PostMessageW(hwnd, WM_RBUTTONUP, 0, lp);
+            PostMessageW(hwnd, WM_MBUTTONUP, 0, lp);
+            for vk in &[0x10u32, 0x11, 0x12, 0x57, 0x41, 0x53, 0x44, 0x51, 0x45, 0x20] {
+                let scan = MapVirtualKeyW(*vk, 0);
+                let lp_k = (1u32 | (scan << 16) | (1u32 << 30) | (1u32 << 31)) as isize;
+                PostMessageW(hwnd, WM_KEYUP, *vk as WPARAM, lp_k);
+            }
+        }
+        return true;
+    }
+
+    if ev_type == "focus" {
+        unsafe {
+            let p_state = get_shared_input_state();
+            if !p_state.is_null() {
+                (*p_state).focus_isolated = 1;
+            }
+            let is_visible = IsWindowVisible(hwnd) != 0;
+            focus_aion_window(hwnd, is_visible);
+            LAST_FOCUSED_HWND = hwnd;
+        }
+        return true;
     }
 
     if ev_type == "login" {
@@ -1013,7 +1205,10 @@ fn dispatch_event(event: &Value) -> bool {
         if let Some(ch_str) = event.get("char").or_else(|| event.get("key")).and_then(|v| v.as_str()) {
             if let Some(ch) = ch_str.encode_utf16().next() {
                 unsafe {
-                    focus_aion_window(hwnd, false);
+                    if LAST_FOCUSED_HWND != hwnd {
+                        focus_aion_window(hwnd, false);
+                        LAST_FOCUSED_HWND = hwnd;
+                    }
                     PostMessageW(hwnd, WM_CHAR, ch as WPARAM, 1);
                 }
                 return true;
@@ -1024,8 +1219,18 @@ fn dispatch_event(event: &Value) -> bool {
 
     if ev_type == "logout_player" {
         unsafe {
+            let p_state = get_shared_input_state();
+            if !p_state.is_null() {
+                (*p_state).return_to_login_requested = 1;
+                (*p_state).mouse_buttons = 0;
+                (*p_state).modifiers = 0;
+                (*p_state).key_states = [0u8; 256];
+            }
             let esc_scan = MapVirtualKeyW(0x1B, 0);
-            focus_aion_window(hwnd, false);
+            if LAST_FOCUSED_HWND != hwnd {
+                focus_aion_window(hwnd, false);
+                LAST_FOCUSED_HWND = hwnd;
+            }
             PostMessageW(hwnd, WM_KEYDOWN, 0x1B, ((esc_scan << 16) | 1) as LPARAM);
             PostMessageW(hwnd, WM_KEYUP, 0x1B, (0xC0000000u32 | (esc_scan << 16) | 1) as isize);
         }
@@ -1053,6 +1258,27 @@ fn dispatch_event(event: &Value) -> bool {
 
     let lp = make_lparam(x, y);
 
+    unsafe {
+        let p_state = get_shared_input_state();
+        if !p_state.is_null() {
+            (*p_state).focus_isolated = 1;
+            (*p_state).client_width = game_w;
+            (*p_state).client_height = game_h;
+            if ev_type == "mousemove" || ev_type == "mousedown" || ev_type == "mouseup" || ev_type == "wheel" || ev_type == "world_click" {
+                (*p_state).virtual_x = x;
+                (*p_state).virtual_y = y;
+            }
+            let shift = event.get("shiftKey").and_then(|v| v.as_bool()).unwrap_or(false);
+            let ctrl = event.get("ctrlKey").and_then(|v| v.as_bool()).unwrap_or(false);
+            let alt = event.get("altKey").and_then(|v| v.as_bool()).unwrap_or(false);
+            let mut mods: u32 = 0;
+            if shift { mods |= 1; }
+            if ctrl { mods |= 2; }
+            if alt { mods |= 4; }
+            (*p_state).modifiers = mods;
+        }
+    }
+
     match ev_type {
         "mousemove" => unsafe {
             if LAST_FOCUSED_HWND != hwnd {
@@ -1061,7 +1287,11 @@ fn dispatch_event(event: &Value) -> bool {
             } else {
                 align_hidden_window_to_cursor(hwnd, x, y);
             }
-            let buttons = event.get("buttons").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let buttons = event.get("buttons").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let p_state = get_shared_input_state();
+            if !p_state.is_null() {
+                (*p_state).mouse_buttons = buttons & 0x07;
+            }
             let mut wp: usize = 0;
             if buttons & 1 != 0 { wp |= MK_LBUTTON; }
             if buttons & 2 != 0 { wp |= MK_RBUTTON; }
@@ -1069,13 +1299,30 @@ fn dispatch_event(event: &Value) -> bool {
             PostMessageW(hwnd, WM_MOUSEMOVE, wp, lp);
         },
         "mousedown" => unsafe {
-            focus_aion_window(hwnd, is_visible);
-            LAST_FOCUSED_HWND = hwnd;
-            align_hidden_window_to_cursor(hwnd, x, y);
-            // Ensure Aion UI updates g_mouseX / g_mouseY hover widget at (x, y) prior to button down
+            if LAST_FOCUSED_HWND != hwnd {
+                focus_aion_window(hwnd, is_visible);
+                LAST_FOCUSED_HWND = hwnd;
+            } else {
+                align_hidden_window_to_cursor(hwnd, x, y);
+            }
+            let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
+            let p_state = get_shared_input_state();
+            let mut cur_btns: u32 = if !p_state.is_null() { (*p_state).mouse_buttons } else { 0 };
+            if btn == 2 {
+                cur_btns |= 2;
+            } else if btn == 1 {
+                cur_btns |= 4;
+            } else {
+                cur_btns |= 1;
+            }
+            if !p_state.is_null() {
+                (*p_state).mouse_buttons = cur_btns;
+            }
+
+            // Update hover coordinates first so Game.dll's 3D world raycast (0x18016e5d0) and UI
+            // hit-test (0x180b16b70) evaluate at the exact virtual cursor position (x, y)
             PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp);
 
-            let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
             if btn == 2 {
                 PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lp);
             } else if btn == 1 {
@@ -1086,15 +1333,42 @@ fn dispatch_event(event: &Value) -> bool {
         },
         "mouseup" => unsafe {
             align_hidden_window_to_cursor(hwnd, x, y);
-            PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp);
             let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
+            let p_state = get_shared_input_state();
+            let mut cur_btns: u32 = if !p_state.is_null() { (*p_state).mouse_buttons } else { 0 };
             if btn == 2 {
+                cur_btns &= !2;
+                if !p_state.is_null() { (*p_state).mouse_buttons = cur_btns; }
                 PostMessageW(hwnd, WM_RBUTTONUP, 0, lp);
             } else if btn == 1 {
+                cur_btns &= !4;
+                if !p_state.is_null() { (*p_state).mouse_buttons = cur_btns; }
                 PostMessageW(hwnd, WM_MBUTTONUP, 0, lp);
             } else {
+                cur_btns &= !1;
+                if !p_state.is_null() { (*p_state).mouse_buttons = cur_btns; }
                 PostMessageW(hwnd, WM_LBUTTONUP, 0, lp);
             }
+        },
+        "world_click" => unsafe {
+            if LAST_FOCUSED_HWND != hwnd {
+                focus_aion_window(hwnd, is_visible);
+                LAST_FOCUSED_HWND = hwnd;
+            } else {
+                align_hidden_window_to_cursor(hwnd, x, y);
+            }
+            let p_state = get_shared_input_state();
+            if !p_state.is_null() {
+                (*p_state).virtual_x = x;
+                (*p_state).virtual_y = y;
+                (*p_state).mouse_buttons |= 1;
+            }
+            PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp);
+            PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+            if !p_state.is_null() {
+                (*p_state).mouse_buttons &= !1;
+            }
+            PostMessageW(hwnd, WM_LBUTTONUP, 0, lp);
         },
         "wheel" => unsafe {
             align_hidden_window_to_cursor(hwnd, x, y);
@@ -1105,10 +1379,18 @@ fn dispatch_event(event: &Value) -> bool {
             PostMessageW(hwnd, WM_MOUSEWHEEL, wp, lp);
         },
         "keydown" | "keyup" => unsafe {
-            focus_aion_window(hwnd, is_visible);
-            LAST_FOCUSED_HWND = hwnd;
+            if LAST_FOCUSED_HWND != hwnd {
+                focus_aion_window(hwnd, is_visible);
+                LAST_FOCUSED_HWND = hwnd;
+            }
             let ctrl = event.get("ctrlKey").and_then(|v| v.as_bool()).unwrap_or(false);
             let alt = event.get("altKey").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            let key_code = resolve_key_code(event);
+            let p_state = get_shared_input_state();
+            if !p_state.is_null() && key_code > 0 && key_code < 256 {
+                (*p_state).key_states[key_code as usize] = if ev_type == "keydown" { 0x80 } else { 0x00 };
+            }
 
             // Handle shifted/symbol/unicode printable characters on keydown via WM_CHAR
             if ev_type == "keydown" && !ctrl && !alt {
@@ -1126,7 +1408,6 @@ fn dispatch_event(event: &Value) -> bool {
                 }
             }
 
-            let key_code = resolve_key_code(event);
             if key_code > 0 {
                 let scan = MapVirtualKeyW(key_code, 0);
                 if ev_type == "keydown" {
@@ -1390,6 +1671,9 @@ fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
 
 // ── FRAME CAPTURE (SHARED MEMORY + GDI FALLBACK + DAEMON STREAMING) ──────────
 
+static mut LAST_CAPTURED_FRAME_SEQ: u32 = 0;
+static mut LAST_ENCODED_JPEG: Option<Vec<u8>> = None;
+
 fn capture_from_shared_memory() -> Option<Vec<u8>> {
     let map_name = b"Local\\AionFrameBuffer\0";
     unsafe {
@@ -1408,12 +1692,22 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
         let magic = u32::from_le_bytes(slice_hdr[0..4].try_into().unwrap());
         let width = u32::from_le_bytes(slice_hdr[4..8].try_into().unwrap());
         let height = u32::from_le_bytes(slice_hdr[8..12].try_into().unwrap());
+        let frame_seq = u32::from_le_bytes(slice_hdr[20..24].try_into().unwrap());
         let data_size = u32::from_le_bytes(slice_hdr[32..36].try_into().unwrap());
 
         if magic != 0x41494F4E || width == 0 || height == 0 || data_size == 0 {
             UnmapViewOfFile(p_hdr);
             CloseHandle(h_map);
             return None;
+        }
+
+        if frame_seq != 0 && frame_seq == LAST_CAPTURED_FRAME_SEQ {
+            if let Some(cached) = (*std::ptr::addr_of!(LAST_ENCODED_JPEG)).as_ref() {
+                let cloned = cached.clone();
+                UnmapViewOfFile(p_hdr);
+                CloseHandle(h_map);
+                return Some(cloned);
+            }
         }
 
         let total_size = 36 + data_size as usize;
@@ -1444,7 +1738,10 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
         let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
         encoder.encode_image(&img).ok()?;
 
-        Some(out.into_inner())
+        let encoded = out.into_inner();
+        LAST_CAPTURED_FRAME_SEQ = frame_seq;
+        LAST_ENCODED_JPEG = Some(encoded.clone());
+        Some(encoded)
     }
 }
 
@@ -1572,7 +1869,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 || args[1] == "--help" || args[1] == "-h" || args[1] == "help" {
         println!("Aion Native Bridge v{} (Lost Academy Group)", env!("CARGO_PKG_VERSION"));
-        println!("Usage: aion_bridge [launch|input|capture|audio-mute|version] [options]");
+        println!("Usage: aion_bridge [launch|input|capture|status|audio-mute|version] [options]");
         std::process::exit(0);
     }
 
@@ -1589,6 +1886,10 @@ fn main() {
             if pid == 0 {
                 std::process::exit(1);
             }
+        }
+        "status" => {
+            let ack = args.iter().any(|a| a == "--ack-exit");
+            print_shared_status(ack);
         }
         "input" => {
             if args.iter().any(|a| a == "--daemon") {
@@ -1616,7 +1917,7 @@ fn main() {
         }
         "capture" => {
             let is_daemon = args.iter().any(|a| a == "--daemon" || a == "--stream");
-            let mut target_fps: u32 = 60;
+            let mut target_fps: u32 = 120;
             for arg in &args {
                 if let Some(fps_str) = arg.strip_prefix("--fps=") {
                     if let Ok(parsed) = fps_str.parse::<u32>() {

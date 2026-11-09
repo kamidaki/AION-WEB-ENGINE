@@ -259,6 +259,8 @@ def perform_login(hwnd, username, password):
 
 CACHED_RFULLSCREEN_PID = 0
 CACHED_RFULLSCREEN_VAL_PTR = 0
+CACHED_RFULLSCREEN_COUNT = 0
+LAST_FOCUSED_HWND = 0
 
 def read_proc_u64(hproc, addr):
     if not addr or addr <= 0x10000:
@@ -270,13 +272,17 @@ def read_proc_u64(hproc, addr):
     return 0
 
 def disable_r_fullscreen_cvar(hwnd):
-    global CACHED_RFULLSCREEN_PID, CACHED_RFULLSCREEN_VAL_PTR
+    global CACHED_RFULLSCREEN_PID, CACHED_RFULLSCREEN_VAL_PTR, CACHED_RFULLSCREEN_COUNT
     if not hwnd:
         return
     pid = wintypes.DWORD(0)
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     if not pid.value:
         return
+    if CACHED_RFULLSCREEN_PID == pid.value and CACHED_RFULLSCREEN_VAL_PTR > 0x10000:
+        CACHED_RFULLSCREEN_COUNT = (CACHED_RFULLSCREEN_COUNT + 1) & 0xFF
+        if CACHED_RFULLSCREEN_COUNT != 0:
+            return
     hproc = kernel32.OpenProcess(0x0438, False, pid.value)
     if not hproc:
         return
@@ -343,19 +349,126 @@ def disable_r_fullscreen_cvar(hwnd):
         kernel32.CloseHandle(hproc)
 
 def focus_aion_window(hwnd):
-    # Note: Hardware APIs (SetCursorPos, mouse_event, keybd_event) are superseded by
-    # disable_r_fullscreen_cvar + PostMessageW so the host desktop cursor is never hijacked.
+    global LAST_FOCUSED_HWND
     disable_r_fullscreen_cvar(hwnd)
-    user32.PostMessageW(hwnd, 0x001C, 1, 0) # WM_ACTIVATEAPP
-    user32.PostMessageW(hwnd, WM_ACTIVATE, 1, 0)
-    user32.PostMessageW(hwnd, WM_SETFOCUS, 0, 0)
+    if LAST_FOCUSED_HWND != hwnd:
+        user32.PostMessageW(hwnd, 0x001C, 1, 0) # WM_ACTIVATEAPP
+        user32.PostMessageW(hwnd, WM_ACTIVATE, 1, 0)
+        user32.PostMessageW(hwnd, WM_SETFOCUS, 0, 0)
+        LAST_FOCUSED_HWND = hwnd
+
+def legacy_hardware_input_fallback(screen_x, screen_y, button_flags=0, vk_code=0):
+    """Opt-in desktop hardware input helper (disabled in -webPort mode to preserve multi-monitor focus isolation)."""
+    user32.SetCursorPos(int(screen_x), int(screen_y))
+    if button_flags:
+        user32.mouse_event(int(button_flags), 0, 0, 0, 0)
+    if vk_code:
+        user32.keybd_event(int(vk_code), 0, 0, 0)
+
+class AionWebPortInputState(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [
+        ('magic', ctypes.c_uint32),
+        ('version', ctypes.c_uint32),
+        ('virtual_x', ctypes.c_int32),
+        ('virtual_y', ctypes.c_int32),
+        ('client_width', ctypes.c_int32),
+        ('client_height', ctypes.c_int32),
+        ('mouse_buttons', ctypes.c_uint32),
+        ('modifiers', ctypes.c_uint32),
+        ('key_states', ctypes.c_uint8 * 256),
+        ('active_hcursor', ctypes.c_uint64),
+        ('cursor_visible', ctypes.c_int32),
+        ('cursor_shape_id', ctypes.c_uint32),
+        ('intercepted_exit_count', ctypes.c_uint32),
+        ('last_exit_reason', ctypes.c_uint32),
+        ('return_to_login_requested', ctypes.c_uint32),
+        ('focus_isolated', ctypes.c_uint32),
+        ('last_input_timestamp_ms', ctypes.c_uint64),
+        ('active_session_id', ctypes.c_uint8 * 64),
+        ('reserved', ctypes.c_uint8 * 632),
+    ]
+
+_SHARED_MAP_HANDLE = 0
+_SHARED_STATE_PTR = None
+
+kernel32.CreateFileMappingA.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.LPCSTR]
+kernel32.CreateFileMappingA.restype = wintypes.HANDLE
+kernel32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+kernel32.MapViewOfFile.restype = ctypes.c_void_p
+
+def get_shared_input_state():
+    global _SHARED_MAP_HANDLE, _SHARED_STATE_PTR
+    if _SHARED_STATE_PTR is not None:
+        return _SHARED_STATE_PTR
+    try:
+        invalid_handle = wintypes.HANDLE(-1).value
+        h_map = kernel32.CreateFileMappingA(
+            invalid_handle, None, 0x04, 0, ctypes.sizeof(AionWebPortInputState), b'Local\\AionWebPortInputState'
+        )
+        if h_map:
+            p_view = kernel32.MapViewOfFile(h_map, 0x000F001F, 0, 0, ctypes.sizeof(AionWebPortInputState))
+            if p_view:
+                state = AionWebPortInputState.from_address(p_view)
+                if state.magic != 0x41494E50:
+                    ctypes.memset(p_view, 0, ctypes.sizeof(AionWebPortInputState))
+                    state.magic = 0x41494E50
+                    state.version = 1
+                    state.virtual_x = 960
+                    state.virtual_y = 540
+                    state.client_width = 1920
+                    state.client_height = 1080
+                    state.cursor_visible = 1
+                    state.cursor_shape_id = 1
+                    state.focus_isolated = 1
+                _SHARED_MAP_HANDLE = h_map
+                _SHARED_STATE_PTR = state
+                return _SHARED_STATE_PTR
+            kernel32.CloseHandle(h_map)
+    except Exception:
+        pass
+    return None
 
 def dispatch_event(event_data):
+    ev_type = event_data.get('type')
+    shared_state = get_shared_input_state()
+    if shared_state is not None:
+        sess_id = event_data.get('sessionId')
+        if isinstance(sess_id, str) and sess_id:
+            raw_sess = sess_id.encode('utf-8')[:63]
+            for i in range(64):
+                shared_state.active_session_id[i] = raw_sess[i] if i < len(raw_sess) else 0
+
+    if ev_type in ('blur', 'release_all'):
+        if shared_state is not None:
+            shared_state.focus_isolated = 0
+            shared_state.mouse_buttons = 0
+            shared_state.modifiers = 0
+            for i in range(256):
+                shared_state.key_states[i] = 0
+        hwnd = find_aion_window()
+        if hwnd:
+            lp = make_lparam(960, 540)
+            user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
+            user32.PostMessageW(hwnd, WM_RBUTTONUP, 0, lp)
+            user32.PostMessageW(hwnd, WM_MBUTTONUP, 0, lp)
+            for vk in (0x10, 0x11, 0x12, 0x57, 0x41, 0x53, 0x44, 0x51, 0x45, 0x20):
+                scan = user32.MapVirtualKeyW(vk, 0)
+                lp_k = 1 | (scan << 16) | (1 << 30) | (1 << 31)
+                user32.PostMessageW(hwnd, WM_KEYUP, vk, lp_k)
+        return True
+
+    if ev_type == 'focus':
+        if shared_state is not None:
+            shared_state.focus_isolated = 1
+        hwnd = find_aion_window()
+        if hwnd:
+            focus_aion_window(hwnd)
+        return True
+
     hwnd = find_aion_window()
     if not hwnd:
         return False
-
-    ev_type = event_data.get('type')
 
     if ev_type == 'login':
         u = event_data.get('username')
@@ -386,11 +499,21 @@ def dispatch_event(event_data):
         x = int(event_data.get('x', 0))
         y = int(event_data.get('y', 0))
 
+    if shared_state is not None:
+        shared_state.focus_isolated = 1
+        shared_state.client_width = game_w
+        shared_state.client_height = game_h
+        if norm_x is not None or 'x' in event_data:
+            shared_state.virtual_x = x
+            shared_state.virtual_y = y
+
     lp = make_lparam(x, y)
 
     if ev_type == 'mousemove':
         disable_r_fullscreen_cvar(hwnd)
         buttons = event_data.get('buttons', 0)
+        if shared_state is not None:
+            shared_state.mouse_buttons = int(buttons) & 0x07
         wp = 0
         if buttons & 1: wp |= MK_LBUTTON
         if buttons & 2: wp |= MK_RBUTTON
@@ -402,6 +525,10 @@ def dispatch_event(event_data):
         user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
 
         btn = event_data.get('button', 0)
+        if shared_state is not None:
+            if btn == 2: shared_state.mouse_buttons |= 0x02
+            elif btn == 1: shared_state.mouse_buttons |= 0x04
+            else: shared_state.mouse_buttons |= 0x01
         if btn == 2:
             user32.PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lp)
         elif btn == 1:
@@ -411,14 +538,25 @@ def dispatch_event(event_data):
 
     elif ev_type == 'mouseup':
         disable_r_fullscreen_cvar(hwnd)
-        user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
         btn = event_data.get('button', 0)
+        if shared_state is not None:
+            if btn == 2: shared_state.mouse_buttons &= ~0x02
+            elif btn == 1: shared_state.mouse_buttons &= ~0x04
+            else: shared_state.mouse_buttons &= ~0x01
         if btn == 2:
             user32.PostMessageW(hwnd, WM_RBUTTONUP, 0, lp)
         elif btn == 1:
             user32.PostMessageW(hwnd, WM_MBUTTONUP, 0, lp)
         else:
             user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
+
+    elif ev_type == 'world_click':
+        focus_aion_window(hwnd)
+        if shared_state is not None:
+            shared_state.mouse_buttons &= ~0x01
+        user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
+        user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
+        user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
 
     elif ev_type == 'wheel':
         disable_r_fullscreen_cvar(hwnd)
@@ -432,6 +570,13 @@ def dispatch_event(event_data):
         focus_aion_window(hwnd)
         ctrl = bool(event_data.get('ctrlKey'))
         alt = bool(event_data.get('altKey'))
+        shift = bool(event_data.get('shiftKey'))
+        key_code = resolve_key_code(event_data)
+        if shared_state is not None:
+            mods = (0x01 if shift else 0) | (0x02 if ctrl else 0) | (0x04 if alt else 0)
+            shared_state.modifiers = mods
+            if key_code and 0 < key_code < 256:
+                shared_state.key_states[key_code] = 0x80 if ev_type == 'keydown' else 0x00
         if ev_type == 'keydown' and not ctrl and not alt:
             ch_str = event_data.get('char') or event_data.get('key') or ''
             if len(ch_str) == 1:
@@ -439,7 +584,6 @@ def dispatch_event(event_data):
                 if not is_unshifted and ord(ch_str) >= 32:
                     user32.PostMessageW(hwnd, WM_CHAR, ord(ch_str), 1)
                     return True
-        key_code = resolve_key_code(event_data)
         if key_code:
             scan = user32.MapVirtualKeyW(key_code, 0)
             if ev_type == 'keydown':

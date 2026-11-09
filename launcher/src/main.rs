@@ -4331,7 +4331,7 @@ impl AionDashboardApp {
                     ui,
                     "Backend Gráfico:",
                     &mut backend,
-                    &[("AUTO", "Automático"), ("WEBGPU", "WebGPU"), ("WEBGL2", "WebGL 2.0"), ("WEBGL1", "WebGL 1.0")],
+                    &[("AUTO", "Automático"), ("WEBGPU", "WebGPU"), ("WEBGL2", "WebGL 2.0")],
                     cyan_neon,
                     text_dim,
                 ) {
