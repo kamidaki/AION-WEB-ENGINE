@@ -796,11 +796,44 @@ fn disable_r_fullscreen_cvar(hwnd: HWND) {
     }
 }
 
-/// Aligns hidden `-webPort` window coordinates by ensuring `r_Fullscreen` is `0` in `CXConsole`,
-/// so `Game.dll+0xb249c0` reads client `(x, y)` directly from `WM_MOUSEMOVE` `lParam` without
-/// moving the user's physical mouse cursor or altering window placement.
-fn align_hidden_window_to_cursor(hwnd: HWND, _client_x: i32, _client_y: i32) {
-    disable_r_fullscreen_cvar(hwnd);
+/// Aligns the hidden `-webPort` window in kernel space so that `GetCursorPos` + `ScreenToClient`
+/// inside `Aion.bin` resolves to the exact `(x, y)` client coordinates without moving the user's
+/// physical desktop mouse cursor or showing the hidden window, while ensuring `r_Fullscreen` is `0`.
+fn align_hidden_window_to_cursor(hwnd: HWND, client_x: i32, client_y: i32) {
+    unsafe {
+        disable_r_fullscreen_cvar(hwnd);
+
+        if IsWindowVisible(hwnd) != 0 {
+            return;
+        }
+
+        let mut cur_pt = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut cur_pt) == 0 {
+            return;
+        }
+        let mut win_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut client_zero = POINT { x: 0, y: 0 };
+        GetWindowRect(hwnd, &mut win_rect);
+        ClientToScreen(hwnd, &mut client_zero);
+
+        let border_x = client_zero.x - win_rect.left;
+        let border_y = client_zero.y - win_rect.top;
+
+        let target_win_x = cur_pt.x - client_x - border_x;
+        let target_win_y = cur_pt.y - client_y - border_y;
+
+        if (win_rect.left - target_win_x).abs() > 1 || (win_rect.top - target_win_y).abs() > 1 {
+            SetWindowPos(
+                hwnd,
+                1 as HWND, // HWND_BOTTOM
+                target_win_x,
+                target_win_y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING,
+            );
+        }
+    }
 }
 
 fn focus_aion_window(hwnd: HWND, _is_visible: bool) {
@@ -1392,19 +1425,20 @@ fn dispatch_event(event: &Value) -> bool {
                 (*p_state).key_states[key_code as usize] = if ev_type == "keydown" { 0x80 } else { 0x00 };
             }
 
-            // Handle shifted/symbol/unicode printable characters on keydown via WM_CHAR
+            // Handle printable characters, text input and control keys (Backspace, Enter) via WM_CHAR
             if ev_type == "keydown" && !ctrl && !alt {
                 if let Some(ch_str) = event.get("char").or_else(|| event.get("key")).and_then(|v| v.as_str()) {
                     if ch_str.chars().count() == 1 {
                         let ch = ch_str.chars().next().unwrap();
-                        let is_unshifted_alnum = ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == ' ';
-                        if !is_unshifted_alnum && !ch.is_control() {
+                        if !ch.is_control() {
                             if let Some(u16_ch) = ch_str.encode_utf16().next() {
                                 PostMessageW(hwnd, WM_CHAR, u16_ch as WPARAM, 1);
-                                return true;
                             }
                         }
                     }
+                } else if key_code == 0x08 || key_code == 0x0D {
+                    // Backspace (0x08) or Enter (0x0D)
+                    PostMessageW(hwnd, WM_CHAR, key_code as WPARAM, 1);
                 }
             }
 

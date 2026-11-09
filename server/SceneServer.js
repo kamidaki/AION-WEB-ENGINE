@@ -436,6 +436,7 @@ export class SceneServer {
         seq: this.frameSequence,
         sessionId: client.sessionId,
         timestamp: Date.now(),
+        nativeCursorShape: this.hostEngine?.lastNativeCursorShape || 1,
         lighting: lightingState,
         camera: {
           azimuth: client.cameraOrbit.azimuth,

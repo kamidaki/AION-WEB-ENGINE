@@ -405,8 +405,8 @@ export class AionHostEngine {
     this._ensureCaptureWorker();
 
     const now = Date.now();
-    // Return cached frame if fresher than 2500ms
-    if (this.lastCachedFrame && (now - this.lastCachedFrameTime) < 2500) {
+    // Return cached frame if fresher than 16ms (60 FPS headroom)
+    if (this.lastCachedFrame && (now - this.lastCachedFrameTime) < 16) {
       return Promise.resolve(this.lastCachedFrame);
     }
 
@@ -553,6 +553,9 @@ export class AionHostEngine {
         if (!err && stdout) {
           try {
             const parsed = JSON.parse(stdout.trim());
+            if (typeof parsed.cursorShapeId === 'number') {
+              this.lastNativeCursorShape = parsed.cursorShapeId;
+            }
             if (typeof parsed.interceptedExitCount === 'number' && parsed.interceptedExitCount > this.protectionMetrics.interceptedExitCount) {
               this.protectionMetrics.interceptedExitCount = parsed.interceptedExitCount;
             }
@@ -575,8 +578,19 @@ export class AionHostEngine {
     });
   }
 
+  /**
+   * Triggers an immediate host frame capture, invalidating any cached frame buffer.
+   */
+  triggerImmediateHostFrame() {
+    this.lastCachedFrameTime = 0;
+    return this.captureFrame();
+  }
+
   dispatchInput(eventPacket) {
     if (!eventPacket || typeof eventPacket !== 'object') return false;
+
+    // Invalidate frame cache immediately on input so subsequent frame captures reflect user actions
+    this.lastCachedFrameTime = 0;
 
     if (eventPacket.sessionId) {
       this.lastActiveSessionId = eventPacket.sessionId;

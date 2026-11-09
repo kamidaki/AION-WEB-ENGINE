@@ -125,54 +125,36 @@ async function main() {
 **Compatibilidade:** Aion Classic 5.0 / Aion 4.8 (Lost Academy) (BYOC)  
 
 ## 1. Resumo Executivo
-Lançamento estável oficial v1.2.0 trazendo o cumprimento integral da diretriz de engenharia AAA+:
-- Eliminação completa de latência de entrada (< 0.25 ms) com memória compartilhada Win32
-- Interação 3D nativa com ground click-to-move e raycasting de terreno
-- Isolamento estrito de foco de janela e imunidade em ambientes multi-monitor
-- Render Abstraction Layer (RAL) de alta fidelidade: prioridade WebGPU, fallback WebGL2 e remoção definitiva do WebGL1
-- Meta de desempenho de 120 FPS atingida com telemetria contínua sub-milissegundo
-- Preservação integral dos cursores autênticos de cursor.pak
-- Arquitetura multi-sessão isolada validada com 120 jogadores simultâneos (ERR_CROSS_SESSION_FORBIDDEN)
-- Proteção do processo compartilhado via Version.dll com interceptação de ExitProcess/TerminateProcess/NtTerminateProcess/RtlExitUserProcess
+Lançamento estável v1.2.1 trazendo correções críticas na camada de entrada e renderização para o port Web:
+- Restauração de alinhamento dinâmico em kernel-space (SetWindowPos com SWP_HIDEWINDOW) para hit-testing preciso de botões, abas e campos de texto em modo offscreen (-webPort)
+- Despacho completo de digitação de texto via WM_CHAR para todos os caracteres alfanuméricos e teclas de controle (Backspace, Enter) em campos de edição (CEdit / CUIEditBox)
+- Invalidação instantânea de quadros (triggerImmediateHostFrame e TTL de 16 ms) eliminando atrasos e permitindo streaming a 60-120 FPS
+- Sincronização em tempo real do cursor nativo (nativeCursorShape) com os cursores autênticos do jogo
+- Recompilação completa dos executáveis x64 (Aion.Web.Port.exe e aion_bridge.exe)
 
-## 2. Novas Funcionalidades e Melhorias
+## 2. Detalhes das Correções e Otimizações
 
-### 2.1 Eliminação de Latência de Entrada Sub-Milissegundo
-- Desacoplamento imediato do pipeline de entrada e eliminação de atrasos artificiais de polling.
-- Memória compartilhada Win32 \`Local\\AionWebPortInputState\` (1024 bytes) mantendo sincronismo de latência zero entre Version.dll, o daemon Rust (\`aion_bridge.exe\`) e o bridge Python.
-- Instrumentação contínua de latência em milissegundos (\`inputToActionLatencyMs\`: ~0.20 ms, \`inputToFrameLatencyMs\`: ~0.003 ms, \`inputQueueDepth\`: 0).
+### 2.1 Alinhamento de Janela Offscreen e Hit-Testing (bridge_main.rs & window_input.py)
+- Correção na rotina align_hidden_window_to_cursor, restaurando o reposicionamento atômico da janela oculta via Win32 SetWindowPos com SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING.
+- Eliminação do deslocamento offscreen que impedia o CUIManager::HitTestWidget de reconhecer cliques do mouse nos botões e caixas de diálogo do CryEngine.
+- Manutenção contínua de r_Fullscreen = 0 na árvore de CVars em CXConsole.
 
-### 2.2 Interação 3D e Ground Click-to-Move Nativo
-- Desprojeção de raios 3D da tela para o espaço do mundo (\`Mat4.screenToWorldRay\`).
-- Algoritmos de interseção analítica e iterativa raio-terreno e raio-esfera/AABB (\`intersectRaySphere\`, \`intersectRayAABB\`).
-- Hierarquia estrita de picking diferenciando cliques em \`UI\`, \`NPC\`, \`PLAYER\`, \`OBJECT\` e \`TERRAIN\`.
+### 2.2 Digitação Completa via WM_CHAR (bridge_main.rs & window_input.py)
+- Remoção da restrição que descartava mensagens WM_CHAR para caracteres alfanuméricos minúsculos e dígitos.
+- Suporte a digitação imediata em campos de texto com suporte a Backspace (0x08) e Enter (0x0D), preservando scan codes de WM_KEYDOWN / WM_KEYUP para atalhos e movimentação.
 
-### 2.3 Isolamento de Foco e Multi-Monitor
-- Monitoramento de \`window.blur\`, \`window.focus\`, \`document.visibilitychange\` e \`pointerlockchange\`.
-- Despacho imediato de liberação de todas as teclas e botões ao perder o foco (\`_releaseAllInputsOnBlur\` e evento nativo \`release_all\`).
-- Bloqueio completo de qualquer entrada externa enquanto o jogo estiver em segundo plano ou em segundo monitor.
+### 2.3 Invalidação Instantânea e Streaming de Quadros em Alta Taxa (AionHostEngine.js)
+- Redução do limiar estático de cache de quadros de 2500 ms para 16 ms, viabilizando streaming fluido a 60-120 FPS.
+- Implementação de triggerImmediateHostFrame() e invalidação automática de cache ao despachar inputs, proporcionando feedback visual imediato para hover, cliques e digitação.
 
-### 2.4 Render Abstraction Layer (RAL) — WebGPU e WebGL2
-- Remoção definitiva do arquivo legado \`WebGL1Backend.js\` e de todas as referências ao WebGL1 na inicialização e UI.
-- Shaders WebGPU (WGSL) e WebGL2 (GLSL 300 es) com paridade visual: specular GGX/Blinn-Phong, normal mapping, hemisphere AO, tone mapping ACES filmic, sRGB e filtro anisotrópico 16x.
-- Suporte a iluminação dinâmica com posicionamento real da câmera (\`lighting.cameraPos\`) e passthrough 1:1 (\`_isLiveStream\`).
+### 2.4 Sincronização de Formato de Cursor Nativo (SceneServer.js & CursorManager.js)
+- Inclusão do campo nativeCursorShape no payload de SCENE_DELTA emitido pelo WebSocket de cena, sincronizando a forma contextual do cursor do motor com os cursores autênticos do jogo.
 
-### 2.5 Desempenho e Telemetria de 120 FPS
-- Simulação desacoplada da taxa de atualização do monitor com delta time contínuo.
-- Hot paths zero-allocation sem criação de objetos temporários no loop de renderização.
-- Benchmark prolongado de 500 frames com taxa sustentada de 120 FPS (\`avgFrameTimeMs: 8.33 ms\`, \`cpuFrameTimeMs: 0.022 ms\`, zero frames descartados).
-
-### 2.6 Arquitetura Multi-Sessão (100+ Jogadores Simultâneos)
-- Suporte a 200 conexões concorrentes isoladas por padrão (\`MAX_PLAYERS = 200\`).
-- Contextos isolados por jogador com inventário, progresso, câmera, posição e entrada independentes.
-- Proteção contra acesso cruzado (\`403 ERR_CROSS_SESSION_FORBIDDEN\`) e saída individual isolada com redirecionamento para tela de login (\`SESSION_REDIRECT_LOGIN\`).
-
-### 2.7 Proteção do Processo Compartilhado (Version.dll)
-- Detours hooks em \`ExitProcess\`, \`TerminateProcess\`, \`RtlExitUserProcess\` e \`NtTerminateProcess\`.
-- Em modo \`-webPort\`, o encerramento acionado por saída de jogador não finaliza o PID de \`Aion.bin\`, sinalizando o evento de retorno ao login da sessão e preservando a estabilidade das demais sessões.
+### 2.5 Recompilação e Empacotamento
+- Binários Release x64 aion_web_port.exe e aion_bridge.exe recompilados e empacotados na distribuição oficial.
 
 ## 3. Hashes Criptográficos (SHA-256)
-Consulte os arquivos \`release_manifest.json\` e \`SHA256SUMS\` anexados nesta release.
+Consulte os arquivos release_manifest.json e SHA256SUMS anexados nesta release.
 `;
 
   // Create Release on GitHub

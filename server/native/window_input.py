@@ -206,6 +206,7 @@ def perform_login(hwnd, username, password):
     # 1. Click Account input field (x=930/1779 = 0.5228, y=445/1000 = 0.445)
     acc_x = int(0.5228 * game_w)
     acc_y = int(0.4450 * game_h)
+    align_hidden_window_to_cursor(hwnd, acc_x, acc_y)
     lp_acc = make_lparam(acc_x, acc_y)
     user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_acc)
     time.sleep(0.04)
@@ -229,6 +230,7 @@ def perform_login(hwnd, username, password):
     # 2. Focus Password input field (x=930/1779 = 0.5228, y=468/1000 = 0.468)
     pwd_x = int(0.5228 * game_w)
     pwd_y = int(0.4680 * game_h)
+    align_hidden_window_to_cursor(hwnd, pwd_x, pwd_y)
     lp_pwd = make_lparam(pwd_x, pwd_y)
     user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_pwd)
     time.sleep(0.04)
@@ -244,6 +246,7 @@ def perform_login(hwnd, username, password):
     # 3. Press Enter / click OK button (x=890/1779 = 0.5003, y=498/1000 = 0.498)
     ok_x = int(0.5003 * game_w)
     ok_y = int(0.4980 * game_h)
+    align_hidden_window_to_cursor(hwnd, ok_x, ok_y)
     lp_ok = make_lparam(ok_x, ok_y)
     user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp_ok)
     time.sleep(0.04)
@@ -347,6 +350,29 @@ def disable_r_fullscreen_cvar(hwnd):
                 stack.append(left)
     finally:
         kernel32.CloseHandle(hproc)
+
+def align_hidden_window_to_cursor(hwnd, client_x, client_y):
+    """Aligns hidden -webPort window in kernel space so GetCursorPos + ScreenToClient
+    resolves to exact (client_x, client_y) without moving desktop mouse or showing window."""
+    if not hwnd:
+        return
+    disable_r_fullscreen_cvar(hwnd)
+    if user32.IsWindowVisible(hwnd):
+        return
+    cur_pt = wintypes.POINT()
+    if not user32.GetCursorPos(ctypes.byref(cur_pt)):
+        return
+    win_rect = RECT()
+    client_zero = wintypes.POINT(0, 0)
+    user32.GetWindowRect(hwnd, ctypes.byref(win_rect))
+    user32.ClientToScreen(hwnd, ctypes.byref(client_zero))
+    border_x = client_zero.x - win_rect.left
+    border_y = client_zero.y - win_rect.top
+    target_win_x = cur_pt.x - client_x - border_x
+    target_win_y = cur_pt.y - client_y - border_y
+    if abs(win_rect.left - target_win_x) > 1 or abs(win_rect.top - target_win_y) > 1:
+        # SWP_NOSIZE (0x0001) | SWP_NOZORDER (0x0004) | SWP_NOACTIVATE (0x0010) | SWP_HIDEWINDOW (0x0080) | SWP_NOSENDCHANGING (0x0400)
+        user32.SetWindowPos(hwnd, 1, target_win_x, target_win_y, 0, 0, 0x0495)
 
 def focus_aion_window(hwnd):
     global LAST_FOCUSED_HWND
@@ -510,7 +536,7 @@ def dispatch_event(event_data):
     lp = make_lparam(x, y)
 
     if ev_type == 'mousemove':
-        disable_r_fullscreen_cvar(hwnd)
+        align_hidden_window_to_cursor(hwnd, x, y)
         buttons = event_data.get('buttons', 0)
         if shared_state is not None:
             shared_state.mouse_buttons = int(buttons) & 0x07
@@ -522,6 +548,7 @@ def dispatch_event(event_data):
 
     elif ev_type == 'mousedown':
         focus_aion_window(hwnd)
+        align_hidden_window_to_cursor(hwnd, x, y)
         user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
 
         btn = event_data.get('button', 0)
@@ -537,7 +564,8 @@ def dispatch_event(event_data):
             user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
 
     elif ev_type == 'mouseup':
-        disable_r_fullscreen_cvar(hwnd)
+        align_hidden_window_to_cursor(hwnd, x, y)
+        user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
         btn = event_data.get('button', 0)
         if shared_state is not None:
             if btn == 2: shared_state.mouse_buttons &= ~0x02
@@ -552,6 +580,7 @@ def dispatch_event(event_data):
 
     elif ev_type == 'world_click':
         focus_aion_window(hwnd)
+        align_hidden_window_to_cursor(hwnd, x, y)
         if shared_state is not None:
             shared_state.mouse_buttons &= ~0x01
         user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
@@ -559,7 +588,7 @@ def dispatch_event(event_data):
         user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
 
     elif ev_type == 'wheel':
-        disable_r_fullscreen_cvar(hwnd)
+        align_hidden_window_to_cursor(hwnd, x, y)
         user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
         delta = event_data.get('deltaY', 0)
         wheel_amt = -int(delta * 120) if abs(delta) <= 10 else -int(delta)
@@ -579,11 +608,10 @@ def dispatch_event(event_data):
                 shared_state.key_states[key_code] = 0x80 if ev_type == 'keydown' else 0x00
         if ev_type == 'keydown' and not ctrl and not alt:
             ch_str = event_data.get('char') or event_data.get('key') or ''
-            if len(ch_str) == 1:
-                is_unshifted = ('a' <= ch_str <= 'z') or ('0' <= ch_str <= '9') or ch_str == ' '
-                if not is_unshifted and ord(ch_str) >= 32:
-                    user32.PostMessageW(hwnd, WM_CHAR, ord(ch_str), 1)
-                    return True
+            if len(ch_str) == 1 and ord(ch_str) >= 32:
+                user32.PostMessageW(hwnd, WM_CHAR, ord(ch_str), 1)
+            elif key_code in (0x08, 0x0D):
+                user32.PostMessageW(hwnd, WM_CHAR, key_code, 1)
         if key_code:
             scan = user32.MapVirtualKeyW(key_code, 0)
             if ev_type == 'keydown':

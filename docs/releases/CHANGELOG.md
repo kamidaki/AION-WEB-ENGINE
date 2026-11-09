@@ -2,6 +2,26 @@
 ## Aion Classic 5.0 — Registro de Atualizações e Reconstrução AAA
 **Lost Academy Group — Engenharia de Software Comercial**
 
+## [1.2.1] — Novembro de 2026
+
+### Correção Crítica de Hit-Testing, Alinhamento Offscreen, Digitação Nativa WM_CHAR e Invalidação de Quadros em Tempo Real
+
+- **Restauração de Alinhamento Dinâmico em Kernel-Space (`bridge_main.rs` & `window_input.py`):**
+  - Correção na rotina `align_hidden_window_to_cursor`, restaurando o reposicionamento atômico da janela oculta via Win32 `SetWindowPos` com `SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING`.
+  - Garante que, em modo offscreen (`-webPort`), todas as chamadas internas de `GetCursorPos` + `ScreenToClient` em `Aion.bin`, `Game.dll` e `CUIManager::HitTestWidget` resolvam com precisão matemática para `(client_x, client_y)`, eliminando o erro de offset de 32.000 pixels que impedia o reconhecimento de cliques, botões e campos de entrada.
+  - Manutenção contínua de `r_Fullscreen = 0` na árvore de CVars em `CXConsole`.
+- **Despacho Completo de Digitação de Texto via `WM_CHAR` (`bridge_main.rs` & `window_input.py`):**
+  - Remoção da restrição que descartava mensagens `WM_CHAR` para caracteres alfanuméricos minúsculos e dígitos.
+  - Agora, qualquer caractere imprimível (`!ch.is_control()`) e teclas de controle de edição (`Backspace` `0x08`, `Enter` `0x0D`) despacham imediatamente `WM_CHAR` para as caixas de texto (`CEdit` / `CUIEditBox`), preservando paralelamente `WM_KEYDOWN` e `WM_KEYUP` com scan code nativo para atalhos do jogo.
+- **Invalidação Instantânea e Streaming de Quadros em Alta Taxa (`AionHostEngine.js`):**
+  - Redução do limiar estático de cache de quadros de 2500 ms para 16 ms, viabilizando streaming fluido a 60-120 FPS.
+  - Implementação do método `triggerImmediateHostFrame()`.
+  - Invalidação automática e imediata de `this.lastCachedFrameTime = 0` no momento em que qualquer evento de entrada é despachado (`dispatchInput`), garantindo feedback visual instantâneo para cliques, digitação e efeitos de hover.
+- **Sincronização de Formato de Cursor Nativo em Tempo Real (`SceneServer.js` & `CursorManager.js`):**
+  - Inclusão do campo `nativeCursorShape` no payload de `SCENE_DELTA` emitido pelo WebSocket de cena, sincronizando a forma contextual do cursor do motor com os cursores autênticos do jogo.
+- **Recompilação e Empacotamento dos Executáveis Nativos:**
+  - Binários Release x64 `aion_web_port.exe` e `aion_bridge.exe` recompilados e sincronizados em `server/native/`, `dist/` e raiz.
+
 ## [1.2.0] — Novembro de 2026
 
 ### AAA+ Engineering Directive: Eliminação de Latência de Input, Click-to-Move 3D, WebGPU/WebGL2 Parity, 120 FPS, Multi-Sessão (100+) e Proteção Version.dll
