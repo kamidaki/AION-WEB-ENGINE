@@ -1,5 +1,14 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() == "windows" {
+        cc::Build::new()
+            .cpp(true)
+            .file("src/wic_jpeg.cpp")
+            .compile("wic_jpeg");
+
+        println!("cargo:rustc-link-lib=ole32");
+        println!("cargo:rustc-link-lib=windowscodecs");
+        println!("cargo:rustc-link-lib=oleaut32");
+
         let mut res = winres::WindowsResource::new();
         res.set_icon("app_icon.ico");
         res.set("CompanyName", "Lost Academy Group");

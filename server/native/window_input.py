@@ -607,11 +607,15 @@ def dispatch_event(event_data):
             if key_code and 0 < key_code < 256:
                 shared_state.key_states[key_code] = 0x80 if ev_type == 'keydown' else 0x00
         if ev_type == 'keydown' and not ctrl and not alt:
+            # TranslateMessage in the game loop already derives WM_CHAR from WM_KEYDOWN for
+            # unshifted keys; posting both typed characters twice. Only characters it cannot
+            # derive are sent as WM_CHAR alone.
             ch_str = event_data.get('char') or event_data.get('key') or ''
             if len(ch_str) == 1 and ord(ch_str) >= 32:
-                user32.PostMessageW(hwnd, WM_CHAR, ord(ch_str), 1)
-            elif key_code in (0x08, 0x0D):
-                user32.PostMessageW(hwnd, WM_CHAR, key_code, 1)
+                is_unshifted = ('a' <= ch_str <= 'z') or ('0' <= ch_str <= '9') or ch_str == ' '
+                if not is_unshifted:
+                    user32.PostMessageW(hwnd, WM_CHAR, ord(ch_str), 1)
+                    return True
         if key_code:
             scan = user32.MapVirtualKeyW(key_code, 0)
             if ev_type == 'keydown':

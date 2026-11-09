@@ -374,8 +374,8 @@ export class AionHostEngine {
           }
           const frameData = buffer.subarray(4, 4 + frameLen);
           if (frameData.length > 100 && frameData[0] === 0xff && frameData[1] === 0xd8) {
-            this.lastCachedFrame = frameData;
-            this.lastCachedFrameTime = Date.now();
+            // Copy out of the rolling buffer so the frame is not retained with stale bytes
+            this._publishFrame(Buffer.from(frameData));
           }
           buffer = buffer.subarray(4 + frameLen);
         }
@@ -398,11 +398,64 @@ export class AionHostEngine {
   }
 
   /**
+   * Stores a freshly presented frame from the capture daemon and wakes long-poll waiters.
+   */
+  _publishFrame(frame) {
+    this.lastCachedFrame = frame;
+    this.lastCachedFrameTime = Date.now();
+    this.lastDaemonFrameTime = this.lastCachedFrameTime;
+    this.frameSeq = (this.frameSeq || 0) + 1;
+    const waiters = this.frameSeqWaiters || [];
+    this.frameSeqWaiters = [];
+    for (const w of waiters) {
+      clearTimeout(w.timer);
+      w.resolve(frame);
+    }
+  }
+
+  _isCaptureDaemonLive() {
+    return !!(this.captureWorker && this.captureWorker.exitCode === null &&
+      this.lastDaemonFrameTime && (Date.now() - this.lastDaemonFrameTime) < 1500);
+  }
+
+  /**
+   * Long-poll: resolves with the next frame newer than `sinceSeq`, or with the current
+   * frame immediately if the caller has not seen it yet. Falls back to the on-demand
+   * capture path only when the streaming daemon is not producing frames.
+   */
+  waitForFrame(sinceSeq, timeoutMs = 250) {
+    this._ensureCaptureWorker();
+    const seq = this.frameSeq || 0;
+    if (this.lastCachedFrame && seq > 0 && sinceSeq !== seq) {
+      return Promise.resolve(this.lastCachedFrame);
+    }
+    if (!this._isCaptureDaemonLive()) {
+      return this.captureFrame();
+    }
+    return new Promise((resolve) => {
+      if (!this.frameSeqWaiters) this.frameSeqWaiters = [];
+      const entry = { resolve, timer: null };
+      entry.timer = setTimeout(() => {
+        this.frameSeqWaiters = this.frameSeqWaiters.filter(w => w !== entry);
+        resolve(null);
+      }, timeoutMs);
+      this.frameSeqWaiters.push(entry);
+    });
+  }
+
+  /**
    * Captures the live frame from the authentic Aion game window or shared memory.
    * Frame capture runs purely on-demand to protect server CPU in idle.
    */
   captureFrame() {
     this._ensureCaptureWorker();
+
+    // While the streaming daemon is producing frames, its latest frame IS the newest
+    // presented image; spawning an extra capture process per request only adds
+    // 50-150 ms of process start and JPEG encode latency and steals CPU from the game.
+    if (this.lastCachedFrame && this._isCaptureDaemonLive()) {
+      return Promise.resolve(this.lastCachedFrame);
+    }
 
     const now = Date.now();
     // Return cached frame if fresher than 16ms (60 FPS headroom)

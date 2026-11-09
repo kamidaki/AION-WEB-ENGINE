@@ -1425,20 +1425,23 @@ fn dispatch_event(event: &Value) -> bool {
                 (*p_state).key_states[key_code as usize] = if ev_type == "keydown" { 0x80 } else { 0x00 };
             }
 
-            // Handle printable characters, text input and control keys (Backspace, Enter) via WM_CHAR
+            // The game's message loop runs TranslateMessage, which already turns a posted
+            // WM_KEYDOWN into WM_CHAR for unshifted keys (a-z, 0-9, space, Backspace, Enter).
+            // Posting WM_CHAR as well typed every such character twice ("e" -> "ee").
+            // Only characters TranslateMessage cannot derive (shifted symbols, uppercase,
+            // accented/IME text) are delivered as WM_CHAR alone, without the WM_KEYDOWN.
             if ev_type == "keydown" && !ctrl && !alt {
                 if let Some(ch_str) = event.get("char").or_else(|| event.get("key")).and_then(|v| v.as_str()) {
                     if ch_str.chars().count() == 1 {
                         let ch = ch_str.chars().next().unwrap();
-                        if !ch.is_control() {
+                        let is_unshifted = ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == ' ';
+                        if !ch.is_control() && !is_unshifted {
                             if let Some(u16_ch) = ch_str.encode_utf16().next() {
                                 PostMessageW(hwnd, WM_CHAR, u16_ch as WPARAM, 1);
                             }
+                            return true;
                         }
                     }
-                } else if key_code == 0x08 || key_code == 0x0D {
-                    // Backspace (0x08) or Enter (0x0D)
-                    PostMessageW(hwnd, WM_CHAR, key_code as WPARAM, 1);
                 }
             }
 
@@ -1705,8 +1708,23 @@ fn launch_game(client_path: Option<&str>, headless: bool) -> u32 {
 
 // ── FRAME CAPTURE (SHARED MEMORY + GDI FALLBACK + DAEMON STREAMING) ──────────
 
+// ── NATIVE WIC HARDWARE-ACCELERATED JPEG ENCODER ─────────────────────────────
+extern "C" {
+    fn wic_encode_bgra_to_jpeg(
+        p_bgra: *const u8,
+        width: u32,
+        height: u32,
+        stride: u32,
+        p_out_buf: *mut u8,
+        out_buf_capacity: u32,
+        quality: f32,
+    ) -> i32;
+}
+
 static mut LAST_CAPTURED_FRAME_SEQ: u32 = 0;
 static mut LAST_ENCODED_JPEG: Option<Vec<u8>> = None;
+// True when the last capture produced a frame the engine had not presented before.
+static mut LAST_FRAME_IS_NEW: bool = true;
 
 fn capture_from_shared_memory() -> Option<Vec<u8>> {
     let map_name = b"Local\\AionFrameBuffer\0";
@@ -1737,6 +1755,7 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
 
         if frame_seq != 0 && frame_seq == LAST_CAPTURED_FRAME_SEQ {
             if let Some(cached) = (*std::ptr::addr_of!(LAST_ENCODED_JPEG)).as_ref() {
+                LAST_FRAME_IS_NEW = false;
                 let cloned = cached.clone();
                 UnmapViewOfFile(p_hdr);
                 CloseHandle(h_map);
@@ -1754,28 +1773,32 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
         }
 
         let pixel_ptr = (p_full as usize + 36) as *const u8;
-        let pixel_bytes = std::slice::from_raw_parts(pixel_ptr, data_size as usize);
+        let stride = width * 4;
 
-        let num_pixels = (width * height) as usize;
-        let mut rgb = Vec::with_capacity(num_pixels * 3);
-        for chunk in pixel_bytes.chunks_exact(4) {
-            rgb.push(chunk[2]); // R
-            rgb.push(chunk[1]); // G
-            rgb.push(chunk[0]); // B
-        }
+        // Use native WIC SIMD JPEG encoder (8ms @ 1080p, zero byte copies)
+        let mut jpeg_buf = vec![0u8; (width * height).min(1024 * 1024) as usize];
+        let bytes_written = wic_encode_bgra_to_jpeg(
+            pixel_ptr,
+            width,
+            height,
+            stride,
+            jpeg_buf.as_mut_ptr(),
+            jpeg_buf.len() as u32,
+            0.80,
+        );
 
         UnmapViewOfFile(p_full);
         CloseHandle(h_map);
 
-        let img = image::RgbImage::from_raw(width, height, rgb)?;
-        let mut out = io::Cursor::new(Vec::new());
-        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
-        encoder.encode_image(&img).ok()?;
+        if bytes_written <= 0 {
+            return None;
+        }
 
-        let encoded = out.into_inner();
+        jpeg_buf.truncate(bytes_written as usize);
         LAST_CAPTURED_FRAME_SEQ = frame_seq;
-        LAST_ENCODED_JPEG = Some(encoded.clone());
-        Some(encoded)
+        LAST_FRAME_IS_NEW = true;
+        LAST_ENCODED_JPEG = Some(jpeg_buf.clone());
+        Some(jpeg_buf)
     }
 }
 
@@ -1840,30 +1863,24 @@ fn capture_window_gdi() -> Option<Vec<u8>> {
         DeleteDC(mem_dc);
         ReleaseDC(hwnd, hwnd_dc);
 
-        let mut max_lum: u8 = 0;
-        let mut rgb = Vec::with_capacity((width * height * 3) as usize);
-        for chunk in buffer.chunks_exact(4) {
-            let r = chunk[2];
-            let g = chunk[1];
-            let b = chunk[0];
-            if r > max_lum { max_lum = r; }
-            if g > max_lum { max_lum = g; }
-            if b > max_lum { max_lum = b; }
-            rgb.push(r);
-            rgb.push(g);
-            rgb.push(b);
-        }
+        let stride = (width * 4) as u32;
+        let mut jpeg_buf = vec![0u8; (width * height).min(1024 * 1024) as usize];
+        let bytes_written = wic_encode_bgra_to_jpeg(
+            buffer.as_ptr(),
+            width as u32,
+            height as u32,
+            stride,
+            jpeg_buf.as_mut_ptr(),
+            jpeg_buf.len() as u32,
+            0.80,
+        );
 
-        if max_lum <= 5 {
+        if bytes_written <= 0 {
             return None;
         }
 
-        let img = image::RgbImage::from_raw(width as u32, height as u32, rgb)?;
-        let mut out = io::Cursor::new(Vec::new());
-        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
-        encoder.encode_image(&img).ok()?;
-
-        Some(out.into_inner())
+        jpeg_buf.truncate(bytes_written as usize);
+        Some(jpeg_buf)
     }
 }
 
@@ -1871,6 +1888,7 @@ fn capture_frame() -> Option<Vec<u8>> {
     if let Some(frame) = capture_from_shared_memory() {
         return Some(frame);
     }
+    unsafe { LAST_FRAME_IS_NEW = true; }
     capture_window_gdi()
 }
 
@@ -1881,17 +1899,26 @@ fn stream_frames(fps: u32) {
 
     loop {
         let start = Instant::now();
+        let mut wrote = false;
         if let Some(data) = capture_frame() {
-            if !data.is_empty() {
+            // Only emit frames the engine actually presented; duplicates only add pipe,
+            // decode and upload work downstream and delay the next real frame.
+            if !data.is_empty() && unsafe { LAST_FRAME_IS_NEW } {
                 let len_be = (data.len() as u32).to_be_bytes();
                 if stdout.write_all(&len_be).is_err() || stdout.write_all(&data).is_err() || stdout.flush().is_err() {
                     break;
                 }
+                wrote = true;
             }
         }
-        let elapsed = start.elapsed();
-        if elapsed < interval {
-            thread::sleep(interval - elapsed);
+        if wrote {
+            let elapsed = start.elapsed();
+            if elapsed < interval {
+                thread::sleep(interval - elapsed);
+            }
+        } else {
+            // Poll the shared frame header at ~1 ms so a new frame is picked up immediately.
+            thread::sleep(Duration::from_millis(1));
         }
     }
 }

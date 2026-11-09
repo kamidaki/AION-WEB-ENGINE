@@ -683,13 +683,17 @@ const server = http.createServer(async (req, res) => {
   // 9. Live Window Frame Streaming
   if (req.method === 'GET' && pathname === '/api/game/frame') {
     try {
-      const frameBuffer = await aionHostEngine.captureFrame();
+      const sinceRaw = parsedUrl.searchParams.get('since');
+      const frameBuffer = (sinceRaw !== null && typeof aionHostEngine.waitForFrame === 'function')
+        ? await aionHostEngine.waitForFrame(parseInt(sinceRaw, 10) || 0)
+        : await aionHostEngine.captureFrame();
       if (frameBuffer && frameBuffer.length > 0) {
         const isJpeg = frameBuffer[0] === 0xff && frameBuffer[1] === 0xd8;
         res.writeHead(200, {
           'Content-Type': isJpeg ? 'image/jpeg' : 'image/png',
           'Content-Length': frameBuffer.length,
-          'Cache-Control': 'no-store, no-cache, must-revalidate'
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'X-Frame-Seq': String(aionHostEngine.frameSeq || 0)
         });
         res.end(frameBuffer);
       } else {

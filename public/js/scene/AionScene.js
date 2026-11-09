@@ -661,14 +661,31 @@ export class AionScene {
         return;
       }
 
+      let nextDelay = 200;
       if (this.engineMode === 'LIVE_GAME' && !this.isFetchingFrame) {
         this.isFetchingFrame = true;
+        nextDelay = 0;
         try {
-          const res = await fetch('/api/game/frame', { cache: 'no-store' });
+          // Long-poll: the server answers as soon as the engine presents a frame newer than
+          // the one already shown, so no fixed polling interval adds latency.
+          const since = this.lastFrameSeq || 0;
+          const res = await fetch(`/api/game/frame?since=${since}`, { cache: 'no-store' });
           if (res.ok && res.status === 200) {
+            const seqHeader = parseInt(res.headers.get('X-Frame-Seq') || '0', 10);
+            if (seqHeader > 0) this.lastFrameSeq = seqHeader;
             const blob = await res.blob();
             if (blob.size > 200 && typeof createImageBitmap === 'function') {
-              const bitmap = await createImageBitmap(blob);
+              // Skip color-space conversion and premultiply passes: the frame is opaque sRGB.
+              let bitmap;
+              try {
+                bitmap = await createImageBitmap(blob, {
+                  colorSpaceConversion: 'none',
+                  premultiplyAlpha: 'none',
+                  imageOrientation: 'none'
+                });
+              } catch {
+                bitmap = await createImageBitmap(blob);
+              }
               if (this.backend && !this.backend.disposed) {
                 if (typeof this.backend.updateLiveTexture === 'function') {
                   this.liveFrameTexture = this.backend.updateLiveTexture(bitmap);
@@ -688,12 +705,14 @@ export class AionScene {
               }
             }
           }
-        } catch {} finally {
+        } catch {
+          nextDelay = 50;
+        } finally {
           this.isFetchingFrame = false;
         }
       }
 
-      setTimeout(fetchNextFrame, this.engineMode === 'LIVE_GAME' ? 8 : 200);
+      setTimeout(fetchNextFrame, nextDelay);
     };
 
     fetchNextFrame();
