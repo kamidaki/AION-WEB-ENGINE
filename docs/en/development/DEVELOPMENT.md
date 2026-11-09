@@ -1,61 +1,134 @@
-# Technical Context & Non-Negotiable Constraints — AION WEB ENGINE
+# Development Manual — AION WEB ENGINE
+## Compilation, Tri-Layer Architecture, and Test Verification Lifecycle
 
-<p align="center">
-  <a href="../../development/DEVELOPMENT.md"><img src="https://img.shields.io/badge/Idioma-Portugu%C3%AAs_Brasil_(Padr%C3%A3o)-10b981?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR Default" /></a>
-  <a href="./DEVELOPMENT.md"><img src="https://img.shields.io/badge/Language-English_(Optional)-3b82f6?style=for-the-badge&logo=markdown&logoColor=white" alt="EN Optional" /></a>
-</p>
+This document guides developers and technical contributors on the internal codebase structure, the strict separation between the three technological layers (Browser, Rust, and C++), and the official build pipeline.
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Baseline-European_Aion_Classic_5.0-0ea5e9?style=flat-square" alt="Baseline 5.0" />
-  <img src="https://img.shields.io/badge/Configuration-aioncloud.properties-10b981?style=flat-square" alt="Configuration" />
-  <img src="https://img.shields.io/badge/Viewport-100%25_Pure_Zero_Overlays-6366f1?style=flat-square" alt="Pure Viewport" />
-</p>
+---
 
-> [!IMPORTANT]
-> **ARCHITECTURAL SOURCE OF TRUTH:**  
-> This document consolidates the engineering assumptions and non-negotiable operational constraints of **AION WEB ENGINE**. Every contributor or researcher must review this context before proposing changes.
+## 1. Tri-Layer Modular System Structure
 
-<p align="center">
-  <img src="../../../assets/svg/divider.svg" alt="Divider" width="100%" />
-</p>
-
-## 1. System Module Relationship Graph
-
-```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'primaryColor': '#0f172a', 'primaryTextColor': '#f8fafc', 'primaryBorderColor': '#6366f1', 'lineColor': '#38bdf8'}}}%%
-flowchart TD
-    Props["aioncloud.properties<br/>(Single Source of Configuration)"]
-    Loader["server/config_loader.js"]
-    Inspector["server/client_inspector.js"]
-    Manager["server/instance_manager.js"]
-    Gateway["server/cloud_server.js"]
-    RustGUI["manager/src/main.rs<br/>(Aion Game Cloud.exe)"]
-    WasmEngine["src/wasm_engine/aion_wasm_main.cpp<br/>(web/wasm/aion_engine.wasm)"]
-    WebRuntime["web/index.html + web/runtime.js"]
-    TestSuite["tests/run_all_tests.py<br/>(6 Automated E2E Suites)"]
-
-    Props --> Loader
-    Props --> RustGUI
-    Loader --> Manager
-    Inspector --> Manager
-    Manager --> Gateway
-    RustGUI <-->|"Loopback Admin API"| Gateway
-    Gateway --> WebRuntime
-    WasmEngine --> WebRuntime
-    TestSuite -.->|"Audits & Verifies"| Gateway
-    TestSuite -.->|"Audits & Verifies"| WebRuntime
+```text
+AION-WEB-ENGINE/
+├── launcher/                       # RUST & C++ LAYER (Launcher & Native Bridge)
+│   ├── Cargo.toml                  # Cargo manifest defining aion_web_port and aion_bridge binaries
+│   ├── build.rs                    # Compiles wic_jpeg.cpp via cc::Build and links ole32/windowscodecs
+│   ├── resource.rc                 # Windows application icon and version metadata
+│   └── src/
+│       ├── main.rs                 # Native Desktop Launcher & Admin Control Center (egui / eframe)
+│       ├── bridge_main.rs          # Native aion_bridge daemon (Job Object, SHM, WASAPI audio, input)
+│       ├── client_profiles.rs      # Autonomous CryEngine client profile detection
+│       ├── wic_jpeg.cpp            # C++ Core: WIC SIMD format converter (BGRA -> BGR 24bpp)
+│       └── discord_webhook/        # Asynchronous security telemetry and event dispatcher
+│
+├── server/                         # ORCHESTRATION & INFRASTRUCTURE LAYER (Node.js)
+│   ├── server.js                   # HTTP/HTTPS server, automatic port hunting (3000-3050), and routes
+│   ├── AionHostEngine.js           # Aion.bin lifecycle management and aion_bridge invocation
+│   ├── AppDataManager.js           # Strict AppData isolation (temp, logs, cache, state)
+│   ├── ConfigManager.js            # Environment management (.env) with LRU cache and validation
+│   ├── GeoIPService.js             # Geographic firewall (BR/LAN) and anti-spoofing defense
+│   ├── GitHubUpdater.js            # Decoupled auto-update with SHA-256 manifest and rollback
+│   ├── Logger.js                   # Structured security and operational audit logging
+│   ├── SceneServer.js              # WebSocket server (/ws/scene), binary RPC, and delta sync
+│   ├── SecurityShield.js           # Application WAF, sliding-window rate limiting, and sanitization
+│   ├── SessionManager.js           # Multi-session governance, waiting queue, and safe disconnect
+│   └── native/
+│       └── aion_bridge.exe         # Compiled Rust/C++ native bridge binary
+│
+├── public/                         # BROWSER LAYER (Web Interface & Viewport)
+│   ├── index.html                  # Main viewport with canvas and player HUD
+│   ├── css/style.css               # Cinematic dark styling and responsive interface
+│   ├── admin/                      # Web-based administrative dashboard (fallback to native GUI)
+│   ├── assets/                     # Extracted 3D meshes, textures, and authentic manifests
+│   └── js/
+│       ├── app.js                  # Web client entry point and event orchestration
+│       ├── net/                    # Connection monitor and automated jittered reconnection
+│       ├── ral/                    # Render Abstraction Layer (WebGPU primary, WebGL2 fallback)
+│       ├── scene/                  # AionScene (quad presentation, raycasting, and interpolation)
+│       ├── security/               # Session governance and duplicate tab prevention
+│       ├── storage/                # AssetCache backed by IndexedDB and CacheStorage
+│       ├── ui/                     # Authentic cursor manager and mobile touchscreen controls
+│       └── utils/                  # Universal cryptographic polyfills (UUID and SHA-256)
+│
+├── cloudflare/                     # EDGE INFRASTRUCTURE & TUNNELING
+│   ├── worker.js                   # Cloudflare Edge Worker Shield (anti-bot, WAF, rate limit)
+│   ├── cloudflared.yml             # Argo tunnel routing rules (HTTPS 443 without visible port)
+│   └── start_cloudflare_tunnel.bat # Local tunnel initialization script
+│
+└── tests/                          # AUTOMATED TEST SUITE (107 TESTS)
+    ├── aaa_engineering_directive.test.js
+    ├── aaa_reconstruction.test.js
+    ├── administrative_migration_and_security.test.js
+    ├── botw_interaction_audit_suite.test.js
+    ├── corrective_audit_suite.test.js
+    ├── graphics_backends.test.js
+    ├── rea_acceptance.test.js
+    ├── server_e2e.test.js
+    ├── session_security.test.js
+    └── webport_requirements.test.js
 ```
 
 ---
 
-## 2. The 7 Non-Negotiable Architectural Constraints
+## 2. Compiling Native Binaries (Rust & C++)
 
-| # | Non-Negotiable Constraint | Enforcement & Verification Mechanism |
-| :---: | :--- | :--- |
-| **01** | **Strict Immutability of Original Client & Emulator** | The platform operates in 100% read-only mode over `.pak` and `bin64` files, verified by `tests/verify_integrity.py` (`10,042` intact SHA-256 hashes). |
-| **02** | **Strict Purity of the Web Viewport (`web/index.html`)** | The browser `<body>` contains exclusively `<canvas id="aion-viewport">` and `<script src="runtime.js">`. Zero HTML menus, zero HUD overlays, and zero blue backgrounds. |
-| **03** | **Immediate 3D Login Screen (Online & Offline)** | Every new browser session immediately renders the 3D login scene. When the emulator is offline, attempting to log in displays the native S3D connection failure modal. |
-| **04** | **Centralized Configuration in `aioncloud.properties`** | Zero hardcoded drive letters (`C:\`, `D:\`) or credentials in source code. |
-| **05** | **Bilingual Documentation Structure (`docs/` & `doc/en/`)** | Only `README.md` stays in root. All 19 technical and legal documents reside in `docs/` (default) and `doc/en/` (optional) and must be updated together. |
-| **06** | **Clean Visual Standard (Zero Emojis & Zero ASCII Art)** | All documentation uses Mermaid diagrams, native GitHub alerts, and official SVG icons, with zero emojis and zero ASCII art boxes. |
-| **07** | **Contribution Governance & Discord Unlock** | No PR is accepted without verified tests (`6/6 PASSED`), Client/Emulator version metadata, and `Discord-User: @your_username` in the commit. |
+The native infrastructure consists of two high-performance executables:
+1. `Aion Web Port.exe`: Autonomous administrative launcher and graphical control center.
+2. `aion_bridge.exe`: Native daemon for process supervision, shared memory, and input bridging.
+
+### 2.1 Compilation Prerequisites
+- **Rust Toolchain:** `rustc` 1.80+ and `cargo` installed (`rustup default stable-x86_64-pc-windows-msvc`).
+- **MSVC C++ Build Tools:** Visual Studio 2022 C++ Build Tools (provides `cl.exe` and Windows 10/11 SDK for `wic_jpeg.cpp`).
+
+### 2.2 Release Build Pipeline
+Run in PowerShell from the repository root:
+
+```powershell
+# 1. Navigate to the launcher directory
+cd launcher
+
+# 2. Build both binaries in optimized release mode
+cargo build --release
+
+# 3. Copy the primary executable to the repository root
+Copy-Item target\release\aion_web_port.exe "..\Aion Web Port.exe" -Force
+
+# 4. Synchronize aion_bridge into the server native directory
+Copy-Item target\release\aion_bridge.exe "..\server\native\aion_bridge.exe" -Force
+```
+
+### 2.3 Integrated C++ Compilation (`wic_jpeg.cpp`)
+The `launcher/build.rs` build script automatically compiles the native WIC format converter:
+- Invokes the Microsoft C++ compiler through the `cc` crate.
+- Statically links Windows Imaging Component libraries: `ole32.lib`, `windowscodecs.lib`, and `oleaut32.lib`.
+- Enables SIMD AVX2 acceleration for ~8 ms JPEG frame encoding without intermediate memory copying.
+
+---
+
+## 3. Automated Test Suite Execution
+
+Technical conformity is verified by 10 automated test suites covering 107 rigorous checks:
+
+```powershell
+# Complete test suite execution
+npm test
+```
+
+Expected output confirms 100% success with zero failed or skipped tests:
+```text
+ℹ tests 107
+ℹ suites 5
+ℹ pass 107
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+```
+
+### 3.1 Executing Specific Suites:
+- **AAA+ Engineering Directive:** `node --test tests/aaa_engineering_directive.test.js`
+- **Session Security:** `npm run test:security`
+- **Graphics Backends (WebGPU/WebGL2):** `npm run test:graphics`
+- **REA Acceptance & Verification:** `npm run test:rea`
+- **WebPort Architectural Requirements:** `npm run test:webport`
+- **Administrative Centralization & Cloudflare:** `node --test tests/administrative_migration_and_security.test.js`
+- **Rust Launcher Unit Tests:** `cargo test --manifest-path launcher/Cargo.toml`

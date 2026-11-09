@@ -80,7 +80,7 @@ dist/
 # 4. RUNTIME STATE, LOGS, TEMPORARY ASSETS & LOCAL CACHES
 # ------------------------------------------------------------------------------
 logs/
-tests/
+test_output/
 *.log
 node_modules/
 __pycache__/
