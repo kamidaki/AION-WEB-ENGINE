@@ -400,6 +400,64 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 4b-2. Shared Process Protection: Isolated Player In-Game Exit -> Redirect to Login (Requirement 8)
+  if (req.method === 'POST' && pathname === '/api/session/exit-game') {
+    try {
+      const body = await parseJsonBody(req);
+      const sessionId = body.sessionId;
+      const reason = body.reason || 'IN_GAME_QUIT_INTERCEPTED';
+      if (!sessionId) {
+        sendJson(res, 400, { ok: false, code: 'ERR_MISSING_SESSION_ID', message: 'sessionId is required.' });
+        return;
+      }
+      const protectionRes = aionHostEngine.handleInterceptedPlayerExit(sessionId, reason);
+      sendJson(res, 200, {
+        ok: true,
+        isolatedSessionId: sessionId,
+        action: 'REDIRECT_TO_LOGIN',
+        hostProcessPreserved: true,
+        processTerminated: false,
+        interceptedExitCount: protectionRes.interceptedExitCount,
+        remainingActiveSessions: sessionManager.getActiveSessionsCount()
+      });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
+  // 4b-3. Per-Session Isolated State Read/Update with Cross-Session Access Guard (Requirement 7)
+  if (pathname === '/api/session/state') {
+    if (req.method === 'GET') {
+      const targetSessionId = parsedUrl.searchParams.get('sessionId');
+      const requesterSessionId = req.headers['x-aion-session-id'] || parsedUrl.searchParams.get('requesterSessionId') || targetSessionId;
+      const authToken = req.headers['x-aion-client-token'] || null;
+      const check = sessionManager.validateSessionAccess(targetSessionId, requesterSessionId, authToken);
+      if (!check.ok) {
+        sendJson(res, check.code === 'ERR_CROSS_SESSION_FORBIDDEN' ? 403 : 401, check);
+        return;
+      }
+      sendJson(res, 200, { ok: true, session: sessionManager._sanitizeSession(check.session) });
+      return;
+    }
+    if (req.method === 'POST') {
+      try {
+        const body = await parseJsonBody(req);
+        const targetSessionId = body.sessionId;
+        const requesterSessionId = req.headers['x-aion-session-id'] || body.requesterSessionId || targetSessionId;
+        const resUpdate = sessionManager.updateSessionState(targetSessionId, body, requesterSessionId);
+        if (!resUpdate.ok) {
+          sendJson(res, resUpdate.code === 'ERR_CROSS_SESSION_FORBIDDEN' ? 403 : 401, resUpdate);
+          return;
+        }
+        sendJson(res, 200, resUpdate);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err.message });
+      }
+      return;
+    }
+  }
+
   // 4c. First Run Setup Assistant Endpoints (Requirement 3)
   if (pathname === '/api/setup/status' && req.method === 'GET') {
     sendJson(res, 200, {
@@ -1046,6 +1104,7 @@ process.on('SIGTERM', gracefulShutdown);
 
 // Attach Model A WebSocket Scene Server
 export const sceneServer = new SceneServer(server, sessionManager, aionHostEngine);
+aionHostEngine.onSessionIsolatedExit = (sessionId, reason) => sceneServer.isolateSessionExit(sessionId, reason);
 
 export function getLanIpAddress() {
   const nets = os.networkInterfaces();

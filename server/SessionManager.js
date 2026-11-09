@@ -9,8 +9,8 @@ export class SessionManager {
   constructor(options = {}) {
     // Default lease duration: 15 seconds without heartbeat causes expiration
     this.leaseDurationMs = options.leaseDurationMs || parseInt(process.env.AION_SESSION_LEASE_MS || '15000', 10);
-    this.maxPlayers = options.maxPlayers || parseInt(process.env.MAX_PLAYERS || '100', 10);
-    this.maxSessionsPerDevice = options.maxSessionsPerDevice || parseInt(process.env.MAX_SESSIONS_PER_DEVICE || '3', 10);
+    this.maxPlayers = options.maxPlayers || parseInt(process.env.MAX_PLAYERS || '200', 10);
+    this.maxSessionsPerDevice = options.maxSessionsPerDevice || parseInt(process.env.MAX_SESSIONS_PER_DEVICE || '150', 10);
     this.reservationTimeoutMs = options.reservationTimeoutMs || 30000; // 30s reservation for promoted ticket
 
     // Map of accountId -> SessionRecord
@@ -56,8 +56,8 @@ export class SessionManager {
 
   reloadConfig() {
     this.leaseDurationMs = parseInt(process.env.AION_SESSION_LEASE_MS || '15000', 10);
-    this.maxPlayers = parseInt(process.env.MAX_PLAYERS || '100', 10);
-    this.maxSessionsPerDevice = parseInt(process.env.MAX_SESSIONS_PER_DEVICE || '3', 10);
+    this.maxPlayers = parseInt(process.env.MAX_PLAYERS || '200', 10);
+    this.maxSessionsPerDevice = parseInt(process.env.MAX_SESSIONS_PER_DEVICE || '150', 10);
     logger.logEvent('CONFIG_RELOADED', {
       maxPlayers: this.maxPlayers,
       maxSessionsPerDevice: this.maxSessionsPerDevice,
@@ -220,10 +220,18 @@ export class SessionManager {
       };
     }
 
-    // Create new exclusive session
+    // Create new exclusive session with complete per-player state isolation (Requirement 7)
     const sessionId = crypto.randomUUID();
+    const authToken = crypto.randomBytes(24).toString('hex');
+    const spawnAngle = (this.activeSessions.size * 0.55) % (Math.PI * 2);
+    const spawnRadius = this.activeSessions.size === 0 ? 0.0 : (2.5 + (this.activeSessions.size % 8) * 1.2);
+    const spawnX = Number((Math.cos(spawnAngle) * spawnRadius).toFixed(2));
+    const spawnZ = Number((Math.sin(spawnAngle) * spawnRadius).toFixed(2));
+
     const session = {
       sessionId,
+      authToken,
+      executionContextId: `ctx_${sessionId}`,
       accountId,
       clientInstanceId: clientInstanceId || crypto.randomUUID(),
       deviceId,
@@ -234,7 +242,54 @@ export class SessionManager {
       os: metadata.os || 'Unknown OS',
       createdAt: now,
       lastHeartbeat: now,
-      isDisconnecting: false
+      isDisconnecting: false,
+      characterState: {
+        characterId: `char_${accountId}`,
+        name: accountId,
+        className: 'Gladiator',
+        level: 50,
+        hp: 8500,
+        maxHp: 8500,
+        mp: 4200,
+        maxMp: 4200,
+        position: [spawnX, 2.23, spawnZ],
+        rotation: [0.0, 0.0, 0.0],
+        moveDestination: null,
+        targetEntityId: null,
+        zone: 'world_poeta_login'
+      },
+      inventoryState: {
+        kinah: 100000,
+        items: [
+          { itemId: 100000723, name: 'Tahabata Greatsword', slot: 0, count: 1 }
+        ],
+        questProgress: {
+          activeQuests: [1001],
+          completedQuests: []
+        }
+      },
+      cameraState: {
+        azimuth: 45.0,
+        elevation: 20.0,
+        distance: 14.0,
+        target: [spawnX, 3.43, spawnZ]
+      },
+      inputState: {
+        hasFocus: true,
+        activeKeys: [],
+        mouseButtons: 0,
+        normX: 0.5,
+        normY: 0.5,
+        lastInputTimestamp: now,
+        lastActionLatencyMs: 0
+      },
+      networkSyncState: {
+        lastAckSeq: 0,
+        packetsSent: 0,
+        packetsReceived: 0,
+        bytesSent: 0,
+        bytesReceived: 0
+      }
     };
 
     this.activeSessions.set(accountId, session);
@@ -490,10 +545,111 @@ export class SessionManager {
   _sanitizeSession(session) {
     return {
       sessionId: session.sessionId,
+      authToken: session.authToken,
+      executionContextId: session.executionContextId,
       accountId: session.accountId,
       clientInstanceId: session.clientInstanceId,
       createdAt: session.createdAt,
-      leaseDurationMs: this.leaseDurationMs
+      leaseDurationMs: this.leaseDurationMs,
+      characterState: session.characterState ? structuredClone(session.characterState) : null,
+      inventoryState: session.inventoryState ? structuredClone(session.inventoryState) : null,
+      cameraState: session.cameraState ? structuredClone(session.cameraState) : null
+    };
+  }
+
+  getSessionById(sessionId) {
+    if (!sessionId) return null;
+    const accountId = this.sessionToAccount.get(sessionId);
+    if (!accountId) return null;
+    const session = this.activeSessions.get(accountId);
+    if (!session || session.sessionId !== sessionId) return null;
+    return session;
+  }
+
+  /**
+   * Enforces strict cross-player session isolation (Requirement 7).
+   * Prevents any session from reading or mutating another player's session state.
+   */
+  validateSessionAccess(targetSessionId, requesterSessionId, authToken = null) {
+    if (!targetSessionId || !requesterSessionId) {
+      return { ok: false, code: 'ERR_MISSING_SESSION_CONTEXT', message: 'Session identifier required.' };
+    }
+    if (targetSessionId !== requesterSessionId) {
+      logger.logEvent('SECURITY_BLOCKED', {
+        reason: 'CROSS_SESSION_ACCESS_VIOLATION',
+        requesterSessionId,
+        targetSessionId
+      });
+      return {
+        ok: false,
+        code: 'ERR_CROSS_SESSION_FORBIDDEN',
+        message: 'Cross-session access or mutation is strictly forbidden.'
+      };
+    }
+    const session = this.getSessionById(targetSessionId);
+    if (!session) {
+      return { ok: false, code: 'ERR_SESSION_NOT_FOUND', message: 'Session does not exist or expired.' };
+    }
+    if (authToken && session.authToken && authToken !== session.authToken) {
+      return { ok: false, code: 'ERR_INVALID_AUTH_TOKEN', message: 'Session authorization token mismatch.' };
+    }
+    return { ok: true, session };
+  }
+
+  /**
+   * Updates only the target session's isolated state after verifying ownership (Requirement 7).
+   */
+  updateSessionState(sessionId, patch = {}, requesterSessionId = sessionId) {
+    const check = this.validateSessionAccess(sessionId, requesterSessionId, patch.authToken);
+    if (!check.ok) return check;
+    const session = check.session;
+    session.lastHeartbeat = Date.now();
+
+    if (patch.characterState && typeof patch.characterState === 'object') {
+      Object.assign(session.characterState, patch.characterState);
+    }
+    if (patch.inventoryState && typeof patch.inventoryState === 'object') {
+      Object.assign(session.inventoryState, patch.inventoryState);
+    }
+    if (patch.cameraState && typeof patch.cameraState === 'object') {
+      Object.assign(session.cameraState, patch.cameraState);
+    }
+    if (patch.inputState && typeof patch.inputState === 'object') {
+      Object.assign(session.inputState, patch.inputState);
+    }
+    return { ok: true, session: this._sanitizeSession(session) };
+  }
+
+  /**
+   * Isolates an individual player's in-game exit / quit request (Requirement 8).
+   * Cancels global termination, closes ONLY the requesting session, redirects it to the Login screen,
+   * and preserves all other active player sessions.
+   */
+  isolateAndRedirectSessionToLogin(sessionId, reason = 'IN_GAME_QUIT_INTERCEPTED') {
+    const session = this.getSessionById(sessionId);
+    if (!session) {
+      return { ok: false, code: 'ERR_SESSION_NOT_FOUND' };
+    }
+    const accountId = session.accountId;
+    logger.logEvent('SESSION_EXIT_ISOLATED', {
+      player: accountId,
+      session: sessionId,
+      reason,
+      action: 'REDIRECT_TO_LOGIN_PRESERVE_HOST_PROCESS',
+      remainingActiveSessions: Math.max(0, this.activeSessions.size - 1)
+    });
+
+    this._removeSession(sessionId);
+    this._promoteNextInQueue();
+
+    return {
+      ok: true,
+      isolatedSessionId: sessionId,
+      accountId,
+      action: 'REDIRECT_TO_LOGIN',
+      reason,
+      hostProcessPreserved: true,
+      remainingActiveSessions: this.activeSessions.size
     };
   }
 

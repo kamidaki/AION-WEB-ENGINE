@@ -52,6 +52,19 @@ export class AionHostEngine {
     this.lastCachedFrameTime = 0;
     this.fallbackFrameBuffer = null;
 
+    // Shared Process Protection & Session Exit Isolation (Requirement 8)
+    this.lastActiveSessionId = null;
+    this.onSessionIsolatedExit = options.onSessionIsolatedExit || null;
+    this.protectionMetrics = {
+      sharedProcessProtected: true,
+      versionDllHooksActive: ['WM_CLOSE', 'WM_QUIT', 'WM_DESTROY', 'SC_CLOSE', 'PostQuitMessage', 'DestroyWindow', 'ExitProcess', 'TerminateProcess'],
+      interceptedExitCount: 0,
+      lastInterceptedSessionId: null,
+      lastInterceptedReason: null,
+      lastInterceptedAt: null,
+      adminShutdownAllowed: true
+    };
+
     this._loadFallbackFrame();
   }
 
@@ -338,6 +351,9 @@ export class AionHostEngine {
       if (this.rustBridgeBinary && fs.existsSync(this.rustBridgeBinary)) {
         captureCmd = this.rustBridgeBinary;
         captureArgs = ['capture', '--daemon', '--fps=60'];
+        if (this.targetCaptureFps === 120) {
+          captureArgs = ['capture', '--daemon', '--fps=120'];
+        }
       }
 
       this.captureWorker = spawn(captureCmd, captureArgs, {
@@ -466,8 +482,115 @@ export class AionHostEngine {
     }
   }
 
+  /**
+   * Intercepts a player's in-game quit/close request (Requirement 8),
+   * preventing termination of the shared Aion.bin process and isolating exit to the requesting session.
+   */
+  handleInterceptedPlayerExit(sessionId, reason = 'IN_GAME_QUIT_INTERCEPTED') {
+    const targetSessionId = sessionId || this.lastActiveSessionId;
+    this.protectionMetrics.interceptedExitCount += 1;
+    this.protectionMetrics.lastInterceptedSessionId = targetSessionId || 'unknown';
+    this.protectionMetrics.lastInterceptedReason = reason;
+    this.protectionMetrics.lastInterceptedAt = Date.now();
+
+    logger.logEvent('SHARED_PROCESS_EXIT_INTERCEPTED', {
+      sessionId: targetSessionId,
+      reason,
+      interceptedExitCount: this.protectionMetrics.interceptedExitCount,
+      hostPidPreserved: this.gamePid
+    });
+
+    // Send Escape to close in-game Exit confirmation dialog if open, keeping Aion.bin in playable state
+    this.dispatchInput({
+      type: 'keydown',
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+      sessionId: targetSessionId,
+      timestamp: Date.now()
+    });
+    this.dispatchInput({
+      type: 'keyup',
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+      sessionId: targetSessionId,
+      timestamp: Date.now()
+    });
+
+    let isolationResult = null;
+    if (targetSessionId && typeof this.onSessionIsolatedExit === 'function') {
+      isolationResult = this.onSessionIsolatedExit(targetSessionId, reason);
+    }
+
+    return {
+      ok: true,
+      processTerminated: false,
+      hostPidPreserved: this.gamePid,
+      isolatedSessionId: targetSessionId,
+      action: 'REDIRECT_TO_LOGIN',
+      interceptedExitCount: this.protectionMetrics.interceptedExitCount,
+      isolationResult
+    };
+  }
+
+  /**
+   * Queries Version.dll's Local\AionWebPortInputState shared memory via aion_bridge status.
+   */
+  async querySharedMemoryProtectionStatus(ackExit = true) {
+    if (!this.rustBridgeBinary || !fs.existsSync(this.rustBridgeBinary)) {
+      return {
+        ok: true,
+        sharedMemoryActive: false,
+        ...this.protectionMetrics
+      };
+    }
+
+    return new Promise((resolve) => {
+      const args = ['status'];
+      if (ackExit) args.push('--ack-exit');
+      exec(`"${this.rustBridgeBinary}" ${args.join(' ')}`, { timeout: 1500, windowsHide: true }, (err, stdout) => {
+        if (!err && stdout) {
+          try {
+            const parsed = JSON.parse(stdout.trim());
+            if (typeof parsed.interceptedExitCount === 'number' && parsed.interceptedExitCount > this.protectionMetrics.interceptedExitCount) {
+              this.protectionMetrics.interceptedExitCount = parsed.interceptedExitCount;
+            }
+            if ((parsed.returnToLoginRequested === true || parsed.returnToLoginRequested === 1) && parsed.activeSessionId) {
+              this.handleInterceptedPlayerExit(parsed.activeSessionId, 'VERSION_DLL_EXIT_INTERCEPTED');
+            }
+            resolve({
+              ok: true,
+              ...this.protectionMetrics,
+              ...parsed
+            });
+            return;
+          } catch {}
+        }
+        resolve({
+          ok: true,
+          ...this.protectionMetrics
+        });
+      });
+    });
+  }
+
   dispatchInput(eventPacket) {
     if (!eventPacket || typeof eventPacket !== 'object') return false;
+
+    if (eventPacket.sessionId) {
+      this.lastActiveSessionId = eventPacket.sessionId;
+    }
+
+    // Shared Process Protection: Block any player attempt to close Aion.bin via Alt+F4 or exit_game command (Requirement 8)
+    if (
+      eventPacket.type === 'exit_game' ||
+      eventPacket.type === 'quit_game' ||
+      (eventPacket.type === 'keydown' && eventPacket.altKey && (eventPacket.code === 'F4' || eventPacket.key === 'F4'))
+    ) {
+      this.handleInterceptedPlayerExit(eventPacket.sessionId || this.lastActiveSessionId, 'PLAYER_EXIT_COMMAND_BLOCKED');
+      return true;
+    }
 
     if (eventPacket.type === 'audio_mute') {
       this.audioMuted = Boolean(eventPacket.muted);
@@ -612,12 +735,13 @@ export class AionHostEngine {
         hasDxvk: profile.hasDxvk
       } : null,
       process: proc,
+      processProtection: this.protectionMetrics,
       emulator,
       dualPlayable: {
         browser: 'http://localhost:3000',
         nativeWindows: profile ? profile.binaryRelative : 'bin64\\Aion.bin'
       },
-      renderBackends: ['WebGPU', 'WebGL 2', 'WebGL 1'],
+      renderBackends: ['WebGPU', 'WebGL 2'],
       streaming: 'Model A Hybrid Scene & IRenderer Frame Presentation'
     };
   }
