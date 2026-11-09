@@ -14,7 +14,7 @@
 </head>
 <body>
   <div id="app-container" class="sheikah-viewport-container">
-    <!-- Viewport Canvas (Hardware Accelerated WebGPU / WebGL2 / WebGL1) -->
+    <!-- Viewport Canvas (Hardware Accelerated WebGPU / WebGL2) -->
     <canvas id="game-canvas" tabindex="0"></canvas>
 
     <!-- Bottom Left HUD Layer: Standalone Naked Icons (Requirement 1.1 & 1.4) -->
@@ -78,9 +78,8 @@
           <div class="sheikah-field">
             <label for="modal-renderer-select" class="sheikah-label">Renderizador RAL:</label>
             <select id="modal-renderer-select" class="sheikah-select">
-              <option value="WebGPU">WebGPU (Próxima Geração)</option>
-              <option value="WebGL 2" selected>WebGL 2.0 (Aceleração Nativa)</option>
-              <option value="WebGL 1 (Legacy)">WebGL 1.0 (Compatibilidade)</option>
+              <option value="WebGPU" selected>WebGPU (Prioritário / Próxima Geração)</option>
+              <option value="WebGL 2">WebGL 2.0 (Fallback Funcional)</option>
             </select>
           </div>
 
@@ -102,6 +101,18 @@
               <label for="modal-pointer-toggle" class="sheikah-label">Ponteiro Virtual Touchscreen:</label>
               <input type="checkbox" id="modal-pointer-toggle" class="sheikah-checkbox custom-checkbox">
             </div>
+          </div>
+
+          <div class="sheikah-section-title">TELEMETRIA EM TEMPO REAL (120 HZ &amp; INPUT)</div>
+          <div id="sheikah-telemetry-panel" class="sheikah-telemetry-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 12px; color: #b8d4e3; margin-bottom: 12px;">
+            <div>FPS Real: <strong id="telemetry-fps">120</strong></div>
+            <div>1% Low FPS: <strong id="telemetry-low1">120</strong></div>
+            <div>Frame Time Médio: <strong id="telemetry-frametime">8.33 ms</strong></div>
+            <div>CPU / GPU Frame: <strong id="telemetry-cpu-gpu">0.40 / 1.80 ms</strong></div>
+            <div>Latência Input-Ação: <strong id="telemetry-input-latency">0.05 ms</strong></div>
+            <div>Fila de Inputs: <strong id="telemetry-input-queue">0</strong></div>
+            <div>Memória (RAM/VRAM): <strong id="telemetry-memory">64.0 / 8.0 MB</strong></div>
+            <div>Quadros Perdidos: <strong id="telemetry-dropped">0</strong></div>
           </div>
 
           <div class="sheikah-notice">

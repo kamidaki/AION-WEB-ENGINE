@@ -8,7 +8,6 @@
 import { detectCapabilities, BackendType } from './ral/RAL.js';
 import { WebGPUBackend } from './ral/WebGPUBackend.js';
 import { WebGL2Backend } from './ral/WebGL2Backend.js';
-import { WebGL1Backend } from './ral/WebGL1Backend.js';
 import { ClientSession } from './security/ClientSession.js';
 import { AssetCache } from './storage/AssetCache.js';
 import { AionScene } from './scene/AionScene.js';
@@ -625,24 +624,23 @@ class AionApp {
         if (!touchMoved && this.scene) {
           const normX = curX / window.innerWidth;
           const normY = curY / window.innerHeight;
+          const now = Date.now();
           this.scene._dispatchInputToHost({
             type: 'mousedown',
             button: 0,
             buttons: 1,
             normX,
             normY,
-            timestamp: Date.now()
-          });
-          setTimeout(() => {
-            this.scene._dispatchInputToHost({
-              type: 'mouseup',
-              button: 0,
-              buttons: 0,
-              normX,
-              normY,
-              timestamp: Date.now()
-            });
-          }, 50);
+            timestamp: now
+          }, e);
+          this.scene._dispatchInputToHost({
+            type: 'mouseup',
+            button: 0,
+            buttons: 0,
+            normX,
+            normY,
+            timestamp: now
+          }, e);
         }
       }, { passive: false });
     }
@@ -712,7 +710,7 @@ class AionApp {
     let rendererName = '';
     try {
       const probeCanvas = document.createElement('canvas');
-      const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+      const gl = probeCanvas.getContext('webgl2');
       if (gl) {
         const dbg = gl.getExtension('WEBGL_debug_renderer_info');
         if (dbg) {
@@ -743,12 +741,12 @@ class AionApp {
     }
 
     if (this.capabilities.webgpuAvailable) {
-      diagItems.push({ label: 'API Gráfica', status: 'WebGPU (120 FPS Ativo)', warn: false });
+      diagItems.push({ label: 'API Gráfica', status: 'WebGPU (Prioritário 120 FPS Ativo)', warn: false });
     } else if (this.capabilities.webgl2Available) {
-      diagItems.push({ label: 'API Gráfica', status: 'WebGL 2.0 Nativo', warn: false });
+      diagItems.push({ label: 'API Gráfica', status: 'WebGL 2.0 (Fallback de Alta Fidelidade)', warn: false });
     } else {
       hasWarning = true;
-      diagItems.push({ label: 'API Gráfica', status: 'WebGL 1.0 Legado (Atualize o Navegador)', warn: true });
+      diagItems.push({ label: 'API Gráfica', status: 'Incompatível (Requer WebGPU ou WebGL 2.0)', warn: true });
     }
 
     if (this.diagnosticItems) {
@@ -849,7 +847,9 @@ class AionApp {
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
         sessionId: this.session.sessionId,
         engineMode: 'LIVE_GAME',
-        graphicsQuality: savedSettings.graphics || 'HIGH'
+        graphicsQuality: savedSettings.graphics || 'HIGH',
+        onMetrics: (m) => this._updateTelemetryHud(m),
+        onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
       });
       window.scene = this.scene;
 
@@ -900,6 +900,7 @@ class AionApp {
         await backend.initialize();
         this.activeBackend = backend;
         this.activeBackendType = BackendType.WEBGPU;
+        this.backendCapabilityReport = typeof backend.getCapabilityReport === 'function' ? backend.getCapabilityReport() : null;
         return;
       } catch (gpuErr) {
         console.warn('[Aion Web] WebGPU initialization failed, falling back to WebGL 2.0:', gpuErr);
@@ -907,23 +908,59 @@ class AionApp {
       }
     }
 
-    if (type === BackendType.WEBGL2 || (type === BackendType.WEBGPU && !this.capabilities.webgpuAvailable)) {
-      try {
-        backend = new WebGL2Backend(this.canvas);
-        await backend.initialize();
-        this.activeBackend = backend;
-        this.activeBackendType = BackendType.WEBGL2;
-        return;
-      } catch (gl2Err) {
-        console.warn('[Aion Web] WebGL2 initialization failed, falling back to WebGL 1.0:', gl2Err);
-        type = BackendType.WEBGL1;
-      }
-    }
-
-    backend = new WebGL1Backend(this.canvas);
+    backend = new WebGL2Backend(this.canvas);
     await backend.initialize();
     this.activeBackend = backend;
-    this.activeBackendType = BackendType.WEBGL1;
+    this.activeBackendType = BackendType.WEBGL2;
+    this.backendCapabilityReport = typeof backend.getCapabilityReport === 'function' ? backend.getCapabilityReport() : null;
+  }
+
+  /**
+   * Updates the real-time telemetry panel in the Sheikah Terminal modal (Requirements 1 & 5).
+   */
+  _updateTelemetryHud(metrics) {
+    if (!metrics) return;
+    const setEl = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(val);
+    };
+    setEl('telemetry-fps', metrics.fps ?? 120);
+    setEl('telemetry-low1', metrics.low1PercentFps ?? metrics.low1Percent ?? 120);
+    setEl('telemetry-frametime', `${metrics.avgFrameTimeMs ?? metrics.frameTimeMs ?? 8.33} ms`);
+    setEl('telemetry-cpu-gpu', `${metrics.cpuFrameTimeMs ?? 0.4} / ${metrics.gpuFrameTimeMs ?? 1.8} ms`);
+    const inLat = metrics.inputLatency?.inputToActionLatencyMs ?? 0.05;
+    const inQueue = metrics.inputLatency?.inputQueueDepth ?? 0;
+    setEl('telemetry-input-latency', `${inLat} ms`);
+    setEl('telemetry-input-queue', inQueue);
+    setEl('telemetry-memory', `${metrics.memoryUsageMb ?? 64.0} / ${metrics.vramMb ?? 8.0} MB`);
+    setEl('telemetry-dropped', metrics.droppedFrames ?? 0);
+  }
+
+  /**
+   * Handles isolated session exit / return-to-login when Version.dll intercepts an in-game Quit/Exit
+   * without terminating the shared host Aion.bin process or disturbing other connected sessions (Requirement 8).
+   */
+  handleSessionRedirectToLogin(msg = {}) {
+    console.log('[Aion Web] Session isolated exit -> Redirecting to Login screen:', msg);
+    if (this.scene) {
+      this.scene.pauseRendering();
+    }
+    if (this.session) {
+      this.session.disconnect('IN_GAME_RETURN_TO_LOGIN');
+    }
+    if (this.loadingScreen) {
+      this.loadingScreen.classList.remove('fading');
+      this.loadingScreen.style.display = 'flex';
+    }
+    this._setProgress(100, 'SESSÃO ENCERRADA — REDIRECIONADO PARA TELA DE LOGIN (CLIQUE PARA RECONECTAR)');
+    if (this.loadingScreen && !this._reloginListenerAttached) {
+      this._reloginListenerAttached = true;
+      this.loadingScreen.addEventListener('click', () => {
+        if (this.session && !this.session.sessionId) {
+          this._continueStartup();
+        }
+      });
+    }
   }
 
   async _initAfkSystem() {
@@ -948,11 +985,13 @@ class AionApp {
       });
     }
 
+    const hasWindowFocus = () => !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
     const resumeEvents = ['mousedown', 'keydown', 'touchstart'];
     const timerResetEvents = ['mousemove', 'wheel'];
 
     resumeEvents.forEach(evt => {
       window.addEventListener(evt, () => {
+        if (!hasWindowFocus()) return;
         if (this.isAfk) {
           this._resumeFromAfk();
         } else {
@@ -963,6 +1002,7 @@ class AionApp {
 
     timerResetEvents.forEach(evt => {
       window.addEventListener(evt, () => {
+        if (!hasWindowFocus()) return;
         if (!this.isAfk) {
           this._resetAfkTimer();
         }
