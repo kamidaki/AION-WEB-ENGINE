@@ -108,6 +108,11 @@ class AionApp {
     });
 
     this._loadSavedSettings();
+    window.aionApp = this;
+    this._startupInitiated = false;
+    this._startupInProgress = false;
+    this._startupCompleted = false;
+    this._audioHardwareProbed = false;
     this._bindEvents();
     this._initFullscreenControls();
     this._initMobileOrientation();
@@ -401,6 +406,46 @@ class AionApp {
       this._syncHostAudioMute(true);
       this.audioElements.forEach(el => { try { el.muted = true; el.pause(); } catch {} });
     });
+
+    // Mobile Audio Unlock: resume AudioContext and unlock hardware audio pipeline on user touches
+    const unlockAudio = () => {
+      this.resumeAudio();
+      try {
+        if (!this._audioHardwareProbed) {
+          this._audioHardwareProbed = true;
+          const NativeAudio = window.AudioContext || window.webkitAudioContext;
+          if (NativeAudio) {
+            const probe = new NativeAudio();
+            const buf = probe.createBuffer(1, 1, 22050);
+            const src = probe.createBufferSource();
+            src.buffer = buf;
+            src.connect(probe.destination);
+            src.start(0);
+            probe.resume().catch(() => {});
+          }
+        }
+      } catch {}
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('touchstart', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+  }
+
+  resumeAudio() {
+    const allContexts = new Set(this.audioContexts);
+    if (this.audioContext) allContexts.add(this.audioContext);
+    allContexts.forEach(ctx => {
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    });
+    this.audioElements.forEach(el => {
+      try {
+        if (el.paused && !this.audioMutedByFocus && !this.isAfk) {
+          el.play().catch(() => {});
+        }
+      } catch {}
+    });
   }
 
   async _applySettingsLive({ persist = false, touchExplicit = false } = {}) {
@@ -654,7 +699,10 @@ class AionApp {
 
       if (isPrimaryMobile && isPortrait) {
         if (this.orientationOverlay) this.orientationOverlay.style.display = 'flex';
-        if (this.scene) this.scene.streamActive = false;
+        if (this.scene) {
+          this.scene.streamActive = false;
+          this.scene.pauseRendering();
+        }
         // Attempt orientation lock with silent fallback
         try {
           if (screen.orientation && screen.orientation.lock) {
@@ -663,7 +711,16 @@ class AionApp {
         } catch {}
       } else {
         if (this.orientationOverlay) this.orientationOverlay.style.display = 'none';
-        if (this.scene && !this.isAfk) this.scene.streamActive = true;
+        if (this.scene && !this.isAfk) {
+          this.scene.streamActive = true;
+          this.scene.resumeRendering();
+          if (this.scene.engineMode === 'LIVE_GAME' && !this.scene.streamLoopActive) {
+            this.scene._startLiveFrameStream();
+          }
+          this.scene._syncCanvasResolution(true);
+        } else if (!this._startupCompleted && !this._startupInProgress && this._startupInitiated) {
+          this._continueStartup().catch(() => {});
+        }
       }
     };
 
@@ -758,17 +815,18 @@ class AionApp {
       `).join('');
     }
 
-    const dismissed = sessionStorage.getItem('aion_diag_dismissed');
-    if (hasWarning && !dismissed && this.diagnosticModal) {
-      this.diagnosticModal.style.display = 'flex';
-      sessionStorage.setItem('aion_diag_dismissed', '1');
+    if (!this.capabilities.webgpuAvailable && !this.capabilities.webgl2Available) {
+      if (this.diagnosticModal) this.diagnosticModal.style.display = 'flex';
       return false;
     }
 
+    // Never halt startup on LAN HTTP warnings or software GPU
     return true;
   }
 
   async start() {
+    this._startupInitiated = true;
+    this._startupInProgress = true;
     try {
       this._setProgress(15, 'INICIALIZANDO SUBSISTEMAS GRÁFICOS...');
       this.capabilities = await detectCapabilities();
@@ -790,6 +848,7 @@ class AionApp {
 
       await this._continueStartup();
     } catch (err) {
+      this._startupInProgress = false;
       console.error('[Aion Web] Startup Error:', err);
       this._setProgress(0, 'ERRO DE INICIALIZAÇÃO: ' + err.message);
       if (this.loadingStatusText) this.loadingStatusText.style.color = '#ff334b';
@@ -797,6 +856,7 @@ class AionApp {
   }
 
   async _continueStartup() {
+    this._startupInProgress = true;
     try {
       this._setProgress(35, 'AUTENTICANDO SESSÃO EXCLUSIVA...');
       if (!this.session) {
@@ -846,7 +906,7 @@ class AionApp {
       // Start Viewport Scene
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
         sessionId: this.session.sessionId,
-        engineMode: 'LIVE_GAME',
+        engineMode: savedSettings.engineMode || 'MODEL_A_SCENE',
         graphicsQuality: savedSettings.graphics || 'HIGH',
         onMetrics: (m) => this._updateTelemetryHud(m),
         onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
@@ -870,8 +930,11 @@ class AionApp {
         this._fadeLoadingScreen();
       }, 600);
 
+      this._startupInProgress = false;
+      this._startupCompleted = true;
       console.log('[Aion Web] Authentic Aion Classic Engine Viewport Active.');
     } catch (err) {
+      this._startupInProgress = false;
       console.error('[Aion Web] Startup Error:', err);
       this._setProgress(0, 'ERRO DE INICIALIZAÇÃO: ' + err.message);
       if (this.loadingStatusText) this.loadingStatusText.style.color = '#ff334b';

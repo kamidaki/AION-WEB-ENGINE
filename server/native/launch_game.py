@@ -230,6 +230,64 @@ def launch(client_path=None, headless=True):
     pid = pi.dwProcessId
     kernel32.CloseHandle(pi.hProcess)
     kernel32.CloseHandle(pi.hThread)
+
+    if headless:
+        import threading
+        import time
+
+        def _suppress_splash_windows(target_pid):
+            WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            SW_HIDE = 0
+            WS_VISIBLE = 0x10000000
+            WS_EX_TOOLWINDOW = 0x00000080
+            WS_EX_NOACTIVATE = 0x08000000
+            SWP_NOSIZE = 0x0001
+            SWP_NOZORDER = 0x0004
+            SWP_NOACTIVATE = 0x0010
+            SWP_HIDEWINDOW = 0x0080
+            SWP_NOSENDCHANGING = 0x0400
+            GWL_STYLE = -16
+            GWL_EXSTYLE = -20
+
+            def enum_cb(hwnd, lparam):
+                if not hwnd or not user32.IsWindow(hwnd):
+                    return True
+                w_pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(w_pid))
+                if w_pid.value == target_pid:
+                    style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+                    ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                    is_vis = user32.IsWindowVisible(hwnd) or (style & WS_VISIBLE)
+                    rect = wintypes.RECT()
+                    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                    on_screen = rect.left > -30000 and rect.top > -30000 and (rect.right - rect.left > 0)
+                    if is_vis or on_screen:
+                        user32.ShowWindow(hwnd, SW_HIDE)
+                        user32.SetWindowLongW(hwnd, GWL_STYLE, style & ~WS_VISIBLE)
+                        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                        user32.SetWindowPos(
+                            hwnd, 1, -32000, -32000, 0, 0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING
+                        )
+                return True
+
+            cb_func = WNDENUMPROC(enum_cb)
+            for _ in range(5):
+                user32.EnumWindows(cb_func, 0)
+                time.sleep(0.02)
+
+        _suppress_splash_windows(pid)
+
+        import subprocess
+        bridge_exe = os.path.join(os.path.dirname(__file__), 'aion_bridge.exe')
+        if os.path.exists(bridge_exe):
+            DETACHED_PROCESS = 0x00000008
+            CREATE_NO_WINDOW = 0x08000000
+            try:
+                subprocess.Popen([bridge_exe, 'suppress', str(pid), '45'], creationflags=DETACHED_PROCESS | CREATE_NO_WINDOW)
+            except Exception:
+                pass
+
     print(f"SUCCESS:{pid}")
     return pid
 

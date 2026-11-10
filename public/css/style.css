@@ -33,22 +33,53 @@
   -webkit-touch-callout: none;
 }
 
-html, body {
+html {
   width: 100%;
   height: 100%;
+  height: -webkit-fill-available;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
-  background-color: var(--sheikah-bg-deep);
+  background: #000000 !important;
+  background-color: #000000 !important;
+}
+
+body {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: -webkit-fill-available;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #000000 !important;
+  background-color: #000000 !important;
   font-family: var(--font-family);
   color: var(--text-primary);
   touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 #app-container {
-  position: relative;
-  width: 100%;
-  height: 100%;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
-  background-color: #000;
+  background: #000000 !important;
+  background-color: #000000 !important;
 }
 
 /* ========================================================================= */
@@ -61,9 +92,12 @@ html, body {
   left: 0;
   width: 100%;
   height: 100%;
+  margin: 0;
+  padding: 0;
   display: block;
   outline: none;
-  background-color: #000;
+  background: #000000 !important;
+  background-color: #000000 !important;
   z-index: 1;
   /* Authentic Aion Classic Cursor applied to canvas */
   cursor: url('/assets/cursors/cursor_basic.png') 2 2, auto;
@@ -194,7 +228,7 @@ html, body {
   background: rgba(4, 8, 14, 0.28);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
-  z-index: 2000;
+  z-index: 5000;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -644,14 +678,15 @@ html, body {
   overflow: hidden;
 }
 
-/* 360 Analog Virtual Joystick */
+/* 360 Analog Virtual Joystick - Compact Zelda BOTW / Sheikah Aesthetic */
 .mobile-joystick-container {
   position: absolute;
-  bottom: 24px;
-  left: 24px;
-  width: 150px;
-  height: 150px;
+  bottom: 20px;
+  left: 20px;
+  width: 100px;
+  height: 100px;
   pointer-events: auto;
+  z-index: 10;
 }
 
 .mobile-joystick-base {
@@ -659,9 +694,9 @@ html, body {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(14, 28, 46, 0.65) 0%, rgba(4, 9, 16, 0.8) 100%);
-  border: 2px solid rgba(0, 229, 255, 0.45);
-  box-shadow: 0 0 20px rgba(0, 229, 255, 0.2);
+  background: radial-gradient(circle, rgba(10, 18, 30, 0.7) 0%, rgba(4, 8, 14, 0.85) 100%);
+  border: 1.5px solid rgba(0, 229, 255, 0.45);
+  box-shadow: 0 0 16px rgba(0, 229, 255, 0.2), inset 0 0 12px rgba(0, 229, 255, 0.1);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -680,122 +715,222 @@ html, body {
   position: absolute;
   width: 100%;
   height: 1px;
-  background: rgba(0, 229, 255, 0.15);
+  background: rgba(0, 229, 255, 0.18);
 }
 
 .joystick-crosshair-v {
   position: absolute;
   height: 100%;
   width: 1px;
-  background: rgba(0, 229, 255, 0.15);
+  background: rgba(0, 229, 255, 0.18);
 }
 
 .mobile-joystick-thumb {
   position: absolute;
-  width: 54px;
-  height: 54px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(0, 229, 255, 0.5) 0%, rgba(10, 24, 40, 0.9) 100%);
-  border: 2px solid var(--sheikah-cyan);
-  box-shadow: 0 0 16px rgba(0, 229, 255, 0.6);
+  background: radial-gradient(circle, rgba(0, 229, 255, 0.55) 0%, rgba(8, 20, 34, 0.95) 100%);
+  border: 1.5px solid var(--sheikah-cyan);
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.7);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   touch-action: none;
-  transition: transform 0.05s ease-out;
+  transition: transform 0.04s ease-out;
 }
 
 .thumb-core {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 0 8px var(--sheikah-cyan);
+  box-shadow: 0 0 6px var(--sheikah-cyan);
 }
 
-/* Dedicated Camera Touch Zone */
+/* Dedicated Camera Touch Zone (Full-viewport underlay for gestures & camera drag) */
 .mobile-camera-zone {
   position: absolute;
   top: 0;
-  right: 0;
-  width: 65%;
-  height: 70%;
+  left: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: auto;
   touch-action: none;
+  z-index: 1;
 }
 
-/* Tactical Action Buttons */
+/* Voice Command Feedback Toast - Zelda BOTW Sheikah Banner */
+.voice-toast {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  background: radial-gradient(circle, rgba(14, 26, 42, 0.92) 0%, rgba(4, 9, 16, 0.97) 100%);
+  border: 1.5px solid var(--sheikah-cyan);
+  border-radius: 24px;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.45);
+  z-index: 600;
+  pointer-events: none;
+  animation: sheikahFadeIn 0.25s ease-out;
+}
+
+.voice-toast-icon {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  filter: brightness(0) invert(1);
+}
+
+.voice-toast-text {
+  font-family: var(--font-cinzel);
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+}
+
+/* Tactical Action Buttons Container */
 .mobile-action-buttons {
   position: absolute;
-  bottom: 20px;
-  right: 20px;
+  bottom: 16px;
+  right: 16px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 12px;
+  gap: 10px;
   pointer-events: auto;
+  z-index: 10;
+}
+
+/* Tactical Action Buttons Arc (Pure White Icons in Zelda BOTW Style) */
+.mobile-action-arc {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .touch-btn {
-  background: radial-gradient(circle, rgba(14, 28, 46, 0.8) 0%, rgba(4, 9, 16, 0.9) 100%);
-  border: 1.5px solid var(--sheikah-cyan);
+  background: radial-gradient(circle, rgba(16, 26, 40, 0.82) 0%, rgba(6, 12, 20, 0.92) 100%);
+  border: 1.5px solid rgba(0, 229, 255, 0.5);
   border-radius: 50%;
-  color: var(--text-primary);
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 14px rgba(0, 229, 255, 0.25);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.2);
   touch-action: none;
   cursor: pointer;
-  transition: transform 0.1s, box-shadow 0.1s, background-color 0.1s;
+  transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.1s ease, border-color 0.1s ease;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .touch-btn:active, .touch-btn.active {
   transform: scale(0.92);
-  background: rgba(0, 229, 255, 0.4);
-  box-shadow: 0 0 24px rgba(0, 229, 255, 0.8);
+  background: rgba(0, 229, 255, 0.35);
+  border-color: #00e5ff;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.75);
 }
 
+.touch-icon-img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  filter: brightness(0) invert(1);
+  pointer-events: none;
+}
+
+.touch-icon-attack {
+  width: 28px;
+  height: 28px;
+}
+
+/* Attack Button: Dominant Zelda BOTW Primary Trigger */
 .touch-btn-attack {
-  width: 66px;
-  height: 66px;
+  width: 58px;
+  height: 58px;
   border-color: #00e5ff;
-  box-shadow: 0 0 18px rgba(0, 229, 255, 0.4);
+  box-shadow: 0 0 18px rgba(0, 229, 255, 0.45);
 }
 
 .touch-btn-jump {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
 }
 
 .touch-btn-target {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
+}
+
+.touch-btn-sit {
+  width: 38px;
+  height: 38px;
+}
+
+.touch-btn-voice {
+  width: 38px;
+  height: 38px;
+}
+
+.touch-btn-voice.listening {
+  background: rgba(0, 229, 255, 0.4);
+  border-color: #00e5ff;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.8);
+  animation: sheikahMicPulse 1s infinite alternate;
+}
+
+@keyframes sheikahMicPulse {
+  0% { box-shadow: 0 0 12px rgba(0, 229, 255, 0.4); }
+  100% { box-shadow: 0 0 24px rgba(0, 229, 255, 0.9); }
 }
 
 .touch-btn-interact {
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 38px;
 }
 
+/* Skill Quickbar Rows */
 .mobile-skills-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.mobile-skills-tier1 {
+  margin-top: 2px;
+}
+
+.mobile-skills-tier2 {
+  animation: sheikahSlideUp 0.15s ease-out;
+}
+
+@keyframes sheikahSlideUp {
+  0% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
 }
 
 .touch-btn-skill {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   font-family: var(--font-cinzel);
   font-size: 13px;
   font-weight: 700;
-  border-color: rgba(0, 229, 255, 0.6);
+  color: #ffffff;
+  border-color: rgba(0, 229, 255, 0.55);
 }
 
 .touch-svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   stroke: var(--sheikah-cyan);
 }
 

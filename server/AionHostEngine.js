@@ -52,6 +52,7 @@ export class AionHostEngine {
     this.lastCachedFrame = null;
     this.lastCachedFrameTime = 0;
     this.fallbackFrameBuffer = null;
+    this.sessionFrameBuffers = new Map();
 
     // Shared Process Protection & Session Exit Isolation (Requirement 8)
     this.lastActiveSessionId = null;
@@ -298,6 +299,7 @@ export class AionHostEngine {
         if (launchSucceeded) {
           this.gameLaunched = true;
           this.gamePid = isRunning ? updated.pid : (spawnedPid || this.gamePid);
+          this._spawnSplashSuppressor(this.gamePid);
           this.cachedProcess = isRunning ? updated : {
             running: true,
             pid: this.gamePid,
@@ -339,6 +341,20 @@ export class AionHostEngine {
         onFinished(1);
       });
     });
+  }
+
+  _spawnSplashSuppressor(pid) {
+    if (!pid || !this.rustBridgeBinary || !fs.existsSync(this.rustBridgeBinary)) return;
+    try {
+      const child = spawn(this.rustBridgeBinary, ['suppress', String(pid), '45'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
+      if (child.unref) child.unref();
+    } catch (e) {
+      console.warn('[AionHostEngine] Notice starting splash suppressor:', e.message);
+    }
   }
 
   _ensureCaptureWorker() {
@@ -406,11 +422,20 @@ export class AionHostEngine {
     this.lastCachedFrameTime = Date.now();
     this.lastDaemonFrameTime = this.lastCachedFrameTime;
     this.frameSeq = (this.frameSeq || 0) + 1;
+
+    // Track frame buffer per session if active
+    if (this.lastActiveSessionId) {
+      this.sessionFrameBuffers.set(this.lastActiveSessionId, frame);
+    }
+
     const waiters = this.frameSeqWaiters || [];
     this.frameSeqWaiters = [];
     for (const w of waiters) {
       clearTimeout(w.timer);
-      w.resolve(frame);
+      const sessionSpecificFrame = (w.sessionId && this.sessionFrameBuffers.has(w.sessionId))
+        ? this.sessionFrameBuffers.get(w.sessionId)
+        : frame;
+      w.resolve(sessionSpecificFrame);
     }
   }
 
@@ -424,18 +449,25 @@ export class AionHostEngine {
    * frame immediately if the caller has not seen it yet. Falls back to the on-demand
    * capture path only when the streaming daemon is not producing frames.
    */
-  waitForFrame(sinceSeq, timeoutMs = 250) {
+  waitForFrame(sinceSeq, timeoutMs = 250, sessionId = null) {
+    if (sessionId) {
+      this.lastActiveSessionId = sessionId;
+    }
     this._ensureCaptureWorker();
     const seq = this.frameSeq || 0;
-    if (this.lastCachedFrame && seq > 0 && sinceSeq !== seq) {
-      return Promise.resolve(this.lastCachedFrame);
+    const sessionFrame = (sessionId && this.sessionFrameBuffers.has(sessionId))
+      ? this.sessionFrameBuffers.get(sessionId)
+      : this.lastCachedFrame;
+
+    if (sessionFrame && seq > 0 && sinceSeq !== seq) {
+      return Promise.resolve(sessionFrame);
     }
     if (!this._isCaptureDaemonLive()) {
-      return this.captureFrame();
+      return this.captureFrame(sessionId);
     }
     return new Promise((resolve) => {
       if (!this.frameSeqWaiters) this.frameSeqWaiters = [];
-      const entry = { resolve, timer: null };
+      const entry = { resolve, timer: null, sessionId };
       entry.timer = setTimeout(() => {
         this.frameSeqWaiters = this.frameSeqWaiters.filter(w => w !== entry);
         resolve(null);
@@ -448,24 +480,42 @@ export class AionHostEngine {
    * Captures the live frame from the authentic Aion game window or shared memory.
    * Frame capture runs purely on-demand to protect server CPU in idle.
    */
-  captureFrame() {
+  captureFrame(sessionId = null) {
+    if (sessionId) {
+      this.lastActiveSessionId = sessionId;
+    }
     this._ensureCaptureWorker();
 
     // While the streaming daemon is producing frames, its latest frame IS the newest
     // presented image; spawning an extra capture process per request only adds
     // 50-150 ms of process start and JPEG encode latency and steals CPU from the game.
     if (this.lastCachedFrame && this._isCaptureDaemonLive()) {
+      if (sessionId && this.sessionFrameBuffers.has(sessionId)) {
+        return Promise.resolve(this.sessionFrameBuffers.get(sessionId));
+      }
       return Promise.resolve(this.lastCachedFrame);
     }
 
     const now = Date.now();
+    if (sessionId && this.sessionFrameBuffers.has(sessionId)) {
+      const cached = this.sessionFrameBuffers.get(sessionId);
+      if (cached && (now - this.lastCachedFrameTime) < 16) {
+        return Promise.resolve(cached);
+      }
+    }
+
     // Return cached frame if fresher than 16ms (60 FPS headroom)
     if (this.lastCachedFrame && (now - this.lastCachedFrameTime) < 16) {
       return Promise.resolve(this.lastCachedFrame);
     }
 
     return new Promise((resolve) => {
-      this.pendingWaiters.push(resolve);
+      this.pendingWaiters.push((frame) => {
+        if (sessionId && frame) {
+          this.sessionFrameBuffers.set(sessionId, frame);
+        }
+        resolve(frame);
+      });
       if (this.isCapturing) return;
 
       this.isCapturing = true;
@@ -486,8 +536,14 @@ export class AionHostEngine {
           validFrame = stdout;
           this.lastCachedFrame = stdout;
           this.lastCachedFrameTime = Date.now();
+          if (sessionId) {
+            this.sessionFrameBuffers.set(sessionId, stdout);
+          }
         } else if (this.fallbackFrameBuffer) {
           validFrame = this.fallbackFrameBuffer;
+          if (sessionId) {
+            this.sessionFrameBuffers.set(sessionId, this.fallbackFrameBuffer);
+          }
         }
 
         const waiters = this.pendingWaiters;
@@ -640,30 +696,7 @@ export class AionHostEngine {
     return this.captureFrame();
   }
 
-  dispatchInput(eventPacket) {
-    if (!eventPacket || typeof eventPacket !== 'object') return false;
-
-    // Invalidate frame cache immediately on input so subsequent frame captures reflect user actions
-    this.lastCachedFrameTime = 0;
-
-    if (eventPacket.sessionId) {
-      this.lastActiveSessionId = eventPacket.sessionId;
-    }
-
-    // Shared Process Protection: Block any player attempt to close Aion.bin via Alt+F4 or exit_game command (Requirement 8)
-    if (
-      eventPacket.type === 'exit_game' ||
-      eventPacket.type === 'quit_game' ||
-      (eventPacket.type === 'keydown' && eventPacket.altKey && (eventPacket.code === 'F4' || eventPacket.key === 'F4'))
-    ) {
-      this.handleInterceptedPlayerExit(eventPacket.sessionId || this.lastActiveSessionId, 'PLAYER_EXIT_COMMAND_BLOCKED');
-      return true;
-    }
-
-    if (eventPacket.type === 'audio_mute') {
-      this.audioMuted = Boolean(eventPacket.muted);
-    }
-
+  _sendToInputWorker(eventPacket) {
     try {
       const worker = this._ensureInputWorker();
       if (worker && worker.stdin && worker.stdin.writable) {
@@ -688,6 +721,61 @@ export class AionHostEngine {
       console.warn('[AionHostEngine] Input dispatch error:', e.message);
       return false;
     }
+  }
+
+  dispatchInput(eventPacket) {
+    if (!eventPacket || typeof eventPacket !== 'object') return false;
+
+    // Invalidate frame cache immediately on input so subsequent frame captures reflect user actions
+    this.lastCachedFrameTime = 0;
+
+    if (eventPacket.sessionId) {
+      this.lastActiveSessionId = eventPacket.sessionId;
+    }
+
+    // Shared Process Protection: Block any player attempt to close Aion.bin via Alt+F4 or exit_game command (Requirement 8)
+    if (
+      eventPacket.type === 'exit_game' ||
+      eventPacket.type === 'quit_game' ||
+      (eventPacket.type === 'keydown' && eventPacket.altKey && (eventPacket.code === 'F4' || eventPacket.key === 'F4'))
+    ) {
+      this.handleInterceptedPlayerExit(eventPacket.sessionId || this.lastActiveSessionId, 'PLAYER_EXIT_COMMAND_BLOCKED');
+      return true;
+    }
+
+    if (eventPacket.type === 'audio_mute') {
+      this.audioMuted = Boolean(eventPacket.muted);
+    }
+
+    if (eventPacket.type === 'voice_command') {
+      logger.logEvent('VOICE_COMMAND_DISPATCHED', {
+        command: eventPacket.command,
+        transcript: eventPacket.transcript || '',
+        sessionId: eventPacket.sessionId || this.lastActiveSessionId
+      });
+    }
+
+    // Conflate continuous mousemove events to prevent pipe congestion and input lag
+    if (eventPacket.type === 'mousemove') {
+      this._pendingMouseMove = eventPacket;
+      if (!this._mouseMoveFlushScheduled) {
+        this._mouseMoveFlushScheduled = true;
+        setImmediate(() => {
+          this._mouseMoveFlushScheduled = false;
+          const toSend = this._pendingMouseMove;
+          this._pendingMouseMove = null;
+          if (toSend) this._sendToInputWorker(toSend);
+        });
+      }
+      return true;
+    }
+
+    // Discrete action: flush any pending mouse move and send immediately
+    if (this._pendingMouseMove) {
+      this._sendToInputWorker(this._pendingMouseMove);
+      this._pendingMouseMove = null;
+    }
+    return this._sendToInputWorker(eventPacket);
   }
 
   setAudioMuted(muted) {

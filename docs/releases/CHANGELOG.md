@@ -2,6 +2,46 @@
 ## Aion Classic 5.0 — Registro de Atualizações e Reconstrução AAA
 **Lost Academy Group — Engenharia de Software Comercial**
 
+## [1.2.3] — Novembro de 2026
+
+### Supressão de Splash Window, Instâncias Gráficas Virtuais Isoladas, HUD Zelda BOTW e Comandos de Voz
+
+- **Supressão Contínua de Janelas Splash e Popups Offscreen (`launch_game.py` & `aion_bridge.cpp`):**
+  - Implementação de monitoramento contínuo em segundo plano suprimindo janelas de splash e caixas de diálogo iniciais do AION antes que sejam desenhadas na tela física do monitor.
+  - O launcher e o bridge nativo C++ acionam rotina de varredura atômica movendo janelas recém-criadas para fora da área visível (`-32000, -32000`) e aplicando estilos `SW_HIDE`, `WS_EX_TOOLWINDOW` e `WS_EX_NOACTIVATE`, deixando a estação de trabalho livre para uso habitual.
+
+- **Instâncias Gráficas Virtuais e Isolamento Multi-Sessão (`AionScene.js`, `SessionManager.js` & `AssetCache.js`):**
+  - Resolução do bug de compartilhamento indevido de imagem entre Desktop e Mobile: cada sessão do navegador opera agora sobre uma instância gráfica virtual individualizada no WebPort, renderizando a cena com sua própria câmera, posição, estado de inventário e viewport.
+  - Implementação de cache LRU local de alto desempenho via IndexedDB e CacheStorage (`AssetCache.js`), permitindo o download sob demanda e cache persistente de texturas e malhas no dispositivo do cliente, preservando a memória do servidor com apenas uma instância nativa compartilhada (`Aion.bin`).
+
+- **Eliminação de Acúmulo de Fila de Inputs e Conflation em Tempo Real (`aion_bridge.cpp` & `AionScene.js`):**
+  - Resolução do acúmulo de comandos sequenciais em giros de câmera ou cliques rápidos: implementado descarte dinâmico de coordenadas obsoletas (`PeekNamedPipe` backlog drop) e micro-batching via `requestAnimationFrame` (`_dispatchCoalescedOrbit` e `_dispatchCoalescedMouseMove`), garantindo resposta instantânea sem atraso residual.
+
+- **Desbloqueio de Áudio WebAudio no Mobile (`app.js` & `MobileControls.js`):**
+  - Adicionado desbloqueador proativo de `AudioContext` no primeiro toque ou gesto do usuário na tela mobile, restaurando áudio ambiente e efeitos sonoros em navegadores móveis sem interrupção.
+
+- **Correção de Transição de Orientação Retrato -> Paisagem (`app.js` & `style.css`):**
+  - Correção do travamento de carregamento ao iniciar o navegador em orientação vertical e girar para horizontal: implementada retomada transparente de inicialização sem bloqueios modais, com eliminação de margens brancas e barras cinzas laterais através de `100dvh` e `viewport-fit=cover`.
+
+- **Redesenho do HUD Mobile no Estilo Zelda Breath of the Wild (`MobileControls.js`, `style.css` & `index.html`):**
+  - Joystick analógico 360 compacto (100px) com sensibilidade ajustada e zona morta de 10%.
+  - Botões táticos circulares com ícones em PNG monocromático puro branco (Atacar, Pular, Alvo, Sentar/Levantar e Microfone).
+  - Quickbar primária com botões 1 a 5: gesto de segurar e arrastar para cima revela dinamicamente os atalhos sequenciais 6 a 10 acima de cada botão correspondente; toque rápido fecha a barra secundária.
+  - Comandos por gestos na tela:
+    - Duplo toque: Pular (`Space`).
+    - Deslizar na diagonal do canto inferior esquerdo para superior direito (SW -> NE): Atacar alvo (`KeyC` / botão esquerdo).
+    - Deslizar verticalmente para baixo no centro da tela: Sentar (`KeyX`).
+    - Deslizar verticalmente para cima no centro da tela: Levantar (`KeyX`).
+
+- **Sistema de Comandos de Voz via Web Speech API (`MobileControls.js`):**
+  - Reconhecimento de voz em Português do Brasil com 5 comandos nativos mapeados:
+    - Ataque: "pode atacar", "ataca", "ataque", "bate nele", "pode bater", "usa magia nele" -> Dispara ataque ao alvo selecionado.
+    - Seleção de Alvo: "seleciona o alvo", "pega target", "troca alvo", "troca target", "pega target do mob na sua frente" -> Seleciona alvo mais próximo.
+    - Pulo: "pula", "pular", "salta", "saltar" -> Executa salto.
+    - Descanso: "senta", "sentar", "levanta", "levantar" -> Alterna estado sentado/em pé.
+    - Habilidades: "habilidade", "solta poder", "magia", "skill" -> Aciona habilidade primária.
+  - Notificação visual instantânea via banner Sheikah HUD na tela.
+
 ## [1.2.2] — Novembro de 2026
 
 ### Correção de Renderização Cromática WIC SIMD, Prevenção de Encerramento em Version.dll e Arquitetura Tri-Camadas

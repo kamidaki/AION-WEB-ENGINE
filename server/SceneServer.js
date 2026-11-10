@@ -287,6 +287,28 @@ export class SceneServer {
       return;
     }
 
+    if (msg.type === 'VOICE_COMMAND') {
+      clientState.lastInputTime = Date.now();
+      const command = msg.command;
+      const transcript = msg.transcript || '';
+      if (this.hostEngine) {
+        this.hostEngine.dispatchInput({
+          type: 'voice_command',
+          command,
+          transcript,
+          sessionId: clientState.sessionId,
+          timestamp: Date.now()
+        });
+      }
+      if (command === 'target') {
+        const nextEntity = this.worldEntities.find(e => e.category.includes('npc') || e.category.includes('loot'));
+        if (nextEntity) {
+          clientState.targetEntityId = nextEntity.id;
+        }
+      }
+      return;
+    }
+
     if (msg.type === 'INPUT_ORBIT') {
       clientState.lastInputTime = Date.now();
       if (typeof msg.deltaAzimuth === 'number') {

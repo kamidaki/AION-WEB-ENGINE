@@ -37,6 +37,8 @@
 #include <thread>
 #include <algorithm>
 #include <sstream>
+#include <mutex>
+#include <unordered_map>
 
 #pragma comment(lib, "kernel32.lib")
 #pragma comment(lib, "user32.lib")
@@ -84,10 +86,77 @@ struct AionWebPortInputState {
     uint32_t focus_isolated;
     uint64_t last_input_timestamp_ms;
     uint8_t active_session_id[64];
-    uint8_t reserved[632];
+    uint32_t active_session_count;
+    uint32_t voice_command_code;
+    uint32_t voice_command_seq;
+    char voice_target_spec[64];
+    uint8_t reserved[556];
 };
 #pragma pack(pop)
 static_assert(sizeof(AionWebPortInputState) == 1024, "AionWebPortInputState must be exactly 1024 bytes");
+
+static AionWebPortInputState* GetSharedInputState();
+
+struct WebPortSessionInfo {
+    std::string sessionId;
+    uint64_t registeredTime;
+    uint64_t lastActiveTime;
+    int32_t width;
+    int32_t height;
+};
+
+class WebPortSessionManager {
+public:
+    static WebPortSessionManager& Get() {
+        static WebPortSessionManager s_mgr;
+        return s_mgr;
+    }
+
+    bool Register(const std::string& sessionId, int32_t w = 1920, int32_t h = 1080) {
+        if (sessionId.empty()) return false;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        WebPortSessionInfo info;
+        info.sessionId = sessionId;
+        info.registeredTime = GetTickCount64();
+        info.lastActiveTime = info.registeredTime;
+        info.width = w;
+        info.height = h;
+        m_sessions[sessionId] = info;
+
+        AionWebPortInputState* pState = GetSharedInputState();
+        if (pState) {
+            pState->active_session_count = (uint32_t)m_sessions.size();
+            size_t len = min(sessionId.size(), (size_t)63);
+            memset(pState->active_session_id, 0, 64);
+            memcpy(pState->active_session_id, sessionId.c_str(), len);
+        }
+        return true;
+    }
+
+    bool Unregister(const std::string& sessionId) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_sessions.erase(sessionId);
+        AionWebPortInputState* pState = GetSharedInputState();
+        if (pState) {
+            pState->active_session_count = (uint32_t)m_sessions.size();
+        }
+        return true;
+    }
+
+    uint32_t Count() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return (uint32_t)m_sessions.size();
+    }
+
+    bool Has(const std::string& sessionId) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_sessions.find(sessionId) != m_sessions.end();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::unordered_map<std::string, WebPortSessionInfo> m_sessions;
+};
 
 static HANDLE g_hSharedInputMap = NULL;
 static AionWebPortInputState* g_pSharedInputState = NULL;
@@ -233,6 +302,71 @@ static void EnsureInteractiveDesktop() {
         if (hDesk) SetThreadDesktop(hDesk);
     }
 }
+
+// ── SPLASH & POPUP WINDOW SUPPRESSION ───────────────────────────────────────
+struct SuppressPidContext {
+    DWORD targetPid;
+    bool anyHidden;
+};
+
+static BOOL CALLBACK SuppressWindowCallback(HWND hwnd, LPARAM lParam) {
+    if (!hwnd || !IsWindow(hwnd)) return TRUE;
+    auto* ctx = reinterpret_cast<SuppressPidContext*>(lParam);
+    DWORD wndPid = 0;
+    GetWindowThreadProcessId(hwnd, &wndPid);
+    if (wndPid == 0) return TRUE;
+
+    bool match = (ctx->targetPid != 0 && wndPid == ctx->targetPid);
+    if (!match) {
+        std::string procName = GetProcessNameForHwnd(hwnd);
+        if (IsAionBinaryName(procName)) match = true;
+    }
+
+    if (match) {
+        LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        RECT r = {0};
+        GetWindowRect(hwnd, &r);
+        bool isVis = (IsWindowVisible(hwnd) != 0) || ((style & WS_VISIBLE) != 0);
+        bool onScreen = (r.left > -30000 && r.top > -30000 && (r.right - r.left > 0));
+
+        if (isVis || onScreen) {
+            ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~WS_VISIBLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+            SetWindowPos(
+                hwnd,
+                HWND_BOTTOM,
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING
+            );
+            ctx->anyHidden = true;
+        }
+    }
+    return TRUE;
+}
+
+static void SuppressAionSplashAndPopups(DWORD targetPid) {
+    SuppressPidContext ctx{ targetPid, false };
+    EnumWindows(SuppressWindowCallback, reinterpret_cast<LPARAM>(&ctx));
+
+    HWINSTA hWinSta = OpenWindowStationW(L"WinSta0", FALSE, 0x037F);
+    if (hWinSta) {
+        EnumDesktopsW(hWinSta, [](LPWSTR deskName, LPARAM lP) -> BOOL {
+            HDESK hDesk = OpenDesktopW(deskName, 0, FALSE, 0x01FF);
+            if (hDesk) {
+                EnumDesktopWindows(hDesk, SuppressWindowCallback, lP);
+                CloseDesktop(hDesk);
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&ctx));
+        CloseWindowStation(hWinSta);
+    }
+}
+
 
 static HWND FindAionWindow() {
     EnsureInteractiveDesktop();
@@ -396,7 +530,14 @@ static void DisableRFullscreenCvar(HWND hwnd) {
 
 // ── KERNEL-SPACE CURSOR ALIGNMENT FOR OFFSCREEN WINDOWS ──────────────────────
 static void AlignHiddenWindowToCursor(HWND hwnd, int clientX, int clientY) {
-    DisableRFullscreenCvar(hwnd);
+    static int s_lastTargetWinX = -999999;
+    static int s_lastTargetWinY = -999999;
+    static HWND s_lastHwnd = NULL;
+    static uint32_t s_cvarCounter = 0;
+
+    if (++s_cvarCounter % 32 == 0) {
+        DisableRFullscreenCvar(hwnd);
+    }
 
     if (IsWindowVisible(hwnd)) return;
 
@@ -414,7 +555,7 @@ static void AlignHiddenWindowToCursor(HWND hwnd, int clientX, int clientY) {
     int targetWinX = curPt.x - clientX - borderX;
     int targetWinY = curPt.y - clientY - borderY;
 
-    if (abs(winRect.left - targetWinX) > 1 || abs(winRect.top - targetWinY) > 1) {
+    if (s_lastHwnd != hwnd || abs(s_lastTargetWinX - targetWinX) > 1 || abs(s_lastTargetWinY - targetWinY) > 1) {
         SetWindowPos(
             hwnd,
             HWND_BOTTOM,
@@ -424,6 +565,9 @@ static void AlignHiddenWindowToCursor(HWND hwnd, int clientX, int clientY) {
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING
         );
+        s_lastTargetWinX = targetWinX;
+        s_lastTargetWinY = targetWinY;
+        s_lastHwnd = hwnd;
     }
 }
 
@@ -732,6 +876,43 @@ static bool DispatchEvent(const JsonValue& ev) {
         FocusAionWindow(hwnd, isVis);
         g_lastFocusedHwnd = hwnd;
         return true;
+    }
+
+    if (evType == "voice_command") {
+        FocusAionWindow(hwnd, false);
+        std::string cmd = ev.getString("command");
+        std::string spec = ev.getString("spec");
+        if (spec.empty()) spec = ev.getString("transcript");
+
+        if (pState) {
+            uint32_t code = 0;
+            if (cmd == "attack") code = 1;
+            else if (cmd == "target") code = 2;
+            else if (cmd == "jump") code = 3;
+            else if (cmd == "sit_stand") code = 4;
+            else if (cmd == "skill1") code = 5;
+            pState->voice_command_code = code;
+            pState->voice_command_seq++;
+            size_t slen = min(spec.size(), (size_t)63);
+            memset(pState->voice_target_spec, 0, 64);
+            memcpy(pState->voice_target_spec, spec.c_str(), slen);
+        }
+
+        UINT vk = 0;
+        if (cmd == "attack") vk = 0x43;         // KeyC (Attack)
+        else if (cmd == "target") vk = 0x09;     // Tab (Target Cycle)
+        else if (cmd == "jump") vk = 0x20;       // Space (Jump)
+        else if (cmd == "sit_stand") vk = 0x58;  // KeyX (Sit / Stand)
+        else if (cmd == "skill1") vk = 0x31;     // Digit1 (Skill 1)
+        
+        if (vk != 0) {
+            UINT scan = MapVirtualKeyW(vk, 0);
+            PostMessageW(hwnd, WM_KEYDOWN, (WPARAM)vk, (LPARAM)(1u | (scan << 16)));
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            PostMessageW(hwnd, WM_KEYUP, (WPARAM)vk, (LPARAM)(0xC0000000u | (scan << 16) | 1));
+            return true;
+        }
+        return false;
     }
 
     if (evType == "login") {
@@ -1166,7 +1347,11 @@ static void StreamFrames(uint32_t fps) {
     _setmode(_fileno(stdout), _O_BINARY);
 
     std::vector<uint8_t> frameData;
+    uint32_t loopTick = 0;
     while (true) {
+        if (++loopTick % 60 == 0) {
+            SuppressAionSplashAndPopups(0);
+        }
         auto start = std::chrono::steady_clock::now();
         bool wrote = false;
 
@@ -1384,6 +1569,24 @@ static DWORD LaunchGame(const std::string& clientPathInput, bool headless) {
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 
+    if (headless) {
+        wchar_t myExe[MAX_PATH] = {0};
+        GetModuleFileNameW(NULL, myExe, MAX_PATH);
+        std::wstring supCmd = L"\"" + std::wstring(myExe) + L"\" suppress " + std::to_wstring(pid) + L" 45";
+        STARTUPINFOW siSup = { sizeof(siSup) };
+        siSup.dwFlags = STARTF_USESHOWWINDOW;
+        siSup.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION piSup = {0};
+        if (CreateProcessW(NULL, &supCmd[0], NULL, NULL, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, NULL, NULL, &siSup, &piSup)) {
+            CloseHandle(piSup.hProcess);
+            CloseHandle(piSup.hThread);
+        }
+        for (int i = 0; i < 5; ++i) {
+            SuppressAionSplashAndPopups(pid);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
     printf("SUCCESS:%u\n", pid);
     fflush(stdout);
     return pid;
@@ -1395,7 +1598,7 @@ int main(int argc, char* argv[]) {
 
     if (argc < 2 || strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "help") == 0) {
         printf("Aion Native C++ Execution Engine Bridge v%s (Lost Academy Group)\n", BRIDGE_VERSION);
-        printf("Usage: aion_bridge [launch|input|capture|status|audio-mute|version] [options]\n");
+        printf("Usage: aion_bridge [launch|input|capture|status|session|suppress|audio-mute|version] [options]\n");
         return 0;
     }
 
@@ -1405,6 +1608,40 @@ int main(int argc, char* argv[]) {
     }
 
     std::string subcmd = argv[1];
+
+    if (subcmd == "suppress") {
+        DWORD targetPid = (argc >= 3) ? (DWORD)atoi(argv[2]) : 0;
+        int seconds = (argc >= 4) ? atoi(argv[3]) : 45;
+        if (seconds <= 0) seconds = 45;
+        auto start = std::chrono::steady_clock::now();
+        while (true) {
+            auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
+            if (elapsed >= seconds) break;
+            SuppressAionSplashAndPopups(targetPid);
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        return 0;
+    }
+
+    if (subcmd == "session") {
+        std::string action = (argc >= 3) ? argv[2] : "list";
+        std::string sid = (argc >= 4) ? argv[3] : "";
+        if (action == "register") {
+            WebPortSessionManager::Get().Register(sid);
+            printf("SESSION_REGISTERED:%s\n", sid.c_str());
+            return 0;
+        } else if (action == "unregister") {
+            WebPortSessionManager::Get().Unregister(sid);
+            printf("SESSION_UNREGISTERED:%s\n", sid.c_str());
+            return 0;
+        } else if (action == "count") {
+            printf("SESSION_COUNT:%u\n", WebPortSessionManager::Get().Count());
+            return 0;
+        } else {
+            printf("SESSION_ACTIVE_COUNT:%u\n", WebPortSessionManager::Get().Count());
+            return 0;
+        }
+    }
 
     if (subcmd == "launch") {
         std::string clientPath = (argc >= 3) ? argv[2] : "";
@@ -1433,11 +1670,21 @@ int main(int argc, char* argv[]) {
 
         if (isDaemon) {
             char lineBuf[8192];
+            HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
             while (fgets(lineBuf, sizeof(lineBuf), stdin)) {
                 std::string s(lineBuf);
                 size_t p1 = s.find_first_not_of(" \t\r\n");
                 if (p1 != std::string::npos) {
-                    JsonValue jv{ s.substr(p1) };
+                    std::string payload = s.substr(p1);
+                    // Conflate continuous mousemove / orbit commands if queue has backlog
+                    if (payload.find("\"type\":\"mousemove\"") != std::string::npos ||
+                        payload.find("\"type\": \"mousemove\"") != std::string::npos) {
+                        DWORD bytesAvail = 0;
+                        if (PeekNamedPipe(hIn, NULL, 0, NULL, &bytesAvail, NULL) && bytesAvail > 0) {
+                            continue; // Discard superseded intermediate position
+                        }
+                    }
+                    JsonValue jv{ payload };
                     DispatchEvent(jv);
                 }
             }

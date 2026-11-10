@@ -9,6 +9,7 @@ class IndexedDbCache {
     this.dbName = dbName;
     this.storeName = storeName;
     this.db = null;
+    this.memFallback = new Map();
   }
 
   async open() {
@@ -37,13 +38,28 @@ class IndexedDbCache {
 
   async get(key) {
     const db = await this.open();
-    if (!db) return null;
+    if (!db) {
+      const entry = this.memFallback.get(key);
+      if (entry) {
+        entry.lastAccessed = Date.now();
+        return entry.data;
+      }
+      return null;
+    }
     return new Promise((resolve) => {
       try {
-        const tx = db.transaction(this.storeName, 'readonly');
+        const tx = db.transaction(this.storeName, 'readwrite');
         const store = tx.objectStore(this.storeName);
         const req = store.get(key);
-        req.onsuccess = () => resolve(req.result ? req.result.data : null);
+        req.onsuccess = () => {
+          if (req.result) {
+            req.result.lastAccessed = Date.now();
+            try { store.put(req.result); } catch {}
+            resolve(req.result.data);
+          } else {
+            resolve(null);
+          }
+        };
         req.onerror = () => resolve(null);
       } catch {
         resolve(null);
@@ -53,12 +69,76 @@ class IndexedDbCache {
 
   async set(key, data, meta = {}) {
     const db = await this.open();
-    if (!db) return;
+    if (!db) {
+      this.memFallback.set(key, {
+        key,
+        data,
+        ...meta,
+        lastAccessed: Date.now(),
+        timestamp: Date.now()
+      });
+      return;
+    }
     try {
       const tx = db.transaction(this.storeName, 'readwrite');
       const store = tx.objectStore(this.storeName);
-      store.put({ key, data, ...meta, timestamp: Date.now() });
+      store.put({
+        key,
+        data,
+        ...meta,
+        lastAccessed: Date.now(),
+        timestamp: Date.now()
+      });
     } catch {}
+  }
+
+  async delete(key) {
+    const db = await this.open();
+    if (!db) {
+      return this.memFallback.delete(key);
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, 'readwrite');
+        const store = tx.objectStore(this.storeName);
+        const req = store.delete(key);
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  async getAllMeta() {
+    const db = await this.open();
+    if (!db) {
+      return Array.from(this.memFallback.values()).map(r => ({
+        key: r.key,
+        size: r.size || (r.data && r.data.byteLength) || 0,
+        lastAccessed: r.lastAccessed || r.timestamp || 0,
+        filename: r.filename
+      }));
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, 'readonly');
+        const store = tx.objectStore(this.storeName);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const list = req.result || [];
+          resolve(list.map(r => ({
+            key: r.key,
+            size: r.size || (r.data && r.data.byteLength) || 0,
+            lastAccessed: r.lastAccessed || r.timestamp || 0,
+            filename: r.filename
+          })));
+        };
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
   }
 }
 
@@ -231,6 +311,66 @@ export class AssetCache {
       totalBytes
     });
 
+    // Execute background LRU check to maintain client storage ceiling
+    this.evictLru(3 * 1024 * 1024 * 1024).catch(() => {});
+
     return resolvedAssets;
+  }
+
+  async set(key, buffer, meta = {}) {
+    const size = buffer?.byteLength || buffer?.length || meta.size || 0;
+    await this.idb.set(key, buffer, { size, ...meta });
+  }
+
+  async get(key) {
+    return this.idb.get(key);
+  }
+
+  /**
+   * Enforces LRU (Least Recently Used) cache eviction policy.
+   * Purges oldest unpinned assets if total cache exceeds maxBytes ceiling.
+   */
+  async evictLru(maxBytes = 3 * 1024 * 1024 * 1024) {
+    let evictedCount = 0;
+    try {
+      const allMeta = await this.idb.getAllMeta();
+      let totalBytes = allMeta.reduce((sum, item) => sum + (item.size || 0), 0);
+      if (totalBytes <= maxBytes) return 0;
+
+      // Sort ascending by lastAccessed (oldest first)
+      allMeta.sort((a, b) => a.lastAccessed - b.lastAccessed);
+
+      let cache = null;
+      if (typeof caches !== 'undefined') {
+        try { cache = await caches.open(this.cacheName); } catch {}
+      }
+
+      for (const item of allMeta) {
+        if (totalBytes <= maxBytes) break;
+        // Never evict essential core terrain or character models
+        if (item.key.includes('character_mesh') || item.key.includes('terrain_mesh')) continue;
+
+        await this.idb.delete(item.key);
+        if (cache) {
+          try { await cache.delete(item.key); } catch {}
+        }
+        totalBytes -= (item.size || 0);
+        evictedCount++;
+      }
+    } catch (e) {
+      console.warn('[AssetCache] LRU eviction error:', e);
+    }
+    return evictedCount;
+  }
+
+  async getCacheStats() {
+    const allMeta = await this.idb.getAllMeta();
+    const totalBytes = allMeta.reduce((sum, item) => sum + (item.size || 0), 0);
+    return {
+      itemCount: allMeta.length,
+      assetCount: allMeta.length,
+      totalBytes,
+      totalMb: (totalBytes / (1024 * 1024)).toFixed(2)
+    };
   }
 }

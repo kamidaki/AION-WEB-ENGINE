@@ -1,8 +1,12 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" style="background-color: #000000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>AION Web Engine — Web Runtime Viewport</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,7 +16,7 @@
   <link rel="shortcut icon" href="/favicon.ico">
   <link rel="icon" type="image/png" sizes="512x512" href="/assets/logo.png">
 </head>
-<body>
+<body style="background-color: #000000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;">
   <div id="app-container" class="sheikah-viewport-container">
     <!-- Viewport Canvas (Hardware Accelerated WebGPU / WebGL2) -->
     <canvas id="game-canvas" tabindex="0"></canvas>
@@ -179,9 +183,9 @@
       </div>
     </div>
 
-    <!-- Phase 4: Full Multi-Touch Mobile Gamepad Layer -->
+    <!-- Phase 4: Full Multi-Touch Mobile Gamepad Layer (Zelda BOTW Sheikah Slate Style) -->
     <div id="mobile-controls-layer" class="mobile-controls-layer" style="display: none;">
-      <!-- Left: 360-degree Virtual Analog Joystick -->
+      <!-- Left: 360-degree Compact Virtual Analog Joystick -->
       <div id="mobile-joystick-container" class="mobile-joystick-container">
         <div id="mobile-joystick-base" class="mobile-joystick-base">
           <div class="joystick-ring-outer"></div>
@@ -196,41 +200,63 @@
       <!-- Right Touch Area: Dedicated Camera Orbit & Pinch Zone -->
       <div id="mobile-camera-zone" class="mobile-camera-zone"></div>
 
+      <!-- Voice Command Feedback Toast -->
+      <div id="voice-command-toast" class="voice-toast" style="display: none;">
+        <img src="/assets/icons/botw/mic.png" alt="Voz" class="voice-toast-icon" />
+        <span id="voice-toast-text" class="voice-toast-text"></span>
+      </div>
+
       <!-- Right: Action Buttons Cluster (MMORPG Tactical Inputs) -->
       <div id="mobile-action-buttons" class="mobile-action-buttons">
-        <!-- Main Attack Button -->
-        <button id="btn-mobile-attack" class="touch-btn touch-btn-attack" title="Ataque">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="touch-svg">
-            <line x1="14.5" y1="17.5" x2="3" y2="6"></line>
-            <polyline points="10 3 21 3 21 14"></polyline>
-          </svg>
-        </button>
+        <!-- Tactical Action Buttons Arc (Pure White Icons in Zelda BOTW Style) -->
+        <div class="mobile-action-arc">
+          <!-- Voice Commands Toggle -->
+          <button id="btn-mobile-voice" class="touch-btn touch-btn-voice" title="Comandos por Voz">
+            <img src="/assets/icons/botw/mic.png" alt="Voz" class="touch-icon-img" />
+          </button>
 
-        <!-- Secondary Tactical Buttons -->
-        <button id="btn-mobile-jump" class="touch-btn touch-btn-jump" title="Pular">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="touch-svg">
-            <polyline points="18 15 12 9 6 15"></polyline>
-          </svg>
-        </button>
+          <!-- Sit / Stand Action -->
+          <button id="btn-mobile-sit" class="touch-btn touch-btn-sit" title="Sentar / Levantar (X)">
+            <img src="/assets/icons/botw/sit.png" alt="Sentar" class="touch-icon-img" />
+          </button>
 
-        <button id="btn-mobile-target" class="touch-btn touch-btn-target" title="Próximo Alvo (Tab)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="touch-svg">
-            <circle cx="12" cy="12" r="10"></circle>
-            <circle cx="12" cy="12" r="4"></circle>
-          </svg>
-        </button>
+          <!-- Jump Action (Pure White Leaping Figure Silhouette) -->
+          <button id="btn-mobile-jump" class="touch-btn touch-btn-jump" title="Pular (Espaço)">
+            <img src="/assets/icons/botw/jump.png" alt="Pular" class="touch-icon-img" />
+          </button>
 
-        <button id="btn-mobile-interact" class="touch-btn touch-btn-interact" title="Interagir / Falar (F)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="touch-svg">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-          </svg>
-        </button>
+          <!-- Target Action (Pure White Target Reticle Crosshair) -->
+          <button id="btn-mobile-target" class="touch-btn touch-btn-target" title="Próximo Alvo (Tab)">
+            <img src="/assets/icons/botw/target.png" alt="Alvo" class="touch-icon-img" />
+          </button>
 
-        <!-- Skill Quick Buttons -->
-        <div class="mobile-skills-row">
+          <!-- Main Attack Button (Pure White Sword Icon) -->
+          <button id="btn-mobile-attack" class="touch-btn touch-btn-attack" title="Atacar (C)">
+            <img src="/assets/icons/botw/attack.png" alt="Atacar" class="touch-icon-img touch-icon-attack" />
+          </button>
+
+          <!-- Hidden Interact Button for Backward Compatibility -->
+          <button id="btn-mobile-interact" class="touch-btn touch-btn-interact" title="Interagir (F)" style="display: none;">
+            <span class="touch-btn-text">F</span>
+          </button>
+        </div>
+
+        <!-- Upper Sequence Tier 6 to 10 (Revealed on hold+drag-up over numbers 1 to 5) -->
+        <div id="mobile-skills-tier2" class="mobile-skills-row mobile-skills-tier2" style="display: none;">
+          <button id="btn-mobile-skill6" class="touch-btn touch-btn-skill" title="Habilidade 6">6</button>
+          <button id="btn-mobile-skill7" class="touch-btn touch-btn-skill" title="Habilidade 7">7</button>
+          <button id="btn-mobile-skill8" class="touch-btn touch-btn-skill" title="Habilidade 8">8</button>
+          <button id="btn-mobile-skill9" class="touch-btn touch-btn-skill" title="Habilidade 9">9</button>
+          <button id="btn-mobile-skill10" class="touch-btn touch-btn-skill" title="Habilidade 10">10</button>
+        </div>
+
+        <!-- Primary Skill Quick Buttons 1 to 5 -->
+        <div class="mobile-skills-row mobile-skills-tier1">
           <button id="btn-mobile-skill1" class="touch-btn touch-btn-skill" title="Habilidade 1">1</button>
           <button id="btn-mobile-skill2" class="touch-btn touch-btn-skill" title="Habilidade 2">2</button>
           <button id="btn-mobile-skill3" class="touch-btn touch-btn-skill" title="Habilidade 3">3</button>
+          <button id="btn-mobile-skill4" class="touch-btn touch-btn-skill" title="Habilidade 4">4</button>
+          <button id="btn-mobile-skill5" class="touch-btn touch-btn-skill" title="Habilidade 5">5</button>
         </div>
       </div>
     </div>

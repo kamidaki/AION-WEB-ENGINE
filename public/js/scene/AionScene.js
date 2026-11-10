@@ -15,7 +15,7 @@ export class AionScene {
     this.sessionId = options.sessionId || ('sess_' + Math.random().toString(36).slice(2, 10));
     this.onMetrics = options.onMetrics || (() => {});
     this.onSessionRedirectLogin = options.onSessionRedirectLogin || null;
-    this.engineMode = options.engineMode || 'LIVE_GAME'; // 'LIVE_GAME' | 'MODEL_A_SCENE'
+    this.engineMode = options.engineMode || 'MODEL_A_SCENE'; // 'MODEL_A_SCENE' (isolated virtual graphic instance) | 'LIVE_GAME'
 
     // Camera state for 3D Orbit Mode (Optimized for Poeta hill view)
     this.azimuth = 45.0; // degrees
@@ -81,6 +81,13 @@ export class AionScene {
     this.terrainModelMatrix = Mat4.create();
     this.charModelMatrix = Mat4.create();
     this.entityModelMatrix = Mat4.create();
+    this.quadModelMatrix = Mat4.create();
+    this.liveFrameAspect = 16.0 / 9.0;
+
+    // Coalesced camera orbit state
+    this._pendingOrbitDeltaAzimuth = 0;
+    this._pendingOrbitDeltaElevation = 0;
+    this._orbitRafPending = false;
 
     // Scene Meshes & Textures
     this.terrainGpuMesh = null;
@@ -152,7 +159,9 @@ export class AionScene {
     this._setupInputListeners();
     this._uploadGpuResources();
     this._connectWebSocket();
-    this._startLiveFrameStream();
+    if (this.engineMode === 'LIVE_GAME') {
+      this._startLiveFrameStream();
+    }
 
     this.lastFrameTime = performance.now();
     this.lastSimTime = this.lastFrameTime;
@@ -669,7 +678,8 @@ export class AionScene {
           // Long-poll: the server answers as soon as the engine presents a frame newer than
           // the one already shown, so no fixed polling interval adds latency.
           const since = this.lastFrameSeq || 0;
-          const res = await fetch(`/api/game/frame?since=${since}`, { cache: 'no-store' });
+          const sessionParam = this.sessionId ? `&sessionId=${encodeURIComponent(this.sessionId)}` : '';
+          const res = await fetch(`/api/game/frame?since=${since}${sessionParam}`, { cache: 'no-store' });
           if (res.ok && res.status === 200) {
             const seqHeader = parseInt(res.headers.get('X-Frame-Seq') || '0', 10);
             if (seqHeader > 0) this.lastFrameSeq = seqHeader;
@@ -685,6 +695,9 @@ export class AionScene {
                 });
               } catch {
                 bitmap = await createImageBitmap(blob);
+              }
+              if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
+                this.liveFrameAspect = bitmap.width / bitmap.height;
               }
               if (this.backend && !this.backend.disposed) {
                 if (typeof this.backend.updateLiveTexture === 'function') {
@@ -734,12 +747,68 @@ export class AionScene {
   }
 
   /**
+   * Coalesces high-frequency mouse movements to the display refresh rate (rAF)
+   * to eliminate input pipe congestion and execution backlog.
+   */
+  _dispatchCoalescedMouseMove(packet, domEvent) {
+    this._pendingMouseMovePacket = packet;
+    this._pendingMouseMoveDomEvent = domEvent;
+    if (this._mouseMoveRafPending) return;
+    this._mouseMoveRafPending = true;
+    requestAnimationFrame(() => {
+      this._mouseMoveRafPending = false;
+      if (this._pendingMouseMovePacket) {
+        const pkt = this._pendingMouseMovePacket;
+        const evt = this._pendingMouseMoveDomEvent;
+        this._pendingMouseMovePacket = null;
+        this._pendingMouseMoveDomEvent = null;
+        this._dispatchInputToHost(pkt, evt);
+      }
+    });
+  }
+
+  /**
+   * Coalesces high-frequency 3D camera orbit rotations to display refresh rate (rAF)
+   * to eliminate WebSocket backlog flood and sluggish camera rotation.
+   */
+  _dispatchCoalescedOrbit(domEvent = null) {
+    if (this._orbitRafPending) return;
+    this._orbitRafPending = true;
+    requestAnimationFrame(() => {
+      this._orbitRafPending = false;
+      if ((this._pendingOrbitDeltaAzimuth !== 0 || this._pendingOrbitDeltaElevation !== 0) &&
+          this.ws && this.ws.readyState === WebSocket.OPEN) {
+        const dAz = this._pendingOrbitDeltaAzimuth;
+        const dEl = this._pendingOrbitDeltaElevation;
+        this._pendingOrbitDeltaAzimuth = 0;
+        this._pendingOrbitDeltaElevation = 0;
+        this._recordInputLatency(domEvent);
+        this.ws.send(JSON.stringify({
+          type: 'INPUT_ORBIT',
+          sessionId: this.sessionId,
+          deltaAzimuth: dAz,
+          deltaElevation: dEl
+        }));
+      }
+    });
+  }
+
+  /**
    * Forwards user input to host game process with ZERO DELAY via persistent WebSocket channel.
    * Decoupled completely from the rendering pipeline.
    */
   _dispatchInputToHost(packet, domEvent = null, bypassFocusCheck = false) {
     if (!bypassFocusCheck && !this.hasInputFocus()) {
       return false;
+    }
+
+    // Flush any pending coalesced move before dispatching a discrete action
+    if (packet.type !== 'mousemove' && this._pendingMouseMovePacket) {
+      const pkt = this._pendingMouseMovePacket;
+      const evt = this._pendingMouseMoveDomEvent;
+      this._pendingMouseMovePacket = null;
+      this._pendingMouseMoveDomEvent = null;
+      this._dispatchInputToHost(pkt, evt, bypassFocusCheck);
     }
 
     this.inputQueueDepth += 1;
@@ -876,7 +945,7 @@ export class AionScene {
       }
 
       if (this.engineMode === 'LIVE_GAME' && (this.isDragging || isInsideCanvas)) {
-        this._dispatchInputToHost({
+        this._dispatchCoalescedMouseMove({
           type: 'mousemove',
           buttons: e.buttons,
           normX: Math.max(0, Math.min(1, normX)),
@@ -913,18 +982,14 @@ export class AionScene {
 
       // Camera orbit rotation (Right mouse drag in both modes, or drag in MODEL_A_SCENE)
       if (this.dragButton === 2 || (this.engineMode === 'MODEL_A_SCENE' && this.dragMovedDistance > 5)) {
-        this.azimuth = (this.azimuth - dx * 0.4) % 360.0;
-        this.elevation = Math.max(-10.0, Math.min(85.0, this.elevation + dy * 0.3));
+        const deltaAz = -dx * 0.4;
+        const deltaEl = dy * 0.3;
+        this.azimuth = (this.azimuth + deltaAz) % 360.0;
+        this.elevation = Math.max(-10.0, Math.min(85.0, this.elevation + deltaEl));
 
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this._recordInputLatency(e);
-          this.ws.send(JSON.stringify({
-            type: 'INPUT_ORBIT',
-            sessionId: this.sessionId,
-            deltaAzimuth: -dx * 0.4,
-            deltaElevation: dy * 0.3
-          }));
-        }
+        this._pendingOrbitDeltaAzimuth = (this._pendingOrbitDeltaAzimuth || 0) + deltaAz;
+        this._pendingOrbitDeltaElevation = (this._pendingOrbitDeltaElevation || 0) + deltaEl;
+        this._dispatchCoalescedOrbit(e);
       }
     });
 
@@ -937,6 +1002,20 @@ export class AionScene {
       const totalDragDist = this.dragMovedDistance;
       this.isDragging = false;
       this.activeButtons.delete(e.button);
+
+      // Flush any pending orbit deltas immediately on release
+      if (this._pendingOrbitDeltaAzimuth !== 0 || this._pendingOrbitDeltaElevation !== 0) {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(JSON.stringify({
+            type: 'INPUT_ORBIT',
+            sessionId: this.sessionId,
+            deltaAzimuth: this._pendingOrbitDeltaAzimuth,
+            deltaElevation: this._pendingOrbitDeltaElevation
+          }));
+        }
+        this._pendingOrbitDeltaAzimuth = 0;
+        this._pendingOrbitDeltaElevation = 0;
+      }
 
       if (wasRightDrag) {
         if (this.engineCursorState && this.engineCursorState !== CursorState.BASIC) {
@@ -1139,7 +1218,7 @@ export class AionScene {
           const rect = this.canvas.getBoundingClientRect();
           const normX = Math.max(0, Math.min(1, (curX - rect.left) / Math.max(1, rect.width)));
           const normY = Math.max(0, Math.min(1, (curY - rect.top) / Math.max(1, rect.height)));
-          this._dispatchInputToHost({
+          this._dispatchCoalescedMouseMove({
             type: 'mousemove',
             buttons: 2,
             normX,
@@ -1220,8 +1299,8 @@ export class AionScene {
       } catch {}
     }
 
-    // Also forward atomic world_click to native host Aion.bin when in LIVE_GAME mode
-    if (this.engineMode === 'LIVE_GAME') {
+    // Also forward atomic world_click to native host Aion.bin when in LIVE_GAME mode (skip duplicate if mouseup already dispatched)
+    if (this.engineMode === 'LIVE_GAME' && (!domEvent || domEvent.type !== 'mouseup')) {
       this._dispatchInputToHost({
         type: 'world_click',
         button: 0,
@@ -1326,13 +1405,15 @@ export class AionScene {
   }
 
   resumeRendering() {
-    if (this.isPaused) {
-      this.isPaused = false;
-      this.streamActive = true;
-      this.lastFrameTime = performance.now();
-      this.lastSimTime = this.lastFrameTime;
-      requestAnimationFrame(() => this._frameLoop());
-      this._startLiveFrameStream();
+    this.isPaused = false;
+    this.streamActive = true;
+    this.lastFrameTime = performance.now();
+    this.lastSimTime = this.lastFrameTime;
+    requestAnimationFrame(() => this._frameLoop());
+    if (!this.streamLoopActive) {
+      if (this.engineMode === 'LIVE_GAME') {
+        this._startLiveFrameStream();
+      }
     }
   }
 
@@ -1473,9 +1554,24 @@ export class AionScene {
       this.backend.beginFrame([0.02, 0.04, 0.08, 1.0]);
 
       if (this.quadGpuMesh && this.liveFrameTexture) {
+        const aspectCanvas = width / Math.max(1, height);
+        const aspectFrame = this.liveFrameAspect || (16.0 / 9.0);
+        let sx = 1.0;
+        let sy = 1.0;
+        if (aspectCanvas > aspectFrame) {
+          // Ultra-wide viewport (e.g. 20:9 phone): scale Y to cover entire canvas without horizontal distortion
+          sy = aspectCanvas / aspectFrame;
+        } else if (aspectCanvas < aspectFrame) {
+          // Tall viewport: scale X to cover entire canvas without vertical distortion
+          sx = aspectFrame / aspectCanvas;
+        }
+        Mat4.identity(this.quadModelMatrix);
+        this.quadModelMatrix[0] = sx;
+        this.quadModelMatrix[5] = sy;
+
         this.backend.drawIndexed(
           this.quadGpuMesh,
-          this.identityMatrix,
+          this.quadModelMatrix,
           this.identityMatrix,
           this.quadLighting,
           this.liveFrameTexture
