@@ -86,8 +86,11 @@ export class MobileControls {
       ? window.matchMedia('(pointer: fine)').matches
       : false;
     const mobileUA = typeof navigator !== 'undefined' &&
-      /Android|iPhone|iPad|iPod|webOS|Windows Phone/i.test(navigator.userAgent || '');
-    return Boolean(mobileUA || (primaryCoarse && !primaryFine));
+      /Android|iPhone|iPad|iPod|webOS|Windows Phone|Mobile|Tablet/i.test(navigator.userAgent || '');
+    const touchDimensions = (typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0)
+      ? (Math.min(window.innerWidth || 1280, window.innerHeight || 720) <= 600)
+      : false;
+    return Boolean(mobileUA || touchDimensions || (primaryCoarse && !primaryFine));
   }
 
   _detectMobileAndInit() {

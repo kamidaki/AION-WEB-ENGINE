@@ -202,15 +202,72 @@ class AionApp {
     } catch {}
   }
 
+  isFullscreen() {
+    if (this._isFullscreenTransitioning) return true;
+    if (typeof document === 'undefined') return false;
+    return Boolean(
+      document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.mozFullScreenElement ||
+      document.msFullscreenElement ||
+      (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) ||
+      (typeof window !== 'undefined' && typeof screen !== 'undefined' && Math.abs(window.innerHeight - screen.height) <= 4 && Math.abs(window.innerWidth - screen.width) <= 4)
+    );
+  }
+
   _initFullscreenControls() {
+    const updateFullscreenVisibility = () => {
+      const isMobile = MobileControls.isPrimaryTouchDevice() ||
+        MobileControls.hasTouchscreenCapability() ||
+        (typeof window !== 'undefined' && (
+          window.matchMedia('(pointer: coarse)').matches ||
+          window.matchMedia('(hover: none)').matches ||
+          window.matchMedia('(max-width: 1024px)').matches ||
+          window.matchMedia('(max-height: 550px)').matches ||
+          ('ontouchstart' in window && Math.min(window.innerWidth, window.innerHeight) <= 768)
+        ));
+      if (this.btnFullscreen) {
+        if (isMobile) {
+          this.btnFullscreen.style.setProperty('display', 'none', 'important');
+          this.btnFullscreen.style.setProperty('visibility', 'hidden', 'important');
+          this.btnFullscreen.style.setProperty('pointer-events', 'none', 'important');
+        } else {
+          this.btnFullscreen.style.removeProperty('display');
+          this.btnFullscreen.style.removeProperty('visibility');
+          this.btnFullscreen.style.removeProperty('pointer-events');
+        }
+      }
+    };
+
     const updateFullscreenIcons = () => {
-      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+      updateFullscreenVisibility();
+      const isFs = this.isFullscreen();
       if (this.iconFullscreenEnter && this.iconFullscreenExit) {
         this.iconFullscreenEnter.style.display = isFs ? 'none' : 'block';
         this.iconFullscreenExit.style.display = isFs ? 'block' : 'none';
       }
       if (this.btnFullscreen) {
         this.btnFullscreen.title = isFs ? 'Sair da Tela Cheia' : 'Entrar em Tela Cheia';
+      }
+    };
+
+    const handleFullscreenState = () => {
+      this._isFullscreenTransitioning = true;
+      if (this._fullscreenTransitionTimer) clearTimeout(this._fullscreenTransitionTimer);
+      this._fullscreenTransitionTimer = setTimeout(() => {
+        this._isFullscreenTransitioning = false;
+      }, 1500);
+
+      updateFullscreenIcons();
+
+      // Guard: entering or exiting fullscreen must NEVER mute or suspend audio
+      this.audioMutedByFocus = false;
+      this._syncHostAudioMute(false);
+      this.resumeAudio();
+
+      if (this.scene) {
+        this.scene.hasWindowFocus = true;
+        this.scene.resumeRendering();
       }
     };
 
@@ -223,16 +280,24 @@ class AionApp {
       });
     }
 
-    document.addEventListener('fullscreenchange', updateFullscreenIcons);
-    document.addEventListener('webkitfullscreenchange', updateFullscreenIcons);
-    document.addEventListener('mozfullscreenchange', updateFullscreenIcons);
-    window.addEventListener('aion-fullscreen-change', updateFullscreenIcons);
+    document.addEventListener('fullscreenchange', handleFullscreenState);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenState);
+    document.addEventListener('mozfullscreenchange', handleFullscreenState);
+    window.addEventListener('aion-fullscreen-change', handleFullscreenState);
+    window.addEventListener('resize', updateFullscreenVisibility, { passive: true });
+    window.addEventListener('orientationchange', updateFullscreenVisibility, { passive: true });
     updateFullscreenIcons();
   }
 
   toggleFullscreen() {
+    this._isFullscreenTransitioning = true;
+    if (this._fullscreenTransitionTimer) clearTimeout(this._fullscreenTransitionTimer);
+    this._fullscreenTransitionTimer = setTimeout(() => {
+      this._isFullscreenTransitioning = false;
+    }, 1500);
+
     const target = document.getElementById('app-container') || document.documentElement;
-    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+    const isFs = this.isFullscreen();
     if (!isFs) {
       if (target.requestFullscreen) {
         target.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
@@ -345,6 +410,18 @@ class AionApp {
     observer.observe(document.body, { childList: true, subtree: true });
 
     this._handleAudioFocus = () => {
+      if (this.isFullscreen()) {
+        // Fullscreen transitions or active fullscreen must NEVER mute or suspend audio.
+        this.audioMutedByFocus = false;
+        this._syncHostAudioMute(false);
+        this.resumeAudio();
+        if (this.scene) {
+          this.scene.hasWindowFocus = true;
+          this.scene.resumeRendering();
+        }
+        return;
+      }
+
       const isVisible = !document.hidden;
       const shouldMute = !isVisible || this.isAfk;
 
@@ -403,6 +480,7 @@ class AionApp {
     window.addEventListener('blur', this._handleAudioFocus);
     window.addEventListener('focus', this._handleAudioFocus);
     window.addEventListener('pagehide', () => {
+      if (this.isFullscreen()) return;
       this._syncHostAudioMute(true);
       this.audioElements.forEach(el => { try { el.muted = true; el.pause(); } catch {} });
     });
@@ -903,10 +981,10 @@ class AionApp {
 
       await this._initBackend(targetBackendType);
 
-      // Start Viewport Scene
+      // Start Viewport Scene - Always enforce LIVE_GAME for authentic game streaming on all connections
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
         sessionId: this.session.sessionId,
-        engineMode: savedSettings.engineMode || 'MODEL_A_SCENE',
+        engineMode: 'LIVE_GAME',
         graphicsQuality: savedSettings.graphics || 'HIGH',
         onMetrics: (m) => this._updateTelemetryHud(m),
         onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
@@ -1048,7 +1126,7 @@ class AionApp {
       });
     }
 
-    const hasWindowFocus = () => !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
+    const hasWindowFocus = () => !document.hidden && (this.isFullscreen() || (typeof document.hasFocus === 'function' ? document.hasFocus() : true));
     const resumeEvents = ['mousedown', 'keydown', 'touchstart'];
     const timerResetEvents = ['mousemove', 'wheel'];
 
@@ -1084,7 +1162,7 @@ class AionApp {
   }
 
   _enterAfk() {
-    if (this.isAfk || !this.scene) return;
+    if (this.isAfk || !this.scene || this.isFullscreen()) return;
     this.isAfk = true;
     console.log('[Aion Web] Inactivity detected. Entering AFK/IDLE power-saving mode.');
 

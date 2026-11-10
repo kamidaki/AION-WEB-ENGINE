@@ -63,7 +63,7 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
 
     const appJsPath = path.join(ROOT_DIR, 'public', 'js', 'app.js');
     const appJs = fs.readFileSync(appJsPath, 'utf-8');
-    assert.ok(appJs.includes("engineMode: savedSettings.engineMode || 'MODEL_A_SCENE'"), 'App must default to MODEL_A_SCENE for virtual graphics instance isolation');
+    assert.ok(appJs.includes("engineMode: 'LIVE_GAME'"), 'App must default to LIVE_GAME for authentic game streaming');
   });
 
   // =========================================================================
@@ -231,8 +231,8 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
 
     const scenePath = path.join(ROOT_DIR, 'public', 'js', 'scene', 'AionScene.js');
     const scene = fs.readFileSync(scenePath, 'utf-8');
-    assert.ok(scene.includes("this.engineMode = options.engineMode || 'MODEL_A_SCENE'"),
-      'AionScene must default to MODEL_A_SCENE mode');
+    assert.ok(scene.includes("this.engineMode = options.engineMode || 'LIVE_GAME'"),
+      'AionScene must default to LIVE_GAME mode');
     assert.ok(scene.includes('_dispatchCoalescedOrbit'), 'AionScene must define _dispatchCoalescedOrbit');
     assert.ok(scene.includes('quadModelMatrix'), 'AionScene must utilize quadModelMatrix for aspect cover');
     assert.ok(scene.includes('aspectCanvas / aspectFrame'), 'AionScene must compute aspect ratio cover scaling');

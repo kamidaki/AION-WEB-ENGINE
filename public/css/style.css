@@ -2,6 +2,8 @@
 /* Aion Classic Web Runtime — Zelda Breath of the Wild (Sheikah Slate) Design System */
 
 :root {
+  color-scheme: dark !important;
+  background-color: #000000 !important;
   /* BOTW Sheikah Palette */
   --sheikah-bg: rgba(8, 16, 28, 0.62);
   --sheikah-bg-deep: #04080e;
@@ -31,53 +33,95 @@
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app-container,
+#game-viewport,
+canvas,
+#game-canvas {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  outline: none !important;
+  background: #000000 !important;
+  background-color: #000000 !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  -webkit-overscroll-behavior: none !important;
 }
 
 html {
-  width: 100%;
-  height: 100%;
-  height: -webkit-fill-available;
-  height: 100dvh;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
+  color-scheme: dark !important;
+  width: 100% !important;
+  width: 100vw !important;
+  width: 100dvw !important;
+  height: 100% !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  height: -webkit-fill-available !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  -webkit-overscroll-behavior: none !important;
   background: #000000 !important;
   background-color: #000000 !important;
 }
 
 body {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: 100vw;
-  width: 100dvw;
-  height: 100vh;
-  height: -webkit-fill-available;
-  height: 100dvh;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  width: 100vw !important;
+  width: 100dvw !important;
+  height: 100% !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  height: -webkit-fill-available !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  -webkit-overscroll-behavior: none !important;
   background: #000000 !important;
   background-color: #000000 !important;
   font-family: var(--font-family);
   color: var(--text-primary);
-  touch-action: none;
-  -webkit-touch-callout: none;
+  touch-action: none !important;
+  -webkit-touch-callout: none !important;
+  -webkit-tap-highlight-color: transparent !important;
 }
 
-#app-container {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  width: 100dvw;
-  height: 100vh;
-  height: 100dvh;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
+#app-container,
+#game-viewport {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  width: 100vw !important;
+  width: 100dvw !important;
+  height: 100% !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  height: -webkit-fill-available !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  outline: none !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  -webkit-overscroll-behavior: none !important;
   background: #000000 !important;
   background-color: #000000 !important;
 }
@@ -86,19 +130,29 @@ body {
 /* VIEWPORT CANVAS & AUTHENTIC AION CUSTOM CURSORS                           */
 /* ========================================================================= */
 
-#game-canvas {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  display: block;
-  outline: none;
+#game-canvas,
+canvas {
+  position: absolute !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  width: 100vw !important;
+  width: 100dvw !important;
+  height: 100% !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  height: -webkit-fill-available !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  outline: none !important;
   background: #000000 !important;
   background-color: #000000 !important;
-  z-index: 1;
+  display: block !important;
+  z-index: 1 !important;
   /* Authentic Aion Classic Cursor applied to canvas */
   cursor: url('/assets/cursors/cursor_basic.png') 2 2, auto;
 }
@@ -129,11 +183,37 @@ body {
 }
 
 /* Responsive repositioning on mobile/touchscreens to avoid collision with virtual joystick */
-@media (max-width: 900px), (pointer: coarse) {
+@media (max-width: 1024px), (max-height: 550px), (pointer: coarse) {
   .corner-controls-bar {
     top: 16px;
     bottom: auto;
     left: 16px;
+  }
+}
+
+/* Hide fullscreen toggle button completely on mobile devices and touchscreens */
+@media (max-width: 1024px), (max-height: 550px), (pointer: coarse), (hover: none) {
+  #btn-fullscreen-toggle,
+  #btn-fullscreen,
+  .btn-fullscreen,
+  .btn-fullscreen-toggle {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    opacity: 0 !important;
+  }
+
+  #app-container:fullscreen #btn-fullscreen-toggle,
+  :fullscreen #btn-fullscreen-toggle,
+  #app-container:fullscreen .btn-fullscreen,
+  :fullscreen .btn-fullscreen {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
   }
 }
 

@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="pt-BR" style="background-color: #000000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;">
+<html lang="pt-BR" style="background-color: #000000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-overscroll-behavior: none;">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#000000">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,8 +17,8 @@
   <link rel="shortcut icon" href="/favicon.ico">
   <link rel="icon" type="image/png" sizes="512x512" href="/assets/logo.png">
 </head>
-<body style="background-color: #000000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;">
-  <div id="app-container" class="sheikah-viewport-container">
+<body style="background-color: #000000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-overscroll-behavior: none;">
+  <div id="app-container" class="sheikah-viewport-container game-viewport" data-viewport="game-viewport">
     <!-- Viewport Canvas (Hardware Accelerated WebGPU / WebGL2) -->
     <canvas id="game-canvas" tabindex="0"></canvas>
 
@@ -30,7 +31,7 @@
       </button>
 
       <!-- 1.4: Standalone Fullscreen Toggle Icon (State A: Enter, State B: Exit) -->
-      <button id="btn-fullscreen-toggle" class="corner-hud-btn" title="Alternar Tela Cheia" aria-label="Alternar Tela Cheia">
+      <button id="btn-fullscreen-toggle" class="corner-hud-btn btn-fullscreen" title="Alternar Tela Cheia" aria-label="Alternar Tela Cheia">
         <!-- State A: Enter Fullscreen SVG -->
         <svg id="icon-fullscreen-enter" class="hud-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>

@@ -380,6 +380,9 @@ export class AionHostEngine {
       if (this.captureWorker.unref) {
         this.captureWorker.unref();
       }
+      if (this.captureWorker.stdout && this.captureWorker.stdout.unref) {
+        this.captureWorker.stdout.unref();
+      }
 
       let buffer = Buffer.alloc(0);
       this.captureWorker.stdout.on('data', (chunk) => {
@@ -418,6 +421,7 @@ export class AionHostEngine {
    * Stores a freshly presented frame from the capture daemon and wakes long-poll waiters.
    */
   _publishFrame(frame) {
+    if (!frame) return;
     this.lastCachedFrame = frame;
     this.lastCachedFrameTime = Date.now();
     this.lastDaemonFrameTime = this.lastCachedFrameTime;
@@ -428,14 +432,26 @@ export class AionHostEngine {
       this.sessionFrameBuffers.set(this.lastActiveSessionId, frame);
     }
 
+    // Resolve any on-demand pending waiters
+    if (this.pendingWaiters && this.pendingWaiters.length > 0) {
+      const pending = this.pendingWaiters;
+      this.pendingWaiters = [];
+      for (const waiter of pending) {
+        try {
+          waiter(frame);
+        } catch (_) {}
+      }
+    }
+
+    // Resolve all sequence waiters
     const waiters = this.frameSeqWaiters || [];
     this.frameSeqWaiters = [];
     for (const w of waiters) {
       clearTimeout(w.timer);
-      const sessionSpecificFrame = (w.sessionId && this.sessionFrameBuffers.has(w.sessionId))
-        ? this.sessionFrameBuffers.get(w.sessionId)
-        : frame;
-      w.resolve(sessionSpecificFrame);
+      if (w.sessionId) {
+        this.sessionFrameBuffers.set(w.sessionId, frame);
+      }
+      w.resolve(frame);
     }
   }
 
@@ -455,16 +471,15 @@ export class AionHostEngine {
     }
     this._ensureCaptureWorker();
     const seq = this.frameSeq || 0;
-    const sessionFrame = (sessionId && this.sessionFrameBuffers.has(sessionId))
-      ? this.sessionFrameBuffers.get(sessionId)
-      : this.lastCachedFrame;
+    const currentFrame = this.lastCachedFrame;
 
-    if (sessionFrame && seq > 0 && sinceSeq !== seq) {
-      return Promise.resolve(sessionFrame);
+    if (currentFrame && seq > 0 && sinceSeq !== seq) {
+      if (sessionId) {
+        this.sessionFrameBuffers.set(sessionId, currentFrame);
+      }
+      return Promise.resolve(currentFrame);
     }
-    if (!this._isCaptureDaemonLive()) {
-      return this.captureFrame(sessionId);
-    }
+
     return new Promise((resolve) => {
       if (!this.frameSeqWaiters) this.frameSeqWaiters = [];
       const entry = { resolve, timer: null, sessionId };
@@ -473,6 +488,10 @@ export class AionHostEngine {
         resolve(null);
       }, timeoutMs);
       this.frameSeqWaiters.push(entry);
+
+      if (!this._isCaptureDaemonLive()) {
+        this.captureFrame(sessionId);
+      }
     });
   }
 
@@ -490,22 +509,18 @@ export class AionHostEngine {
     // presented image; spawning an extra capture process per request only adds
     // 50-150 ms of process start and JPEG encode latency and steals CPU from the game.
     if (this.lastCachedFrame && this._isCaptureDaemonLive()) {
-      if (sessionId && this.sessionFrameBuffers.has(sessionId)) {
-        return Promise.resolve(this.sessionFrameBuffers.get(sessionId));
+      if (sessionId) {
+        this.sessionFrameBuffers.set(sessionId, this.lastCachedFrame);
       }
       return Promise.resolve(this.lastCachedFrame);
     }
 
     const now = Date.now();
-    if (sessionId && this.sessionFrameBuffers.has(sessionId)) {
-      const cached = this.sessionFrameBuffers.get(sessionId);
-      if (cached && (now - this.lastCachedFrameTime) < 16) {
-        return Promise.resolve(cached);
-      }
-    }
-
     // Return cached frame if fresher than 16ms (60 FPS headroom)
     if (this.lastCachedFrame && (now - this.lastCachedFrameTime) < 16) {
+      if (sessionId) {
+        this.sessionFrameBuffers.set(sessionId, this.lastCachedFrame);
+      }
       return Promise.resolve(this.lastCachedFrame);
     }
 
@@ -519,6 +534,7 @@ export class AionHostEngine {
       if (this.isCapturing) return;
 
       this.isCapturing = true;
+      const captureStartTime = Date.now();
 
       const captureCmd = (this.rustBridgeBinary && fs.existsSync(this.rustBridgeBinary))
         ? `"${this.rustBridgeBinary}" capture`
@@ -534,22 +550,19 @@ export class AionHostEngine {
 
         if (!err && stdout && stdout.length > 100 && stdout[0] === 0xff && stdout[1] === 0xd8) {
           validFrame = stdout;
-          this.lastCachedFrame = stdout;
-          this.lastCachedFrameTime = Date.now();
-          if (sessionId) {
-            this.sessionFrameBuffers.set(sessionId, stdout);
-          }
         } else if (this.fallbackFrameBuffer) {
           validFrame = this.fallbackFrameBuffer;
-          if (sessionId) {
-            this.sessionFrameBuffers.set(sessionId, this.fallbackFrameBuffer);
-          }
         }
 
-        const waiters = this.pendingWaiters;
-        this.pendingWaiters = [];
-        for (const waiter of waiters) {
-          waiter(validFrame);
+        if (validFrame && (!this.lastCachedFrameTime || this.lastCachedFrameTime <= captureStartTime)) {
+          this._publishFrame(validFrame);
+        } else {
+          const frameToReturn = this.lastCachedFrame || validFrame;
+          const waiters = this.pendingWaiters;
+          this.pendingWaiters = [];
+          for (const waiter of waiters) {
+            waiter(frameToReturn);
+          }
         }
       });
     });

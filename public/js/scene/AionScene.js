@@ -15,7 +15,7 @@ export class AionScene {
     this.sessionId = options.sessionId || ('sess_' + Math.random().toString(36).slice(2, 10));
     this.onMetrics = options.onMetrics || (() => {});
     this.onSessionRedirectLogin = options.onSessionRedirectLogin || null;
-    this.engineMode = options.engineMode || 'MODEL_A_SCENE'; // 'MODEL_A_SCENE' (isolated virtual graphic instance) | 'LIVE_GAME'
+    this.engineMode = options.engineMode || 'LIVE_GAME'; // Real-time frame presentation from host Aion.bin process
 
     // Camera state for 3D Orbit Mode (Optimized for Poeta hill view)
     this.azimuth = 45.0; // degrees
@@ -132,16 +132,8 @@ export class AionScene {
     this.selectedEntity = null;
     this.lastPickedHit = null;
 
-    // Interactive 3D World Entities (NPCs, Monsters, Interactive Objects, Doors, Loot, Remote Players)
-    this.worldEntities = [
-      { id: 'npc_pernos', name: 'Pernos', category: 'npc', position: [6.0, 2.23, 6.0], radius: 1.3 },
-      { id: 'npc_kalio', name: 'Captain Kalio', category: 'npc', position: [-7.5, 2.23, 5.0], radius: 1.3 },
-      { id: 'mob_kerub_01', name: 'Bearded Kerub', category: 'hostile_npc', position: [10.0, 2.23, -8.0], radius: 1.4 },
-      { id: 'mob_dukaki_01', name: 'Dukaki Peon', category: 'hostile_npc', position: [-12.0, 2.23, -10.0], radius: 1.4 },
-      { id: 'obj_aria_herb', name: 'Aria Herb', category: 'interactive_object', position: [4.5, 2.23, -4.5], radius: 1.0 },
-      { id: 'obj_abyss_gate', name: 'Abyss Gate', category: 'door', position: [0.0, 2.23, -18.0], radius: 2.0 },
-      { id: 'loot_chest_01', name: 'Ancient Relic Chest', category: 'loot', position: [-4.0, 2.23, 8.0], radius: 1.0 }
-    ];
+    // Dynamic 3D World Entities (received from server delta sync, zero hardcoded mock entities)
+    this.worldEntities = [];
     this.remotePlayers = new Map();
 
     // Terrain height lookup cache
@@ -159,9 +151,7 @@ export class AionScene {
     this._setupInputListeners();
     this._uploadGpuResources();
     this._connectWebSocket();
-    if (this.engineMode === 'LIVE_GAME') {
-      this._startLiveFrameStream();
-    }
+    this._startLiveFrameStream();
 
     this.lastFrameTime = performance.now();
     this.lastSimTime = this.lastFrameTime;
@@ -187,9 +177,11 @@ export class AionScene {
       this._terrainBounds = { minX: -256, maxX: 256, minZ: -256, maxZ: 256 };
     }
 
-    // Align world entity Y positions to authentic terrain height
+    // Align dynamic world entity Y positions if entities exist
     for (const ent of this.worldEntities) {
-      ent.position[1] = this.sampleTerrainHeight(ent.position[0], ent.position[2]);
+      if (Array.isArray(ent.position) && ent.position.length >= 3) {
+        ent.position[1] = this.sampleTerrainHeight(ent.position[0], ent.position[2]);
+      }
     }
   }
 
@@ -220,8 +212,7 @@ export class AionScene {
         return h0 * (1 - fz) + h1 * fz;
       }
     }
-    // Authentic Poeta gentle hill profile around (0, 2.23, 0)
-    return 2.23 + 0.15 * Math.cos(x * 0.08) * Math.cos(z * 0.08);
+    return 2.23;
   }
 
   /**
@@ -422,6 +413,20 @@ export class AionScene {
    * Immediately halts input capture and releases all held keys/buttons when focus is lost (Requirement 3).
    */
   _handleFocusLoss(reason = 'window_blur') {
+    const isFs = Boolean(
+      this._isFullscreenTransitioning ||
+      (typeof document !== 'undefined' && (
+        document.fullscreenElement ||
+        document.webkitFullscreenElement ||
+        document.mozFullScreenElement ||
+        document.msFullscreenElement ||
+        (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) ||
+        (typeof window !== 'undefined' && typeof screen !== 'undefined' && Math.abs(window.innerHeight - screen.height) <= 4 && Math.abs(window.innerWidth - screen.width) <= 4)
+      ))
+    );
+    if (isFs) {
+      return;
+    }
     const hadFocus = this.hasWindowFocus || this.isDragging || this.activeKeys.size > 0 || this.activeButtons.size > 0;
     this.hasWindowFocus = false;
     this.isDragging = false;
@@ -539,8 +544,10 @@ export class AionScene {
     const dpr = (typeof window !== 'undefined' && this.graphicsQuality === 'HIGH')
       ? Math.min(2.0, window.devicePixelRatio || 1.0)
       : 1.0;
-    const cssWidth = Math.max(1, this.canvas.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280);
-    const cssHeight = Math.max(1, this.canvas.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720) || 720);
+    const winW = (typeof window !== 'undefined' ? (window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || (window.screen && window.screen.width)) : 0) || 0;
+    const winH = (typeof window !== 'undefined' ? (window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || (window.screen && window.screen.height)) : 0) || 0;
+    const cssWidth = Math.max(1, winW || this.canvas.clientWidth || 1280);
+    const cssHeight = Math.max(1, winH || this.canvas.clientHeight || 720);
     const targetWidth = Math.max(1, Math.round(cssWidth * this.renderScale * dpr));
     const targetHeight = Math.max(1, Math.round(cssHeight * this.renderScale * dpr));
     if (force || this.canvas.width !== targetWidth || this.canvas.height !== targetHeight) {
@@ -554,6 +561,9 @@ export class AionScene {
 
   setEngineMode(mode) {
     this.engineMode = mode;
+    if (!this.streamLoopActive) {
+      this._startLiveFrameStream();
+    }
   }
 
   _uploadGpuResources() {
@@ -575,85 +585,19 @@ export class AionScene {
       gpuIndexBuffer: this.backend.createBuffer('index', quadIndices)
     };
 
-    const terrainData = this.assets['terrain_mesh'];
-    if (terrainData && terrainData.verts) {
-      const vCount = terrainData.verts.length;
-      const vertexBuffer = new Float32Array(vCount * 8);
-      for (let i = 0; i < vCount; i++) {
-        const v = terrainData.verts[i];
-        const n = terrainData.normals ? terrainData.normals[i] : [0, 1, 0];
-        const uv = terrainData.uvs ? terrainData.uvs[i] : [0, 0];
-        const off = i * 8;
-        vertexBuffer[off + 0] = v[0];
-        vertexBuffer[off + 1] = v[1];
-        vertexBuffer[off + 2] = v[2];
-        vertexBuffer[off + 3] = n[0];
-        vertexBuffer[off + 4] = n[1];
-        vertexBuffer[off + 5] = n[2];
-        vertexBuffer[off + 6] = uv[0];
-        vertexBuffer[off + 7] = uv[1];
-      }
-
-      const maxIndex = terrainData.indices.reduce((max, val) => val > max ? val : max, 0);
-      const is32Bit = maxIndex > 65535;
-      const indices = is32Bit ? new Uint32Array(terrainData.indices) : new Uint16Array(terrainData.indices);
-      this.terrainGpuMesh = {
-        vertexCount: vCount,
-        indexCount: indices.length,
-        indexType: is32Bit ? 32 : 16,
-        gpuVertexBuffer: this.backend.createBuffer('vertex', vertexBuffer),
-        gpuIndexBuffer: this.backend.createBuffer('index', indices)
-      };
-      this.metrics.vertexCount += vCount;
-    }
-
-    if (this.assets['terrain_diffuse']) {
-      this.terrainTexture = this.backend.createTexture(this.assets['terrain_diffuse']);
-    }
-
-    const charData = this.assets['character_mesh'];
-    if (charData && charData.verts) {
-      const vCount = charData.verts.length;
-      const vertexBuffer = new Float32Array(vCount * 8);
-      for (let i = 0; i < vCount; i++) {
-        const v = charData.verts[i];
-        const n = charData.normals ? charData.normals[i] : [0, 1, 0];
-        const uv = charData.uvs ? charData.uvs[i] : [0, 0];
-        const off = i * 8;
-        vertexBuffer[off + 0] = v[0];
-        vertexBuffer[off + 1] = v[1];
-        vertexBuffer[off + 2] = v[2];
-        vertexBuffer[off + 3] = n[0];
-        vertexBuffer[off + 4] = n[1];
-        vertexBuffer[off + 5] = n[2];
-        vertexBuffer[off + 6] = uv[0];
-        vertexBuffer[off + 7] = uv[1];
-      }
-
-      const indices = new Uint16Array(charData.indices);
-      this.charGpuMesh = {
-        vertexCount: vCount,
-        indexCount: indices.length,
-        indexType: 16,
-        gpuVertexBuffer: this.backend.createBuffer('vertex', vertexBuffer),
-        gpuIndexBuffer: this.backend.createBuffer('index', indices)
-      };
-      this.metrics.vertexCount += vCount;
-    }
-
-    if (this.assets['character_diffuse']) {
-      this.charTexture = this.backend.createTexture(this.assets['character_diffuse']);
-    }
-
+    // Purged all mock 3D terrain and character mesh uploads. Only authentic live game stream presentation quad is retained.
     if (this.assets['loading_loading_lf1']) {
       this.liveFrameTexture = this.backend.createTexture(this.assets['loading_loading_lf1']);
     } else if (this.assets['loading_official_loading']) {
       this.liveFrameTexture = this.backend.createTexture(this.assets['loading_official_loading']);
+    } else if (this.backend.dummyTexture) {
+      this.liveFrameTexture = this.backend.dummyTexture;
     }
     if (this.liveFrameTexture && typeof this.liveFrameTexture === 'object') {
       this.liveFrameTexture._isLiveStream = true;
     }
 
+    this.metrics.vertexCount = 4;
     this.metrics.vramMb = (this.metrics.vertexCount * 32 / (1024 * 1024) + 8.0).toFixed(1);
   }
 
@@ -671,7 +615,7 @@ export class AionScene {
       }
 
       let nextDelay = 200;
-      if (this.engineMode === 'LIVE_GAME' && !this.isFetchingFrame) {
+      if (!this.isFetchingFrame) {
         this.isFetchingFrame = true;
         nextDelay = 0;
         try {
@@ -732,6 +676,10 @@ export class AionScene {
   }
 
   async enterFullscreenAndLock() {
+    this._isFullscreenTransitioning = true;
+    if (this._fsTimer) clearTimeout(this._fsTimer);
+    this._fsTimer = setTimeout(() => { this._isFullscreenTransitioning = false; }, 1500);
+
     try {
       const container = document.getElementById('app-container') || this.canvas;
       if (!document.fullscreenElement && container.requestFullscreen) {
@@ -813,6 +761,9 @@ export class AionScene {
 
     this.inputQueueDepth += 1;
     this._recordInputLatency(domEvent);
+    if (typeof window !== 'undefined' && window.app && typeof window.app._resetAfkTimer === 'function') {
+      window.app._resetAfkTimer();
+    }
 
     const enrichedPacket = {
       ...packet,
@@ -849,6 +800,10 @@ export class AionScene {
     });
 
     const handleFullscreenResize = () => {
+      this._isFullscreenTransitioning = true;
+      if (this._fsTimer) clearTimeout(this._fsTimer);
+      this._fsTimer = setTimeout(() => { this._isFullscreenTransitioning = false; }, 1500);
+      this.hasWindowFocus = true;
       this._syncCanvasResolution(true);
       if (document.fullscreenElement) {
         if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
@@ -866,6 +821,7 @@ export class AionScene {
 
     document.addEventListener('fullscreenchange', handleFullscreenResize);
     document.addEventListener('webkitfullscreenchange', handleFullscreenResize);
+    document.addEventListener('mozfullscreenchange', handleFullscreenResize);
 
     // Multi-Monitor / Window / Tab / PointerLock Focus Isolation Listeners (Requirement 3)
     window.addEventListener('blur', () => this._handleFocusLoss('window_blur'));
@@ -1538,7 +1494,7 @@ export class AionScene {
         this.metrics.memoryUsageMb = Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1));
       }
 
-      this.metrics.drawCalls = this.engineMode === 'LIVE_GAME' ? 1 : (2 + this.remotePlayers.size);
+      this.metrics.drawCalls = 1;
       this.onMetrics(this.metrics);
     }
   }
@@ -1550,91 +1506,35 @@ export class AionScene {
     const width = this.canvas.width;
     const height = this.canvas.height;
 
-    if (this.engineMode === 'LIVE_GAME') {
-      this.backend.beginFrame([0.02, 0.04, 0.08, 1.0]);
+    // Authentic game frame presentation on pure black backdrop (no white borders, no fake sky)
+    this.backend.beginFrame([0.0, 0.0, 0.0, 1.0]);
 
-      if (this.quadGpuMesh && this.liveFrameTexture) {
-        const aspectCanvas = width / Math.max(1, height);
-        const aspectFrame = this.liveFrameAspect || (16.0 / 9.0);
-        let sx = 1.0;
-        let sy = 1.0;
-        if (aspectCanvas > aspectFrame) {
-          // Ultra-wide viewport (e.g. 20:9 phone): scale Y to cover entire canvas without horizontal distortion
-          sy = aspectCanvas / aspectFrame;
-        } else if (aspectCanvas < aspectFrame) {
-          // Tall viewport: scale X to cover entire canvas without vertical distortion
-          sx = aspectFrame / aspectCanvas;
-        }
-        Mat4.identity(this.quadModelMatrix);
-        this.quadModelMatrix[0] = sx;
-        this.quadModelMatrix[5] = sy;
-
-        this.backend.drawIndexed(
-          this.quadGpuMesh,
-          this.quadModelMatrix,
-          this.identityMatrix,
-          this.quadLighting,
-          this.liveFrameTexture
-        );
+    if (this.quadGpuMesh && this.liveFrameTexture) {
+      const aspectCanvas = width / Math.max(1, height);
+      const aspectFrame = this.liveFrameAspect || (16.0 / 9.0);
+      let sx = 1.0;
+      let sy = 1.0;
+      if (aspectCanvas > aspectFrame) {
+        // Ultra-wide viewport (e.g. 20:9 phone): scale Y to cover entire canvas without horizontal distortion
+        sy = aspectCanvas / aspectFrame;
+      } else if (aspectCanvas < aspectFrame) {
+        // Tall viewport: scale X to cover entire canvas without vertical distortion
+        sx = aspectFrame / aspectCanvas;
       }
+      Mat4.identity(this.quadModelMatrix);
+      this.quadModelMatrix[0] = sx;
+      this.quadModelMatrix[5] = sy;
 
-      this.backend.endFrame();
-    } else {
-      this._updateCameraMatrices(width, height);
-
-      // Vibrant Atreia Sky Blue clear color
-      this.backend.beginFrame([0.28, 0.48, 0.75, 1.0]);
-
-      // 1. Render Terrain
-      if (this.terrainGpuMesh) {
-        Mat4.identity(this.terrainModelMatrix);
-        this.backend.drawIndexed(
-          this.terrainGpuMesh,
-          this.terrainModelMatrix,
-          this.viewProjMatrix,
-          this.lighting,
-          this.terrainTexture
-        );
-      }
-
-      // 2. Render Local Player Character
-      if (this.charGpuMesh) {
-        Mat4.fromTranslationRotationScale(
-          this.charModelMatrix,
-          [this.charPos[0], this.charPos[1], this.charPos[2]],
-          this.charRotY,
-          [1.0, 1.0, 1.0]
-        );
-        this.backend.drawIndexed(
-          this.charGpuMesh,
-          this.charModelMatrix,
-          this.viewProjMatrix,
-          this.lighting,
-          this.charTexture
-        );
-
-        // 3. Render Remote Players in Multi-Session Mode
-        for (const [peerId, peer] of this.remotePlayers.entries()) {
-          if (peerId === this.sessionId || !Array.isArray(peer.position)) continue;
-          const peerRotY = Array.isArray(peer.rotation) ? peer.rotation[1] : 0.0;
-          Mat4.fromTranslationRotationScale(
-            this.entityModelMatrix,
-            [peer.position[0], peer.position[1], peer.position[2]],
-            peerRotY,
-            [1.0, 1.0, 1.0]
-          );
-          this.backend.drawIndexed(
-            this.charGpuMesh,
-            this.entityModelMatrix,
-            this.viewProjMatrix,
-            this.lighting,
-            this.charTexture
-          );
-        }
-      }
-
-      this.backend.endFrame();
+      this.backend.drawIndexed(
+        this.quadGpuMesh,
+        this.quadModelMatrix,
+        this.identityMatrix,
+        this.quadLighting,
+        this.liveFrameTexture
+      );
     }
+
+    this.backend.endFrame();
   }
 
   destroy() {
