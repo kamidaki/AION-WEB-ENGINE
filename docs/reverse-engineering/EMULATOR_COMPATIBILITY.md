@@ -167,7 +167,7 @@ public class AionConnection extends AConnection {
 ## 4. Marcador `ncotp = 0x57454250` (`WEBP`) e Compatibilidade com Protocolo
 
 - **AION WEB ENGINE (`AionNetAion.cpp`):** Grava explicitamente `ncotp = 0x57454250` (`"WEBP"` em ASCII) no bloco RSA-1024 de `CM_LOGIN`, compatível diretamente com `CM_LOGIN.java` sem requerer executáveis Win32 em servidor ou proxy de captura de vídeo.
-- **Adaptadores de Versão:** Detalhes específicos de flags e compatibilidade por perfil de cliente (como Classic 5.0 vs Aion 4.8) são encapsulados em adaptadores isolados em `version.dll` auditada em [VERSION_DLL.md](./VERSION_DLL.md).
+- **Adaptadores de Versão:** As regras legítimas originalmente injetadas por `version.dll` (multi-servidor, redirecionamento de IP/domínio oficial, Quna `0x11B`, trade fracionado, Bardo/Harpa e UI) foram auditadas via REA em [VERSION_DLL.md](./VERSION_DLL.md) e encapsuladas em adaptadores Web nativos em [WebCompatibilityAdapter.js](../../public/js/net/WebCompatibilityAdapter.js).
 
 ### Recomendações de Idioma:
 - Nosso ambiente interno utiliza `-lang:BRA`.

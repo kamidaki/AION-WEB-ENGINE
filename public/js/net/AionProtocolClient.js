@@ -1,7 +1,9 @@
 // public/js/net/AionProtocolClient.js
-// Browser-Native AION Classic 5.0 Network Session Client
+// Browser-Native AION Network Session Client
 // Drives CryEngine WASM cryptographic state machines (Blowfish/RSA 'WEBP'/SM_KEY/Rolling-XOR)
 // directly inside the browser over /ws/aion binary TCP relay.
+
+import { WebCompatibilityAdapter, resolveEndpointHost } from './WebCompatibilityAdapter.js';
 
 export class AionProtocolClient {
   constructor(wasmClient, options = {}) {
@@ -13,6 +15,7 @@ export class AionProtocolClient {
     this.characters = [];
     this.selectedServer = null;
     this.selectedChar = null;
+    this.qunaBalance = null;
     this.autoEnterFirstChar = Boolean(options.autoEnterFirstChar);
     this.autoSelectServerId = options.autoSelectServerId || null;
     this.wsBaseUrl = options.wsBaseUrl || null;
@@ -20,6 +23,10 @@ export class AionProtocolClient {
     this.loginPort = options.loginPort || null;
     this.gameHost = options.gameHost || null;
     this.gamePortOverride = options.gamePort || null;
+    this.compat = options.compatibilityAdapter || new WebCompatibilityAdapter({
+      configuredHost: this.loginHost || '127.0.0.1',
+      versionKey: options.versionKey || 'classic'
+    });
     this._pingTimer = null;
     this._destroyed = false;
 
@@ -29,6 +36,7 @@ export class AionProtocolClient {
     this.onPlayerSpawn = options.onPlayerSpawn || (() => {});
     this.onWorldEntities = options.onWorldEntities || (() => {});
     this.onChatMessage = options.onChatMessage || (() => {});
+    this.onQunaBalance = options.onQunaBalance || (() => {});
     this.onError = options.onError || (() => {});
   }
 
@@ -86,10 +94,11 @@ export class AionProtocolClient {
     this.disconnect();
     this.wasm.resetNetSystem();
     this.credentials = { username: String(username || ''), password: String(password || '') };
-    if (loginHost) this.loginHost = loginHost;
+    if (loginHost) this.loginHost = resolveEndpointHost(loginHost, { configuredHost: this.compat.configuredHost });
     if (loginPort) this.loginPort = loginPort;
-    if (gameHost) this.gameHost = gameHost;
+    if (gameHost) this.gameHost = resolveEndpointHost(gameHost, { configuredHost: this.compat.configuredHost });
     if (gamePort) this.gamePortOverride = gamePort;
+    this.compat.configuredHost = this.loginHost || this.compat.configuredHost || '127.0.0.1';
     this.servers = [];
     this.characters = [];
     this.selectedServer = null;
@@ -172,7 +181,10 @@ export class AionProtocolClient {
       this.onError(`${ev.type} reason=${ev.reason}`);
       this._setPhase('DISCONNECTED', `${ev.type} (código ${ev.reason})`);
     } else if (ev.type === 'SM_SERVER_LIST') {
-      this.servers = Array.isArray(ev.servers) ? ev.servers : [];
+      this.servers = this.compat.normalizeServerList(
+        Array.isArray(ev.servers) ? ev.servers : [],
+        this.loginHost || this.compat.configuredHost
+      );
       this._setPhase('SERVER_LIST', `${this.servers.length} servidor(es) disponível(is)`);
       this.onServers(this.servers);
       if (this.autoSelectServerId !== null && this.servers.length > 0) {
@@ -180,11 +192,13 @@ export class AionProtocolClient {
         if (chosen) this.selectServer(chosen.id);
       }
     } else if (ev.type === 'SM_PLAY_OK') {
-      const srv = this.servers.find((s) => s.id === ev.serverId) || this.servers[0] || { id: ev.serverId, port: 7777 };
-      this.selectedServer = srv;
-      const targetPort = this.gamePortOverride || srv.port || 7777;
-      const targetHost = this.gameHost || null;
-      this.connectGame({ host: targetHost, port: targetPort });
+      const target = this.compat.selectServer(this.servers, ev.serverId, {
+        fallbackHost: this.loginHost || this.compat.configuredHost,
+        gameHostOverride: this.gameHost,
+        gamePortOverride: this.gamePortOverride
+      });
+      this.selectedServer = target.raw;
+      this.connectGame({ host: target.host, port: target.port });
     }
   }
 
@@ -294,6 +308,10 @@ export class AionProtocolClient {
         senderName: ev.senderName || '',
         message: cleanText
       });
+    } else if (ev.type === 'SM_QUNA_BALANCE') {
+      const state = this.compat.applyServerEvent(ev);
+      this.qunaBalance = state;
+      this.onQunaBalance(state);
     }
   }
 

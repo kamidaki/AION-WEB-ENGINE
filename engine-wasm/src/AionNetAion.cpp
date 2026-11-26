@@ -88,6 +88,11 @@ struct ByteReader {
     pos += 4;
     return v;
   }
+  uint64_t ReadU64() {
+    const uint64_t lo = static_cast<uint64_t>(ReadU32());
+    const uint64_t hi = static_cast<uint64_t>(ReadU32());
+    return lo | (hi << 32);
+  }
   int32_t ReadI32() { return static_cast<int32_t>(ReadU32()); }
   float ReadF32() {
     uint32_t u = ReadU32();
@@ -1106,6 +1111,17 @@ bool NetGameDecryptServerPacket(const uint8_t* bodyData, size_t bodyLen) {
     out += ",\"message\":";
     AppendJsonStr(out, message);
     out.push_back('}');
+    g_lastEventJson = std::move(out);
+  } else if (op == 0x11B && r.Remaining() >= 10) { // S_QUNA_BALANCE (quna_fix.h parity, no STS 6600)
+    const uint16_t code = r.ReadU16();
+    const uint64_t balance = r.ReadU64();
+    const std::string balStr = std::to_string(balance);
+    std::string out = "{\"type\":\"SM_QUNA_BALANCE\",\"code\":" + std::to_string(code) +
+      ",\"balance\":\"";
+    out += balStr;
+    out += "\",\"paidQuna\":\"";
+    out += balStr;
+    out += "\",\"freeQuna\":\"0\"}";
     g_lastEventJson = std::move(out);
   } else {
     char msg[96];

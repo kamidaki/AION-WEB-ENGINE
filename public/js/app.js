@@ -1039,7 +1039,8 @@ class AionApp {
         this.protocolClient = new AionProtocolClient(this.wasmClient, {
           onStatus: (stObj) => console.log('[AionProtocol] Status:', stObj?.phase || ''),
           onPlayerSpawn: (spawnEv) => this.scene?.setWasmWorldOrigin?.(spawnEv),
-          onWorldEntities: (entities) => this.scene?.setWasmRemoteEntities?.(entities)
+          onWorldEntities: (entities) => this.scene?.setWasmRemoteEntities?.(entities),
+          onQunaBalance: (qunaState) => console.log('[AionProtocol] Quna Balance:', qunaState?.paidQuna || '0')
         });
       }
       if (this.scene) {

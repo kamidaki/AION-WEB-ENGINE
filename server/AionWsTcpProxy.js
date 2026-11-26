@@ -6,6 +6,7 @@
 
 import net from 'node:net';
 import { WebSocketServer } from 'ws';
+import { resolveEndpointHost } from '../public/js/net/WebCompatibilityAdapter.js';
 
 const DEFAULT_LOGIN_HOST = '127.0.0.1';
 const DEFAULT_LOGIN_PORT = 2106;
@@ -35,6 +36,8 @@ export class AionWsTcpProxy {
       2106,
       7777,
       7778,
+      7779,
+      7780,
       parseInt(process.env.AION_LOGIN_PORT || String(DEFAULT_LOGIN_PORT), 10) || DEFAULT_LOGIN_PORT,
       parseInt(process.env.AION_GAME_PORT || String(DEFAULT_GAME_PORT), 10) || DEFAULT_GAME_PORT,
       ...(options.allowedPorts || [])
@@ -55,6 +58,14 @@ export class AionWsTcpProxy {
     });
   }
 
+  allowEndpoint(host, port) {
+    if (host) this.allowedHosts.add(String(host).trim());
+    const p = parseInt(String(port || ''), 10);
+    if (Number.isInteger(p) && p >= 1 && p <= 65535) {
+      this.allowedPorts.add(p);
+    }
+  }
+
   resolveTarget(requestUrl) {
     const u = new URL(requestUrl || '/ws/aion', 'http://localhost');
     const target = (u.searchParams.get('target') || 'login').toLowerCase();
@@ -65,7 +76,8 @@ export class AionWsTcpProxy {
       ? (parseInt(process.env.AION_GAME_PORT || String(DEFAULT_GAME_PORT), 10) || DEFAULT_GAME_PORT)
       : (parseInt(process.env.AION_LOGIN_PORT || String(DEFAULT_LOGIN_PORT), 10) || DEFAULT_LOGIN_PORT);
 
-    const reqHost = (u.searchParams.get('host') || defaultHost).trim();
+    const rawHost = (u.searchParams.get('host') || defaultHost).trim();
+    const reqHost = resolveEndpointHost(rawHost, { configuredHost: defaultHost });
     const portStr = u.searchParams.get('port');
     const reqPort = portStr ? parseInt(portStr, 10) : defaultPort;
 
