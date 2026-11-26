@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css?v=phase5">
+  <link rel="stylesheet" href="/css/style.css?v=phase6">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="shortcut icon" href="/favicon.ico">
   <link rel="icon" type="image/png" sizes="512x512" href="/assets/logo.png">
@@ -21,6 +21,9 @@
   <div id="app-container" class="sheikah-viewport-container game-viewport" data-viewport="game-viewport">
     <!-- Viewport Canvas (Hardware Accelerated WebGPU / WebGL2) -->
     <canvas id="game-canvas" tabindex="0"></canvas>
+
+    <!-- CryEngine Authentic XML UI Layer (UI_Login.xml / L10N / Skinned DDS Atlas) -->
+    <div id="cry-ui-root" class="cry-ui-root" style="display: none;"></div>
 
     <!-- Bottom Left HUD Layer: Standalone Naked Icons (Requirement 1.1 & 1.4) -->
     <!-- Positioned directly on the game interface, no card, no background, no border, no container box -->
@@ -358,6 +361,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=phase5"></script>
+  <script type="module" src="/js/app.js?v=phase6"></script>
 </body>
 </html>

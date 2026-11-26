@@ -1,9 +1,7 @@
 // public/js/app.js
-// Aion Classic 5.0 — Web Client Orchestrator
-// Coordinates Minimal Loading Screen (Footer Progress Bar + Cinzel White Text),
-// Hardware RAL, Single-Session Lock, Zelda BOTW Sheikah Settings Modal,
-// Standalone Naked Corner HUD Icons, Server Disconnect & Auto-Reconnect,
-// Zero-Delay WebSocket Input, Mobile Landscape Orientation, and Touchpad/Joystick Controls.
+// AION WEB PORT — AION WEB ENGINE Web Client Orchestrator
+// Coordinates Loading Screen, Hardware RAL, Single-Session Lock, Zelda BOTW Sheikah Settings Modal,
+// Standalone Naked Corner HUD Icons, CryEngine XML UI (UI_Login.xml), WebSocket Auth & Mobile Controls.
 
 import { detectCapabilities, BackendType } from './ral/RAL.js';
 import { WebGPUBackend } from './ral/WebGPUBackend.js';
@@ -16,6 +14,7 @@ import { ConnectionMonitor } from './net/ConnectionMonitor.js';
 import { MobileControls } from './ui/MobileControls.js';
 import { CryEngineWasmClient } from './wasm/CryEngineWasmClient.js?v=phase5';
 import { AionProtocolClient } from './net/AionProtocolClient.js?v=phase5';
+import { CryUiRenderer } from './ui/CryUiRenderer.js?v=phase6';
 
 class AionApp {
   constructor() {
@@ -1020,6 +1019,20 @@ class AionApp {
       }
       if (mergedSceneData.audioCatalog?.musicTrack) {
         this.wasmClient.playMusic(mergedSceneData.audioCatalog.musicTrack, 0.48, true);
+      }
+
+      if (mergedSceneData.uiScreens?.login?.tree) {
+        this._setProgress(96, 'DECODIFICANDO UI_LOGIN.XML E SKINS L10N...');
+        this.cryUi = new CryUiRenderer({
+          wasmClient: this.wasmClient,
+          protocolClient: this.protocolClient,
+          scene: this.scene,
+          onOpenOptions: () => {
+            this._syncTouchscreenSectionVisibility();
+            if (this.settingsModal) this.settingsModal.style.display = 'flex';
+          }
+        });
+        await this.cryUi.renderLoginScreen(mergedSceneData.uiScreens.login.tree);
       }
 
       if (!this.protocolClient && this.wasmClient) {
