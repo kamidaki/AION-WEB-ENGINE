@@ -13,6 +13,8 @@ struct MountedPakEntry {
   std::string pakName;
   std::string entryPath;
   std::string lowerPath;
+  std::string boundPath;
+  int priority = 0;
   uint32_t localHeaderOffset = 0;
   uint32_t compressedSize = 0;
   uint32_t uncompressedSize = 0;
@@ -24,6 +26,8 @@ struct MountedPakEntry {
 
 struct MountedPakArchive {
   std::string name;
+  std::string bindRoot;
+  int priority = 0;
   std::vector<uint8_t> rawBytes;
   std::unordered_map<std::string, std::vector<uint8_t>> cachedDecompressed;
   std::vector<MountedPakEntry> entries;
@@ -37,8 +41,11 @@ public:
   virtual ~CWebCryPak();
 
   bool MountPakFromMemory(const char* pakName, const uint8_t* data, size_t size);
+  bool MountPakFromMemoryWithRoot(const char* pakName, const char* bindRoot, int priority, const uint8_t* data, size_t size);
   static bool ProbeEocdFromTail(const uint8_t* tail, size_t tailSize, size_t totalFileSize, uint32_t& outCdOffset, uint32_t& outCdSize, bool& outIsAionMagic);
   bool MountPakCentralDirectory(const char* pakName, const uint8_t* cdBytes, size_t cdSize, bool isAionMagic);
+  bool MountPakCentralDirectoryWithRoot(const char* pakName, const char* bindRoot, int priority, const uint8_t* cdBytes, size_t cdSize, bool isAionMagic);
+  bool RegisterLooseFile(const char* virtualPath, const uint8_t* data, size_t size);
   bool IsEntryCached(const char* virtualPath) const;
   bool GetEntryMeta(const char* virtualPath, MountedPakEntry& outEntry) const;
   bool CacheEntryFromLocalSlice(const char* virtualPath, const uint8_t* sliceData, size_t sliceSize);
@@ -99,10 +106,21 @@ private:
   std::vector<MountedPakEntry> m_flatEntries;
   std::unordered_map<std::string, size_t> m_lookupByFullPath;
   std::unordered_map<std::string, size_t> m_lookupByBasename;
+  std::unordered_map<std::string, std::vector<uint8_t>> m_looseFiles;
   std::unordered_map<FILE*, std::unique_ptr<VirtualFileHandle>> m_openHandles;
 
+  void IndexEntryWithPriority(size_t flatIdx);
+  static bool InflateZipPayload(
+    const uint8_t* compData,
+    size_t compSize,
+    uint32_t uncompressedSize,
+    uint16_t method,
+    bool isAionXor,
+    std::vector<uint8_t>& outBytes
+  );
   bool DecompressEntry(const MountedPakEntry& entry, std::vector<uint8_t>& outBytes) const;
   static std::string NormalizePath(const char* p);
+  static std::string NormalizeBindRoot(const char* bindRoot);
 };
 
 class CWebLog : public ILog {

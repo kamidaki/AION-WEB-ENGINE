@@ -63,28 +63,75 @@ export class CryEngineWasmClient {
     return this.module.UTF8ToString(this.module._aion_wasm_get_logs());
   }
 
-  mountPak(pakName, arrayBuffer) {
+  mountPak(pakName, arrayBuffer, options = {}) {
     if (!this.initialized || !this.module) {
       throw new Error('CryEngineWasmClient not initialized');
     }
     const bytes = arrayBuffer instanceof Uint8Array
       ? arrayBuffer
       : new Uint8Array(arrayBuffer);
+    const bindRoot = String(options.bindRoot || '');
+    const priority = Number(options.priority || 0) | 0;
     const m = this.module;
     const dataPtr = m._malloc(bytes.byteLength);
     try {
       m.HEAPU8.set(bytes, dataPtr);
       const ok = this._withCStr(pakName, (namePtr) => {
+        if (typeof m._aion_pak_mount_with_root === 'function' && (bindRoot || priority !== 0)) {
+          return this._withCStr(bindRoot, (rootPtr) =>
+            m._aion_pak_mount_with_root(namePtr, rootPtr, priority, dataPtr, bytes.byteLength)
+          );
+        }
         return m._aion_pak_mount(namePtr, dataPtr, bytes.byteLength);
       });
       const totalEntries = m._aion_pak_get_entry_count();
       if (ok) {
-        this.mountedPaks.push({ name: pakName, sizeBytes: bytes.byteLength, mode: 'memory' });
+        this.mountedPaks.push({ name: pakName, bindRoot, priority, sizeBytes: bytes.byteLength, mode: 'memory' });
       }
       return { ok: Boolean(ok), totalEntries, mode: 'memory' };
     } finally {
       m._free(dataPtr);
     }
+  }
+
+  async mountLooseFileFromUrl(virtualPath, url) {
+    await this.init();
+    const m = this.module;
+    if (typeof m._aion_pak_register_loose_file !== 'function') return { ok: false };
+    const safeKey = `vfs_loose_${String(virtualPath).replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase()}`;
+    let buf = this.assetCache ? await this.assetCache.getBinaryChunk(safeKey) : null;
+    if (!buf) {
+      const res = await fetch(url);
+      if (!res.ok) return { ok: false };
+      buf = await res.arrayBuffer();
+      this.bytesFetchedOverNetwork += buf.byteLength;
+      if (this.assetCache && buf.byteLength > 0) {
+        await this.assetCache.setBinaryChunk(safeKey, buf, { filename: virtualPath, size: buf.byteLength });
+      }
+    }
+    const bytes = new Uint8Array(buf instanceof ArrayBuffer ? buf : buf.buffer);
+    if (bytes.byteLength === 0) return { ok: false };
+    const ptr = m._malloc(bytes.byteLength);
+    try {
+      m.HEAPU8.set(bytes, ptr);
+      const ok = this._withCStr(virtualPath, (vp) => m._aion_pak_register_loose_file(vp, ptr, bytes.byteLength));
+      return { ok: Boolean(ok), bytes: bytes.byteLength };
+    } finally {
+      m._free(ptr);
+    }
+  }
+
+  async loadClientConfig() {
+    try {
+      const res = await fetch('/api/vfs/config');
+      if (!res.ok) return null;
+      const cfg = await res.json();
+      if (cfg && cfg.ok) {
+        this.clientConfig = cfg;
+        return cfg;
+      }
+    } catch {}
+    return null;
   }
 
   async _fetchRangeBytes(url, start, end) {
@@ -102,9 +149,12 @@ export class CryEngineWasmClient {
     return new Uint8Array(buf);
   }
 
-  async mountPakStreamFromUrl(pakName, url, expectedSizeBytes = 0, supportsRangeHint = false) {
+  async mountPakStreamFromUrl(pakName, url, expectedSizeBytes = 0, supportsRangeHint = false, options = {}) {
     await this.init();
     const m = this.module;
+    const bindRoot = String(options.bindRoot || '');
+    const priority = Number(options.priority || 0) | 0;
+    const safePakKey = String(pakName || 'pak').replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase();
 
     // 1. Discover exact byte size and Range support via HEAD only if caller didn't provide metadata
     let totalBytes = expectedSizeBytes;
@@ -122,7 +172,7 @@ export class CryEngineWasmClient {
 
     // Fast path for tiny archives (< 250 KB) when cached/full download is trivial
     if (!supportsRange || (totalBytes > 0 && totalBytes <= 250000)) {
-      const cacheKey = `byoc_full_${pakName}_${totalBytes}`;
+      const cacheKey = `byoc_full_${safePakKey}_${totalBytes}`;
       let fullBuf = this.assetCache ? await this.assetCache.getBinaryChunk(cacheKey) : null;
       if (!fullBuf) {
         const res = await fetch(url);
@@ -133,11 +183,11 @@ export class CryEngineWasmClient {
           await this.assetCache.setBinaryChunk(cacheKey, fullBuf, { filename: pakName, size: fullBuf.byteLength });
         }
       }
-      return this.mountPak(pakName, fullBuf);
+      return this.mountPak(pakName, fullBuf, { bindRoot, priority });
     }
 
     // 2. Streaming Central-Directory mount (reads ONLY tail 64 KB EOCD + Central Directory)
-    const cdCacheKey = `byoc_cd_${pakName}_${totalBytes}`;
+    const cdCacheKey = `byoc_cd_${safePakKey}_${totalBytes}`;
     let cdRecord = null;
     if (this.assetCache) {
       const cachedCd = await this.assetCache.getBinaryChunk(cdCacheKey);
@@ -181,7 +231,14 @@ export class CryEngineWasmClient {
     let ok = 0;
     try {
       m.HEAPU8.set(cdRecord.cdBytes, cp);
-      ok = this._withCStr(pakName, (np) => m._aion_pak_mount_cd(np, cp, cdRecord.cdBytes.byteLength, cdRecord.isAion));
+      ok = this._withCStr(pakName, (np) => {
+        if (typeof m._aion_pak_mount_cd_with_root === 'function' && (bindRoot || priority !== 0)) {
+          return this._withCStr(bindRoot, (rp) =>
+            m._aion_pak_mount_cd_with_root(np, rp, priority, cp, cdRecord.cdBytes.byteLength, cdRecord.isAion)
+          );
+        }
+        return m._aion_pak_mount_cd(np, cp, cdRecord.cdBytes.byteLength, cdRecord.isAion);
+      });
     } finally {
       m._free(cp);
     }
@@ -190,6 +247,8 @@ export class CryEngineWasmClient {
       this.streamSources.set(pakName, { kind: 'url', url, totalBytes });
       this.mountedPaks.push({
         name: pakName,
+        bindRoot,
+        priority,
         sizeBytes: totalBytes,
         cdBytes: cdRecord.cdBytes.byteLength,
         mode: 'stream-range'
@@ -264,7 +323,8 @@ export class CryEngineWasmClient {
     const src = this.streamSources.get(pakName);
     if (!src) return false;
 
-    const sliceKey = `byoc_slice_${pakName}_${virtualPath.replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase()}_${compSize}`;
+    const safePakKey = String(pakName).replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase();
+    const sliceKey = `byoc_slice_${safePakKey}_${virtualPath.replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase()}_${compSize}`;
     let sliceBytes = null;
     if (this.assetCache) {
       const cached = await this.assetCache.getBinaryChunk(sliceKey);
@@ -274,7 +334,7 @@ export class CryEngineWasmClient {
     }
 
     if (!sliceBytes) {
-      const sliceLen = Math.min(src.totalBytes - localOff, compSize + 512);
+      const sliceLen = Math.min(src.totalBytes - localOff, compSize + 1024);
       if (src.kind === 'url') {
         sliceBytes = await this._fetchRangeBytes(src.url, localOff, localOff + sliceLen - 1);
       } else if (src.kind === 'file') {
@@ -1064,8 +1124,8 @@ export class CryEngineWasmClient {
     return {
       ok,
       path: virtualPath,
-      rootTag: m.UTF8ToString(m._aion_xml_get_root_tag()),
-      nodeCount: m._aion_xml_get_node_count(),
+      rootTag: ok ? m.UTF8ToString(m._aion_xml_get_root_tag()) : '',
+      nodeCount: ok ? m._aion_xml_get_node_count() : 0,
       decodedCount: m._aion_xml_get_decoded_count(),
       tree
     };
@@ -1272,18 +1332,22 @@ export class CryEngineWasmClient {
   async discoverAndMountClientPaks(onProgress = () => {}, options = {}) {
     await this.init();
 
-    const activeLang = String(options.language || 'bra').trim().toLowerCase();
+    const cfg = await this.loadClientConfig();
+    const activeLang = String(options.language || cfg?.activeLanguage || 'bra').trim().toLowerCase();
     let mountedCount = 0;
     let availablePaks = [];
+    const looseEntries = [];
     const bootScopes = [
       /^levels\/login\//i,
-      /^data\/(ui|strings|fonts|material|skybox)\//i,
-      /^sounds\/ui\//i
+      /^data\/(ui|strings|fonts|material|skydome)\//i,
+      /^sounds\/ui\//i,
+      /^textures\/ui\/ui\.pak$/i
     ];
     const langDataRe = new RegExp(`^l10n\\/${activeLang}\\/data\\/`, 'i');
+    const langTexRe = new RegExp(`^l10n\\/${activeLang}\\/textures\\/textures\\.pak$`, 'i');
 
     try {
-      const catalogRes = await fetch('/api/byoc/paks');
+      const catalogRes = await fetch(`/api/byoc/paks?lang=${encodeURIComponent(activeLang)}`);
       if (catalogRes.ok) {
         const catalog = await catalogRes.json();
         if (catalog.ok && Array.isArray(catalog.paks)) {
@@ -1291,26 +1355,41 @@ export class CryEngineWasmClient {
           const bootPaks = catalog.paks
             .filter((p) => {
               const k = String(p.key || p.relPath || '').toLowerCase();
-              const size = p.sizeBytes || 0;
-              if (bootScopes.some((re) => re.test(k))) return true;
-              return langDataRe.test(k) && size <= 25 * 1024 * 1024;
+              return bootScopes.some((re) => re.test(k)) || langDataRe.test(k) || langTexRe.test(k);
             })
-            .sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
+            .sort((a, b) => ((a.priority || 0) - (b.priority || 0)) || ((a.sizeBytes || 0) - (b.sizeBytes || 0)));
 
           for (const pak of bootPaks) {
             try {
+              const pakKey = String(pak.key || pak.relPath || pak.filename).toLowerCase();
               onProgress?.(`MONTANDO VFS CD-ONLY: ${pak.relPath || pak.filename}...`);
-              const pakUrl = `/api/byoc/pak?path=${encodeURIComponent(pak.relPath || pak.key)}`;
+              const pakUrl = `/api/byoc/pak?path=${encodeURIComponent(pak.relPath || pakKey)}`;
               const res = await this.mountPakStreamFromUrl(
-                pak.filename,
+                pakKey,
                 pakUrl,
                 pak.sizeBytes || 0,
-                Boolean(catalog.supportsRange)
+                Boolean(catalog.supportsRange),
+                { bindRoot: pak.bindRoot || '', priority: pak.priority || 0 }
               );
               if (res.ok) mountedCount++;
             } catch (pakErr) {
               console.warn(`[CryWASM] Skipping client PAK ${pak.relPath || pak.filename}:`, pakErr?.message || pakErr);
             }
+          }
+        }
+      }
+
+      const vfsLoginRes = await fetch('/api/vfs/index?prefix=Levels/login');
+      if (vfsLoginRes.ok) {
+        const vfsLogin = await vfsLoginRes.json();
+        if (vfsLogin.ok && Array.isArray(vfsLogin.looseFiles)) {
+          const priorityLoose = vfsLogin.looseFiles.filter((f) =>
+            /\.(xml|lst)$/i.test(f.key) && f.sizeBytes <= 1024 * 1024
+          );
+          for (const lf of priorityLoose) {
+            const vpath = String(lf.key || '').replace(/^levels\/login\/\.aion_cache\//i, 'levels/login/');
+            const mounted = await this.mountLooseFileFromUrl(vpath, `/api/vfs/file?path=${encodeURIComponent(lf.relPath)}`);
+            if (mounted.ok) looseEntries.push(vpath);
           }
         }
       }
@@ -1325,6 +1404,21 @@ export class CryEngineWasmClient {
     const ttfEntries = this.listEntries('.ttf');
     const oggEntries = this.listEntries('.ogg');
     const xmlEntries = this.listEntries('.xml');
+
+    // Load core UI/Dialog/Error L10N String Tables in priority order
+    onProgress?.('CARREGANDO TABELAS DE STRINGS L10N...');
+    const stringTargets = [
+      'strings/client_strings_ui.xml',
+      'strings/stringtable_dialog.xml',
+      'strings/client_strings_msg.xml',
+      'strings/error/clienterrormsgs.xml'
+    ];
+    for (const sPath of stringTargets) {
+      const matched = xmlEntries.find((e) => e.toLowerCase() === sPath);
+      if (matched) {
+        await this.loadStringsFromPakAsync(matched);
+      }
+    }
 
     let fontSystem = null;
     const preferredFont =
@@ -1345,7 +1439,9 @@ export class CryEngineWasmClient {
       || null;
 
     let externalMaterials = [];
-    const materialsXmlEntry = xmlEntries.find((e) => /(?:^|\/)materials\.xml$/i.test(e));
+    const materialsXmlEntry =
+      xmlEntries.find((e) => /^levels\/login\/materials\.xml$/i.test(e)) ||
+      xmlEntries.find((e) => /(?:^|\/)materials\.xml$/i.test(e));
     if (materialsXmlEntry) {
       onProgress?.('CARREGANDO MATERIALS.XML DO CLIENTE...');
       const matRes = await this.loadMaterialsFromPakAsync(materialsXmlEntry);
@@ -1354,7 +1450,9 @@ export class CryEngineWasmClient {
     const matClientXml = xmlEntries.find((e) => /(?:^|\/)material_client\.xml$/i.test(e));
     if (matClientXml) {
       const matRes = await this.loadMaterialsFromPakAsync(matClientXml);
-      if (matRes.ok) externalMaterials = matRes.materials;
+      if (matRes.ok && matRes.materials?.length > 0 && externalMaterials.length === 0) {
+        externalMaterials = matRes.materials;
+      }
     }
 
     const uiScreens = {};
@@ -1393,8 +1491,11 @@ export class CryEngineWasmClient {
     );
 
     return {
+      activeLanguage: activeLang,
+      clientConfig: this.clientConfig || null,
       availablePaks,
       mountedCount,
+      looseEntries,
       totalEntries: this.module._aion_pak_get_entry_count(),
       bytesFetchedOverNetwork: this.bytesFetchedOverNetwork,
       cgfEntries,

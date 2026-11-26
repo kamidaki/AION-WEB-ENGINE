@@ -18,6 +18,7 @@ import { appDataManager } from './AppDataManager.js';
 import configManager from './ConfigManager.js';
 import { gitHubUpdater } from './GitHubUpdater.js';
 import ClientProfileDetector from './ClientProfileDetector.js';
+import { clientVfsService } from './ClientVfsService.js';
 
 // Initialize AppData structure and safe startup cleanup (Requirement 1.3)
 appDataManager.cleanupOnStartup();
@@ -774,153 +775,24 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 7. Dynamic Client PAK Discovery & HTTP Range 206 VFS Serving (Read-Only BYOC)
-  const IGNORED_PAK_DIRS = new Set(['bin32', 'bin64', 'locales', 'cef', '$patch$', '__pycache__']);
-  const IGNORED_PAK_FILES = new Set([
-    'resources.pak',
-    'chrome_100_percent.pak',
-    'chrome_200_percent.pak',
-    'headless_lib.pak',
-    'headless_lib_data.pak',
-    'cef.pak',
-    'cef_100_percent.pak',
-    'cef_200_percent.pak',
-    'cef_extensions.pak',
-    'devtools_resources.pak'
-  ]);
-  const pakCatalogCache = { clientRoot: '', timestamp: 0, items: [] };
+  // 7. Dynamic Client VFS Discovery, Config & HTTP Range 206 Serving (Read-Only BYOC)
+  const getClientRootPath = () => String(
+    configManager.get('AION_CLIENT_PATH', '') ||
+    process.env.AION_CLIENT_PATH ||
+    ''
+  ).trim();
 
-  const isAllowedClientPakRel = (relPosixLower) => {
-    if (!relPosixLower || relPosixLower.includes('..') || relPosixLower.includes('\0') || /^[a-z]:/i.test(relPosixLower)) {
-      return false;
-    }
-    if (!relPosixLower.endsWith('.pak')) return false;
-    const parts = relPosixLower.split('/');
-    for (let i = 0; i < parts.length - 1; i++) {
-      if (!parts[i] || IGNORED_PAK_DIRS.has(parts[i]) || parts[i].startsWith('.')) return false;
-    }
-    const base = parts[parts.length - 1];
-    if (!base || IGNORED_PAK_FILES.has(base) || base.startsWith('chrome_')) return false;
-    return true;
-  };
-
-  const discoverClientPaks = (forceRefresh = false) => {
-    const clientRoot = String(
-      configManager.get('AION_CLIENT_PATH', '') ||
-      process.env.AION_CLIENT_PATH ||
-      ''
-    ).trim();
-    const items = [];
-    if (!clientRoot || !fs.existsSync(clientRoot)) {
-      pakCatalogCache.clientRoot = '';
-      pakCatalogCache.timestamp = 0;
-      pakCatalogCache.items = [];
-      return { clientRoot, items };
-    }
-    const resolvedRoot = path.resolve(clientRoot);
-    const now = Date.now();
-    if (!forceRefresh && pakCatalogCache.clientRoot === resolvedRoot && (now - pakCatalogCache.timestamp) < 30000) {
-      return { clientRoot: resolvedRoot, items: pakCatalogCache.items };
-    }
-    const walk = (dir, depth = 0) => {
-      if (depth > 8) return;
-      let entries;
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const ent of entries) {
-        const nameLower = ent.name.toLowerCase();
-        const abs = path.join(dir, ent.name);
-        if (ent.isDirectory()) {
-          if (!IGNORED_PAK_DIRS.has(nameLower) && !nameLower.startsWith('.')) {
-            walk(abs, depth + 1);
-          }
-          continue;
-        }
-        if (!ent.isFile() || !nameLower.endsWith('.pak')) continue;
-        if (IGNORED_PAK_FILES.has(nameLower) || nameLower.startsWith('chrome_')) continue;
-        const relPosix = path.relative(resolvedRoot, abs).replace(/\\/g, '/');
-        const key = relPosix.toLowerCase();
-        const parentDir = path.posix.dirname(key);
-        const bindRoot = (!parentDir || parentDir === '.') ? '' : `${parentDir}/`;
-        try {
-          const st = fs.statSync(abs);
-          items.push({
-            key,
-            filename: ent.name,
-            relPath: relPosix,
-            bindRoot,
-            absPath: abs,
-            sizeBytes: st.size
-          });
-        } catch {}
-      }
-    };
-    walk(resolvedRoot, 0);
-    items.sort((a, b) => a.key.localeCompare(b.key));
-    pakCatalogCache.clientRoot = resolvedRoot;
-    pakCatalogCache.timestamp = now;
-    pakCatalogCache.items = items;
-    return { clientRoot: resolvedRoot, items };
-  };
-
-  if (req.method === 'GET' && pathname === '/api/byoc/paks') {
-    const force = parsedUrl.searchParams.get('refresh') === '1';
-    const { items } = discoverClientPaks(force);
-    sendJson(res, 200, {
-      ok: true,
-      available: items.length > 0,
-      supportsRange: true,
-      pakCount: items.length,
-      paks: items.map(({ key, filename, relPath, bindRoot, sizeBytes }) => ({
-        key,
-        filename,
-        relPath,
-        bindRoot,
-        sizeBytes
-      }))
-    });
-    return;
-  }
-
-  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/byoc/pak') {
-    const rawKey = String(parsedUrl.searchParams.get('path') || parsedUrl.searchParams.get('key') || '').trim();
-    const cleanRel = rawKey.replace(/\\/g, '/').replace(/^\/+/, '');
-    const normKey = cleanRel.toLowerCase();
-    const clientRoot = String(
-      configManager.get('AION_CLIENT_PATH', '') ||
-      process.env.AION_CLIENT_PATH ||
-      ''
-    ).trim();
-    if (!clientRoot || !isAllowedClientPakRel(normKey)) {
-      sendJson(res, 404, { ok: false, error: 'BYOC PAK key not available.' });
-      return;
-    }
-    const resolvedRoot = path.resolve(clientRoot);
-    let match = null;
-    if (pakCatalogCache.clientRoot === resolvedRoot && pakCatalogCache.items.length > 0) {
-      match = pakCatalogCache.items.find((i) => i.key === normKey) || null;
-    }
-    if (!match) {
-      const targetAbs = path.resolve(resolvedRoot, ...cleanRel.split('/'));
-      if (targetAbs.startsWith(resolvedRoot + path.sep) && fs.existsSync(targetAbs)) {
-        try {
-          const st = fs.statSync(targetAbs);
-          if (st.isFile()) {
-            match = { key: normKey, absPath: targetAbs, sizeBytes: st.size };
-          }
-        } catch {}
-      }
-    }
-    if (!match) {
-      sendJson(res, 404, { ok: false, error: 'BYOC PAK key not available.' });
-      return;
-    }
+  const streamLocalFileWithRange = (req, res, match, extraHeaderKey = null, extraHeaderVal = null) => {
     try {
       const total = match.sizeBytes;
       const rangeHeader = req.headers.range;
+      const baseHeaders = {
+        'Content-Type': 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'public, max-age=3600'
+      };
+      if (extraHeaderKey && extraHeaderVal) baseHeaders[extraHeaderKey] = extraHeaderVal;
+
       if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
         const parts = rangeHeader.trim().replace(/^bytes=/i, '').split('-');
         let start = parts[0] === '' ? 0 : parseInt(parts[0], 10);
@@ -936,38 +808,99 @@ const server = http.createServer(async (req, res) => {
           res.end();
           return;
         }
-        const chunkSize = (end - start) + 1;
         res.writeHead(206, {
-          'Content-Type': 'application/octet-stream',
-          'Accept-Ranges': 'bytes',
+          ...baseHeaders,
           'Content-Range': `bytes ${start}-${end}/${total}`,
-          'Content-Length': chunkSize,
-          'Cache-Control': 'public, max-age=3600',
-          'X-Aion-Byoc-Key': match.key
+          'Content-Length': (end - start) + 1
         });
-        if (req.method === 'HEAD') {
-          res.end();
-          return;
-        }
+        if (req.method === 'HEAD') { res.end(); return; }
         fs.createReadStream(match.absPath, { start, end }).pipe(res);
         return;
       }
 
-      res.writeHead(200, {
-        'Content-Type': 'application/octet-stream',
-        'Accept-Ranges': 'bytes',
-        'Content-Length': total,
-        'Cache-Control': 'public, max-age=3600',
-        'X-Aion-Byoc-Key': match.key
-      });
-      if (req.method === 'HEAD') {
-        res.end();
-        return;
-      }
+      res.writeHead(200, { ...baseHeaders, 'Content-Length': total });
+      if (req.method === 'HEAD') { res.end(); return; }
       fs.createReadStream(match.absPath).pipe(res);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
     }
+  };
+
+  if (req.method === 'GET' && pathname === '/api/vfs/config') {
+    const cfg = clientVfsService.readClientConfiguration(getClientRootPath());
+    sendJson(res, 200, { ok: true, ...cfg });
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/vfs/index') {
+    const root = getClientRootPath();
+    const force = parsedUrl.searchParams.get('refresh') === '1';
+    const langParam = String(parsedUrl.searchParams.get('lang') || '').trim() || null;
+    const prefix = String(parsedUrl.searchParams.get('prefix') || '').trim();
+    const pakCatalog = clientVfsService.discoverPaks(root, force, langParam);
+    const cfg = clientVfsService.readClientConfiguration(root);
+    const looseFiles = prefix ? clientVfsService.discoverLooseFiles(root, prefix) : [];
+    sendJson(res, 200, {
+      ok: true,
+      available: cfg.available,
+      activeLanguage: pakCatalog.activeLanguage,
+      supportsRange: true,
+      config: cfg,
+      pakCount: pakCatalog.items.length,
+      paks: pakCatalog.items.map(({ key, filename, relPath, bindRoot, priority, sizeBytes }) => ({
+        key,
+        filename,
+        relPath,
+        bindRoot,
+        priority,
+        sizeBytes
+      })),
+      looseFiles
+    });
+    return;
+  }
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/vfs/file') {
+    const relPath = String(parsedUrl.searchParams.get('path') || '').trim();
+    const match = clientVfsService.resolveLooseFile(getClientRootPath(), relPath);
+    if (!match) {
+      sendJson(res, 404, { ok: false, error: 'Client VFS file not available.' });
+      return;
+    }
+    streamLocalFileWithRange(req, res, match, 'X-Aion-Vfs-Path', match.key);
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/byoc/paks') {
+    const force = parsedUrl.searchParams.get('refresh') === '1';
+    const langParam = String(parsedUrl.searchParams.get('lang') || '').trim() || null;
+    const { items, activeLanguage } = clientVfsService.discoverPaks(getClientRootPath(), force, langParam);
+    sendJson(res, 200, {
+      ok: true,
+      available: items.length > 0,
+      activeLanguage,
+      supportsRange: true,
+      pakCount: items.length,
+      paks: items.map(({ key, filename, relPath, bindRoot, priority, sizeBytes }) => ({
+        key,
+        filename,
+        relPath,
+        bindRoot,
+        priority,
+        sizeBytes
+      }))
+    });
+    return;
+  }
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/byoc/pak') {
+    const rawKey = String(parsedUrl.searchParams.get('path') || parsedUrl.searchParams.get('key') || '').trim();
+    const match = clientVfsService.resolvePakFile(getClientRootPath(), rawKey);
+    if (!match) {
+      sendJson(res, 404, { ok: false, error: 'BYOC PAK key not available.' });
+      return;
+    }
+    streamLocalFileWithRange(req, res, match, 'X-Aion-Byoc-Key', match.key);
     return;
   }
 

@@ -63,6 +63,11 @@ AION_EXPORT int aion_pak_mount(const char* pakName, const uint8_t* bytesPtr, uin
   return aion_wasm::GetWebCrySystem()->GetWebPak()->MountPakFromMemory(pakName, bytesPtr, byteSize) ? 1 : 0;
 }
 
+AION_EXPORT int aion_pak_mount_with_root(const char* pakName, const char* bindRoot, int priority, const uint8_t* bytesPtr, uint32_t byteSize) {
+  if (!bytesPtr || byteSize == 0) return 0;
+  return aion_wasm::GetWebCrySystem()->GetWebPak()->MountPakFromMemoryWithRoot(pakName, bindRoot, priority, bytesPtr, byteSize) ? 1 : 0;
+}
+
 AION_EXPORT int32_t aion_pak_probe_eocd(const uint8_t* tailPtr, uint32_t tailSize, uint32_t totalFileSize) {
   uint32_t cdOff = 0, cdSize = 0;
   bool isAion = false;
@@ -81,6 +86,14 @@ AION_EXPORT uint32_t aion_pak_get_probe_magic() { return g_lastProbeMagic; }
 
 AION_EXPORT int aion_pak_mount_cd(const char* pakName, const uint8_t* cdPtr, uint32_t cdSize, int isAionMagic) {
   return aion_wasm::GetWebCrySystem()->GetWebPak()->MountPakCentralDirectory(pakName, cdPtr, cdSize, isAionMagic != 0) ? 1 : 0;
+}
+
+AION_EXPORT int aion_pak_mount_cd_with_root(const char* pakName, const char* bindRoot, int priority, const uint8_t* cdPtr, uint32_t cdSize, int isAionMagic) {
+  return aion_wasm::GetWebCrySystem()->GetWebPak()->MountPakCentralDirectoryWithRoot(pakName, bindRoot, priority, cdPtr, cdSize, isAionMagic != 0) ? 1 : 0;
+}
+
+AION_EXPORT int aion_pak_register_loose_file(const char* virtualPath, const uint8_t* dataPtr, uint32_t byteSize) {
+  return aion_wasm::GetWebCrySystem()->GetWebPak()->RegisterLooseFile(virtualPath, dataPtr, byteSize) ? 1 : 0;
 }
 
 AION_EXPORT int aion_pak_is_entry_cached(const char* virtualPath) {

@@ -176,15 +176,44 @@ std::string CWebCryPak::NormalizePath(const char* p) {
   return s;
 }
 
+std::string CWebCryPak::NormalizeBindRoot(const char* bindRoot) {
+  std::string s = NormalizePath(bindRoot);
+  if (!s.empty() && s.back() != '/') s.push_back('/');
+  return s;
+}
+
 void CWebCryPak::ClearAllPaks() {
   m_openHandles.clear();
+  m_looseFiles.clear();
   m_lookupByFullPath.clear();
   m_lookupByBasename.clear();
   m_flatEntries.clear();
   m_archives.clear();
 }
 
+void CWebCryPak::IndexEntryWithPriority(size_t flatIdx) {
+  const auto& entry = m_flatEntries[flatIdx];
+  auto putIfHigher = [&](std::unordered_map<std::string, size_t>& tbl, const std::string& key) {
+    if (key.empty()) return;
+    auto it = tbl.find(key);
+    if (it == tbl.end() || entry.priority >= m_flatEntries[it->second].priority) {
+      tbl[key] = flatIdx;
+    }
+  };
+  putIfHigher(m_lookupByFullPath, entry.lowerPath);
+  if (!entry.boundPath.empty() && entry.boundPath != entry.lowerPath) {
+    putIfHigher(m_lookupByFullPath, entry.boundPath);
+  }
+  const size_t slashPos = entry.lowerPath.find_last_of('/');
+  const std::string base = (slashPos == std::string::npos) ? entry.lowerPath : entry.lowerPath.substr(slashPos + 1);
+  putIfHigher(m_lookupByBasename, base);
+}
+
 bool CWebCryPak::MountPakFromMemory(const char* pakName, const uint8_t* data, size_t size) {
+  return MountPakFromMemoryWithRoot(pakName, "", 0, data, size);
+}
+
+bool CWebCryPak::MountPakFromMemoryWithRoot(const char* pakName, const char* bindRoot, int priority, const uint8_t* data, size_t size) {
   if (!data || size < sizeof(ZipFile::CDREnd)) return false;
 
   // Locate EOCD scanning backwards up to 65 KiB (supports both NCSOFT AION magic & standard PKZip magic)
@@ -214,6 +243,8 @@ bool CWebCryPak::MountPakFromMemory(const char* pakName, const uint8_t* data, si
 
   auto archive = std::make_unique<MountedPakArchive>();
   archive->name = pakName ? pakName : "memory.pak";
+  archive->bindRoot = NormalizeBindRoot(bindRoot);
+  archive->priority = priority;
   archive->isAionFormat = isAionMagic;
   archive->rawBytes.assign(data, data + size);
 
@@ -236,8 +267,10 @@ bool CWebCryPak::MountPakFromMemory(const char* pakName, const uint8_t* data, si
     if (!rawName.empty() && rawName.back() != '/' && rawName.back() != '\\') {
       MountedPakEntry entry;
       entry.pakName = archive->name;
-      entry.entryPath = rawName;
+      entry.entryPath = archive->bindRoot.empty() ? rawName : (archive->bindRoot + rawName);
       entry.lowerPath = NormalizePath(rawName.c_str());
+      entry.boundPath = archive->bindRoot + entry.lowerPath;
+      entry.priority = archive->priority;
       entry.localHeaderOffset = cdr.lLocalHeaderOffset;
       entry.compressedSize = cdr.desc.lSizeCompressed;
       entry.uncompressedSize = cdr.desc.lSizeUncompressed;
@@ -248,12 +281,7 @@ bool CWebCryPak::MountPakFromMemory(const char* pakName, const uint8_t* data, si
 
       const size_t flatIdx = m_flatEntries.size();
       m_flatEntries.push_back(entry);
-      m_lookupByFullPath[entry.lowerPath] = flatIdx;
-      const size_t slashPos = entry.lowerPath.find_last_of('/');
-      const std::string base = (slashPos == std::string::npos) ? entry.lowerPath : entry.lowerPath.substr(slashPos + 1);
-      if (m_lookupByBasename.find(base) == m_lookupByBasename.end()) {
-        m_lookupByBasename[base] = flatIdx;
-      }
+      IndexEntryWithPriority(flatIdx);
       archive->entries.push_back(std::move(entry));
     }
     ptr = nextOff;
@@ -283,10 +311,16 @@ bool CWebCryPak::ProbeEocdFromTail(const uint8_t* tail, size_t tailSize, size_t 
 }
 
 bool CWebCryPak::MountPakCentralDirectory(const char* pakName, const uint8_t* cdBytes, size_t cdSize, bool isAionMagic) {
+  return MountPakCentralDirectoryWithRoot(pakName, "", 0, cdBytes, cdSize, isAionMagic);
+}
+
+bool CWebCryPak::MountPakCentralDirectoryWithRoot(const char* pakName, const char* bindRoot, int priority, const uint8_t* cdBytes, size_t cdSize, bool isAionMagic) {
   if (!cdBytes || cdSize < sizeof(ZipFile::CDRFileHeader)) return false;
 
   auto archive = std::make_unique<MountedPakArchive>();
   archive->name = pakName ? pakName : "stream.pak";
+  archive->bindRoot = NormalizeBindRoot(bindRoot);
+  archive->priority = priority;
   archive->isAionFormat = isAionMagic;
   archive->isStreamBacked = true;
 
@@ -307,8 +341,10 @@ bool CWebCryPak::MountPakCentralDirectory(const char* pakName, const uint8_t* cd
     if (!rawName.empty() && rawName.back() != '/' && rawName.back() != '\\') {
       MountedPakEntry entry;
       entry.pakName = archive->name;
-      entry.entryPath = rawName;
+      entry.entryPath = archive->bindRoot.empty() ? rawName : (archive->bindRoot + rawName);
       entry.lowerPath = NormalizePath(rawName.c_str());
+      entry.boundPath = archive->bindRoot + entry.lowerPath;
+      entry.priority = archive->priority;
       entry.localHeaderOffset = cdr.lLocalHeaderOffset;
       entry.compressedSize = cdr.desc.lSizeCompressed;
       entry.uncompressedSize = cdr.desc.lSizeUncompressed;
@@ -319,12 +355,7 @@ bool CWebCryPak::MountPakCentralDirectory(const char* pakName, const uint8_t* cd
 
       const size_t flatIdx = m_flatEntries.size();
       m_flatEntries.push_back(entry);
-      m_lookupByFullPath[entry.lowerPath] = flatIdx;
-      const size_t slashPos = entry.lowerPath.find_last_of('/');
-      const std::string base = (slashPos == std::string::npos) ? entry.lowerPath : entry.lowerPath.substr(slashPos + 1);
-      if (m_lookupByBasename.find(base) == m_lookupByBasename.end()) {
-        m_lookupByBasename[base] = flatIdx;
-      }
+      IndexEntryWithPriority(flatIdx);
       archive->entries.push_back(std::move(entry));
     }
     ptr = nextOff;
@@ -335,7 +366,17 @@ bool CWebCryPak::MountPakCentralDirectory(const char* pakName, const uint8_t* cd
   return true;
 }
 
+bool CWebCryPak::RegisterLooseFile(const char* virtualPath, const uint8_t* data, size_t size) {
+  const std::string norm = NormalizePath(virtualPath);
+  if (norm.empty() || !data || size == 0) return false;
+  m_looseFiles[norm].assign(data, data + size);
+  return true;
+}
+
 bool CWebCryPak::IsEntryCached(const char* virtualPath) const {
+  const std::string norm = NormalizePath(virtualPath);
+  if (norm.empty()) return false;
+  if (m_looseFiles.find(norm) != m_looseFiles.end()) return true;
   MountedPakEntry entry;
   if (!GetEntryMeta(virtualPath, entry)) return false;
   if (entry.archiveIndex >= m_archives.size()) return false;
@@ -358,6 +399,68 @@ bool CWebCryPak::GetEntryMeta(const char* virtualPath, MountedPakEntry& outEntry
   return true;
 }
 
+bool CWebCryPak::InflateZipPayload(
+  const uint8_t* compData,
+  size_t compSize,
+  uint32_t uncompressedSize,
+  uint16_t method,
+  bool isAionXor,
+  std::vector<uint8_t>& outBytes
+) {
+  if (!compData && compSize > 0) return false;
+  std::vector<uint8_t> compBuf(compData, compData + compSize);
+  if (isAionXor && !compBuf.empty()) {
+    const size_t xorLen = std::min<size_t>(32, compBuf.size());
+    const uint32_t tableBase = uint32_t(compSize) & 0x3FFu;
+    for (size_t i = 0; i < xorLen; ++i) {
+      compBuf[i] ^= kAionXorTable[(tableBase + i) % sizeof(kAionXorTable)];
+    }
+  }
+
+  if (method == ZipFile::METHOD_STORE) {
+    outBytes = std::move(compBuf);
+    return true;
+  }
+  if (method != ZipFile::METHOD_DEFLATE) {
+    return false;
+  }
+
+  const size_t initialCap = std::max<size_t>(uncompressedSize, 256) + 256;
+  outBytes.resize(initialCap);
+
+  z_stream zs{};
+  zs.next_in = reinterpret_cast<Bytef*>(compBuf.data());
+  zs.avail_in = static_cast<uInt>(compBuf.size());
+  if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
+    outBytes.clear();
+    return false;
+  }
+
+  int zres = Z_OK;
+  do {
+    if (zs.total_out >= outBytes.size()) {
+      outBytes.resize(outBytes.size() * 2 + 4096);
+    }
+    zs.next_out = reinterpret_cast<Bytef*>(outBytes.data() + zs.total_out);
+    zs.avail_out = static_cast<uInt>(outBytes.size() - zs.total_out);
+    zres = inflate(&zs, Z_NO_FLUSH);
+    if (zres == Z_STREAM_END) break;
+    if (zres != Z_OK && zres != Z_BUF_ERROR) {
+      inflateEnd(&zs);
+      outBytes.clear();
+      return false;
+    }
+    if (zs.avail_in == 0 && zs.avail_out > 0 && zres == Z_BUF_ERROR) {
+      // Stream terminated cleanly after input exhausted
+      break;
+    }
+  } while (true);
+
+  outBytes.resize(zs.total_out);
+  inflateEnd(&zs);
+  return true;
+}
+
 bool CWebCryPak::CacheEntryFromLocalSlice(const char* virtualPath, const uint8_t* sliceData, size_t sliceSize) {
   MountedPakEntry entry;
   if (!GetEntryMeta(virtualPath, entry)) return false;
@@ -372,35 +475,9 @@ bool CWebCryPak::CacheEntryFromLocalSlice(const char* virtualPath, const uint8_t
   const size_t dataOff = sizeof(ZipFile::LocalFileHeader) + lfh.nFileNameLength + lfh.nExtraFieldLength;
   if (dataOff + entry.compressedSize > sliceSize) return false;
 
-  std::vector<uint8_t> compBuf(sliceData + dataOff, sliceData + dataOff + entry.compressedSize);
-  if (entry.isAionMagic || lfh.lSignature == kAionLocalSig) {
-    const size_t xorLen = std::min<size_t>(32, compBuf.size());
-    const uint32_t tableBase = entry.compressedSize & 0x3FFu;
-    for (size_t i = 0; i < xorLen; ++i) {
-      compBuf[i] ^= kAionXorTable[(tableBase + i) % sizeof(kAionXorTable)];
-    }
-  }
-
   std::vector<uint8_t> decoded;
-  if (entry.method == ZipFile::METHOD_STORE) {
-    decoded = std::move(compBuf);
-  } else if (entry.method == ZipFile::METHOD_DEFLATE) {
-    decoded.resize(entry.uncompressedSize > 0 ? entry.uncompressedSize : 1);
-    unsigned long dstLen = static_cast<unsigned long>(decoded.size());
-    z_stream zs{};
-    zs.next_in = reinterpret_cast<Bytef*>(compBuf.data());
-    zs.avail_in = static_cast<uInt>(compBuf.size());
-    zs.next_out = reinterpret_cast<Bytef*>(decoded.data());
-    zs.avail_out = static_cast<uInt>(dstLen);
-    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) return false;
-    int zres = inflate(&zs, Z_FINISH);
-    if (zres != Z_STREAM_END && zres != Z_OK) {
-      inflateEnd(&zs);
-      return false;
-    }
-    decoded.resize(zs.total_out);
-    inflateEnd(&zs);
-  } else {
+  const bool isAion = entry.isAionMagic || (lfh.lSignature == kAionLocalSig);
+  if (!InflateZipPayload(sliceData + dataOff, entry.compressedSize, entry.uncompressedSize, entry.method, isAion, decoded)) {
     return false;
   }
 
@@ -438,49 +515,27 @@ bool CWebCryPak::DecompressEntry(const MountedPakEntry& entry, std::vector<uint8
   const size_t dataOff = size_t(entry.localHeaderOffset) + sizeof(ZipFile::LocalFileHeader) + lfh.nFileNameLength + lfh.nExtraFieldLength;
   if (dataOff + entry.compressedSize > buf.size()) return false;
 
-  std::vector<uint8_t> compBuf(buf.data() + dataOff, buf.data() + dataOff + entry.compressedSize);
-  if (entry.isAionMagic || lfh.lSignature == kAionLocalSig) {
-    const size_t xorLen = std::min<size_t>(32, compBuf.size());
-    const uint32_t tableBase = entry.compressedSize & 0x3FFu;
-    for (size_t i = 0; i < xorLen; ++i) {
-      compBuf[i] ^= kAionXorTable[(tableBase + i) % sizeof(kAionXorTable)];
-    }
-  }
-
-  if (entry.method == ZipFile::METHOD_STORE) {
-    outBytes = std::move(compBuf);
-    return true;
-  }
-
-  if (entry.method == ZipFile::METHOD_DEFLATE) {
-    outBytes.resize(entry.uncompressedSize > 0 ? entry.uncompressedSize : 1);
-    unsigned long dstLen = static_cast<unsigned long>(outBytes.size());
-    z_stream zs{};
-    zs.next_in = reinterpret_cast<Bytef*>(compBuf.data());
-    zs.avail_in = static_cast<uInt>(compBuf.size());
-    zs.next_out = reinterpret_cast<Bytef*>(outBytes.data());
-    zs.avail_out = static_cast<uInt>(dstLen);
-    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) return false;
-    int zres = inflate(&zs, Z_FINISH);
-    if (zres != Z_STREAM_END && zres != Z_OK) {
-      inflateEnd(&zs);
-      return false;
-    }
-    outBytes.resize(zs.total_out);
-    inflateEnd(&zs);
-    return true;
-  }
-
-  return false;
+  const bool isAion = entry.isAionMagic || (lfh.lSignature == kAionLocalSig);
+  return InflateZipPayload(buf.data() + dataOff, entry.compressedSize, entry.uncompressedSize, entry.method, isAion, outBytes);
 }
 
 bool CWebCryPak::ReadEntryBytes(const char* virtualPath, std::vector<uint8_t>& outBytes) {
   const std::string norm = NormalizePath(virtualPath);
   if (norm.empty()) return false;
+  auto looseIt = m_looseFiles.find(norm);
+  if (looseIt != m_looseFiles.end()) {
+    outBytes = looseIt->second;
+    return true;
+  }
   auto it = m_lookupByFullPath.find(norm);
   if (it == m_lookupByFullPath.end()) {
     const size_t slashPos = norm.find_last_of('/');
     const std::string base = (slashPos == std::string::npos) ? norm : norm.substr(slashPos + 1);
+    auto looseBase = m_looseFiles.find(base);
+    if (looseBase != m_looseFiles.end()) {
+      outBytes = looseBase->second;
+      return true;
+    }
     it = m_lookupByBasename.find(base);
     if (it == m_lookupByBasename.end()) return false;
   }

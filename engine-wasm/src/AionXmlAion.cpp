@@ -168,7 +168,7 @@ static std::string DecodePlainXmlToUtf8(const uint8_t* data, size_t len) {
     std::string out;
     for (size_t p = 2; p + 1 < len; p += 2) {
       uint16_t ch = static_cast<uint16_t>(data[p]) | (static_cast<uint16_t>(data[p + 1]) << 8);
-      if (ch) AppendUtf8(out, ch);
+      if (ch && ch != 0xFEFF) AppendUtf8(out, ch);
     }
     return out;
   }
@@ -287,7 +287,7 @@ static bool ParsePlainXmlBuffer(const uint8_t* data, size_t len, BinXmlNode& out
   return !outRoot.tag.empty();
 }
 
-static void SerializeNodeToJson(const BinXmlNode& node, std::string& out, int depth = 0, uint32_t maxNodes = 4000, uint32_t* written = nullptr) {
+static void SerializeNodeToJson(const BinXmlNode& node, std::string& out, int depth = 0, uint32_t maxNodes = 24000, uint32_t* written = nullptr) {
   uint32_t local = 0;
   if (!written) written = &local;
   (*written)++;
@@ -307,7 +307,7 @@ static void SerializeNodeToJson(const BinXmlNode& node, std::string& out, int de
     }
     out.push_back('}');
   }
-  if (!node.children.empty() && depth < 12 && *written < maxNodes) {
+  if (!node.children.empty() && depth < 32 && *written < maxNodes) {
     out += ",\"children\":[";
     for (size_t i = 0; i < node.children.size() && *written < maxNodes; ++i) {
       if (i) out.push_back(',');
@@ -399,7 +399,7 @@ static void RebuildMaterialsJson() {
 }
 
 static void ExtractStringsRecursive(const BinXmlNode& node, uint32_t& added) {
-  if (node.tag == "string") {
+  if (node.tag == "string" || node.tag == "client_error_msg") {
     std::string key;
     std::string body;
     for (const auto& ch : node.children) {
@@ -436,7 +436,12 @@ bool XmlDecodeFromBytes(const char* virtualName, const uint8_t* data, size_t len
   bool ok = (data[0] == 0x80)
     ? ParseBinaryXmlBuffer(data, len, root, nodes)
     : ParsePlainXmlBuffer(data, len, root, nodes);
-  if (!ok) return false;
+  if (!ok) {
+    g_lastRootTag.clear();
+    g_lastNodeCount = 0;
+    g_lastJson = "{}";
+    return false;
+  }
 
   g_lastRootTag = root.tag;
   g_lastNodeCount = nodes;
@@ -477,7 +482,12 @@ bool XmlLoadMaterialsFromPak(const char* virtualPath) {
   bool ok = (bytes[0] == 0x80)
     ? ParseBinaryXmlBuffer(bytes.data(), bytes.size(), root, nodes)
     : ParsePlainXmlBuffer(bytes.data(), bytes.size(), root, nodes);
-  if (!ok) return false;
+  if (!ok) {
+    g_lastRootTag.clear();
+    g_lastNodeCount = 0;
+    g_lastJson = "{}";
+    return false;
+  }
 
   const size_t before = g_materials.size();
   ExtractMaterialsRecursive(root, "");
