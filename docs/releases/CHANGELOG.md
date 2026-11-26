@@ -1,7 +1,7 @@
 # HISTÓRICO DE MUDANÇAS (CHANGELOG)
 ## Aion Classic 5.0 — Browser-Native WebAssembly / WebGPU & Histórico de Evolução
 
-## [2.0.0-wasm] — Novembro de 2026
+## [1.2.4] — Novembro de 2026
 
 ### Reorientação Arquitetural Completa (Fases 0 a 5: CryEngine WASM + WebGPU/WebGL2 + Protocolo 5.0)
 
@@ -11,12 +11,11 @@
 - **Fase 5 — XML Binário `0x80`, Materiais Externos, `CryNet` 5.0 e Proxy `/ws/aion`:**
   - `AionXmlAion.cpp`: decodificação de **52/52 XMLs** `0x80` em `Data/ui/ui.pak`, `<MaterialsLibrary>` (`Level.pak/materials.xml`), `Data/material/material.pak`, `Strings.pak` e `XmlFixupText`.
   - `AionNetAion.cpp` + `AionProtocolClient.js` + `AionWsTcpProxy.js`: criptografia AION Classic 5.0 no navegador (`BlowfishCipher` PI, `XORPass`, RSA-1024 `'WEBP'` `0x57454250`, `SM_KEY`, rolling XOR `EncryptionKeyPair`, opcodes Classic 5.0), relay binário allowlisted `/ws/aion` (`:2106`/`:7777`), UI overlay (`AionGameUiOverlay.js`) e replicação 3D (`SM_PLAYER_INFO`/`SM_NPC_INFO`/`SM_MOVE`/`SM_DELETE`) com placas FreeType 2 no `AionScene.js`.
-- **Renderização WebGPU & WebGL2 + Documentação Evidencial:**
+- **Renderização WebGPU & WebGL2, Documentação & Empacotamento v1.2.4:**
   - Execução ao vivo validada em Chromium nos backends `WebGPU` e `WebGL 2` com `0` erros no console e `0` streaming de frames (`/api/game/frame`), e suíte completa com **156/156** casos aprovados em **6** suítes (`node --test --test-concurrency=1 tests`).
+  - Documentação consolidada em `docs/` (`DESIGN_SYSTEM_VISUAL.md` e `webhook.md` movidos da raiz) e pacote `webport-v1.2.4` compilado (`Aion.Web.Port.exe` e `aion_bridge.exe`).
 
----
-
-## [1.2.4] — Novembro de 2026 (Arquitetura Legada `OBSOLETO` — `?mode=legacy`)
+### Infraestrutura Multi-Sessão, Telemetria RX/TX & Segurança v1.2.4 (Compatibilidade `?mode=legacy`)
 
 ### Arquitetura Cloud Multi-Sessão Isolada por PID (Xbox Cloud Mode), Monitoria TV Stream e Auditoria Completa
 

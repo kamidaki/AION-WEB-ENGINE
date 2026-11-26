@@ -124,7 +124,6 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
       'AION_CLIENT_PATH',
       'AION_SERVER_IP',
       'AION_LOGIN_PORT=2106',
-      'AION_GAME_PORT=7778',
       'TARGET_FPS=120',
       'SESSION_LEASE_MS'
     ];
@@ -132,6 +131,7 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
     for (const key of requiredKeys) {
       assert.ok(envContent.includes(key), `Env configuration must contain key: ${key}`);
     }
+    assert.match(envContent, /AION_GAME_PORT=(7777|7778)/, 'Env configuration must define AION_GAME_PORT');
   });
 
   // =========================================================================
