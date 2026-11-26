@@ -54,6 +54,10 @@ uniform int uHasSpecularMap;
 uniform int uHasEmissiveMap;
 uniform float uNormalStrength;
 uniform float uEmissiveStrength;
+uniform float uUnlitMode;
+uniform float uAlphaTest;
+uniform float uOpacity;
+uniform float uIgnoreFog;
 
 out vec4 fragColor;
 
@@ -80,10 +84,32 @@ void main() {
   if (uHasTexture > 0) {
     texColor = texture(uSampler, vUV);
     if (uHasTexture == 2) {
-      // Live native stream frame passthrough
       fragColor = vec4(texColor.rgb, 1.0);
       return;
     }
+  }
+
+  float outAlpha = clamp(texColor.a * uOpacity, 0.0, 1.0);
+  if (uAlphaTest > 0.0 && outAlpha < uAlphaTest) {
+    discard;
+  }
+
+  float dist = length(vWorldPos - uCameraPos);
+  float fogMixWeight = clamp(1.0 - uIgnoreFog, 0.0, 1.0);
+  float fogFactor = mix(1.0, clamp(exp(-dist * uFogDensity), 0.0, 1.0), fogMixWeight);
+  vec3 fogLinear = pow(max(uFogColor, vec3(0.0)), vec3(2.2));
+
+  if (uUnlitMode > 0.5) {
+    vec3 baseUnlitLinear = pow(max(texColor.rgb, vec3(0.0)), vec3(2.2));
+    float glowBoost = 1.0 + max(uEmissiveStrength, 0.0) * 0.25;
+    vec3 unlitFogged = mix(fogLinear, baseUnlitLinear * glowBoost, fogFactor);
+    float invGammaU = 1.0 / max(uGamma, 2.2);
+    if (uUnlitMode > 1.5) {
+      fragColor = vec4(pow(clamp(unlitFogged, vec3(0.0), vec3(1.0)), vec3(invGammaU)), outAlpha);
+    } else {
+      fragColor = vec4(pow(acesToneMap(unlitFogged), vec3(invGammaU)), outAlpha);
+    }
+    return;
   }
 
   if (uHasNormalMap > 0) {
@@ -135,9 +161,6 @@ void main() {
   vec3 litLinear = (ambient + diffuse) * baseLinear + specular * 0.35 + emissive;
 
   // CryEngine Atmospheric Distance Fog
-  float dist = length(vWorldPos - uCameraPos);
-  float fogFactor = clamp(exp(-dist * uFogDensity), 0.0, 1.0);
-  vec3 fogLinear = pow(max(uFogColor, vec3(0.0)), vec3(2.2));
   litLinear = mix(fogLinear, litLinear, fogFactor);
 
   // ACES Filmic Tone Mapping + sRGB Gamma Correction (identical to WebGPUBackend)
@@ -145,7 +168,7 @@ void main() {
   float invGamma = 1.0 / max(uGamma, 2.2);
   vec3 finalSrgb = pow(mapped, vec3(invGamma));
 
-  fragColor = vec4(finalSrgb, texColor.a);
+  fragColor = vec4(finalSrgb, outAlpha);
 }
 `;
 
@@ -293,7 +316,11 @@ export class WebGL2Backend extends IRenderBackend {
       uHasSpecularMap: gl.getUniformLocation(this.program, 'uHasSpecularMap'),
       uHasEmissiveMap: gl.getUniformLocation(this.program, 'uHasEmissiveMap'),
       uNormalStrength: gl.getUniformLocation(this.program, 'uNormalStrength'),
-      uEmissiveStrength: gl.getUniformLocation(this.program, 'uEmissiveStrength')
+      uEmissiveStrength: gl.getUniformLocation(this.program, 'uEmissiveStrength'),
+      uUnlitMode: gl.getUniformLocation(this.program, 'uUnlitMode'),
+      uAlphaTest: gl.getUniformLocation(this.program, 'uAlphaTest'),
+      uOpacity: gl.getUniformLocation(this.program, 'uOpacity'),
+      uIgnoreFog: gl.getUniformLocation(this.program, 'uIgnoreFog')
     };
   }
 
@@ -398,6 +425,9 @@ export class WebGL2Backend extends IRenderBackend {
     if (this.disposed || !this.gl) return;
     const gl = this.gl;
 
+    if (typeof gl.depthMask === 'function') {
+      gl.depthMask(lighting.depthWrite !== false);
+    }
     gl.uniformMatrix4fv(this.uniforms.uModel, false, modelMatrix);
     gl.uniformMatrix4fv(this.uniforms.uViewProj, false, viewProjMatrix);
     gl.uniform3fv(this.uniforms.uSunDir, lighting.sunDir);
@@ -405,6 +435,10 @@ export class WebGL2Backend extends IRenderBackend {
     gl.uniform3fv(this.uniforms.uAmbientColor, lighting.ambientColor);
     gl.uniform3fv(this.uniforms.uFogColor, lighting.fogColor);
     gl.uniform1f(this.uniforms.uFogDensity, lighting.fogDensity);
+    if (this.uniforms.uUnlitMode) gl.uniform1f(this.uniforms.uUnlitMode, Number(lighting.unlitMode || 0.0));
+    if (this.uniforms.uAlphaTest) gl.uniform1f(this.uniforms.uAlphaTest, Number(lighting.alphaTest || 0.0));
+    if (this.uniforms.uOpacity) gl.uniform1f(this.uniforms.uOpacity, Number.isFinite(lighting.opacity) ? lighting.opacity : 1.0);
+    if (this.uniforms.uIgnoreFog) gl.uniform1f(this.uniforms.uIgnoreFog, Number(lighting.ignoreFog || 0.0));
     if (this.uniforms.uCameraPos) {
       gl.uniform3fv(this.uniforms.uCameraPos, lighting.cameraPos || [0.0, 25.0, 45.0]);
     }
@@ -473,7 +507,9 @@ export class WebGL2Backend extends IRenderBackend {
   }
 
   endFrame() {
-    // WebGL 2 presents automatically at end of frame
+    if (this.gl && typeof this.gl.depthMask === 'function') {
+      this.gl.depthMask(true);
+    }
   }
 
   dispose() {

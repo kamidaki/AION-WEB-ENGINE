@@ -148,6 +148,7 @@ export class ClientVfsService {
   constructor(options = {}) {
     this.cacheTtlMs = options.cacheTtlMs || 30000;
     this.pakCache = { clientRoot: '', timestamp: 0, lang: 'BRA', items: [] };
+    this.pakCdIndexCache = new Map(); // clientRoot -> Map(pakKey -> Set/Map(entry -> bound/raw))
   }
 
   isAllowedPakRel(relPosixLower) {
@@ -372,6 +373,146 @@ export class ClientVfsService {
     walk(startDir, 0);
     files.sort((a, b) => a.key.localeCompare(b.key));
     return files;
+  }
+
+  _readPakCdEntries(pakItem) {
+    let cached = this.pakCdIndexCache.get(pakItem.absPath);
+    if (cached) return cached;
+
+    cached = [];
+    let fd = null;
+    try {
+      fd = fs.openSync(pakItem.absPath, 'r');
+      const tailLen = Math.min(65536, pakItem.sizeBytes);
+      if (tailLen < 22) return cached;
+      const tail = Buffer.allocUnsafe(tailLen);
+      fs.readSync(fd, tail, 0, tailLen, pakItem.sizeBytes - tailLen);
+      let eocd = -1;
+      for (let i = tailLen - 22; i >= 0; i--) {
+        const s = tail.readUInt32LE(i);
+        if (s === 0x06054b50 || s === 0xf9fab4af) {
+          eocd = i;
+          break;
+        }
+      }
+      if (eocd >= 0) {
+        const cdSize = tail.readUInt32LE(eocd + 12);
+        const cdOff = tail.readUInt32LE(eocd + 16);
+        if (cdSize > 0 && cdOff + cdSize <= pakItem.sizeBytes) {
+          const cd = Buffer.allocUnsafe(cdSize);
+          fs.readSync(fd, cd, 0, cdSize, cdOff);
+          let pos = 0;
+          while (pos + 46 <= cdSize) {
+            const sig = cd.readUInt32LE(pos);
+            if (sig !== 0x02014b50 && sig !== 0xfdfeb4af) break;
+            const nl = cd.readUInt16LE(pos + 28);
+            const el = cd.readUInt16LE(pos + 30);
+            const cl = cd.readUInt16LE(pos + 32);
+            const raw = cd.slice(pos + 46, pos + 46 + nl).toString('utf8').replace(/\\/g, '/').replace(/^\/+/, '');
+            if (raw && !raw.endsWith('/')) {
+              const lower = raw.toLowerCase();
+              const bound = pakItem.bindRoot ? `${pakItem.bindRoot}${lower}` : lower;
+              cached.push({ lower, bound });
+            }
+            pos += 46 + nl + el + cl;
+          }
+        }
+      }
+      this.pakCdIndexCache.set(pakItem.absPath, cached);
+    } catch {
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+    return cached;
+  }
+
+  /**
+   * Dynamically resolves virtual asset paths (e.g. CGF, DDS, OGG) to owning client .pak files
+   * by scanning Central Directories on disk without hardcoding PAK filenames.
+   */
+  locateVirtualPaths(clientRoot, virtualPaths = [], langOverride = null) {
+    const resolvedRoot = clientRoot && fs.existsSync(clientRoot) ? path.resolve(clientRoot) : '';
+    if (!resolvedRoot) {
+      return { ok: false, activeLanguage: 'BRA', matches: {}, missing: [] };
+    }
+    const { items, activeLanguage } = this.discoverPaks(resolvedRoot, false, langOverride);
+    const wantedList = [];
+    for (const raw of (Array.isArray(virtualPaths) ? virtualPaths : [])) {
+      const clean = String(raw || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (clean && !clean.includes('..') && !clean.includes('\0')) {
+        wantedList.push(clean);
+      }
+    }
+    if (wantedList.length === 0) {
+      return { ok: true, activeLanguage, matches: {}, missing: [] };
+    }
+
+    const wantedSet = new Set(wantedList);
+    const matches = {};
+    const prefixes = new Set();
+    for (const w of wantedList) {
+      const segs = w.split('/');
+      if (segs.length >= 2) prefixes.add(`${segs[0]}/${segs[1]}/`);
+      else if (segs.length === 1) prefixes.add(`${segs[0]}/`);
+    }
+
+    const isCandidatePak = (pak) => {
+      if (pak.priority === 5 && pak.key.startsWith('l10n/')) return false;
+      for (const pfx of prefixes) {
+        if (pak.key.startsWith(pfx) || pfx.startsWith(pak.bindRoot || '\0')) return true;
+        if (pfx.startsWith('textures/') && pak.key.startsWith(`l10n/${activeLanguage.toLowerCase()}/textures/`)) return true;
+        if (pfx.startsWith('strings/') || pfx.startsWith('ui/')) {
+          if (pak.key.startsWith('data/') || pak.key.startsWith(`l10n/${activeLanguage.toLowerCase()}/data/`)) return true;
+        }
+      }
+      return false;
+    };
+
+    const candidatePaks = items.filter(isCandidatePak).sort((a, b) => (b.priority - a.priority) || a.key.localeCompare(b.key));
+    const checkList = (pakList) => {
+      for (const pak of pakList) {
+        if (Object.keys(matches).length === wantedSet.size) break;
+        const entries = this._readPakCdEntries(pak);
+        for (const e of entries) {
+          if (wantedSet.has(e.bound) && !matches[e.bound]) {
+            matches[e.bound] = {
+              key: pak.key,
+              filename: pak.filename,
+              relPath: pak.relPath,
+              bindRoot: pak.bindRoot,
+              priority: pak.priority,
+              sizeBytes: pak.sizeBytes
+            };
+          }
+          if (wantedSet.has(e.lower) && !matches[e.lower]) {
+            matches[e.lower] = {
+              key: pak.key,
+              filename: pak.filename,
+              relPath: pak.relPath,
+              bindRoot: pak.bindRoot,
+              priority: pak.priority,
+              sizeBytes: pak.sizeBytes
+            };
+          }
+        }
+      }
+    };
+
+    checkList(candidatePaks);
+
+    // Fallback scan for any unresolved paths (e.g. texture refs relative to Textures/ or Objects/)
+    if (Object.keys(matches).length < wantedSet.size) {
+      const remainingPaks = items
+        .filter((p) => !isCandidatePak(p) && !(p.priority === 5 && p.key.startsWith('l10n/')))
+        .filter((p) => /^(data\/|levels\/common\/|objects\/system\/|textures\/|sounds\/|l10n\/)/i.test(p.key))
+        .sort((a, b) => (b.priority - a.priority) || a.key.localeCompare(b.key));
+      checkList(remainingPaks);
+    }
+
+    const missing = wantedList.filter((w) => !matches[w]);
+    return { ok: true, activeLanguage, matches, missing };
   }
 
   resolvePakFile(clientRoot, rawPathOrKey) {

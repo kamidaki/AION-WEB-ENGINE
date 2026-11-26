@@ -559,7 +559,10 @@ export class CryEngineWasmClient {
     const allDds = ddsEntries || this.listEntries('.dds');
     const findMatch = (candidate) => {
       if (!candidate) return null;
-      const base = candidate.replace(/\\/g, '/').split('/').pop().toLowerCase();
+      const cleanFull = String(candidate).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      const exactFull = allDds.find((e) => e.toLowerCase() === cleanFull);
+      if (exactFull) return exactFull;
+      const base = cleanFull.split('/').pop();
       return allDds.find((e) => e.replace(/\\/g, '/').split('/').pop().toLowerCase() === base) || null;
     };
 
@@ -617,6 +620,9 @@ export class CryEngineWasmClient {
       specular,
       emissive,
       shaderName: mtl.shaderName || '',
+      opacity: mtl.opacity ?? 1.0,
+      alphaTest: mtl.alphaTest ?? 0.0,
+      diffuseColor: mtl.diffuseColor || [1, 1, 1],
       specLevel: mtl.specLevel ?? 0.28,
       specShininess: mtl.specShininess ?? 36.0,
       selfIllum: mtl.selfIllum ?? 0.0
@@ -1514,6 +1520,357 @@ export class CryEngineWasmClient {
         musicTrack: defaultMusicTrack
       },
       luaInit
+    };
+  }
+
+  async locateAndMountMissingPaks(virtualPaths = [], onProgress = null) {
+    await this.init();
+    const m = this.module;
+    const cleanWanted = [];
+    for (const raw of (Array.isArray(virtualPaths) ? virtualPaths : [])) {
+      const clean = String(raw || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (!clean) continue;
+      const exists = this._withCStr(clean, (p) => m._aion_pak_get_entry_meta(p, 0));
+      if (!exists) cleanWanted.push(clean);
+    }
+    if (cleanWanted.length === 0) return { mounted: 0, matches: {} };
+
+    let matches = {};
+    try {
+      const res = await fetch('/api/vfs/locate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths: cleanWanted, lang: this.clientConfig?.activeLanguage || null })
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && json.matches) matches = json.matches;
+      }
+    } catch {}
+
+    const uniquePaks = new Map();
+    for (const pak of Object.values(matches)) {
+      if (pak?.key && !uniquePaks.has(pak.key)) {
+        uniquePaks.set(pak.key, pak);
+      }
+    }
+
+    let mounted = 0;
+    for (const pak of uniquePaks.values()) {
+      const alreadyMounted = this.streamSources.has(pak.key) || this.mountedPaks.some((mp) => mp.name === pak.key);
+      if (alreadyMounted) continue;
+      try {
+        onProgress?.(`MONTANDO RECURSO DINÂMICO: ${pak.relPath || pak.filename}...`);
+        const pakUrl = `/api/byoc/pak?path=${encodeURIComponent(pak.relPath || pak.key)}`;
+        const mr = await this.mountPakStreamFromUrl(pak.key, pakUrl, pak.sizeBytes || 0, true, {
+          bindRoot: pak.bindRoot || '',
+          priority: pak.priority || 0
+        });
+        if (mr.ok) mounted++;
+      } catch {}
+    }
+    return { mounted, matches };
+  }
+
+  _parseXmlAttrMap(attrText) {
+    const out = {};
+    const re = /([A-Za-z0-9_:-]+)\s*=\s*"([^"]*)"/g;
+    let match;
+    while ((match = re.exec(attrText)) !== null) {
+      out[match[1]] = match[2];
+    }
+    return out;
+  }
+
+  _buildCrySkyboxFaces(tex12, tex34, tex5) {
+    const S = 1800.0;
+    const B = -450.0;
+    const faces = [];
+    const makeQuad = (id, tex, vertsData) => ({
+      id,
+      vertices: new Float32Array(vertsData),
+      indices: new Uint32Array([0, 1, 2, 1, 3, 2]),
+      texture: tex
+    });
+    if (tex12) {
+      tex12.clamp = true;
+      // North (-Z_web = +Y_cry): top half V 0.002..0.498
+      faces.push(makeQuad('skybox_north', tex12, [
+        -S,  S, -S,  0, 0,  1,  0.002, 0.002,
+         S,  S, -S,  0, 0,  1,  0.998, 0.002,
+        -S,  B, -S,  0, 0,  1,  0.002, 0.498,
+         S,  B, -S,  0, 0,  1,  0.998, 0.498
+      ]));
+      // West (+X_web = +X_cry, Login_07 focal direction): bottom half V 0.998..0.502 per CRESky
+      faces.push(makeQuad('skybox_west', tex12, [
+         S,  S, -S, -1, 0,  0,  0.002, 0.998,
+         S,  S,  S, -1, 0,  0,  0.998, 0.998,
+         S,  B, -S, -1, 0,  0,  0.002, 0.502,
+         S,  B,  S, -1, 0,  0,  0.998, 0.502
+      ]));
+    }
+    if (tex34) {
+      tex34.clamp = true;
+      // South (+Z_web = -Y_cry): top half V 0.002..0.498
+      faces.push(makeQuad('skybox_south', tex34, [
+         S,  S,  S,  0, 0, -1,  0.002, 0.002,
+        -S,  S,  S,  0, 0, -1,  0.998, 0.002,
+         S,  B,  S,  0, 0, -1,  0.002, 0.498,
+        -S,  B,  S,  0, 0, -1,  0.998, 0.498
+      ]));
+      // East (-X_web = -X_cry): bottom half V 0.998..0.502
+      faces.push(makeQuad('skybox_east', tex34, [
+        -S,  S,  S,  1, 0,  0,  0.002, 0.998,
+        -S,  S, -S,  1, 0,  0,  0.998, 0.998,
+        -S,  B,  S,  1, 0,  0,  0.002, 0.502,
+        -S,  B, -S,  1, 0,  0,  0.998, 0.502
+      ]));
+    }
+    if (tex5) {
+      tex5.clamp = true;
+      // Top (+Y_web = +Z_cry)
+      faces.push(makeQuad('skybox_top', tex5, [
+        -S,  S,  S,  0, -1, 0,  0.002, 0.002,
+         S,  S,  S,  0, -1, 0,  0.998, 0.002,
+        -S,  S, -S,  0, -1, 0,  0.002, 0.998,
+         S,  S, -S,  0, -1, 0,  0.998, 0.998
+      ]));
+    }
+    return faces;
+  }
+
+  async loadLevelSceneAssets(levelName = 'login', onProgress = () => {}) {
+    await this.init();
+    const levelPrefix = `levels/${String(levelName || 'login').toLowerCase()}`;
+    const availablePaks = this.mountedPaks.length > 0 ? await (async () => {
+      try {
+        const r = await fetch(`/api/byoc/paks?lang=${encodeURIComponent(this.clientConfig?.activeLanguage || 'bra')}`);
+        if (r.ok) { const j = await r.json(); return j.paks || []; }
+      } catch {}
+      return [];
+    })() : [];
+
+    // 1. Read mission_mission0.xml & leveldata.xml from mounted Level.pak / loose cache
+    let missionXmlText = '';
+    const missionBytes = await this.readEntryBytesAsync(`${levelPrefix}/mission_mission0.xml`);
+    if (missionBytes && missionBytes.byteLength > 0) {
+      missionXmlText = new TextDecoder('utf-8').decode(missionBytes);
+    }
+
+    const timeEnvs = [];
+    for (const m of missionXmlText.matchAll(/<TimeEnvOption\s+([^>]+?)\/?>/gi)) {
+      timeEnvs.push(this._parseXmlAttrMap(m[1]));
+    }
+    const activeTimeEnv =
+      timeEnvs.find((t) => /^login_07$/i.test(t.name || '')) ||
+      timeEnvs.find((t) => /^login/i.test(t.name || '')) ||
+      timeEnvs.find((t) => /^default$/i.test(t.name || '')) ||
+      timeEnvs[0] ||
+      {};
+
+    const cameraSources = [];
+    for (const m of missionXmlText.matchAll(/<Entity\s+([^>]*EntityClass="CameraSource"[^>]*?)\/?>/gi)) {
+      cameraSources.push(this._parseXmlAttrMap(m[1]));
+    }
+    const activeCamRaw =
+      cameraSources.find((c) => /^camera_login_07$/i.test(c.Name || '')) ||
+      cameraSources.find((c) => /^camera_login/i.test(c.Name || '')) ||
+      cameraSources[0] ||
+      null;
+
+    let cameraPreset = null;
+    if (activeCamRaw && activeCamRaw.Pos) {
+      const p = activeCamRaw.Pos.split(',').map(Number);
+      const a = (activeCamRaw.Angles || '0,0,90').split(',').map(Number);
+      if (p.length >= 3 && p.every(Number.isFinite)) {
+        const pitchRad = (Number(a[0]) || 0) * (Math.PI / 180.0);
+        const yawRad = (Number(a[2]) || 0) * (Math.PI / 180.0);
+        const fxCry = Math.sin(yawRad) * Math.cos(pitchRad);
+        const fyCry = Math.cos(yawRad) * Math.cos(pitchRad);
+        const fzCry = Math.sin(pitchRad);
+        const fovRad = Number(activeCamRaw.FOV);
+        cameraPreset = {
+          name: activeCamRaw.Name || 'Camera_Login_07',
+          pos: [p[0], p[2], -p[1]],
+          dir: [fxCry, fzCry, -fyCry],
+          fovRad: Number.isFinite(fovRad) && fovRad > 0.2 ? fovRad : 1.5708,
+          fovIsHorizontal: true,
+          near: 0.5,
+          far: Math.max(4000, Number(activeTimeEnv.view_dist) * 2.5 || 5000),
+          allowOrbit: false
+        };
+      }
+    }
+
+    const parseRgb255 = (str, fallback) => {
+      if (!str) return fallback;
+      const parts = str.split(',').map((s) => Math.max(0, Math.min(1, Number(s) / 255.0)));
+      return parts.length >= 3 && parts.every(Number.isFinite) ? [parts[0], parts[1], parts[2]] : fallback;
+    };
+    const sunMatch = missionXmlText.match(/<Lighting_000\s+([^>]+?)\/?>/i);
+    const sunAttrs = sunMatch ? this._parseXmlAttrMap(sunMatch[1]) : {};
+    const sunVecRaw = (sunAttrs.SunVector || '0.64,0.71,0.29').split(',').map(Number);
+    const fogEnd = Math.max(100, Number(activeTimeEnv.fog_end) || 1200);
+    const environmentLighting = {
+      sunDir: sunVecRaw.length >= 3 ? [sunVecRaw[0], Math.abs(sunVecRaw[2]) || 0.35, -sunVecRaw[1]] : [0.58, 0.45, -0.68],
+      sunColor: parseRgb255(activeTimeEnv.env_color, [0.95, 0.85, 0.72]),
+      ambientColor: [0.42, 0.46, 0.54],
+      fogColor: parseRgb255(activeTimeEnv.fog_color, [0.85, 0.80, 0.72]),
+      fogDensity: Number((0.45 / fogEnd).toFixed(6))
+    };
+
+    // 2. Dynamically mount & load SkyBox + SkyDome referenced by TimeEnvOption
+    const skyboxFaces = [];
+    if (activeTimeEnv.sky_box_name && availablePaks.length > 0) {
+      const segs = activeTimeEnv.sky_box_name.toLowerCase().split('.');
+      const group = segs[0];
+      const variant = segs[segs.length - 1];
+      const skyPak =
+        availablePaks.find((p) => p.key.startsWith(`data/skybox/${group}/`) && p.key.includes(variant)) ||
+        availablePaks.find((p) => p.key.startsWith('data/skybox/') && p.key.includes(variant)) ||
+        null;
+      if (skyPak) {
+        onProgress?.(`CARREGANDO SKYBOX: ${skyPak.filename}...`);
+        const pakUrl = `/api/byoc/pak?path=${encodeURIComponent(skyPak.relPath || skyPak.key)}`;
+        await this.mountPakStreamFromUrl(skyPak.key, pakUrl, skyPak.sizeBytes || 0, true, {
+          bindRoot: skyPak.bindRoot || '',
+          priority: skyPak.priority || 10
+        });
+        const skyDds = this.listEntries('.dds').filter((e) => e.toLowerCase().startsWith(skyPak.bindRoot || 'data/skybox/'));
+        const f12 = skyDds.find((e) => /_12\.dds$/i.test(e));
+        const f34 = skyDds.find((e) => /_34\.dds$/i.test(e));
+        const f5 = skyDds.find((e) => /_5\.dds$/i.test(e));
+        const [t12, t34, t5] = await Promise.all([
+          f12 ? this.loadDdsFromPakAsync(f12) : null,
+          f34 ? this.loadDdsFromPakAsync(f34) : null,
+          f5 ? this.loadDdsFromPakAsync(f5) : null
+        ]);
+        skyboxFaces.push(...this._buildCrySkyboxFaces(t12, t34, t5));
+      }
+    }
+
+    let skydome = null;
+    if (activeTimeEnv.skydome_name) {
+      const domeXmlName = `${activeTimeEnv.skydome_name.split('.')[0].toLowerCase()}.xml`;
+      const xmlMatch = this.listEntries('.xml').find((e) => e.toLowerCase().endsWith(`/${domeXmlName}`) || e.toLowerCase() === domeXmlName);
+      if (xmlMatch) {
+        const decoded = await this.decodeXmlFromPakAsync(xmlMatch);
+        const paramsNode = decoded?.tree?.children?.find((c) => /skydome/i.test(c.tag))?.children?.find((c) => /params/i.test(c.tag));
+        const domeCgfPath = paramsNode?.attrs?.path?.replace(/\\/g, '/').toLowerCase();
+        if (domeCgfPath) {
+          onProgress?.(`MONTANDO SKYDOME: ${domeCgfPath.split('/').pop()}...`);
+          await this.locateAndMountMissingPaks([domeCgfPath], onProgress);
+          const domeMesh = await this.loadCgfFromPakAsync(domeCgfPath, 0.01);
+          if (domeMesh) {
+            const mtl = domeMesh.material || {};
+            const texRefs = [mtl.diffuseTex, mtl.emissiveTex].filter(Boolean);
+            await this.locateAndMountMissingPaks(texRefs, onProgress);
+            const allDds = this.listEntries('.dds');
+            const matBundle = await this.loadMaterialBundleForMesh(domeMesh, null, allDds);
+            skydome = { mesh: domeMesh, materialBundle: matBundle };
+          }
+        }
+      }
+    }
+
+    // 3. Dynamically resolve brush.lst instances near active camera
+    const worldProps = [];
+    const brushScene = await this.loadBrushScene(`${levelPrefix}/brush.lst`, 1.0);
+    if (brushScene && brushScene.instances.length > 0) {
+      const camPos = cameraPreset?.pos || [1177.31, 545.08, -251.31];
+      const maxBrushDist = 750.0;
+      const nearby = [];
+      for (let i = 0; i < brushScene.instances.length; i++) {
+        const inst = brushScene.instances[i];
+        const geomPath = String(brushScene.geoms[inst.geomIndex] || '').replace(/\\/g, '/').toLowerCase();
+        if (!geomPath) continue;
+        const dx = inst.modelMatrix[12] - camPos[0];
+        const dy = inst.modelMatrix[13] - camPos[1];
+        const dz = inst.modelMatrix[14] - camPos[2];
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist <= maxBrushDist) {
+          nearby.push({ inst, geomPath, dist });
+        }
+      }
+      // Also support scene where brush cluster sits elsewhere if none within 750m
+      const activeInstances = nearby.slice(0, 48);
+      if (activeInstances.length > 0) {
+        onProgress?.(`RESOLVENDO ${activeInstances.length} OBJETOS DE ${levelName.toUpperCase()}...`);
+        const uniqueGeoms = [...new Set(activeInstances.map((x) => x.geomPath))];
+        await this.locateAndMountMissingPaks(uniqueGeoms, onProgress);
+
+        const loadedGeoms = new Map();
+        const ddsToLocate = new Set();
+        for (const gp of uniqueGeoms) {
+          const mesh = await this.loadCgfFromPakAsync(gp, 0.01);
+          if (mesh) {
+            loadedGeoms.set(gp, mesh);
+            const mtl = mesh.material || {};
+            if (mtl.diffuseTex) ddsToLocate.add(mtl.diffuseTex);
+            if (mtl.normalTex) ddsToLocate.add(mtl.normalTex);
+            if (mtl.specularTex) ddsToLocate.add(mtl.specularTex);
+            if (mtl.emissiveTex) ddsToLocate.add(mtl.emissiveTex);
+          }
+        }
+        if (ddsToLocate.size > 0) {
+          onProgress?.('CARREGANDO TEXTURAS DDS DA CENA...');
+          await this.locateAndMountMissingPaks([...ddsToLocate], onProgress);
+        }
+        const allDds = this.listEntries('.dds');
+        const matBundles = new Map();
+        for (const [gp, mesh] of loadedGeoms.entries()) {
+          matBundles.set(gp, await this.loadMaterialBundleForMesh(mesh, null, allDds));
+        }
+
+        for (let idx = 0; idx < activeInstances.length; idx++) {
+          const { inst, geomPath } = activeInstances[idx];
+          const mesh = loadedGeoms.get(geomPath);
+          if (!mesh) continue;
+          const mb = matBundles.get(geomPath) || {};
+          const shader = String(mb.shaderName || mesh.material?.shaderName || '');
+          const opacity = mb.opacity ?? mesh.material?.opacity ?? 1.0;
+          const isTransparent =
+            opacity < 0.999 ||
+            (mb.diffuse && mb.diffuse.bcFormat === 4) ||
+            /deform|flicker|transparent|cloud/i.test(shader);
+          worldProps.push({
+            id: `brush_${inst.id}_${idx}`,
+            name: geomPath,
+            label: geomPath.split('/').pop(),
+            mesh,
+            materialBundle: mb,
+            modelMatrix: inst.modelMatrix,
+            unlit: /nolight|sky|aion_bg_/i.test(shader),
+            isTransparent,
+            depthWrite: !isTransparent,
+            alphaTest: mesh.material?.alphaTest || 0.0,
+            opacity
+          });
+        }
+      }
+    }
+
+    // 4. Dynamically resolve authentic Login BGM from Sounds/music if not yet mounted
+    const musicCandidates = ['sounds/music/login_bgm-main.ogg', 'sounds/music/login_bgm-light.ogg'];
+    await this.locateAndMountMissingPaks(musicCandidates, null);
+    const oggs = this.listEntries('.ogg');
+    const musicTrack =
+      oggs.find((e) => /login_bgm-main\.ogg$/i.test(e)) ||
+      oggs.find((e) => /login_bgm-light\.ogg$/i.test(e)) ||
+      null;
+
+    return {
+      levelName,
+      cameraPreset,
+      environmentLighting,
+      skyboxFaces,
+      skydome,
+      worldProps,
+      timeEnv: activeTimeEnv,
+      audioCatalog: {
+        uiClick: oggs.find((e) => /(?:^|\/)01open\.ogg$/i.test(e)) || oggs[0] || null,
+        musicTrack
+      }
     };
   }
 }

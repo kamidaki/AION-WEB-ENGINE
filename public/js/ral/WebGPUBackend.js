@@ -8,13 +8,13 @@ const WGSL_SHADER = /* wgsl */ `
 struct Uniforms {
   viewProjMatrix: mat4x4<f32>,
   modelMatrix: mat4x4<f32>,
-  sunDir: vec4<f32>,
-  sunColor: vec4<f32>,
-  ambientColor: vec4<f32>,
+  sunDir: vec4<f32>,          // xyz: sunDir, w: ignoreFog
+  sunColor: vec4<f32>,        // rgb: sunColor, w: opacity
+  ambientColor: vec4<f32>,    // rgb: ambientColor, w: alphaTest
   fogColor: vec4<f32>,
   params: vec4<f32>,          // x: fogDensity, y: hasTexture, z: specularStrength, w: shininess
   cameraPos: vec4<f32>,       // xyz: cameraPos, w: gamma
-  materialParams: vec4<f32>,  // x: normalStrength, y: specularMapGain, z: emissiveStrength, w: reserved
+  materialParams: vec4<f32>,  // x: normalStrength, y: specularMapGain, z: emissiveStrength, w: unlitMode
   materialFlags: vec4<f32>    // x: hasNormalMap, y: hasSpecularMap, z: hasEmissiveMap, w: diffuseGain
 };
 
@@ -79,8 +79,31 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let illumSample = textureSample(t_emissive, s_sampler, in.uv).rgb;
 
   if (u.params.y > 1.5) {
-    // Live native stream frame passthrough (already tone-mapped by CryEngine D3D9)
     return vec4<f32>(texColor.rgb, 1.0);
+  }
+
+  let outAlpha = clamp(texColor.a * u.sunColor.w, 0.0, 1.0);
+  if (u.ambientColor.w > 0.0 && outAlpha < u.ambientColor.w) {
+    discard;
+  }
+
+  let dist = length(in.worldPos - u.cameraPos.xyz);
+  let fogMixWeight = clamp(1.0 - u.sunDir.w, 0.0, 1.0);
+  let fogFactor = mix(1.0, clamp(exp(-dist * u.params.x), 0.0, 1.0), fogMixWeight);
+  let fogLinear = pow(max(u.fogColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+
+  // Unlit CryEngine NoLight / SkyBox / SkyDome / Billboard mode
+  if (u.materialParams.w > 0.5) {
+    let baseUnlitLinear = pow(max(texColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)) * max(u.materialFlags.w, 1.0);
+    let glowBoost = 1.0 + max(u.materialParams.z, 0.0) * 0.25;
+    let unlitFogged = mix(fogLinear, baseUnlitLinear * glowBoost, fogFactor);
+    if (u.materialParams.w > 1.5) {
+      let invGammaU = 1.0 / max(u.cameraPos.w, 2.2);
+      return vec4<f32>(pow(clamp(unlitFogged, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(invGammaU)), outAlpha);
+    }
+    let mappedUnlit = acesToneMap(unlitFogged);
+    let invGammaU = 1.0 / max(u.cameraPos.w, 2.2);
+    return vec4<f32>(pow(mappedUnlit, vec3<f32>(invGammaU)), outAlpha);
   }
 
   if (u.materialFlags.x > 0.5) {
@@ -132,9 +155,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   var litLinear = (ambient + diffuse) * baseLinear + specular * 0.35 + emissive;
 
   // CryEngine Atmospheric Distance & Height Fog
-  let dist = length(in.worldPos - u.cameraPos.xyz);
-  let fogFactor = clamp(exp(-dist * u.params.x), 0.0, 1.0);
-  let fogLinear = pow(max(u.fogColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
   litLinear = mix(fogLinear, litLinear, fogFactor);
 
   // ACES Filmic Tone Mapping + Gamma Correction back to sRGB
@@ -142,7 +162,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let invGamma = 1.0 / max(u.cameraPos.w, 2.2);
   let finalSrgb = pow(mapped, vec3<f32>(invGamma));
 
-  return vec4<f32>(finalSrgb, texColor.a);
+  return vec4<f32>(finalSrgb, outAlpha);
 }
 `;
 
@@ -251,6 +271,14 @@ export class WebGPUBackend extends IRenderBackend {
       addressModeV: 'repeat',
       maxAnisotropy: 16
     });
+    this.clampSampler = this.device.createSampler({
+      magFilter: 'linear',
+      minFilter: 'linear',
+      mipmapFilter: 'linear',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+      maxAnisotropy: 16
+    });
 
     // Ring buffer of 256-byte aligned uniform slots so multiple draws in one frame never overwrite each other
     this.uniformBuffer = this.device.createBuffer({
@@ -280,8 +308,7 @@ export class WebGPUBackend extends IRenderBackend {
 
   _createPipeline() {
     const shaderModule = this.device.createShaderModule({ code: WGSL_SHADER });
-
-    this.pipeline = this.device.createRenderPipeline({
+    const baseDesc = {
       layout: 'auto',
       vertex: {
         module: shaderModule,
@@ -319,9 +346,22 @@ export class WebGPUBackend extends IRenderBackend {
       primitive: {
         topology: 'triangle-list',
         cullMode: 'none'
-      },
+      }
+    };
+
+    this.pipeline = this.device.createRenderPipeline({
+      ...baseDesc,
       depthStencil: {
         depthWriteEnabled: true,
+        depthCompare: 'less-equal',
+        format: 'depth24plus'
+      }
+    });
+
+    this.transparentPipeline = this.device.createRenderPipeline({
+      ...baseDesc,
+      depthStencil: {
+        depthWriteEnabled: false,
         depthCompare: 'less-equal',
         format: 'depth24plus'
       }
@@ -466,6 +506,7 @@ export class WebGPUBackend extends IRenderBackend {
       });
 
       this.currentPass.setPipeline(this.pipeline);
+      this._activePipeline = this.pipeline;
     } catch (e) {
       console.warn('[WebGPUBackend] beginFrame notice:', e.message);
       this.currentPass = null;
@@ -475,6 +516,14 @@ export class WebGPUBackend extends IRenderBackend {
   drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture) {
     if (this.disposed || !this.currentPass) return;
 
+    const targetPipeline = (lighting.depthWrite === false && this.transparentPipeline)
+      ? this.transparentPipeline
+      : this.pipeline;
+    if (targetPipeline && targetPipeline !== this._activePipeline) {
+      this.currentPass.setPipeline(targetPipeline);
+      this._activePipeline = targetPipeline;
+    }
+
     const slot = this.drawSlotIndex < MAX_DRAWS_PER_FRAME ? this.drawSlotIndex++ : (MAX_DRAWS_PER_FRAME - 1);
     const byteOffset = slot * UNIFORM_STRIDE;
 
@@ -483,23 +532,23 @@ export class WebGPUBackend extends IRenderBackend {
     uData.set(viewProjMatrix, 0); // 0..15
     uData.set(modelMatrix, 16);   // 16..31
 
-    // sunDir
+    // sunDir (w: ignoreFog)
     uData[32] = lighting.sunDir[0];
     uData[33] = lighting.sunDir[1];
     uData[34] = lighting.sunDir[2];
-    uData[35] = 0.0;
+    uData[35] = Number(lighting.ignoreFog || 0.0);
 
-    // sunColor
+    // sunColor (w: opacity)
     uData[36] = lighting.sunColor[0];
     uData[37] = lighting.sunColor[1];
     uData[38] = lighting.sunColor[2];
-    uData[39] = 1.0;
+    uData[39] = Number.isFinite(lighting.opacity) ? lighting.opacity : 1.0;
 
-    // ambientColor
+    // ambientColor (w: alphaTest)
     uData[40] = lighting.ambientColor[0];
     uData[41] = lighting.ambientColor[1];
     uData[42] = lighting.ambientColor[2];
-    uData[43] = 1.0;
+    uData[43] = Number(lighting.alphaTest || 0.0);
 
     // fogColor
     uData[44] = lighting.fogColor[0];
@@ -530,17 +579,17 @@ export class WebGPUBackend extends IRenderBackend {
     uData[54] = camPos[2];
     uData[55] = lighting.gamma ?? 2.2;
 
-    // materialParams (x: normalStrength, y: specularMapGain, z: emissiveStrength, w: 0)
+    // materialParams (x: normalStrength, y: specularMapGain, z: emissiveStrength, w: unlitMode)
     uData[56] = (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85;
     uData[57] = (isMatBundle && Number.isFinite(texture.specularGain)) ? texture.specularGain : 1.8;
     uData[58] = (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : (lighting.emissiveStrength ?? 0.85);
-    uData[59] = 0.0;
+    uData[59] = Number(lighting.unlitMode || 0.0);
 
     // materialFlags (x: hasNormal, y: hasSpecular, z: hasEmissive, w: diffuseGain)
     uData[60] = normalTex ? 1.0 : 0.0;
     uData[61] = specularTex ? 1.0 : 0.0;
     uData[62] = emissiveTex ? 1.0 : 0.0;
-    uData[63] = 1.0;
+    uData[63] = Number.isFinite(lighting.diffuseGain) ? lighting.diffuseGain : 1.0;
 
     this.device.queue.writeBuffer(this.uniformBuffer, byteOffset, uData);
 
@@ -552,12 +601,13 @@ export class WebGPUBackend extends IRenderBackend {
     const normView = viewOf(normalTex, this.dummyNormalView || this.dummyTextureView || this.dummyTexture.createView());
     const specView = viewOf(specularTex, this.dummyTextureView || this.dummyTexture.createView());
     const illumView = viewOf(emissiveTex, this.dummyBlackView || this.dummyTextureView || this.dummyTexture.createView());
+    const activeSampler = (diffuseTex && diffuseTex._clampUv && this.clampSampler) ? this.clampSampler : this.defaultSampler;
 
     const bindGroup = this.device.createBindGroup({
-      layout: this.pipeline.getBindGroupLayout(0),
+      layout: (targetPipeline || this.pipeline).getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.uniformBuffer, offset: byteOffset, size: UNIFORM_STRIDE } },
-        { binding: 1, resource: this.defaultSampler },
+        { binding: 1, resource: activeSampler },
         { binding: 2, resource: texView },
         { binding: 3, resource: normView },
         { binding: 4, resource: specView },

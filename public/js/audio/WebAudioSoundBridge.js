@@ -192,12 +192,12 @@ export class WebAudioSoundBridge {
   }
 
   async _executePlayMusic(cmd) {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    if (ctx.state !== 'running') {
+    if (!this.isSupported()) return;
+    if (!this.ctx || this.ctx.state !== 'running') {
       this.pendingMusicCmd = cmd;
       return;
     }
+    const ctx = this.ctx;
     this.stopMusic();
     const buf = await this._loadAudioBuffer(cmd.path);
     if (!buf || ctx.state !== 'running') return;

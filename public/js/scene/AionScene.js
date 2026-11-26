@@ -149,6 +149,11 @@ export class AionScene {
     this.wasmCharHomeCenterY = 0;
     this.wasmCharBaseBounds = null;
     this.wasmAudioCatalog = null;
+    this.wasmCameraPreset = null;
+    this.wasmSkyboxItems = [];
+    this.wasmSkydomeItems = [];
+    this._wasmParallaxX = 0;
+    this._wasmParallaxY = 0;
     this.wasmAnimTimeSec = 0.0;
     this.wasmAnimDuration = 5.0;
     this.wasmAnimEnabled = true;
@@ -414,6 +419,41 @@ export class AionScene {
   }
 
   _updateCameraMatrices(width, height) {
+    const aspect = Math.max(1, width) / Math.max(1, height);
+
+    if (this.wasmCameraPreset && Array.isArray(this.wasmCameraPreset.pos) && Array.isArray(this.wasmCameraPreset.dir)) {
+      const cp = this.wasmCameraPreset;
+      const eyeX = cp.pos[0];
+      const eyeY = cp.pos[1];
+      const eyeZ = cp.pos[2];
+      const dx = cp.dir[0];
+      const dy = cp.dir[1];
+      const dz = cp.dir[2];
+
+      // Subtle atmospheric camera drift on fixed CryEngine Login CameraSource
+      const driftAz = this._wasmParallaxX || 0;
+      const driftEl = this._wasmParallaxY || 0;
+      const lookX = eyeX + (dx * Math.cos(driftAz) - dz * Math.sin(driftAz)) * 100.0;
+      const lookY = eyeY + (dy + driftEl) * 100.0;
+      const lookZ = eyeZ + (dx * Math.sin(driftAz) + dz * Math.cos(driftAz)) * 100.0;
+
+      this.target[0] = lookX;
+      this.target[1] = lookY;
+      this.target[2] = lookZ;
+      if (this.lighting) {
+        this.lighting.cameraPos = [eyeX, eyeY, eyeZ];
+      }
+
+      const rawFov = cp.fovRad || (60.0 * Math.PI / 180.0);
+      const vFov = cp.fovIsHorizontal
+        ? Math.max(0.45, Math.min(1.65, 2.0 * Math.atan(Math.tan(rawFov * 0.5) / Math.max(0.5, aspect))))
+        : rawFov;
+      Mat4.perspective(this.projMatrix, vFov, aspect, cp.near || 0.5, cp.far || 6000.0);
+      Mat4.lookAt(this.viewMatrix, [eyeX, eyeY, eyeZ], this.target, [0, 1, 0]);
+      Mat4.multiply(this.viewProjMatrix, this.projMatrix, this.viewMatrix);
+      return;
+    }
+
     const azRad = this.azimuth * (Math.PI / 180.0);
     const elRad = this.elevation * (Math.PI / 180.0);
     // Camera target tracks character position in 3D world
@@ -435,7 +475,6 @@ export class AionScene {
       }
     }
 
-    const aspect = Math.max(1, width) / Math.max(1, height);
     Mat4.perspective(this.projMatrix, 55.0 * (Math.PI / 180.0), aspect, 0.5, 600.0);
     Mat4.lookAt(this.viewMatrix, [eyeX, eyeY, eyeZ], this.target, [0, 1, 0]);
     Mat4.multiply(this.viewProjMatrix, this.projMatrix, this.viewMatrix);
@@ -1224,6 +1263,10 @@ export class AionScene {
     terrainGroundY = null,
     animationSystem = null,
     worldProps = null,
+    skyboxFaces = null,
+    skydome = null,
+    cameraPreset = null,
+    environmentLighting = null,
     fontNameplateTex = null,
     audioCatalog = null,
     cgfMesh = null,
@@ -1231,16 +1274,62 @@ export class AionScene {
     materialBundle = null
   } = {}) {
     this.wasmSceneItems = [];
+    this.wasmSkyboxItems = [];
+    this.wasmSkydomeItems = [];
     this.wasmTerrainMesh = terrain || this.wasmTerrainMesh;
     this.wasmAudioCatalog = audioCatalog || this.wasmAudioCatalog;
+    this.wasmCameraPreset = cameraPreset || null;
+
+    if (environmentLighting) {
+      this.lighting = {
+        ...this.lighting,
+        ...environmentLighting
+      };
+    }
+
     if (!this.wasmCameraInitialized) {
       this.azimuth = 26.0;
       this.elevation = 16.0;
       this.distance = 6.5;
       this.charPos = [0, 0, 0];
-      this.wasmAutoRotate = true;
+      this.wasmAutoRotate = !cameraPreset;
       this.wasmCameraInitialized = true;
       this._bindWasmOrbitControls();
+    } else if (cameraPreset) {
+      this.wasmAutoRotate = false;
+    }
+
+    if (Array.isArray(skyboxFaces)) {
+      for (const face of skyboxFaces) {
+        if (!face?.vertices || !face?.indices) continue;
+        this.wasmSkyboxItems.push({
+          id: face.id || 'skybox_face',
+          name: face.id || 'skybox_face',
+          vertices: face.vertices,
+          indices: face.indices,
+          materialDescs: face.texture ? { diffuse: face.texture } : null,
+          modelMatrix: Mat4.create(),
+          unlit: true,
+          depthWrite: false,
+          ignoreFog: 1.0,
+          opacity: 1.0
+        });
+      }
+    }
+
+    if (skydome?.mesh?.vertices && skydome?.mesh?.indices) {
+      this.wasmSkydomeItems.push({
+        id: 'wasm_skydome',
+        name: skydome.mesh.name || 'skydome.cgf',
+        vertices: skydome.mesh.vertices,
+        indices: skydome.mesh.indices,
+        materialDescs: skydome.materialBundle || null,
+        modelMatrix: Mat4.create(),
+        unlit: true,
+        depthWrite: false,
+        ignoreFog: 0.72,
+        opacity: 0.92
+      });
     }
 
     let groundY = Number.isFinite(terrainGroundY) ? terrainGroundY : 0;
@@ -1280,6 +1369,11 @@ export class AionScene {
           specShininess: prop.materialBundle?.specShininess ?? prop.mesh.material?.specShininess ?? 32.0,
           selfIllum: prop.materialBundle?.selfIllum ?? prop.mesh.material?.selfIllum ?? 0.0,
           modelMatrix: prop.modelMatrix || Mat4.create(),
+          unlit: Boolean(prop.unlit),
+          isTransparent: Boolean(prop.isTransparent),
+          depthWrite: prop.depthWrite !== undefined ? prop.depthWrite : !prop.isTransparent,
+          alphaTest: Number(prop.alphaTest || 0.0),
+          opacity: Number.isFinite(prop.opacity) ? prop.opacity : 1.0,
           isProp: true,
           isTerrain: false
         });
@@ -1441,6 +1535,16 @@ export class AionScene {
       this.wasmClient?.feedMouseButton?.(e.button, true, (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 16 : 0));
     });
     window.addEventListener('mousemove', (e) => {
+      if (this.engineMode === 'WASM_CRYENGINE' && this.wasmCameraPreset) {
+        const r = this.canvas?.getBoundingClientRect ? this.canvas.getBoundingClientRect() : null;
+        if (r && r.width > 0 && r.height > 0) {
+          const nx = ((e.clientX - r.left) / r.width) * 2.0 - 1.0;
+          const ny = ((e.clientY - r.top) / r.height) * 2.0 - 1.0;
+          this._wasmParallaxX = Math.max(-0.014, Math.min(0.014, nx * 0.012));
+          this._wasmParallaxY = Math.max(-0.010, Math.min(0.010, -ny * 0.008));
+        }
+        return;
+      }
       if (this.engineMode !== 'WASM_CRYENGINE') return;
       const isLocked = typeof document !== 'undefined' && document.pointerLockElement === this.canvas;
       if (isLocked) {
@@ -1478,42 +1582,50 @@ export class AionScene {
   }
 
   _uploadWasmGpuResources() {
-    if (!this.backend || !Array.isArray(this.wasmSceneItems)) return;
+    if (!this.backend) return;
     let totalVerts = 0;
-    const uploadTex = (desc) => (desc && typeof this.backend.createRawTexture === 'function')
-      ? this.backend.createRawTexture(desc)
-      : null;
+    const texGpuCache = new WeakMap();
+    const uploadTex = (desc) => {
+      if (!desc || typeof this.backend.createRawTexture !== 'function') return null;
+      if (texGpuCache.has(desc)) return texGpuCache.get(desc);
+      const gpuTex = this.backend.createRawTexture(desc);
+      texGpuCache.set(desc, gpuTex);
+      return gpuTex;
+    };
 
-    for (const item of this.wasmSceneItems) {
-      try {
-        const gpuVertexBuffer = this.backend.createBuffer('vertex', item.vertices, item.bufferUsage || 'static');
-        const gpuIndexBuffer = this.backend.createBuffer('index', item.indices, 'static');
-        item.gpuMesh = {
-          vertexCount: Math.floor(item.vertices.length / 8),
-          indexCount: item.indices.length,
-          indexType: 32,
-          gpuVertexBuffer,
-          gpuIndexBuffer
-        };
-        const md = item.materialDescs || {};
-        const diffuse = uploadTex(md.diffuse || item.textureDesc);
-        const normal = uploadTex(md.normal);
-        const specular = uploadTex(md.specular);
-        const emissive = uploadTex(md.emissive);
-        item.gpuTexture = diffuse;
-        item.gpuMaterial = (diffuse || normal || specular || emissive)
-          ? {
-              diffuse,
-              normal,
-              specular,
-              emissive,
-              normalStrength: item.isTerrain ? 0.5 : 0.9,
-              emissiveStrength: item.selfIllum > 0 ? item.selfIllum : 0.75
-            }
-          : null;
-        totalVerts += item.gpuMesh.vertexCount;
-      } catch (err) {
-        console.warn(`[AionScene] WASM GPU upload error for ${item.name}:`, err?.message || err);
+    const allLists = [this.wasmSkyboxItems || [], this.wasmSkydomeItems || [], this.wasmSceneItems || []];
+    for (const itemList of allLists) {
+      for (const item of itemList) {
+        try {
+          const gpuVertexBuffer = this.backend.createBuffer('vertex', item.vertices, item.bufferUsage || 'static');
+          const gpuIndexBuffer = this.backend.createBuffer('index', item.indices, 'static');
+          item.gpuMesh = {
+            vertexCount: Math.floor(item.vertices.length / 8),
+            indexCount: item.indices.length,
+            indexType: 32,
+            gpuVertexBuffer,
+            gpuIndexBuffer
+          };
+          const md = item.materialDescs || {};
+          const diffuse = uploadTex(md.diffuse || item.textureDesc);
+          const normal = uploadTex(md.normal);
+          const specular = uploadTex(md.specular);
+          const emissive = uploadTex(md.emissive);
+          item.gpuTexture = diffuse;
+          item.gpuMaterial = (diffuse || normal || specular || emissive)
+            ? {
+                diffuse,
+                normal,
+                specular,
+                emissive,
+                normalStrength: item.isTerrain ? 0.5 : 0.9,
+                emissiveStrength: item.selfIllum > 0 ? item.selfIllum : 0.75
+              }
+            : null;
+          totalVerts += item.gpuMesh.vertexCount;
+        } catch (err) {
+          console.warn(`[AionScene] WASM GPU upload error for ${item.name}:`, err?.message || err);
+        }
       }
     }
     this.metrics.vertexCount = totalVerts;
@@ -1758,7 +1870,8 @@ export class AionScene {
         gamma: 2.2
       };
 
-      const renderLists = [this.wasmSceneItems || [], this.wasmRemoteItems || []];
+      const opaqueItems = [];
+      const transparentItems = [];
       const dyChar = this.wasmCharHomeCenterY ? (this.charPos[1] - this.wasmCharHomeCenterY) : 0;
       const yawC = Math.cos(this.charRotY || 0);
       const yawS = Math.sin(this.charRotY || 0);
@@ -1768,6 +1881,66 @@ export class AionScene {
       const bS = Math.sin(billYaw);
 
       let totalDrawCalls = 0;
+
+      // 1. Render SkyBox (centered on eye, depthWrite=false, unlit)
+      for (let i = 0; i < (this.wasmSkyboxItems?.length || 0); i++) {
+        const sb = this.wasmSkyboxItems[i];
+        if (!sb.gpuMesh) continue;
+        sb.modelMatrix[12] = eyeCam[0];
+        sb.modelMatrix[13] = eyeCam[1];
+        sb.modelMatrix[14] = eyeCam[2];
+        this.backend.drawIndexed(
+          sb.gpuMesh,
+          sb.modelMatrix,
+          this.viewProjMatrix,
+          {
+            ...wasmLighting,
+            fogDensity: 0.0,
+            ignoreFog: 1.0,
+            unlitMode: 2.0,
+            depthWrite: false,
+            opacity: 1.0,
+            alphaTest: 0.0,
+            hasTexture: sb.gpuTexture ? 1.0 : 0.0
+          },
+          sb.gpuMaterial || sb.gpuTexture || null
+        );
+        totalDrawCalls++;
+      }
+
+      // 2. Render SkyDome (gently rotating horizon clouds around eye, depthWrite=false, unlit)
+      const skyAngle = animNow * 0.000012;
+      const sc = Math.cos(skyAngle);
+      const ss = Math.sin(skyAngle);
+      for (let i = 0; i < (this.wasmSkydomeItems?.length || 0); i++) {
+        const sd = this.wasmSkydomeItems[i];
+        if (!sd.gpuMesh) continue;
+        const m = sd.modelMatrix;
+        m[0] = sc;  m[2] = -ss;
+        m[8] = ss;  m[10] = sc;
+        m[12] = eyeCam[0];
+        m[13] = eyeCam[1] - 45.0;
+        m[14] = eyeCam[2];
+        this.backend.drawIndexed(
+          sd.gpuMesh,
+          m,
+          this.viewProjMatrix,
+          {
+            ...wasmLighting,
+            ignoreFog: 0.75,
+            unlitMode: 2.0,
+            depthWrite: false,
+            opacity: sd.opacity ?? 0.92,
+            alphaTest: 0.0,
+            hasTexture: sd.gpuTexture ? 1.0 : 0.0
+          },
+          sd.gpuMaterial || sd.gpuTexture || null
+        );
+        totalDrawCalls++;
+      }
+
+      // 3. Prepare opaque & transparent world items
+      const renderLists = [this.wasmSceneItems || [], this.wasmRemoteItems || []];
       for (const items of renderLists) {
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
@@ -1798,6 +1971,23 @@ export class AionScene {
               m[15] = 1;
             }
           }
+          if (item.isTransparent || item.depthWrite === false) {
+            const dx = item.modelMatrix[12] - eyeCam[0];
+            const dy = item.modelMatrix[13] - eyeCam[1];
+            const dz = item.modelMatrix[14] - eyeCam[2];
+            item._sortDistSq = dx * dx + dy * dy + dz * dz;
+            transparentItems.push(item);
+          } else {
+            opaqueItems.push(item);
+          }
+        }
+      }
+
+      transparentItems.sort((a, b) => (b._sortDistSq || 0) - (a._sortDistSq || 0));
+
+      for (const bucket of [opaqueItems, transparentItems]) {
+        for (let i = 0; i < bucket.length; i++) {
+          const item = bucket[i];
           this.backend.drawIndexed(
             item.gpuMesh,
             item.modelMatrix,
@@ -1807,6 +1997,10 @@ export class AionScene {
               specularStrength: item.specLevel ?? wasmLighting.specularStrength ?? 0.32,
               shininess: item.specShininess ?? wasmLighting.shininess ?? 36.0,
               emissiveStrength: item.selfIllum ?? 0.75,
+              unlitMode: item.unlit ? 2.0 : 0.0,
+              depthWrite: item.depthWrite !== false,
+              alphaTest: Number(item.alphaTest || 0.0),
+              opacity: Number.isFinite(item.opacity) ? item.opacity : 1.0,
               hasTexture: item.gpuTexture ? 1.0 : 0.0
             },
             item.gpuMaterial || item.gpuTexture || null

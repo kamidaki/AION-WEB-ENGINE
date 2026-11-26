@@ -860,6 +860,29 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && pathname === '/api/vfs/locate') {
+    const reqPath = String(parsedUrl.searchParams.get('path') || '').trim();
+    const langParam = String(parsedUrl.searchParams.get('lang') || '').trim() || null;
+    const resLoc = clientVfsService.locateVirtualPaths(getClientRootPath(), reqPath ? [reqPath] : [], langParam);
+    sendJson(res, 200, resLoc);
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/vfs/locate') {
+    try {
+      const body = await parseJsonBody(req);
+      const resLoc = clientVfsService.locateVirtualPaths(
+        getClientRootPath(),
+        Array.isArray(body?.paths) ? body.paths : [],
+        body?.lang || null
+      );
+      sendJson(res, 200, resLoc);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err.message });
+    }
+    return;
+  }
+
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/vfs/file') {
     const relPath = String(parsedUrl.searchParams.get('path') || '').trim();
     const match = clientVfsService.resolveLooseFile(getClientRootPath(), relPath);

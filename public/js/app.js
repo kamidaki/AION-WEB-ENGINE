@@ -977,9 +977,25 @@ class AionApp {
       this._setProgress(75, 'INICIALIZANDO AION WEB ENGINE (WEBASSEMBLY)...');
       this.wasmClient = new CryEngineWasmClient({ assetCache });
       const sceneData = await this.wasmClient.discoverAndMountClientPaks((msg) => {
-        this._setProgress(86, msg);
+        this._setProgress(84, msg);
       });
-      this.wasmSceneState = sceneData;
+      let loginScene = {};
+      try {
+        loginScene = await this.wasmClient.loadLevelSceneAssets('login', (msg) => {
+          this._setProgress(92, msg);
+        });
+      } catch (lvlErr) {
+        console.warn('[AION WEB PORT] Level scene load notice:', lvlErr?.message || lvlErr);
+      }
+      const mergedSceneData = {
+        ...sceneData,
+        ...loginScene,
+        audioCatalog: {
+          ...(sceneData.audioCatalog || {}),
+          ...(loginScene.audioCatalog || {})
+        }
+      };
+      this.wasmSceneState = mergedSceneData;
 
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
         sessionId: 'wasm_local',
@@ -991,7 +1007,20 @@ class AionApp {
         onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
       });
       window.scene = this.scene;
-      this.scene.setWasmSceneData(sceneData);
+      this.scene.setWasmSceneData(mergedSceneData);
+
+      // Unlock WebAudio & queue authentic Login BGM without triggering browser autoplay warnings
+      if (!this._audioGestureBound && typeof window !== 'undefined') {
+        this._audioGestureBound = true;
+        const unlockAudio = () => {
+          this.scene?.soundBridge?.unlock?.().catch(() => {});
+        };
+        window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+        window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
+      }
+      if (mergedSceneData.audioCatalog?.musicTrack) {
+        this.wasmClient.playMusic(mergedSceneData.audioCatalog.musicTrack, 0.48, true);
+      }
 
       if (!this.protocolClient && this.wasmClient) {
         this.protocolClient = new AionProtocolClient(this.wasmClient, {

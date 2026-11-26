@@ -54,7 +54,7 @@ export class IRenderBackend {
    * Uploads raw decoded or block-compressed (BC1/BC2/BC3 / S3TC) texture bytes from
    * CryEngine WASM memory directly into WebGPU or WebGL 2 without DOM Image encoding.
    */
-  createRawTexture({ width, height, bcFormat = 0, bcBytesPerRow = 0, bcData = null, rgbaData = null }) {
+  createRawTexture({ width, height, bcFormat = 0, bcBytesPerRow = 0, bcData = null, rgbaData = null, clamp = false }) {
     if (!width || !height) {
       throw new Error('createRawTexture() requires non-zero width and height');
     }
@@ -93,6 +93,7 @@ export class IRenderBackend {
               { offset: 0, bytesPerRow: bpr, rowsPerImage: blocksH },
               [alignedWidth, alignedHeight, 1]
             );
+            tex._clampUv = Boolean(clamp);
             tex._cachedView = tex.createView();
             if (this.allocatedTextures) this.allocatedTextures.add(tex);
             return tex;
@@ -116,6 +117,7 @@ export class IRenderBackend {
         { offset: 0, bytesPerRow: width * 4, rowsPerImage: height },
         [width, height, 1]
       );
+      tex._clampUv = Boolean(clamp);
       tex._cachedView = tex.createView();
       if (this.allocatedTextures) this.allocatedTextures.add(tex);
       return tex;
@@ -125,8 +127,9 @@ export class IRenderBackend {
       const gl = this.gl;
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      const wrapMode = clamp ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapMode);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapMode);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
       const s3tc = this.extS3tc || (typeof gl.getExtension === 'function'
