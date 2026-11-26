@@ -6,10 +6,10 @@
 ## 1. Estrutura Real do Repositorio
 
 - `engine-wasm/`: runtime C/C++ WebAssembly (`AION WEB ENGINE`, Emscripten/Clang via `CMakeLists.txt` + PAL Web) gerando `public/wasm/aion_cryengine.wasm` e `aion_cryengine.js`.
-- `public/`: cliente Web (`AION WEB PORT` — HTML, JS ESM, `js/wasm/CryEngineWasmClient.js`, `js/ral/WebGPUBackend.js`, `js/ral/WebGL2Backend.js`, `js/net/AionProtocolClient.js`, `js/ui/AionGameUiOverlay.js`, `js/audio/WebAudioSoundBridge.js`, `js/storage/AssetCache.js`, `js/scene/AionScene.js`).
-- `server/`: servidor Node.js HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), seguranca e fila (`SessionManager.js`, `SecurityShield.js`, `GeoIPService.js`), detector de perfil multi-versao (`ClientProfileDetector.js`) e ferramentas offline (`PakExtractor.py`).
+- `public/`: cliente Web (`AION WEB PORT` — HTML, JS ESM, `js/wasm/CryEngineWasmClient.js`, `js/ral/WebGPUBackend.js`, `js/ral/WebGL2Backend.js`, `js/net/AionProtocolClient.js`, `js/net/WebCompatibilityAdapter.js`, `js/profiles/EngineProfileRegistry.js`, `js/ui/CryUiRenderer.js`, `js/audio/WebAudioSoundBridge.js`, `js/storage/AssetCache.js`, `js/scene/AionScene.js`).
+- `server/`: servidor Node.js HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), VFS e configs reais do cliente (`ClientVfsService.js`), seguranca e fila (`SessionManager.js`, `SecurityShield.js`, `GeoIPService.js`), detector de perfil multi-versao (`ClientProfileDetector.js`) e `GitHubUpdater.js`.
 - `launcher/`: orquestrador desktop (`Aion Web Port.exe`) em Rust (`eframe/egui`) para controle do servidor Node, firewall e `.env` (sem captura de video ou spawn de `Aion.bin`).
-- `tests/`: suite Node.js (`node --test --test-concurrency=1 tests` / `npm test`) com `156/156` casos aprovados em `6` suites.
+- `tests/`: suite Node.js (`node --test --test-concurrency=1 tests` / `npm test`) e testes unitarios Rust (`cargo test --manifest-path launcher/Cargo.toml`).
 - `docs/`: documentacao canonica reorientada baseada em evidencias.
 
 ## 2. Fontes Oficiais da Engine e Cliente de Referencia

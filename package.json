@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/server.js",
     "extract": "python server/PakExtractor.py",
-    "test": "node --test tests",
+    "test": "node --test --test-concurrency=1 tests",
     "test:botw": "node --test tests/botw_interaction_audit_suite.test.js",
     "test:security": "node --test tests/session_security.test.js",
     "test:graphics": "node --test tests/graphics_backends.test.js",

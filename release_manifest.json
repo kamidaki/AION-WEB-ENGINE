@@ -1,17 +1,16 @@
 {
   "version": "1.2.4",
   "tag": "webport-v1.2.4",
-  "releaseDate": "2026-11-26T21:05:24.495Z",
+  "releaseDate": "2026-11-26T23:21:07.075Z",
   "channel": "stable",
   "minUpdaterVersion": "1.0.0",
   "files": {
-    "Aion Web Port.exe": "7a5b5bda71dd5721989bf1f48ac46b44396561558d81d729ec46092f42a9d224",
-    "Aion.Web.Port.exe": "7a5b5bda71dd5721989bf1f48ac46b44396561558d81d729ec46092f42a9d224",
-    "aion_bridge.exe": "621a8ec98ac81c9041d1cb4610b8adc184866e379b5d972f3e87f9e75657cafb",
-    "AION-WEB-ENGINE-v1.2.4-windows-x64.zip": "1de937e2e99ee6e504e07417a98b8b0845102a5177791ea905b1ac556e2be280"
+    "Aion Web Port.exe": "f35567a2b4e0fef54aa23358aa0f666588fad9f260de3409905cee8cdacd1644",
+    "Aion.Web.Port.exe": "f35567a2b4e0fef54aa23358aa0f666588fad9f260de3409905cee8cdacd1644",
+    "AION-WEB-ENGINE-v1.2.4-windows-x64.zip": "12004e5f04204bf8332b8a79da157baed91657b64a2f7703078769dbb1475ecb"
   },
   "compatibility": {
     "minNodeVersion": "18.0.0",
-    "targetClient": "Aion Classic 5.0 / Aion 4.8 (Lost Academy)"
+    "targetClient": "AION Multi-Version (Base inicial: Classic 5.0)"
   }
 }

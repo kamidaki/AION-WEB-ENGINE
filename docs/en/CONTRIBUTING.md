@@ -17,7 +17,7 @@
 > **MANDATORY READING BEFORE SUBMITTING ANY CODE OR PULL REQUEST:**  
 > 1. **NO TECHNICAL SUPPORT WILL BE PROVIDED:** This project is provided strictly *AS-IS* for testing and study (see [`SUPPORT.md`](./SUPPORT.md)).  
 > 2. **OFFICIAL CONTRIBUTION LANGUAGE IS PORTUGUESE (PT-BR):** In accordance with project governance (Phase 8), all contributions, commit messages, issues, and PR descriptions must be written in **Brazilian Portuguese**. Submissions in other languages will be rejected.  
-> 3. **THE BROWSER PORT IS THE REFERENCE ARCHITECTURE:** External emulators and clients must adapt to the Port, never the other way around. Pull Requests modifying core architecture for private third-party emulators are strictly prohibited.  
+> 3. **THE AION WEB PORT IS THE REFERENCE ARCHITECTURE:** External emulators and clients must adapt to the Port, never the other way around. Pull Requests modifying core architecture for private third-party emulators are strictly prohibited.  
 > 4. **IMMEDIATE REJECTION OF INCOMPLETE PRs:** Any Pull Request submitted without verified test output (`npm test` 100% passed), without complying with the **Minimal Commit Rule**, containing emojis or ASCII art, or omitting the contributor's Discord username in the commit will be **closed and rejected immediately without review**.
 
 <p align="center">
@@ -56,7 +56,7 @@ sequenceDiagram
 | # | Mandatory Rule | Technical Audit Requirement |
 | :---: | :--- | :--- |
 | **01** | **Strict Prohibition of Untested Code** | Never submit untested commits. Every PR must include verified test logs proving `npm test` passed 100%. |
-| **02** | **The Port is the Architectural Reference** | External emulators must adapt to the Browser Port. PRs adapting core engine architecture for single-user emulators are forbidden. |
+| **02** | **The Port is the Architectural Reference** | External emulators must adapt to **AION WEB PORT**. PRs adapting core engine architecture for single-user emulators are forbidden. |
 | **03** | **Official Language in Portuguese (PT-BR)** | All commit titles, comments, PR descriptions, and technical interactions must be written in Brazilian Portuguese. |
 | **04** | **Mandatory Discord Username in Commit** | Include `Discord-User: @your_username` in the commit message footer and PR template to unlock Discord chat permissions after merge. |
 | **05** | **Atomic Scope & Minimal Commit Rule** | Commits must contain strictly the smallest effective changes necessary to address the specific issue. Speculative modifications or large-scale rewrites are forbidden. |
