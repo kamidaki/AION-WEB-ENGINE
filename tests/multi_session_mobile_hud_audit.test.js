@@ -25,45 +25,19 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
 
   // =========================================================================
-  // 1. Splash Screen & Popup Window Monitor Suppression
+  // 1 & 2. Browser-Native WASM Execution & Streaming Elimination
   // =========================================================================
-  await t.test('1. Splash Window Suppression: C++ and Python bridge suppress splash/popups off-monitor', () => {
-    const bridgeCppPath = path.join(ROOT_DIR, 'server', 'native', 'aion_bridge.cpp');
-    const bridgeCpp = fs.readFileSync(bridgeCppPath, 'utf-8');
+  await t.test('1. Zero Streaming Removal: Legacy native bridge, AionHostEngine, and LIVE_GAME purged', () => {
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'server', 'native')), false, 'server/native/ must be removed');
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'server', 'AionHostEngine.js')), false, 'AionHostEngine.js must be removed');
 
-    assert.ok(bridgeCpp.includes('SuppressAionSplashAndPopups'), 'C++ bridge must define SuppressAionSplashAndPopups');
-    assert.ok(bridgeCpp.includes('SW_HIDE'), 'C++ bridge must call ShowWindow SW_HIDE');
-    assert.ok(bridgeCpp.includes('EnumDesktopWindows'), 'C++ bridge must enumerate desktop windows to suppress popups');
-    assert.ok(bridgeCpp.includes('-32000'), 'C++ bridge must position hidden windows offscreen');
+    const serverJs = fs.readFileSync(path.join(ROOT_DIR, 'server', 'server.js'), 'utf-8');
+    assert.strictEqual(serverJs.includes('/api/game/frame'), false, '/api/game/frame must be removed');
+    assert.strictEqual(serverJs.includes('/api/game/launch'), false, '/api/game/launch must be removed');
 
-    const launchPyPath = path.join(ROOT_DIR, 'server', 'native', 'launch_game.py');
-    const launchPy = fs.readFileSync(launchPyPath, 'utf-8');
-    assert.ok(launchPy.includes('_suppress_splash_windows'), 'Python launcher must include splash suppression thread');
-    assert.ok(launchPy.includes('SW_HIDE'), 'Python launcher must hide splash via Win32 API');
-  });
-
-  // =========================================================================
-  // 2. Multi-Session Visual Isolation & Single PID Host Management
-  // =========================================================================
-  await t.test('2. Multi-Session Isolation: Separate virtual graphic instances per session', () => {
-    const hostEnginePath = path.join(ROOT_DIR, 'server', 'AionHostEngine.js');
-    const hostEngine = fs.readFileSync(hostEnginePath, 'utf-8');
-
-    assert.ok(hostEngine.includes('captureFrame(sessionId'), 'HostEngine captureFrame must accept sessionId');
-    assert.ok(hostEngine.includes('waitForFrame(sinceSeq, timeoutMs = 250, sessionId'), 'HostEngine waitForFrame must accept sessionId');
-    assert.ok(hostEngine.includes('this.sessionFrameBuffers'), 'HostEngine must maintain sessionFrameBuffers map');
-
-    const serverJsPath = path.join(ROOT_DIR, 'server', 'server.js');
-    const serverJs = fs.readFileSync(serverJsPath, 'utf-8');
-    assert.ok(serverJs.includes('sessionId') && serverJs.includes('/api/game/frame'), 'Server frame endpoint must pass sessionId');
-
-    const aionScenePath = path.join(ROOT_DIR, 'public', 'js', 'scene', 'AionScene.js');
-    const aionScene = fs.readFileSync(aionScenePath, 'utf-8');
-    assert.ok(aionScene.includes('sessionParam') && aionScene.includes('sessionId'), 'AionScene must include sessionId in frame polling URL');
-
-    const appJsPath = path.join(ROOT_DIR, 'public', 'js', 'app.js');
-    const appJs = fs.readFileSync(appJsPath, 'utf-8');
-    assert.ok(appJs.includes("engineMode: 'LIVE_GAME'"), 'App must default to LIVE_GAME for authentic game streaming');
+    const appJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', 'app.js'), 'utf-8');
+    assert.strictEqual(appJs.includes('LIVE_GAME'), false, 'LIVE_GAME streaming mode must be removed from app.js');
+    assert.ok(appJs.includes("engineMode: 'WASM_CRYENGINE'"), 'App must run CryEngine WASM in-browser');
   });
 
   // =========================================================================
@@ -96,16 +70,12 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
   // =========================================================================
   // 4. Input Command Queue Conflation & Lag Elimination
   // =========================================================================
-  await t.test('4. Input Conflation: Eliminates pipe congestion and queue lag on mouse/touch moves', () => {
+  await t.test('4. Input Conflation: Eliminates pipe congestion and queue lag on orbit/touch moves', () => {
     const aionScenePath = path.join(ROOT_DIR, 'public', 'js', 'scene', 'AionScene.js');
     const aionScene = fs.readFileSync(aionScenePath, 'utf-8');
 
-    assert.ok(aionScene.includes('_dispatchCoalescedMouseMove'), 'AionScene must define _dispatchCoalescedMouseMove');
-    assert.ok(aionScene.includes('requestAnimationFrame'), 'AionScene must coalesce moves with requestAnimationFrame');
-
-    const hostEnginePath = path.join(ROOT_DIR, 'server', 'AionHostEngine.js');
-    const hostEngine = fs.readFileSync(hostEnginePath, 'utf-8');
-    assert.ok(hostEngine.includes('_mouseMoveFlushScheduled'), 'HostEngine must coalesce mousemove events via micro-batching');
+    assert.ok(aionScene.includes('_dispatchCoalescedOrbit'), 'AionScene must define _dispatchCoalescedOrbit');
+    assert.ok(aionScene.includes('requestAnimationFrame'), 'AionScene must coalesce orbit deltas with requestAnimationFrame');
   });
 
   // =========================================================================
@@ -121,7 +91,7 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
 
     const aionScenePath = path.join(ROOT_DIR, 'public', 'js', 'scene', 'AionScene.js');
     const aionScene = fs.readFileSync(aionScenePath, 'utf-8');
-    assert.ok(aionScene.includes('if (!this.streamLoopActive)'), 'AionScene resumeRendering must restart frame stream if inactive');
+    assert.ok(aionScene.includes('this.isPaused = false;') && aionScene.includes('requestAnimationFrame(() => this._frameLoop())'), 'AionScene resumeRendering must reset isPaused and schedule frameLoop');
   });
 
   // =========================================================================
@@ -221,7 +191,7 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
   // =========================================================================
   // 11. Mobile Gesture Touch Zone, Orbit Coalescing & Aspect Cover Audit
   // =========================================================================
-  await t.test('11. Advanced Viewport Isolation: 100% gesture zone, orbit rAF coalescing, and quad aspect cover', () => {
+  await t.test('11. Advanced Viewport Isolation: 100% gesture zone, orbit rAF coalescing, and WASM mode', () => {
     const cssPath = path.join(ROOT_DIR, 'public', 'css', 'style.css');
     const css = fs.readFileSync(cssPath, 'utf-8');
 
@@ -231,11 +201,9 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
 
     const scenePath = path.join(ROOT_DIR, 'public', 'js', 'scene', 'AionScene.js');
     const scene = fs.readFileSync(scenePath, 'utf-8');
-    assert.ok(scene.includes("this.engineMode = options.engineMode || 'LIVE_GAME'"),
-      'AionScene must default to LIVE_GAME mode');
+    assert.strictEqual(scene.includes('LIVE_GAME'), false, 'AionScene must NOT reference LIVE_GAME');
+    assert.ok(scene.includes('WASM_CRYENGINE'), 'AionScene must support WASM_CRYENGINE mode');
     assert.ok(scene.includes('_dispatchCoalescedOrbit'), 'AionScene must define _dispatchCoalescedOrbit');
-    assert.ok(scene.includes('quadModelMatrix'), 'AionScene must utilize quadModelMatrix for aspect cover');
-    assert.ok(scene.includes('aspectCanvas / aspectFrame'), 'AionScene must compute aspect ratio cover scaling');
 
     const appPath = path.join(ROOT_DIR, 'public', 'js', 'app.js');
     const app = fs.readFileSync(appPath, 'utf-8');
@@ -250,10 +218,6 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
     const emojiRegex = /[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 
     const filesToCheck = [
-      'server/native/aion_bridge.cpp',
-      'server/native/launch_game.py',
-      'server/AionHostEngine.js',
-      'server/SceneServer.js',
       'server/server.js',
       'public/js/storage/AssetCache.js',
       'public/js/ui/MobileControls.js',

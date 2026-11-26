@@ -1,6 +1,6 @@
 // server/AppDataManager.js
-// Aion Classic 5.0 — Universal AppData Storage & Lifecycle Isolation
-// Lost Academy Group — Enterprise Data Governance
+// AION WEB PORT — Universal AppData Storage & Lifecycle Isolation
+// AION WEB ENGINE — Persistent Cache & Config Governance
 
 import fs from 'node:fs';
 import path from 'node:path';

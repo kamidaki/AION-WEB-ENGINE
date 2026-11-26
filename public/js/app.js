@@ -89,14 +89,11 @@ class AionApp {
     this._lastHostAudioMuted = false;
     this._touchCapabilityDetected = MobileControls.hasTouchscreenCapability();
 
-    // Phase 2: Connection Monitor & Auto-Reconnect
+    // Connection Monitor & Auto-Reconnect
     this.connectionMonitor = new ConnectionMonitor({
-      statusEndpoint: '/api/game/status',
+      statusEndpoint: '/api/status',
       onDisconnect: (reason) => {
         console.warn('[AionApp] Disconnect hook triggered:', reason);
-        if (this.scene && this.scene.engineMode === 'LIVE_GAME') {
-          this.scene.pauseRendering();
-        }
       },
       onReconnectSuccess: async () => {
         console.log('[AionApp] Connection restored. Resuming session and scene.');
@@ -106,7 +103,6 @@ class AionApp {
           } catch {}
         }
         if (this.scene) {
-          this.scene.reconnectWebSocket();
           this.scene.resumeRendering();
         }
       }
@@ -351,26 +347,8 @@ class AionApp {
       } catch {}
     }
 
-    const packet = {
-      type: 'audio_mute',
-      sessionId: sid,
-      muted: muteFlag,
-      timestamp: Date.now()
-    };
-
-    if (this.scene && typeof this.scene._dispatchInputToHost === 'function') {
-      this.scene._dispatchInputToHost(packet);
-    } else {
-      try {
-        fetch('/api/game/input', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(sid ? { 'X-Aion-Session-Id': sid } : {})
-          },
-          body: JSON.stringify(packet)
-        }).catch(() => {});
-      } catch {}
+    if (this.scene?.soundBridge && typeof this.scene.soundBridge.setMasterMuted === 'function') {
+      this.scene.soundBridge.setMasterMuted(muteFlag);
     }
   }
 
@@ -811,11 +789,7 @@ class AionApp {
       } else {
         if (this.orientationOverlay) this.orientationOverlay.style.display = 'none';
         if (this.scene && !this.isAfk) {
-          this.scene.streamActive = true;
           this.scene.resumeRendering();
-          if (this.scene.engineMode === 'LIVE_GAME' && !this.scene.streamLoopActive) {
-            this.scene._startLiveFrameStream();
-          }
           this.scene._syncCanvasResolution(true);
         } else if (!this._startupCompleted && !this._startupInProgress && this._startupInitiated) {
           this._continueStartup().catch(() => {});
@@ -1344,46 +1318,6 @@ class AionApp {
   async _continueStartup() {
     this._startupInProgress = true;
     try {
-      const urlMode = (typeof window !== 'undefined' && window.location)
-        ? new URLSearchParams(window.location.search).get('mode')
-        : null;
-      const isLegacyHostMode = urlMode === 'legacy';
-
-      if (isLegacyHostMode) {
-        this._setProgress(35, 'AUTENTICANDO SESSÃO EXCLUSIVA...');
-        if (!this.session) {
-          this.session = new ClientSession({
-            onDuplicateDetected: (err) => this._showBlockerModal(err),
-            onSessionRevoked: (err) => this._handleSessionRevoked(err),
-            onQueueWaiting: (info) => {
-              const pos = info.position || (info.ticket && info.ticket.position) || 1;
-              const est = info.estimatedWaitSec || (info.ticket && info.ticket.estimatedWaitSec) || 15;
-              this._setProgress(35, `FILA DE ESPERA — POSIÇÃO #${pos} (ESTIMATIVA ${est}s — AGUARDANDO LIBERAÇÃO)...`);
-            },
-            onQueuePromoted: () => {
-              this._continueStartup();
-            },
-            onQueueRejected: (err) => {
-              this._startupInProgress = false;
-              this._setProgress(0, 'FILA EXPIRADA: ' + (err.message || 'Recarregue para tentar novamente'));
-            },
-            onSessionAcquired: (sess) => {
-              console.log('[Aion Web] Exclusive Session Granted:', sess.sessionId);
-            }
-          });
-        }
-
-        const sessionRes = this.session.sessionId
-          ? await this.session.heartbeat()
-          : await this.session.acquire();
-        if (!sessionRes.ok) {
-          if (sessionRes.queued) {
-            this._startupInProgress = false;
-          }
-          return;
-        }
-      }
-
       this._setProgress(45, 'SINCRONIZANDO CACHE LOCAL (INDEXEDDB)...');
       const assetCache = new AssetCache({
         onProgress: (info) => {
@@ -1433,82 +1367,25 @@ class AionApp {
       this._setProgress(65, `INICIALIZANDO RENDERIZADOR (${targetBackendType})...`);
       await this._initBackend(targetBackendType);
 
-      if (!isLegacyHostMode) {
-        this._setProgress(75, 'INICIALIZANDO CRYENGINE WEBASSEMBLY NO NAVEGADOR...');
-        this.wasmClient = new CryEngineWasmClient({ assetCache });
-        const sceneData = await this.wasmClient.bootstrapByocScene((msg) => {
-          this._setProgress(86, msg);
-        });
+      this._setProgress(75, 'INICIALIZANDO AION WEB ENGINE (WEBASSEMBLY)...');
+      this.wasmClient = new CryEngineWasmClient({ assetCache });
+      const sceneData = await this.wasmClient.bootstrapByocScene((msg) => {
+        this._setProgress(86, msg);
+      });
 
-        this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
-          sessionId: 'wasm_local',
-          engineMode: 'WASM_CRYENGINE',
-          wasmClient: this.wasmClient,
-          graphicsQuality: targetQuality,
-          renderScale: targetRenderScale,
-          onMetrics: (m) => this._updateTelemetryHud(m),
-          onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
-        });
-        window.scene = this.scene;
-        this.scene.setWasmSceneData(sceneData);
-        this._initWasmHud(sceneData);
-
-        this.mobileControls = new MobileControls(this.scene);
-        window.mobileControls = this.mobileControls;
-        this._syncTouchscreenSectionVisibility();
-        if (this.modalMobileToggle) {
-          this.modalMobileToggle.checked = this.mobileControls.enabled;
-        }
-        this.canvas?.focus?.();
-
-        this._setProgress(100, 'CRYENGINE WASM ATIVA NO NAVEGADOR');
-        setTimeout(() => {
-          this._fadeLoadingScreen();
-        }, 400);
-
-        this._startupInProgress = false;
-        this._startupCompleted = true;
-        console.log('[Aion Web] Native Browser CryEngine WASM Viewport Active.');
-        return;
-      }
-
-      this._setProgress(82, 'CONECTANDO AO CLIENTE LEGADO...');
-      try {
-        const sidQuery = encodeURIComponent(this.session.sessionId);
-        const statusRes = await fetch(`/api/game/status?sessionId=${sidQuery}`);
-        const statusData = await statusRes.json();
-        if (!statusData.sessionWorkerRunning) {
-          this._setProgress(86, 'INICIANDO INSTÂNCIA EXCLUSIVA (AION.BIN)...');
-          const launchRes = await fetch('/api/game/launch', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Aion-Session-Id': this.session.sessionId
-            },
-            body: JSON.stringify({
-              sessionId: this.session.sessionId,
-              accountId: this.session.accountId || null,
-              headless: true
-            })
-          });
-          await launchRes.json().catch(() => null);
-        }
-      } catch (e) {
-        console.warn('[Aion Web] Host process bridge notice:', e.message);
-      }
-
-      // Deprecated legacy host-stream viewport (?mode=legacy)
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
-        sessionId: this.session.sessionId,
-        engineMode: 'LIVE_GAME',
+        sessionId: 'wasm_local',
+        engineMode: 'WASM_CRYENGINE',
+        wasmClient: this.wasmClient,
         graphicsQuality: targetQuality,
         renderScale: targetRenderScale,
         onMetrics: (m) => this._updateTelemetryHud(m),
         onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
       });
       window.scene = this.scene;
+      this.scene.setWasmSceneData(sceneData);
+      this._initWasmHud(sceneData);
 
-      // Initialize Mobile Touch Controls
       this.mobileControls = new MobileControls(this.scene);
       window.mobileControls = this.mobileControls;
       this._syncTouchscreenSectionVisibility();
@@ -1517,27 +1394,20 @@ class AionApp {
       }
       this.canvas?.focus?.();
 
-      // Start Connection Health Monitor scoped to this player's session
-      if (Number.isFinite(Number(serverGraphics?.reconnectGraceMs)) && Number(serverGraphics.reconnectGraceMs) > 0) {
-        this.connectionMonitor.maxReconnectAttempts = Math.max(
-          3,
-          Math.min(60, Math.ceil(Number(serverGraphics.reconnectGraceMs) / 2500))
-        );
-      }
-      this.connectionMonitor.statusEndpoint = `/api/game/status?sessionId=${encodeURIComponent(this.session.sessionId)}`;
+      this.connectionMonitor.statusEndpoint = '/api/status';
       this.connectionMonitor.start();
 
-      this._setProgress(100, 'ENTRANDO EM ATREIA...');
+      this._setProgress(100, 'AION WEB ENGINE PRONTA NO NAVEGADOR');
       setTimeout(() => {
         this._fadeLoadingScreen();
-      }, 600);
+      }, 400);
 
       this._startupInProgress = false;
       this._startupCompleted = true;
-      console.log('[Aion Web] Authentic Aion Classic Engine Viewport Active.');
+      console.log('[AION WEB PORT] Native Browser AION WEB ENGINE Active.');
     } catch (err) {
       this._startupInProgress = false;
-      console.error('[Aion Web] Startup Error:', err);
+      console.error('[AION WEB PORT] Startup Error:', err);
       this._setProgress(0, 'ERRO DE INICIALIZAÇÃO: ' + err.message);
       if (this.loadingStatusText) this.loadingStatusText.style.color = '#ff334b';
     }

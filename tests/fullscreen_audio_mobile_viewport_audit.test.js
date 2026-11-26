@@ -20,40 +20,15 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Suite', async (t) => {
 
   // =========================================================================
-  // 1. Live Frame Delivery & Multi-Session Desynchronization Elimination
+  // 1. Browser-Native Execution (Zero Video/Frame Streaming)
   // =========================================================================
-  await t.test('1. Live Game Stream: Multi-session clients receive identical fresh frames without stale buffer lock', async () => {
-    const { AionHostEngine } = await import('../server/AionHostEngine.js');
-    const engine = new AionHostEngine();
-
-    try {
-      // Fabricate two simulated JPEG frames
-      const frameA = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 0xaa)]);
-      const frameB = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 0xbb)]);
-
-      // Simulate session 1 and session 2 waiting for next frames
-      const waitPromise1 = engine.waitForFrame(0, 1000, 'session_client_1');
-      const waitPromise2 = engine.waitForFrame(0, 1000, 'session_client_2');
-
-      // Host daemon presents frameA
-      engine._publishFrame(frameA);
-
-      const [res1, res2] = await Promise.all([waitPromise1, waitPromise2]);
-      assert.ok(res1 && res1.equals(frameA), 'Session 1 must receive the freshly presented frame');
-      assert.ok(res2 && res2.equals(frameA), 'Session 2 must receive the identical fresh frame without stale lock');
-
-      // Host daemon presents frameB
-      engine._publishFrame(frameB);
-
-      // Both sessions immediately poll since=1
-      const next1 = await engine.waitForFrame(1, 1000, 'session_client_1');
-      const next2 = await engine.waitForFrame(1, 1000, 'session_client_2');
-
-      assert.ok(next1 && next1.equals(frameB), 'Session 1 must receive frame B');
-      assert.ok(next2 && next2.equals(frameB), 'Session 2 must receive identical frame B');
-    } finally {
-      engine.stop();
-    }
+  await t.test('1. Zero Streaming Policy: Host frame streaming & AionHostEngine completely removed', async () => {
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'server', 'AionHostEngine.js')), false);
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'server', 'SceneServer.js')), false);
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'server', 'native')), false);
+    const serverSrc = fs.readFileSync(path.join(ROOT_DIR, 'server', 'server.js'), 'utf-8');
+    assert.strictEqual(serverSrc.includes('/api/game/frame'), false);
+    assert.strictEqual(serverSrc.includes('/ws/scene'), false);
   });
 
   // =========================================================================
@@ -81,13 +56,14 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
     assert.ok(sceneJs.includes('this._isFullscreenTransitioning'), 'AionScene must track _isFullscreenTransitioning');
     assert.ok(sceneJs.includes('display-mode: fullscreen'), 'AionScene must check display-mode fullscreen');
     assert.ok(sceneJs.includes('if (isFs)'), 'AionScene _handleFocusLoss must return early during fullscreen');
-    assert.ok(sceneJs.includes('window.app._resetAfkTimer()'), 'AionScene must reset AFK timer on user input');
+    const appJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', 'app.js'), 'utf-8');
+    assert.ok(appJs.includes('_resetAfkTimer()'), 'app.js must reset AFK timer on user input');
   });
 
   // =========================================================================
   // 4. Complete Removal of Hardcoded Mock Terrain & Mock Entities
   // =========================================================================
-  await t.test('4. Mock Data Purge: Zero hardcoded mock world entities or terrain meshes in client rendering', () => {
+  await t.test('4. Mock Data Purge: Zero hardcoded mock world entities or streaming flags in client rendering', () => {
     const sceneJsPath = path.join(ROOT_DIR, 'public', 'js', 'scene', 'AionScene.js');
     const sceneJs = fs.readFileSync(sceneJsPath, 'utf-8');
 
@@ -100,12 +76,10 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
     assert.ok(!sceneJs.includes('obj_abyss_gate'), 'obj_abyss_gate must not exist in AionScene');
     assert.ok(!sceneJs.includes('loot_chest_01'), 'loot_chest_01 must not exist in AionScene');
 
-    // Confirm default engineMode is LIVE_GAME
-    assert.ok(sceneJs.includes("this.engineMode = options.engineMode || 'LIVE_GAME'"), 'AionScene must default to LIVE_GAME');
-
-    // Confirm _render renders strictly the quad with live frame texture
-    assert.ok(sceneJs.includes('this.quadGpuMesh && this.liveFrameTexture'), 'AionScene _render must present quad mesh with liveFrameTexture');
-    assert.ok(sceneJs.includes('beginFrame([0.0, 0.0, 0.0, 1.0])'), 'AionScene _render must clear to black backdrop');
+    // Confirm default engineMode is WASM_CRYENGINE and streaming liveFrameTexture is gone
+    assert.ok(sceneJs.includes("this.engineMode = options.engineMode || 'WASM_CRYENGINE'"), 'AionScene must default to WASM_CRYENGINE');
+    assert.ok(!sceneJs.includes('liveFrameTexture'), 'AionScene must not reference liveFrameTexture');
+    assert.ok(sceneJs.includes('beginFrame('), 'AionScene _render must begin RAL frame cleanly');
   });
 
   // =========================================================================
@@ -152,7 +126,7 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
     const emojiRegex = /[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 
     const files = [
-      'server/AionHostEngine.js',
+      'server/server.js',
       'public/js/scene/AionScene.js',
       'public/js/app.js',
       'public/js/ui/MobileControls.js',

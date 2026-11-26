@@ -1,7 +1,7 @@
 {
-  "name": "aion-classic-browser-port",
+  "name": "aion-web-port",
   "version": "1.2.4",
-  "description": "Aion Classic Clientless Web Runtime — WebGPU & WebGL Multi-Backend Engine",
+  "description": "AION WEB PORT — Browser-Native WebAssembly & WebGPU Port powered by AION WEB ENGINE",
   "main": "server/server.js",
   "type": "module",
   "scripts": {

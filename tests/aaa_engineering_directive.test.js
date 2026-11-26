@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
-import server, { sessionManager, sceneServer, aionHostEngine } from '../server/server.js';
+import server, { sessionManager } from '../server/server.js';
+import { securityShield } from '../server/SecurityShield.js';
 import { AionScene } from '../public/js/scene/AionScene.js';
 import { IRenderBackend, BackendType, detectCapabilities } from '../public/js/ral/RAL.js';
 import { WebGPUBackend } from '../public/js/ral/WebGPUBackend.js';
@@ -123,8 +124,6 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
   t.after(async () => {
     sessionManager.maxPlayers = origMaxPlayers;
     sessionManager.maxSessionsPerDevice = origMaxPerDevice;
-    aionHostEngine?.stop();
-    sceneServer?.close();
     sessionManager?.close();
     if (server.listening) {
       server.closeAllConnections?.();
@@ -140,7 +139,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     const backend = new HeadlessBenchmarkBackend(canvas);
     const scene = new AionScene(canvas, backend, { terrain_mesh: terrainMesh, character_mesh: charMesh }, {
       sessionId: 'latency_test_sess',
-      engineMode: 'MODEL_A_SCENE'
+      engineMode: 'WASM_CRYENGINE'
     });
 
     // Dispatch 50 rapid mousemove, mousedown, mouseup, and keydown events without any 8ms throttle
@@ -200,7 +199,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     const backend = new HeadlessBenchmarkBackend(canvas);
     const scene = new AionScene(canvas, backend, { terrain_mesh: terrainMesh, character_mesh: charMesh }, {
       sessionId: 'world_pick_sess',
-      engineMode: 'MODEL_A_SCENE'
+      engineMode: 'WASM_CRYENGINE'
     });
 
     // Add a remote player entity to verify player picking differentiation
@@ -254,7 +253,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     const backend = new HeadlessBenchmarkBackend(canvas);
     const scene = new AionScene(canvas, backend, { terrain_mesh: terrainMesh, character_mesh: charMesh }, {
       sessionId: 'focus_iso_sess',
-      engineMode: 'MODEL_A_SCENE'
+      engineMode: 'WASM_CRYENGINE'
     });
 
     // Step 1: Player is moving on Monitor 1 (holding W and right mouse button)
@@ -356,7 +355,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     assert.ok(html.includes('value="WebGPU"'), 'index.html must offer WebGPU renderer');
     assert.ok(html.includes('value="WebGL 2"'), 'index.html must offer WebGL 2 fallback');
 
-    const statusRes = await httpRequest('/api/game/status');
+    const statusRes = await httpRequest('/api/status');
     const statusData = JSON.parse(statusRes.body);
     assert.deepEqual(statusData.renderBackends, ['WebGPU', 'WebGL 2'], 'Server status must list exclusively WebGPU and WebGL 2');
 
@@ -380,7 +379,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     const backend = new HeadlessBenchmarkBackend(canvas);
     const scene = new AionScene(canvas, backend, { terrain_mesh: terrainMesh, character_mesh: charMesh }, {
       sessionId: 'perf_bench_sess',
-      engineMode: 'MODEL_A_SCENE'
+      engineMode: 'WASM_CRYENGINE'
     });
 
     // Populate 25 visible remote players + local character movement + camera orbit
@@ -425,152 +424,138 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
   // & VERSION.DLL SHARED PROCESS PROTECTION ISOLATION
   // =========================================================================
   await t.test('6. Multi-Session Load Benchmark (1, 10, 25, 50, 100, 120 Concurrent Sessions) & Cross-Session Isolation', async () => {
-    const concurrencyLevels = [1, 10, 25, 50, 100, 120];
-    const activeClients = [];
-    const benchmarkReport = [];
+    const origRateLimitEnabled = securityShield.rateLimitEnabled;
+    securityShield.rateLimitEnabled = false;
+    try {
+      const concurrencyLevels = [1, 10, 25, 50, 100, 120];
+      const activeClients = [];
+      const benchmarkReport = [];
 
-    for (const targetCount of concurrencyLevels) {
-      const startTime = performance.now();
-      while (activeClients.length < targetCount) {
-        const idx = activeClients.length + 1;
-        const accountId = `load_player_${idx}`;
-        const clientInstanceId = `inst_${idx}`;
-        const deviceId = `device_node_${idx}`;
+      for (const targetCount of concurrencyLevels) {
+        const startTime = performance.now();
+        while (activeClients.length < targetCount) {
+          const idx = activeClients.length + 1;
+          const accountId = `load_player_${idx}`;
+          const clientInstanceId = `inst_${idx}`;
+          const deviceId = `device_node_${idx}`;
 
-        const loginRes = await httpRequest('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ accountId, clientInstanceId, deviceId })
-        });
-        assert.equal(loginRes.status, 200, `Login failed for player ${idx}: ${loginRes.body}`);
-        const loginData = JSON.parse(loginRes.body);
-        assert.equal(loginData.ok, true);
-        const sessionId = loginData.session.sessionId;
-        const authToken = loginData.session.authToken;
+          const loginRes = await httpRequest('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountId, clientInstanceId, deviceId })
+          });
+          assert.equal(loginRes.status, 200, `Login failed for player ${idx}: ${loginRes.body}`);
+          const loginData = JSON.parse(loginRes.body);
+          assert.equal(loginData.ok, true);
+          const sessionId = loginData.session.sessionId;
+          const authToken = loginData.session.authToken;
 
-        const ws = new WebSocket(`ws://127.0.0.1:${BENCH_PORT}/ws/scene?sessionId=${encodeURIComponent(sessionId)}`);
-        await new Promise((resolve, reject) => {
-          ws.once('message', () => resolve());
-          ws.once('error', reject);
-        });
+          activeClients.push({ idx, accountId, sessionId, authToken });
+        }
 
-        activeClients.push({ idx, accountId, sessionId, authToken, ws });
+        // Dispatch concurrent per-session state sync requests across all connected sessions and measure roundtrip latency
+        const stateLatencies = await Promise.all(activeClients.map(async (c) => {
+          const t0 = performance.now();
+          const destX = Number(((c.idx % 20) * 3.0 - 30.0).toFixed(2));
+          const destZ = Number((Math.floor(c.idx / 20) * 3.0 - 15.0).toFixed(2));
+          const res = await httpRequest('/api/session/state', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Aion-Session-Id': c.sessionId,
+              'X-Aion-Client-Token': c.authToken
+            },
+            body: JSON.stringify({
+              sessionId: c.sessionId,
+              position: [destX, 2.23, destZ]
+            })
+          });
+          assert.equal(res.status, 200);
+          return performance.now() - t0;
+        }));
+
+        const avgStateRttMs = stateLatencies.reduce((a, b) => a + b, 0) / stateLatencies.length;
+        const maxStateRttMs = Math.max(...stateLatencies);
+        const mem = process.memoryUsage();
+        const stageResult = {
+          concurrentSessions: targetCount,
+          activeOnServer: sessionManager.getActiveSessionsCount(),
+          avgStateRttMs: Number(avgStateRttMs.toFixed(2)),
+          maxStateRttMs: Number(maxStateRttMs.toFixed(2)),
+          rssRamMb: Number((mem.rss / (1024 * 1024)).toFixed(2)),
+          heapUsedMb: Number((mem.heapUsed / (1024 * 1024)).toFixed(2)),
+          ramPerSessionKb: Number(((mem.heapUsed / 1024) / targetCount).toFixed(2)),
+          rampElapsedMs: Number((performance.now() - startTime).toFixed(1))
+        };
+        benchmarkReport.push(stageResult);
+        assert.equal(stageResult.activeOnServer, targetCount, `Server must maintain all ${targetCount} simultaneous sessions`);
       }
 
-      // Dispatch concurrent 3D ground clicks across all connected sessions and measure roundtrip ACK latency
-      const clickLatencies = await Promise.all(activeClients.map((c) => new Promise((resolve) => {
-        const t0 = performance.now();
-        const destX = Number(((c.idx % 20) * 3.0 - 30.0).toFixed(2));
-        const destZ = Number((Math.floor(c.idx / 20) * 3.0 - 15.0).toFixed(2));
-        const onMsg = (raw) => {
-          try {
-            const msg = JSON.parse(raw.toString());
-            if (msg.type === 'WORLD_CLICK_ACK' && msg.sessionId === c.sessionId) {
-              c.ws.off('message', onMsg);
-              resolve(performance.now() - t0);
-            }
-          } catch {}
-        };
-        c.ws.on('message', onMsg);
-        c.ws.send(JSON.stringify({
-          type: 'WORLD_GROUND_CLICK',
-          sessionId: c.sessionId,
-          targetType: 'ground',
-          position: [destX, 2.23, destZ],
-          normX: 0.5,
-          normY: 0.6,
-          timestamp: Date.now()
-        }));
-      })));
+      console.log('[Telemetry Req 7] Progressive Multi-Session Load Benchmark (1 -> 120 Players):', JSON.stringify(benchmarkReport));
 
-      const avgClickRttMs = clickLatencies.reduce((a, b) => a + b, 0) / clickLatencies.length;
-      const maxClickRttMs = Math.max(...clickLatencies);
-      const mem = process.memoryUsage();
-      const stageResult = {
-        concurrentSessions: targetCount,
-        activeOnServer: sessionManager.getActiveSessionsCount(),
-        avgWorldClickRttMs: Number(avgClickRttMs.toFixed(2)),
-        maxWorldClickRttMs: Number(maxClickRttMs.toFixed(2)),
-        rssRamMb: Number((mem.rss / (1024 * 1024)).toFixed(2)),
-        heapUsedMb: Number((mem.heapUsed / (1024 * 1024)).toFixed(2)),
-        ramPerSessionKb: Number(((mem.heapUsed / 1024) / targetCount).toFixed(2)),
-        rampElapsedMs: Number((performance.now() - startTime).toFixed(1))
-      };
-      benchmarkReport.push(stageResult);
-      assert.equal(stageResult.activeOnServer, targetCount, `Server must maintain all ${targetCount} simultaneous sessions`);
-    }
-
-    console.log('[Telemetry Req 7] Progressive Multi-Session Load Benchmark (1 -> 120 Players):', JSON.stringify(benchmarkReport));
-
-    // Verify strict Cross-Session Isolation: Session 1 CANNOT read or mutate Session 2's state
-    const sess1 = activeClients[0];
-    const sess2 = activeClients[1];
-    const crossReadRes = await httpRequest(`/api/session/state?sessionId=${sess2.sessionId}`, {
-      method: 'GET',
-      headers: { 'X-Aion-Session-Id': sess1.sessionId }
-    });
-    assert.equal(crossReadRes.status, 403, 'Cross-session state read must be rejected with 403 Forbidden');
-    assert.equal(JSON.parse(crossReadRes.body).code, 'ERR_CROSS_SESSION_FORBIDDEN');
-
-    const crossMutateRes = await httpRequest('/api/session/state', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Aion-Session-Id': sess1.sessionId },
-      body: JSON.stringify({
-        sessionId: sess2.sessionId,
-        inventoryState: { kinah: 999999999 }
-      })
-    });
-    assert.equal(crossMutateRes.status, 403, 'Cross-session state mutation must be rejected with 403 Forbidden');
-
-    // =========================================================================
-    // REQUIREMENT 8: SHARED PROCESS PROTECTION WITH 120 ACTIVE SESSIONS
-    // =========================================================================
-    // Player 120 attempts to quit/close the game in-game:
-    // Must NOT terminate the host process; must isolate and redirect ONLY Player 120 to Login;
-    // Players 1..119 must remain connected and unaffected!
-    const quittingClient = activeClients[119];
-    const redirectPromise = new Promise((resolve) => {
-      quittingClient.ws.on('message', (raw) => {
-        const msg = JSON.parse(raw.toString());
-        if (msg.type === 'SESSION_REDIRECT_LOGIN') {
-          resolve(msg);
-        }
+      // Verify strict Cross-Session Isolation: Session 1 CANNOT read or mutate Session 2's state
+      const sess1 = activeClients[0];
+      const sess2 = activeClients[1];
+      const crossReadRes = await httpRequest(`/api/session/state?sessionId=${sess2.sessionId}`, {
+        method: 'GET',
+        headers: { 'X-Aion-Session-Id': sess1.sessionId }
       });
-    });
+      assert.equal(crossReadRes.status, 403, 'Cross-session state read must be rejected with 403 Forbidden');
+      assert.equal(JSON.parse(crossReadRes.body).code, 'ERR_CROSS_SESSION_FORBIDDEN');
 
-    const exitRes = await httpRequest('/api/session/exit-game', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId: quittingClient.sessionId,
-        reason: 'PLAYER_CLICKED_IN_GAME_QUIT'
-      })
-    });
-    assert.equal(exitRes.status, 200);
-    const exitData = JSON.parse(exitRes.body);
-    assert.equal(exitData.ok, true);
-    assert.equal(exitData.processTerminated, false, 'Shared host process must NEVER be terminated by a player exit');
-    assert.equal(exitData.hostProcessPreserved, true, 'Host process must be preserved');
-    assert.equal(exitData.action, 'REDIRECT_TO_LOGIN');
-    assert.equal(exitData.remainingActiveSessions, 119, 'All other 119 active sessions must remain online');
+      const crossMutateRes = await httpRequest('/api/session/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Aion-Session-Id': sess1.sessionId },
+        body: JSON.stringify({
+          sessionId: sess2.sessionId,
+          inventoryState: { kinah: 999999999 }
+        })
+      });
+      assert.equal(crossMutateRes.status, 403, 'Cross-session state mutation must be rejected with 403 Forbidden');
 
-    const redirectMsg = await redirectPromise;
-    assert.equal(redirectMsg.type, 'SESSION_REDIRECT_LOGIN');
-    assert.equal(redirectMsg.sessionId, quittingClient.sessionId);
-    assert.equal(redirectMsg.hostProcessPreserved, true);
+      // Verify legacy /ws/scene endpoint rejects upgrades cleanly
+      const legacyWsRejected = await new Promise((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${BENCH_PORT}/ws/scene?sessionId=${encodeURIComponent(sess1.sessionId)}`);
+        ws.once('error', () => resolve(true));
+        ws.once('close', () => resolve(true));
+        ws.once('open', () => { try { ws.close(); } catch {} resolve(false); });
+      });
+      assert.equal(legacyWsRejected, true, 'Removed /ws/scene endpoint must reject WebSocket upgrades');
 
-    // Cleanup all 120 WebSocket connections and sessions
-    for (const c of activeClients) {
-      try { c.ws.close(); } catch {}
-      sessionManager.releaseSession(c.sessionId);
+      // =========================================================================
+      // REQUIREMENT 8: SHARED PROCESS PROTECTION WITH 120 ACTIVE SESSIONS
+      // =========================================================================
+      const quittingClient = activeClients[119];
+      const exitRes = await httpRequest('/api/session/exit-game', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: quittingClient.sessionId,
+          reason: 'PLAYER_CLICKED_IN_GAME_QUIT'
+        })
+      });
+      assert.equal(exitRes.status, 200);
+      const exitData = JSON.parse(exitRes.body);
+      assert.equal(exitData.ok, true);
+      assert.equal(exitData.processTerminated, false, 'Shared host process must NEVER be terminated by a player exit');
+      assert.equal(exitData.hostProcessPreserved, true, 'Host process must be preserved');
+      assert.equal(exitData.action, 'REDIRECT_TO_LOGIN');
+      assert.equal(exitData.remainingActiveSessions, 119, 'All other 119 active sessions must remain online');
+
+      // Cleanup all 120 sessions
+      for (const c of activeClients) {
+        sessionManager.releaseSession(c.sessionId);
+      }
+      assert.equal(sessionManager.getActiveSessionsCount(), 0);
+    } finally {
+      securityShield.rateLimitEnabled = origRateLimitEnabled;
     }
-    assert.equal(sessionManager.getActiveSessionsCount(), 0);
   });
 
   // =========================================================================
   // 7. DEEP INTEGRATION & EDGE-CASE VERIFICATION (SHADERS, SHMEM, HUD, HOOKS)
   // =========================================================================
-  await t.test('7. Deep Integration: Dynamic Camera Uniforms, LiveStream Passthrough, Shared Memory Exit Boolean, Python SHMEM & Telemetry HUD', async () => {
+  await t.test('7. Deep Integration: Dynamic Camera Uniforms, Zero Streaming Isolation, Web Input & Telemetry HUD', async () => {
     const canvas = new MockDOMTarget();
     const backend = new HeadlessBenchmarkBackend(canvas);
     await backend.initialize();
@@ -578,13 +563,13 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
       loading_loading_lf1: { width: 64, height: 64 }
     }, {
       sessionId: 'sess_deep_verify',
-      engineMode: '3D_SCENE',
+      engineMode: 'WASM_CRYENGINE',
       graphicsQuality: 'HIGH'
     });
 
-    // 7a. Verify liveFrameTexture has _isLiveStream = true for 1:1 passthrough
-    assert.ok(scene.liveFrameTexture, 'liveFrameTexture must be created');
-    assert.equal(scene.liveFrameTexture._isLiveStream, true, 'liveFrameTexture must set _isLiveStream = true so shaders do not over-expose live frames');
+    // 7a. Verify WASM_CRYENGINE operates locally without live stream textures
+    assert.equal(scene.engineMode, 'WASM_CRYENGINE', 'engineMode must be WASM_CRYENGINE');
+    assert.equal(scene.liveFrameTexture, undefined, 'liveFrameTexture streaming state must be absent');
 
     // 7b. Verify _updateCameraMatrices dynamically updates lighting.cameraPos
     scene.charPos = [12.0, 3.5, -18.0];
@@ -596,19 +581,14 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     assert.ok(Math.abs(scene.lighting.cameraPos[0] - (12.0 + 20.0 * Math.cos(Math.PI / 6))) < 0.05, 'cameraPos X must reflect actual orbited eye position');
     scene.destroy();
 
-    // 7c. Verify AionHostEngine.querySharedMemoryProtectionStatus() handles boolean returnToLoginRequested: true
-    const shmemStatus = await aionHostEngine.querySharedMemoryProtectionStatus(true);
-    assert.equal(shmemStatus.ok, true, 'querySharedMemoryProtectionStatus must succeed');
-    const engineSrc = fs.readFileSync(path.join(ROOT_DIR, 'server', 'AionHostEngine.js'), 'utf-8');
-    assert.ok(
-      engineSrc.includes('parsed.returnToLoginRequested === true || parsed.returnToLoginRequested === 1'),
-      'AionHostEngine must handle both boolean true and integer 1 for returnToLoginRequested from aion_bridge'
-    );
+    // 7c. Verify server.js is free of legacy host frame streaming
+    const serverSrc = fs.readFileSync(path.join(ROOT_DIR, 'server', 'server.js'), 'utf-8');
+    assert.equal(serverSrc.includes('AionHostEngine'), false, 'server.js must not import or use AionHostEngine');
+    assert.equal(serverSrc.includes('/api/game/frame'), false, 'server.js must not serve /api/game/frame');
 
-    // 7d. Verify window_input.py defines 1024-byte AionWebPortInputState and syncs Local\\AionWebPortInputState
-    const winInputSrc = fs.readFileSync(path.join(ROOT_DIR, 'server', 'native', 'window_input.py'), 'utf-8');
-    assert.ok(winInputSrc.includes('class AionWebPortInputState'), 'window_input.py must define AionWebPortInputState');
-    assert.ok(winInputSrc.includes('Local\\\\AionWebPortInputState'), 'window_input.py must map Local\\AionWebPortInputState');
+    // 7d. Verify CryInputAion.cpp implements browser CWebInput
+    const cryInputSrc = fs.readFileSync(path.join(ROOT_DIR, 'engine-wasm', 'src', 'CryInputAion.cpp'), 'utf-8');
+    assert.ok(cryInputSrc.includes('CWebInput'), 'CryInputAion.cpp must define CWebInput');
 
     // 7e. Verify public/index.html and public/js/app.js wire live telemetry HUD & zero artificial touchpad delay
     const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf-8');

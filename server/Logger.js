@@ -1,6 +1,6 @@
 // server/Logger.js
-// Aion Classic 5.0 — Structured Operational Logging & Real-Time Event Bus
-// Lost Academy Group — High-Precision Operational Telemetry
+// AION WEB PORT — Structured Operational Logging & Real-Time Event Bus
+// AION WEB ENGINE — Operational Telemetry
 
 import fs from 'node:fs';
 import path from 'node:path';

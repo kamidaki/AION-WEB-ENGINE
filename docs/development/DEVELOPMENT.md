@@ -1,15 +1,14 @@
-# Guia de Desenvolvimento — AION Classic 5.0 Browser Port
+# Guia de Desenvolvimento — AION WEB PORT / AION WEB ENGINE
 
 > [!NOTE]
-> Este guia reflete a arquitetura reorientada (CryEngine C/C++ em WebAssembly + WebGPU/WebGL2). Para detalhes completos de toolchain e modulos nativos, consulte [build-system.md](../build-system.md) e [cryengine-source-audit.md](../cryengine-source-audit.md).
+> Este guia reflete a arquitetura nativa em navegador (**AION WEB ENGINE** em CryEngine C/C++ WebAssembly + WebGPU/WebGL2, sem streaming de video). Para detalhes completos de toolchain e modulos nativos, consulte [build-system.md](../build-system.md) e [cryengine-source-audit.md](../cryengine-source-audit.md).
 
 ## 1. Estrutura Real do Repositorio
 
-- `engine-wasm/`: runtime C/C++ WebAssembly (Emscripten/Clang via `CMakeLists.txt` + PAL Web) gerando `public/wasm/aion_cryengine.wasm` e `aion_cryengine.js`.
-- `public/`: cliente Web (HTML, JS ESM, `js/wasm/CryEngineWasmClient.js`, `js/ral/WebGPUBackend.js`, `js/ral/WebGL2Backend.js`, `js/net/AionProtocolClient.js`, `js/ui/AionGameUiOverlay.js`, `js/audio/WebAudioSoundBridge.js`, `js/storage/AssetCache.js`, `js/scene/AionScene.js`).
-- `server/`: servidor Node.js HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), seguranca e fila (`SessionManager.js`, `SecurityShield.js`, `GeoIPService.js`), extrator Python de `.pak`/`.cgf`/`.h32` (`PakExtractor.py`) e host legado em transicao (`AionHostEngine.js` / `native/` marcado `OBSOLETO`).
-- `scripts/`: build WASM (`build_wasm.bat`) e scripts auxiliares legados.
-- `launcher/`: launcher desktop legado em Rust (`OBSOLETO` para o objetivo browser-native).
+- `engine-wasm/`: runtime C/C++ WebAssembly (`AION WEB ENGINE`, Emscripten/Clang via `CMakeLists.txt` + PAL Web) gerando `public/wasm/aion_cryengine.wasm` e `aion_cryengine.js`.
+- `public/`: cliente Web (`AION WEB PORT` — HTML, JS ESM, `js/wasm/CryEngineWasmClient.js`, `js/ral/WebGPUBackend.js`, `js/ral/WebGL2Backend.js`, `js/net/AionProtocolClient.js`, `js/ui/AionGameUiOverlay.js`, `js/audio/WebAudioSoundBridge.js`, `js/storage/AssetCache.js`, `js/scene/AionScene.js`).
+- `server/`: servidor Node.js HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), seguranca e fila (`SessionManager.js`, `SecurityShield.js`, `GeoIPService.js`), detector de perfil multi-versao (`ClientProfileDetector.js`) e ferramentas offline (`PakExtractor.py`).
+- `launcher/`: orquestrador desktop (`Aion Web Port.exe`) em Rust (`eframe/egui`) para controle do servidor Node, firewall e `.env` (sem captura de video ou spawn de `Aion.bin`).
 - `tests/`: suite Node.js (`node --test --test-concurrency=1 tests` / `npm test`) com `156/156` casos aprovados em `6` suites.
 - `docs/`: documentacao canonica reorientada baseada em evidencias.
 

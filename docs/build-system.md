@@ -7,17 +7,17 @@
 | **Node.js** (`v26.12.1`) | `IMPLEMENTADO` | Servidor HTTP/WS estatico e executor de testes (`node --test`) |
 | **Python** (`3.13.0`) | `IMPLEMENTADO` | Scripts auxiliares (`PakExtractor.py`, automacoes de auditoria) |
 | **Git** (`2.48.1`) | `IMPLEMENTADO` | Controle de versao e clonagem do `emsdk` |
-| **Rust / Cargo** (`1.95.0`) | `IMPLEMENTADO` (Legado desktop) | Compila apenas o launcher desktop `Aion Web Port.exe` (`launcher/`) e wrapper `bridge_main.rs` (`OBSOLETO`) |
-| **MSVC (`cl.exe`), CMake & Ninja** (Visual Studio 2022) | `IMPLEMENTADO` | Compilacao Windows nativa (`aion_bridge.cpp`, DLLs CryEngine originais Win64) |
+| **Rust / Cargo** (`1.95.0`) | `IMPLEMENTADO` | Compila o launcher e painel administrativo desktop `Aion Web Port.exe` (`launcher/`) |
+| **MSVC (`cl.exe`), CMake & Ninja** (Visual Studio 2022) | `IMPLEMENTADO` | Toolchain nativa auxiliar e suporte de build Windows |
 | **Emscripten SDK (`emcc` / `em++` `7.0.1`)** | `IMPLEMENTADO` (C:\tools\emsdk) | Toolchain ativa via `scripts/build_wasm.bat` + `engine-wasm/CMakeLists.txt` gerando `public/wasm/aion_cryengine.wasm` (`1.554.228` B) e `.js` (`80.355` B) |
 
 ---
 
-## 2. Configuracao dos Scripts de Build Existentes vs. Target WASM
+## 2. Configuracao dos Scripts de Build
 
-### 2.1 Scripts Legados do Repositorio (`OBSOLETO` para meta browser-native)
-- `package.json`: scripts `start`, `extract` (`python server/PakExtractor.py`) e `test*` (`node --test`).
-- `scripts/build_cpp_bridge.bat` & [build_release.js](../scripts/build_release.js): compilam `server/native/aion_bridge.cpp` + `launcher/Cargo.toml` para streaming Windows. Mantidos apenas documentados como legado de transicao.
+### 2.1 Scripts do Repositorio
+- `package.json`: scripts `start`, `extract` (`python server/PakExtractor.py`) e `test*` (`node --test --test-concurrency=1 tests`).
+- `scripts/build_release.js`: compila o launcher desktop `Aion Web Port.exe` via Cargo release (`launcher/Cargo.toml`) e empacota os binarios e assets estaticos WebGPU/WASM para distribuicao.
 
 ### 2.2 Scripts Originais dos Fontes CryEngine (`Códigos bin64`)
 Todos os 11 scripts `Build64.bat` / `BuildCrySystem64.bat` examinados invocam `cl.exe` (x64 MSVC) com flags `/D_WINDOWS /DWIN64`. Notavelmente:

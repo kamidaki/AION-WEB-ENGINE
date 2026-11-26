@@ -1,6 +1,6 @@
 // public/js/ui/AionGameUiOverlay.js
-// Authentic AION Classic 5.0 UI Controller backed by WASM 0x80 Binary XML screens
-// (ui_login.xml, ui_serverselect.xml, ui_select.xml, ui_game.xml) & AionProtocolClient.
+// AION WEB ENGINE — Authentic UI Controller backed by WASM 0x80 Binary XML screens
+// (UI_Login.xml, ui_serverselect.xml, UI_Select.xml, ui_game.xml) & AionProtocolClient.
 
 function countXmlWidgets(node, stats = { windows: 0, buttons: 0, edits: 0, labels: 0 }) {
   if (!node || typeof node !== 'object') return stats;

@@ -1,6 +1,6 @@
 // server/GitHubUpdater.js
-// Aion Classic 5.0 — Decoupled GitHub Releases Auto-Updater Engine
-// Lost Academy Group — Secure Staging, SHA-256 Manifest Verification & Rollback
+// AION WEB PORT — Decoupled GitHub Releases Auto-Updater Engine
+// Secure Staging, SHA-256 Manifest Verification & Rollback
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -476,13 +476,6 @@ export class GitHubUpdater extends EventEmitter {
         if (file === 'Aion.Web.Port.exe') {
           const spaceDest = path.join(this.rootDir, 'Aion Web Port.exe');
           try { safeCopyOrReplaceFile(srcPath, spaceDest); } catch {}
-        }
-        // aion_bridge.exe -> also update server/native/aion_bridge.exe if server/native exists
-        if (file === 'aion_bridge.exe') {
-          const nativeDest = path.join(this.rootDir, 'server', 'native', 'aion_bridge.exe');
-          if (fs.existsSync(path.dirname(nativeDest))) {
-            try { safeCopyOrReplaceFile(srcPath, nativeDest); } catch {}
-          }
         }
 
         fs.unlinkSync(srcPath);

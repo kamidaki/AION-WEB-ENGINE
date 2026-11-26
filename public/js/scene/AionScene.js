@@ -1,8 +1,5 @@
 // public/js/scene/AionScene.js
-// Dual-Mode Graphics Scene Controller for Aion Classic 5.0 Web Runtime
-// Supports:
-// 1. LIVE_GAME: Real-time 120 FPS frame presentation from host Aion.bin process + zero-delay Win32 virtual input dispatch.
-// 2. MODEL_A_SCENE: Authentic CryEngine 3D elevation terrain, character mesh, multi-player entities, 3D raycast ground picking, and sun orbit simulation.
+// AION WEB ENGINE Scene Controller (WASM_CRYENGINE + WebGPU / WebGL2 RAL)
 
 import { Mat4 } from './Math3D.js';
 import { CursorManager, CursorState } from '../ui/CursorManager.js';
@@ -16,7 +13,7 @@ export class AionScene {
     this.sessionId = options.sessionId || ('sess_' + Math.random().toString(36).slice(2, 10));
     this.onMetrics = options.onMetrics || (() => {});
     this.onSessionRedirectLogin = options.onSessionRedirectLogin || null;
-    this.engineMode = options.engineMode || 'LIVE_GAME'; // Real-time frame presentation from host Aion.bin process
+    this.engineMode = options.engineMode || 'WASM_CRYENGINE';
 
     // Camera state for 3D Orbit Mode (Optimized for Poeta hill view)
     this.azimuth = 45.0; // degrees
@@ -96,11 +93,8 @@ export class AionScene {
     this.charGpuMesh = null;
     this.charTexture = null;
 
-    // Live Game Presentation Quad
+    // 3D Viewport Presentation State
     this.quadGpuMesh = null;
-    this.liveFrameTexture = null;
-    this.isFetchingFrame = false;
-    this.streamActive = true;
 
     // Pre-allocated 120-frame ring buffer for zero-GC telemetry (Requirement 5)
     this.frameTimeRing = new Float32Array(120);
@@ -171,8 +165,6 @@ export class AionScene {
     this._setupInputListeners();
     if (this.engineMode !== 'WASM_CRYENGINE') {
       this._uploadGpuResources();
-      this._connectWebSocket();
-      this._startLiveFrameStream();
     }
 
     this.lastFrameTime = performance.now();
@@ -462,24 +454,10 @@ export class AionScene {
     this.activeKeys.clear();
     this.activeButtons.clear();
 
-    if (hadFocus) {
-      this._dispatchInputToHost({
-        type: 'release_all',
-        reason,
-        sessionId: this.sessionId,
-        timestamp: Date.now()
-      }, null, true);
-
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        try {
-          this.ws.send(JSON.stringify({
-            type: 'INPUT_FOCUS_LOST',
-            reason,
-            sessionId: this.sessionId,
-            timestamp: Date.now()
-          }));
-        } catch {}
-      }
+    if (hadFocus && this.wasmClient && typeof this.wasmClient.setInputState === 'function') {
+      try {
+        this.wasmClient.setInputState(0, 0, 0, 0, 0);
+      } catch {}
     }
 
     this.cursorManager?.resetToDefault();
@@ -491,11 +469,6 @@ export class AionScene {
   _handleFocusGain() {
     if (typeof document !== 'undefined' && document.hidden) return;
     this.hasWindowFocus = true;
-    this._dispatchInputToHost({
-      type: 'focus',
-      sessionId: this.sessionId,
-      timestamp: Date.now()
-    }, null, true);
   }
 
   /**
@@ -582,10 +555,7 @@ export class AionScene {
   }
 
   setEngineMode(mode) {
-    this.engineMode = mode;
-    if (mode === 'LIVE_GAME' && !this.streamLoopActive) {
-      this._startLiveFrameStream();
-    }
+    this.engineMode = mode || 'WASM_CRYENGINE';
   }
 
   _uploadGpuResources() {
@@ -607,94 +577,9 @@ export class AionScene {
       gpuIndexBuffer: this.backend.createBuffer('index', quadIndices)
     };
 
-    // Purged all mock 3D terrain and character mesh uploads. Only authentic live game stream presentation quad is retained.
-    if (this.assets['loading_loading_lf1']) {
-      this.liveFrameTexture = this.backend.createTexture(this.assets['loading_loading_lf1']);
-    } else if (this.assets['loading_official_loading']) {
-      this.liveFrameTexture = this.backend.createTexture(this.assets['loading_official_loading']);
-    } else if (this.backend.dummyTexture) {
-      this.liveFrameTexture = this.backend.dummyTexture;
-    }
-    if (this.liveFrameTexture && typeof this.liveFrameTexture === 'object') {
-      this.liveFrameTexture._isLiveStream = true;
-    }
-
+    // Local CryEngine WASM WebGPU/WebGL2 presentation state (zero video/frame streaming).
     this.metrics.vertexCount = 4;
     this.metrics.vramMb = (this.metrics.vertexCount * 32 / (1024 * 1024) + 8.0).toFixed(1);
-  }
-
-  /**
-   * Continuous live frame poll loop from host Aion process at 120 Hz.
-   */
-  async _startLiveFrameStream() {
-    if (this.streamLoopActive) return;
-    this.streamLoopActive = true;
-
-    const fetchNextFrame = async () => {
-      if (!this.streamActive || !this.running || this.isPaused) {
-        this.streamLoopActive = false;
-        return;
-      }
-
-      let nextDelay = 200;
-      if (!this.isFetchingFrame) {
-        this.isFetchingFrame = true;
-        nextDelay = 0;
-        try {
-          // Long-poll: the server answers as soon as the engine presents a frame newer than
-          // the one already shown, so no fixed polling interval adds latency.
-          const since = this.lastFrameSeq || 0;
-          const sessionParam = this.sessionId ? `&sessionId=${encodeURIComponent(this.sessionId)}` : '';
-          const res = await fetch(`/api/game/frame?since=${since}${sessionParam}`, { cache: 'no-store' });
-          if (res.ok && res.status === 200) {
-            const seqHeader = parseInt(res.headers.get('X-Frame-Seq') || '0', 10);
-            if (seqHeader > 0) this.lastFrameSeq = seqHeader;
-            const blob = await res.blob();
-            if (blob.size > 200 && typeof createImageBitmap === 'function') {
-              // Skip color-space conversion and premultiply passes: the frame is opaque sRGB.
-              let bitmap;
-              try {
-                bitmap = await createImageBitmap(blob, {
-                  colorSpaceConversion: 'none',
-                  premultiplyAlpha: 'none',
-                  imageOrientation: 'none'
-                });
-              } catch {
-                bitmap = await createImageBitmap(blob);
-              }
-              if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
-                this.liveFrameAspect = bitmap.width / bitmap.height;
-              }
-              if (this.backend && !this.backend.disposed) {
-                if (typeof this.backend.updateLiveTexture === 'function') {
-                  this.liveFrameTexture = this.backend.updateLiveTexture(bitmap);
-                } else {
-                  const oldTex = this.liveFrameTexture;
-                  this.liveFrameTexture = this.backend.createTexture(bitmap);
-                  if (this.liveFrameTexture && typeof this.liveFrameTexture === 'object') {
-                    this.liveFrameTexture._isLiveStream = true;
-                  }
-                  if (oldTex && oldTex !== this.liveFrameTexture && this.backend.deleteTexture) {
-                    this.backend.deleteTexture(oldTex);
-                  }
-                }
-                if (typeof bitmap.close === 'function') {
-                  bitmap.close();
-                }
-              }
-            }
-          }
-        } catch {
-          nextDelay = 50;
-        } finally {
-          this.isFetchingFrame = false;
-        }
-      }
-
-      setTimeout(fetchNextFrame, nextDelay);
-    };
-
-    fetchNextFrame();
   }
 
   async enterFullscreenAndLock() {
@@ -717,29 +602,7 @@ export class AionScene {
   }
 
   /**
-   * Coalesces high-frequency mouse movements to the display refresh rate (rAF)
-   * to eliminate input pipe congestion and execution backlog.
-   */
-  _dispatchCoalescedMouseMove(packet, domEvent) {
-    this._pendingMouseMovePacket = packet;
-    this._pendingMouseMoveDomEvent = domEvent;
-    if (this._mouseMoveRafPending) return;
-    this._mouseMoveRafPending = true;
-    requestAnimationFrame(() => {
-      this._mouseMoveRafPending = false;
-      if (this._pendingMouseMovePacket) {
-        const pkt = this._pendingMouseMovePacket;
-        const evt = this._pendingMouseMoveDomEvent;
-        this._pendingMouseMovePacket = null;
-        this._pendingMouseMoveDomEvent = null;
-        this._dispatchInputToHost(pkt, evt);
-      }
-    });
-  }
-
-  /**
-   * Coalesces high-frequency 3D camera orbit rotations to display refresh rate (rAF)
-   * to eliminate WebSocket backlog flood and sluggish camera rotation.
+   * Coalesces high-frequency 3D camera orbit input tracking to display refresh rate (rAF).
    */
   _dispatchCoalescedOrbit(domEvent = null) {
     if (this._orbitRafPending) return;
@@ -753,65 +616,8 @@ export class AionScene {
         this._pendingOrbitDeltaAzimuth = 0;
         this._pendingOrbitDeltaElevation = 0;
         this._recordInputLatency(domEvent);
-        this.ws.send(JSON.stringify({
-          type: 'INPUT_ORBIT',
-          sessionId: this.sessionId,
-          deltaAzimuth: dAz,
-          deltaElevation: dEl
-        }));
       }
     });
-  }
-
-  /**
-   * Forwards user input to host game process with ZERO DELAY via persistent WebSocket channel.
-   * Decoupled completely from the rendering pipeline.
-   */
-  _dispatchInputToHost(packet, domEvent = null, bypassFocusCheck = false) {
-    if (!bypassFocusCheck && !this.hasInputFocus()) {
-      return false;
-    }
-
-    // Flush any pending coalesced move before dispatching a discrete action
-    if (packet.type !== 'mousemove' && this._pendingMouseMovePacket) {
-      const pkt = this._pendingMouseMovePacket;
-      const evt = this._pendingMouseMoveDomEvent;
-      this._pendingMouseMovePacket = null;
-      this._pendingMouseMoveDomEvent = null;
-      this._dispatchInputToHost(pkt, evt, bypassFocusCheck);
-    }
-
-    this.inputQueueDepth += 1;
-    this._recordInputLatency(domEvent);
-    if (typeof window !== 'undefined' && window.app && typeof window.app._resetAfkTimer === 'function') {
-      window.app._resetAfkTimer();
-    }
-
-    const enrichedPacket = {
-      ...packet,
-      sessionId: packet.sessionId || this.sessionId,
-      clientPerfTs: this.inputTelemetry.inputProcessingTimestamp
-    };
-
-    try {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify({ type: 'INPUT_GAME', sessionId: this.sessionId, event: enrichedPacket }));
-        this.inputQueueDepth = Math.max(0, this.inputQueueDepth - 1);
-        return true;
-      }
-
-      fetch('/api/game/input', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(enrichedPacket)
-      }).catch(() => {}).finally(() => {
-        this.inputQueueDepth = Math.max(0, this.inputQueueDepth - 1);
-      });
-      return true;
-    } catch {
-      this.inputQueueDepth = Math.max(0, this.inputQueueDepth - 1);
-      return false;
-    }
   }
 
   _setupInputListeners() {
@@ -892,18 +698,7 @@ export class AionScene {
       const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
       const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
 
-      if (this.engineMode === 'LIVE_GAME') {
-        this._dispatchInputToHost({
-          type: 'mousedown',
-          button: e.button,
-          buttons: e.buttons,
-          normX,
-          normY,
-          timestamp: Date.now()
-        }, e);
-      } else {
-        this._recordInputLatency(e);
-      }
+      this._recordInputLatency(e);
     });
 
     // Immediate, ZERO-THROTTLE MouseMove handler (Requirement 1 & 2 & 6)
@@ -920,20 +715,6 @@ export class AionScene {
       if (this.isDragging) {
         const stepDist = Math.hypot(e.clientX - this.lastMouseX, e.clientY - this.lastMouseY);
         this.dragMovedDistance += stepDist;
-      }
-
-      if (this.engineMode === 'LIVE_GAME' && (this.isDragging || isInsideCanvas)) {
-        this._dispatchCoalescedMouseMove({
-          type: 'mousemove',
-          buttons: e.buttons,
-          normX: Math.max(0, Math.min(1, normX)),
-          normY: Math.max(0, Math.min(1, normY)),
-          movementX: e.movementX || (e.clientX - this.lastMouseX) || 0,
-          movementY: e.movementY || (e.clientY - this.lastMouseY) || 0,
-          deltaX: e.movementX || (e.clientX - this.lastMouseX) || 0,
-          deltaY: e.movementY || (e.clientY - this.lastMouseY) || 0,
-          timestamp: Date.now()
-        }, e);
       }
 
       // Update authentic Aion cursor context from 3D world picking when hovering viewport
@@ -958,8 +739,8 @@ export class AionScene {
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
 
-      // Camera orbit rotation (Right mouse drag in both modes, or drag in MODEL_A_SCENE)
-      if (this.dragButton === 2 || (this.engineMode === 'MODEL_A_SCENE' && this.dragMovedDistance > 5)) {
+      // Camera orbit rotation (Right mouse drag or sustained 3D scene drag)
+      if (this.dragButton === 2 || this.dragMovedDistance > 5) {
         const deltaAz = -dx * 0.4;
         const deltaEl = dy * 0.3;
         this.azimuth = (this.azimuth + deltaAz) % 360.0;
@@ -1007,18 +788,9 @@ export class AionScene {
       const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
       const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
 
-      if (this.engineMode === 'LIVE_GAME') {
-        this._dispatchInputToHost({
-          type: 'mouseup',
-          button: e.button,
-          buttons: e.buttons,
-          normX,
-          normY,
-          timestamp: Date.now()
-        }, e);
-      }
+      this._recordInputLatency(e);
 
-      // Native 3D World Ground Click & Entity Selection when left-clicking without camera drag (Requirement 2)
+      // Native 3D World Ground Click & Entity Selection when left-clicking without camera drag
       if (wasDragging && e.button === 0 && totalDragDist <= 6 && !this.isEventOverUIElement(e)) {
         this.handleWorldClick(e.clientX, e.clientY, e);
       }
@@ -1028,21 +800,7 @@ export class AionScene {
       if (!this.hasInputFocus()) return;
       e.preventDefault();
       this.distance = Math.max(3.0, Math.min(80.0, this.distance + e.deltaY * 0.025));
-
-      if (this.engineMode === 'LIVE_GAME') {
-        const rect = this.canvas.getBoundingClientRect();
-        const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-        const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-        this._dispatchInputToHost({
-          type: 'wheel',
-          deltaY: e.deltaY > 0 ? 1 : -1,
-          normX,
-          normY,
-          timestamp: Date.now()
-        }, e);
-      } else {
-        this._recordInputLatency(e);
-      }
+      this._recordInputLatency(e);
     }, { passive: false });
 
     const isGameKeyboardTarget = () => {
@@ -1111,33 +869,7 @@ export class AionScene {
         }
       }
 
-      if (this.engineMode === 'LIVE_GAME') {
-        this._dispatchInputToHost({
-          type: 'keydown',
-          key: e.key,
-          char: printableChar,
-          code: e.code,
-          keyCode: e.keyCode,
-          shiftKey: !!e.shiftKey,
-          ctrlKey: !!e.ctrlKey,
-          altKey: !!e.altKey,
-          timestamp: Date.now()
-        }, e);
-      } else {
-        this._recordInputLatency(e);
-      }
-
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        try {
-          this.ws.send(JSON.stringify({
-            type: 'INPUT_KEY',
-            sessionId: this.sessionId,
-            state: 'down',
-            code: e.code,
-            key: e.key
-          }));
-        } catch {}
-      }
+      this._recordInputLatency(e);
     });
 
     window.addEventListener('keyup', (e) => {
@@ -1156,20 +888,7 @@ export class AionScene {
         if (e.code === 'Tab' && !e.altKey) {
           e.preventDefault();
         }
-        if (this.engineMode === 'LIVE_GAME') {
-          this._dispatchInputToHost({
-            type: 'keyup',
-            key: e.key,
-            code: e.code,
-            keyCode: e.keyCode,
-            shiftKey: !!e.shiftKey,
-            ctrlKey: !!e.ctrlKey,
-            altKey: !!e.altKey,
-            timestamp: Date.now()
-          }, e);
-        } else {
-          this._recordInputLatency(e);
-        }
+        this._recordInputLatency(e);
       }
     });
 
@@ -1207,19 +926,6 @@ export class AionScene {
 
         this.azimuth = (this.azimuth - dx * 0.4) % 360.0;
         this.elevation = Math.max(-10.0, Math.min(85.0, this.elevation + dy * 0.3));
-
-        if (this.engineMode === 'LIVE_GAME') {
-          const rect = this.canvas.getBoundingClientRect();
-          const normX = Math.max(0, Math.min(1, (curX - rect.left) / Math.max(1, rect.width)));
-          const normY = Math.max(0, Math.min(1, (curY - rect.top) / Math.max(1, rect.height)));
-          this._dispatchCoalescedMouseMove({
-            type: 'mousemove',
-            buttons: 2,
-            normX,
-            normY,
-            timestamp: Date.now()
-          }, e);
-        }
       } else if (e.touches.length === 2 && initialPinchDist > 0) {
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -1227,14 +933,6 @@ export class AionScene {
         const delta = (initialPinchDist - curDist) * 0.05;
         this.distance = Math.max(3.0, Math.min(80.0, this.distance + delta));
         initialPinchDist = curDist;
-
-        if (this.engineMode === 'LIVE_GAME') {
-          this._dispatchInputToHost({
-            type: 'wheel',
-            deltaY: delta > 0 ? 1 : -1,
-            timestamp: Date.now()
-          }, e);
-        }
       }
     }, { passive: true });
 
@@ -1277,114 +975,11 @@ export class AionScene {
     // Update authentic Aion cursor state
     this.cursorManager?.updateFromWorldContext(hit, false);
 
-    // Send authoritative 3D world click & navigation command over WebSocket
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      try {
-        this.ws.send(JSON.stringify({
-          type: 'WORLD_GROUND_CLICK',
-          sessionId: this.sessionId,
-          targetType: hit.category,
-          entityId: hit.entityId,
-          position: hit.point,
-          normX: hit.normX,
-          normY: hit.normY,
-          timestamp: Date.now()
-        }));
-      } catch {}
-    }
-
-    // Also forward atomic world_click to native host Aion.bin when in LIVE_GAME mode (skip duplicate if mouseup already dispatched)
-    if (this.engineMode === 'LIVE_GAME' && (!domEvent || domEvent.type !== 'mouseup')) {
-      this._dispatchInputToHost({
-        type: 'world_click',
-        button: 0,
-        normX: hit.normX,
-        normY: hit.normY,
-        targetType: hit.category,
-        entityId: hit.entityId,
-        worldPos: hit.point,
-        timestamp: Date.now()
-      }, domEvent);
-    }
-
     return hit;
   }
 
-  _connectWebSocket() {
-    if (!this.sessionId || this.engineMode === 'WASM_CRYENGINE') return;
-    const protocol = (typeof location !== 'undefined' && location.protocol === 'https:') ? 'wss:' : 'ws:';
-    const host = (typeof location !== 'undefined' && location.host) ? location.host : 'localhost:3000';
-    const wsUrl = `${protocol}//${host}/ws/scene?sessionId=${encodeURIComponent(this.sessionId)}`;
-
-    try {
-      this.ws = new WebSocket(wsUrl);
-      this.ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data);
-          if (msg.type === 'SCENE_DELTA' || msg.type === 'SCENE_INIT') {
-            if (msg.lighting && this.engineMode === 'MODEL_A_SCENE') {
-              this.lighting.sunDir = msg.lighting.sunDir;
-            }
-            if (Array.isArray(msg.entities)) {
-              for (const ent of msg.entities) {
-                if (ent.id === 'player_char' || ent.sessionId === this.sessionId) {
-                  if (!this.moveDestination && Array.isArray(ent.position)) {
-                    this.charPos = ent.position;
-                  }
-                  if (Array.isArray(ent.rotation)) {
-                    this.charRotY = ent.rotation[1];
-                  }
-                } else if (ent.sessionId && Array.isArray(ent.position)) {
-                  this.remotePlayers.set(ent.sessionId, ent);
-                }
-              }
-            }
-          } else if (msg.type === 'SESSION_REDIRECT_LOGIN') {
-            // Version.dll intercepted an in-game Exit/Quit for this session (Requirement 8)
-            if (typeof this.onSessionRedirectLogin === 'function') {
-              this.onSessionRedirectLogin(msg);
-            } else if (window.app && typeof window.app.handleSessionRedirectToLogin === 'function') {
-              window.app.handleSessionRedirectToLogin(msg);
-            }
-          }
-
-          if (typeof msg.nativeCursorShape === 'number' && this.cursorManager) {
-            this.cursorManager.syncFromNativeCursorShape(msg.nativeCursorShape);
-          } else if (msg.cursor && this.cursorManager) {
-            this.engineCursorState = msg.cursor;
-            this.cursorManager.setCursor(msg.cursor);
-          } else if (msg.cursorState && this.cursorManager) {
-            this.engineCursorState = msg.cursorState;
-            this.cursorManager.setCursor(msg.cursorState);
-          } else if (msg.targetType && this.cursorManager) {
-            if (msg.targetType === 'MONSTER' || msg.targetType === 'hostile_npc') this.engineCursorState = CursorState.ATTACK;
-            else if (msg.targetType === 'NPC' || msg.targetType === 'npc') this.engineCursorState = CursorState.COMMUNICATION;
-            else if (msg.targetType === 'ITEM' || msg.targetType === 'loot') this.engineCursorState = CursorState.LOOT;
-            else this.engineCursorState = CursorState.BASIC;
-            this.cursorManager.setCursor(this.engineCursorState);
-          }
-        } catch {}
-      };
-      this.ws.onclose = () => {
-        window.app?.connectionMonitor?.notifyDisconnected('Conexão WebSocket encerrada');
-      };
-      this.ws.onerror = () => {
-        window.app?.connectionMonitor?.notifyDisconnected('Erro no canal WebSocket');
-      };
-    } catch (e) {
-      window.app?.connectionMonitor?.notifyDisconnected('Falha ao conectar WebSocket');
-    }
-  }
-
   reconnectWebSocket() {
-    try {
-      if (this.ws) {
-        this.ws.onclose = null;
-        this.ws.onerror = null;
-        this.ws.close();
-      }
-    } catch {}
-    this._connectWebSocket();
+    // WebSocket binary transport (/ws/aion) is managed by AionProtocolClient when active.
   }
 
   async switchBackend(newBackend) {
@@ -1896,20 +1491,13 @@ export class AionScene {
 
   pauseRendering() {
     this.isPaused = true;
-    this.streamActive = false;
   }
 
   resumeRendering() {
     this.isPaused = false;
-    this.streamActive = true;
     this.lastFrameTime = performance.now();
     this.lastSimTime = this.lastFrameTime;
     requestAnimationFrame(() => this._frameLoop());
-    if (!this.streamLoopActive) {
-      if (this.engineMode === 'LIVE_GAME') {
-        this._startLiveFrameStream();
-      }
-    }
   }
 
   /**
@@ -2201,40 +1789,13 @@ export class AionScene {
       return;
     }
 
-    // Authentic game frame presentation on pure black backdrop (no white borders, no fake sky)
-    this.backend.beginFrame([0.0, 0.0, 0.0, 1.0]);
-
-    if (this.quadGpuMesh && this.liveFrameTexture) {
-      const aspectCanvas = width / Math.max(1, height);
-      const aspectFrame = this.liveFrameAspect || (16.0 / 9.0);
-      let sx = 1.0;
-      let sy = 1.0;
-      if (aspectCanvas > aspectFrame) {
-        // Ultra-wide viewport (e.g. 20:9 phone): scale Y to cover entire canvas without horizontal distortion
-        sy = aspectCanvas / aspectFrame;
-      } else if (aspectCanvas < aspectFrame) {
-        // Tall viewport: scale X to cover entire canvas without vertical distortion
-        sx = aspectFrame / aspectCanvas;
-      }
-      Mat4.identity(this.quadModelMatrix);
-      this.quadModelMatrix[0] = sx;
-      this.quadModelMatrix[5] = sy;
-
-      this.backend.drawIndexed(
-        this.quadGpuMesh,
-        this.quadModelMatrix,
-        this.identityMatrix,
-        this.quadLighting,
-        this.liveFrameTexture
-      );
-    }
-
+    this.backend.beginFrame([0.04, 0.05, 0.08, 1.0]);
+    this.metrics.drawCalls = 0;
     this.backend.endFrame();
   }
 
   destroy() {
     this.running = false;
-    this.streamActive = false;
     if (this.ws) {
       this.ws.close();
     }

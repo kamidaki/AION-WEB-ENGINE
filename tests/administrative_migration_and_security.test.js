@@ -6,7 +6,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { sessionManager } from '../server/SessionManager.js';
-import { aionHostEngine } from '../server/AionHostEngine.js';
 import { geoIPService } from '../server/GeoIPService.js';
 import { securityShield } from '../server/SecurityShield.js';
 import server, { startServerWithAutoPort } from '../server/server.js';
@@ -20,7 +19,6 @@ test('Administrative Centralization, Session Governance & Network Security Suite
     sessionManager.maxPlayers = origMaxPlayers;
     sessionManager.maxSessionsPerDevice = origMaxSessionsPerDev;
     sessionManager.close();
-    aionHostEngine?.stop();
   });
 
   // -------------------------------------------------------------------------
@@ -151,10 +149,10 @@ test('Administrative Centralization, Session Governance & Network Security Suite
     const disconnectRes = await sessionManager.adminSafeDisconnect(
       'char_logout_test',
       { username: 'AdminSecOps', ip: '127.0.0.1' },
-      aionHostEngine
+      null
     );
 
-    assert.equal(disconnectRes.ok, true, 'Safe disconnect must be confirmed by GameServer/HostEngine');
+    assert.equal(disconnectRes.ok, true, 'Safe disconnect must be confirmed cleanly');
     assert.ok(disconnectRes.message.includes('com sucesso'));
 
     // Verify session is no longer active
@@ -222,7 +220,7 @@ test('Administrative Centralization, Session Governance & Network Security Suite
 
     const result = await sessionManager.adminSafeDisconnectAll(
       { username: 'AdminShutdown' },
-      aionHostEngine
+      null
     );
 
     assert.equal(result.ok, true);
@@ -266,7 +264,7 @@ test('Administrative Centralization, Session Governance & Network Security Suite
     assert.equal(resAdminEdge.status, 403, 'Administrative routes must be blocked at Edge');
 
     // 9d. Unauthorized API connection rejected (401)
-    const reqUnauthorized = new Request('http://localhost:3000/api/game/status', {
+    const reqUnauthorized = new Request('http://localhost:3000/api/status', {
       headers: {
         'User-Agent': 'Mozilla/5.0 Chrome/130',
         'CF-Connecting-IP': '198.51.100.4'
@@ -282,7 +280,7 @@ test('Administrative Centralization, Session Governance & Network Security Suite
         status: 200,
         headers: { 'Content-Type': 'application/json' }
       });
-      const reqAuthorized = new Request('http://localhost:3000/api/game/status', {
+      const reqAuthorized = new Request('http://localhost:3000/api/status', {
         headers: {
           'User-Agent': 'Mozilla/5.0 Chrome/130',
           'CF-Connecting-IP': '198.51.100.5',

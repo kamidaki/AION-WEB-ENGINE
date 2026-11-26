@@ -17,7 +17,7 @@
 > **LEITURA OBRIGATÓRIA ANTES DE SUBMETER QUALQUER CÓDIGO OU PULL REQUEST:**  
 > 1. **NENHUM SUPORTE OU AJUDA SERÁ CONCEDIDA:** O projeto é disponibilizado estritamente como é (*AS-IS*), para testes e estudos (consulte [`SUPPORT.md`](./SUPPORT.md)).  
 > 2. **IDIOMA EXCLUSIVO DE CONTRIBUIÇÃO:** Somente interações, issues, commits e Pull Requests em **Português (Brasil)** serão aceitos. Contribuições em outros idiomas serão recusadas.  
-> 3. **O BROWSER PORT É A REFERÊNCIA:** É estritamente proibido modificar a arquitetura principal do Browser Port para adaptá-lo ao emulador particular de um usuário. Emuladores externos devem se adaptar à arquitetura de referência do Port.  
+> 3. **O AION WEB PORT É A REFERÊNCIA:** É estritamente proibido modificar a arquitetura principal do AION WEB PORT para adaptá-lo ao emulador particular de um usuário. Emuladores externos devem se adaptar à arquitetura de referência do Port.  
 > 4. **REJEIÇÃO IMEDIATA DE PRs INCOMPLETOS:** Qualquer Pull Request enviado sem testes comprovados (`npm test` 100% aprovado), sem cumprir a **Regra do Commit Mínimo**, sem declarar o ambiente BYOC testado, contendo emojis/arte ASCII, ou sem informar o usuário do Discord no commit será **fechado e rejeitado imediatamente sem análise**.
 
 ---
@@ -54,7 +54,7 @@ sequenceDiagram
 | # | Regra Obrigatória | Exigência Técnica de Auditoria |
 | :---: | :--- | :--- |
 | **01** | **Proibição Absoluta de Código Sem Teste** | É proibido enviar commits baseados em suposição. Todo PR deve comprovar aprovação total em `npm test`. |
-| **02** | **O Port é a Referência de Arquitetura** | É expressamente vedado introduzir dependências ou descaracterizar a arquitetura do Web Port para compatibilizá-lo com emuladores externos específicos. Servidores externos devem se adaptar ao Port. |
+| **02** | **O Port é a Referência de Arquitetura** | É expressamente vedado introduzir dependências ou descaracterizar a arquitetura do AION WEB PORT / AION WEB ENGINE para compatibilizá-lo com emuladores externos específicos. Servidores externos devem se adaptar ao Port. |
 | **03** | **Idioma Exclusivo em Português** | Todas as interações técnicas, títulos de commits, comentários e descrições de PRs devem ser redigidos em Português do Brasil. |
 | **04** | **Identificação do Usuário do Discord** | Inclua `Discord-User: @seu_usuario` no rodapé da mensagem do commit para autorização pós-*merge*. |
 | **05** | **Escopo Atômico e Commit Mínimo** | Commits devem conter estritamente as menores alterações efetivas necessárias. Modificações especulativas, otimizações prematuras ou refatorações amplas são proibidas. |

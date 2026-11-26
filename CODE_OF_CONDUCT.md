@@ -21,7 +21,7 @@
 
 ## 1. Diretrizes de Postura Técnica Esperada
 
-1. **Rigor Científico e Comprovação Empírica:** Toda discussão técnica ou submissão de código deve ser acompanhada de dados objetivos: versão do cliente (`PE32+ bin64`), hashes `SHA-256` das DLLs, revisão do emulador e logs completos da suíte de testes (`python tests/run_all_tests.py`).
+1. **Rigor Científico e Comprovação Empírica:** Toda discussão técnica ou submissão de código deve ser acompanhada de dados objetivos: versão do perfil do cliente, hashes `SHA-256`, revisão do emulador e logs completos da suíte de testes (`npm test`).
 2. **Respeito à Política de Zero Suporte (*AS-IS*):** Compreenda que os mantenedores não prestam consultoria nem auxílio de instalação ou configuração (consulte [`SUPPORT.md`](./SUPPORT.md)).
 3. **Preservação do Padrão Visual e Linguístico:** Mantenha toda a documentação técnica limpa, sem emojis, sem arte ASCII, utilizando diagramas Mermaid, alertas nativos do Markdown e mantendo a sincronização bilíngue entre a documentação padrão em Português Brasil (`docs/`) e a versão opcional em Inglês (`docs/en/`).
 4. **Respeito à Regra de Acesso ao Discord:** Aguarde a aprovação (*merge*) de uma contribuição real via Pull Request com `Discord-User: @seu_usuario` para ter acesso de escrita liberado no Discord.

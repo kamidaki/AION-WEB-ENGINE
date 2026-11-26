@@ -1,7 +1,7 @@
 // public/js/net/ConnectionMonitor.js
-// Aion Classic Web Port — Enterprise Server Connection Governance & Auto-Reconnect
+// AION WEB PORT — Server Connection Governance & Auto-Reconnect
 // Monitors WebSocket and HTTP heartbeat, executes exponential backoff reconnection,
-// protects client from infinite loops, and coordinates Sheikah BOTW disconnect UI.
+// protects client from infinite loops, and coordinates disconnect UI.
 
 export const ConnectionState = {
   CONNECTED: 'CONNECTED',
@@ -14,7 +14,7 @@ export const ConnectionState = {
 
 export class ConnectionMonitor {
   constructor(options = {}) {
-    this.statusEndpoint = options.statusEndpoint || '/api/game/status';
+    this.statusEndpoint = options.statusEndpoint || '/api/status';
     this.heartbeatIntervalMs = options.heartbeatIntervalMs || 4000;
     this.maxReconnectAttempts = options.maxReconnectAttempts || 15;
     this.initialBackoffMs = options.initialBackoffMs || 1500;

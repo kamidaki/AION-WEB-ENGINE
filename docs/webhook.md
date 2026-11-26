@@ -1,9 +1,9 @@
-# AION WEB ENGINE — Documentação do Sistema de Webhooks Discord
+# AION WEB PORT — Documentação do Sistema de Webhooks Discord
 
-Este documento descreve a arquitetura, configuração, catálogo de eventos, segurança e procedimentos operacionais do serviço de notificações via Webhook Discord integrado ao Launcher Desktop (`launcher/src/discord_webhook.rs`).
+Este documento descreve a arquitetura, configuração, catálogo de eventos, segurança e procedimentos operacionais do serviço de notificações via Webhook Discord integrado ao Launcher Desktop (`launcher/src/discord_webhook/`).
 
 > [!NOTE]
-> As citações abaixo a processos legados `Aion.bin` / `LostAcademy.bin` referem-se exclusivamente ao monitoramento opcional do modo `?mode=legacy` (`OBSOLETO`). Na arquitetura padrão em navegador (`WASM_CRYENGINE` / WebGPU + `/ws/aion`), os alertas acompanham o servidor Node.js, fila de espera, WAF GeoIP e eventos operacionais configurados em [architecture.md](./architecture.md).
+> Na arquitetura nativa em navegador (**AION WEB ENGINE** — WebAssembly + WebGPU + `/ws/aion`), os alertas acompanham o servidor Node.js, fila de espera, WAF GeoIP, telemetria e eventos operacionais configurados em [architecture.md](./architecture.md).
 
 ---
 

@@ -1,20 +1,11 @@
 // public/admin/admin.js
-// Aion Classic 5.0 — Administrative Dashboard & Stream TV Engine
-// Lost Academy Group — High-Precision Operational Dashboard & Real-Time Monitoring
+// AION WEB PORT — Painel Administrativo & Telemetria
+// AION WEB ENGINE — Operational Dashboard & Session Governance
 
 class AdminDashboard {
   constructor() {
     this.activeTab = 'tab-overview';
-    this.isStreamFocusActive = false;
-    this.focusedPlayerId = null;
-    this.focusedSessionId = null;
-    this.streamAnimationId = null;
-    this.lastFrameTime = performance.now();
-    this.lastFpsCheckTime = performance.now();
-    this.frameCount = 0;
-    this.currentFps = 0;
     this.analyticsHistory = [];
-    this.streamSignature = '';
 
     const params = new URLSearchParams(window.location.search);
     const urlToken = params.get('token');
@@ -81,17 +72,6 @@ class AdminDashboard {
     this.dockBadgePlayers = document.getElementById('dock-badge-players');
     this.dockBadgeQueue = document.getElementById('dock-badge-queue');
 
-    // Stream TV
-    this.streamGridContainer = document.getElementById('stream-grid-container');
-    this.streamFocusContainer = document.getElementById('stream-focus-container');
-    this.streamCardsGrid = document.getElementById('stream-cards-grid');
-    this.streamCanvas = document.getElementById('stream-canvas');
-    this.streamCtx = this.streamCanvas ? this.streamCanvas.getContext('2d') : null;
-    this.btnCloseFocus = document.getElementById('btn-close-focus');
-    this.focusPlayerName = document.getElementById('focus-player-name');
-    this.focusPlayerSession = document.getElementById('focus-player-session');
-    this.focusStreamStats = document.getElementById('focus-stream-stats');
-
     // Tables & Logs
     this.tbodyPlayers = document.getElementById('tbody-players');
     this.tbodyQueue = document.getElementById('tbody-queue');
@@ -123,11 +103,6 @@ class AdminDashboard {
       this.btnRestart.addEventListener('click', () => this.restartServer());
     }
 
-    // Stream TV close focus
-    if (this.btnCloseFocus) {
-      this.btnCloseFocus.addEventListener('click', () => this.closeStreamFocus());
-    }
-
     // Logs filter & clear
     if (this.btnClearLogs) {
       this.btnClearLogs.addEventListener('click', () => {
@@ -150,12 +125,6 @@ class AdminDashboard {
       p.classList.toggle('active', p.id === tabId);
     });
 
-    if (tabId === 'tab-stream') {
-      this.refreshStreamTvGrid();
-    } else if (this.isStreamFocusActive && tabId !== 'tab-stream') {
-      this.closeStreamFocus();
-    }
-
     if (tabId === 'tab-overview' || tabId === 'tab-settings' || tabId === 'tab-network' || tabId === 'tab-security') {
       this.loadSettingsForm(tabId === 'tab-settings');
     }
@@ -172,16 +141,14 @@ class AdminDashboard {
 
   updateUI(data) {
     const serverState = String(data.serverState || 'READY').toUpperCase();
-    const isOnline = Boolean(data.ok && data.hostStatus && serverState !== 'STOPPED' && serverState !== 'ERROR');
+    const isOnline = Boolean(data.ok && serverState !== 'STOPPED' && serverState !== 'ERROR');
     this.state.isOnline = isOnline;
     this.state.serverState = serverState;
     this.state.activeSessions = data.activeSessions || 0;
     this.state.maxPlayers = data.maxPlayers || 100;
     this.state.queueCount = data.queueCount || 0;
     this.state.detailedSessions = Array.isArray(data.detailedSessions) ? data.detailedSessions : [];
-    this.state.workers = Array.isArray(data.processTree?.workers)
-      ? data.processTree.workers
-      : (Array.isArray(data.hostStatus?.workers) ? data.hostStatus.workers : []);
+    this.state.workers = [];
 
     // Status Badges & Pills
     if (this.badgeStatus) {
@@ -230,9 +197,8 @@ class AdminDashboard {
       this.lblState.className = `tag ${isOnline ? 'green' : 'state-tag'}`;
     }
     if (this.lblPreloading) {
-      const runningWorkers = this.state.workers.filter(w => w.alive).length;
-      if (runningWorkers > 0) {
-        this.lblPreloading.textContent = `${runningWorkers} WORKER(S) ATIVO(S)`;
+      if (isOnline) {
+        this.lblPreloading.textContent = 'WASM / WEBGPU ATIVO';
         this.lblPreloading.className = 'tag green';
       } else {
         this.lblPreloading.textContent = 'AGUARDANDO ATIVAÇÃO';
@@ -240,7 +206,7 @@ class AdminDashboard {
       }
     }
 
-    // Update Process Table dynamically (Node.js + per-session Aion.bin workers)
+    // Update Process Table dynamically (Launcher + Node.js HTTP/WS + Browser Engine)
     this.renderProcessesTable(data, cpuVal, ramVal);
 
     // Update Players & Queue Tables
@@ -283,30 +249,16 @@ class AdminDashboard {
       </tr>
     `;
 
-    if (workers.length > 0) {
-      rows += workers.map((w, idx) => `
-        <tr>
-          <td><strong>Aion.bin (Worker #${idx + 1})</strong></td>
-          <td>${escapeHtml(String(w.pid || '-'))}</td>
-          <td>Sessão: ${escapeHtml(String(w.accountId || w.sessionId || 'Standby'))}</td>
-          <td>-</td>
-          <td>Frames: ${Number(w.frameSeq || 0)}</td>
-          <td><span class="tag ${w.alive ? 'green' : 'state-tag'}">${w.alive ? 'ONLINE' : 'STOPPED'}</span></td>
-        </tr>
-      `).join('');
-    } else {
-      const pidList = data.processTree?.gamePids || [];
-      rows += `
-        <tr>
-          <td><strong>Aion.bin (Win32)</strong></td>
-          <td id="proc-aion-pid">${pidList.length ? escapeHtml(pidList.join(', ')) : '-'}</td>
-          <td>Cliente Oficial CryEngine (-webPort Headless)</td>
-          <td id="proc-aion-cpu">0.0%</td>
-          <td id="proc-aion-ram">0 MB</td>
-          <td id="proc-aion-status"><span class="tag ${pidList.length ? 'green' : ''}">${pidList.length ? 'ONLINE' : 'STANDBY'}</span></td>
-        </tr>
-      `;
-    }
+    rows += `
+      <tr>
+        <td><strong>Web Client (WASM/WebGPU)</strong></td>
+        <td id="proc-aion-pid">-</td>
+        <td>AION WEB ENGINE Local no Navegador (${this.state.activeSessions} sessões)</td>
+        <td id="proc-aion-cpu">-</td>
+        <td id="proc-aion-ram">-</td>
+        <td id="proc-aion-status"><span class="tag green">NATIVO WEB</span></td>
+      </tr>
+    `;
 
     this.tbodyProcesses.innerHTML = rows;
   }
@@ -392,196 +344,6 @@ class AdminDashboard {
     this.tbodyQueue.querySelectorAll('.btn-connect-queue').forEach(btn => {
       btn.addEventListener('click', () => this.connectQueueTicket(btn.getAttribute('data-ticket')));
     });
-  }
-
-  // ── Stream TV Engine (Requirement 10 - Isolated Per-Session Streams) ──────
-  async refreshStreamTvGrid() {
-    if (!this.streamCardsGrid) return;
-    try {
-      const res = await fetch('/api/admin/metrics', { headers: this._getAdminHeaders() });
-      if (!res.ok) return;
-      const data = await res.json();
-      const sessions = Array.isArray(data.detailedSessions) ? data.detailedSessions : [];
-      const workers = Array.isArray(data.processTree?.workers) ? data.processTree.workers : [];
-
-      const countEl = document.getElementById('stream-player-count');
-      if (countEl) countEl.textContent = `${sessions.length} Jogadores`;
-
-      // Build cards from active sessions, or standby workers if none connected
-      const streamTargets = sessions.length > 0
-        ? sessions.map(s => {
-            const w = workers.find(wk => wk.sessionId === s.sessionId);
-            return {
-              sessionId: s.sessionId,
-              accountId: s.accountId,
-              pid: w?.pid || null,
-              frameSeq: w?.frameSeq || 0
-            };
-          })
-        : workers.filter(w => w.alive).map((w, i) => ({
-            sessionId: w.sessionId || '',
-            accountId: w.accountId || `Host Worker #${i + 1}`,
-            pid: w.pid,
-            frameSeq: w.frameSeq || 0
-          }));
-
-      if (streamTargets.length === 0) {
-        this.streamSignature = '';
-        this.streamCardsGrid.innerHTML = `
-          <div class="stream-empty-state">
-            <svg class="empty-icon" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg>
-            <p>Aguardando conexões de jogadores para iniciar a grade de transmissão.</p>
-          </div>
-        `;
-        return;
-      }
-
-      const sig = streamTargets.map(t => `${t.sessionId}:${t.accountId}:${t.pid || ''}`).join('|');
-      if (sig !== this.streamSignature) {
-        this.streamSignature = sig;
-        this.streamCardsGrid.innerHTML = streamTargets.map(t => {
-          const sidAttr = escapeHtml(t.sessionId || '');
-          const accAttr = escapeHtml(t.accountId || 'Host');
-          const sidQuery = t.sessionId ? `sessionId=${encodeURIComponent(t.sessionId)}&` : '';
-          return `
-            <div class="stream-card" data-account="${accAttr}" data-session="${sidAttr}">
-              <img class="stream-thumb" data-session="${sidAttr}" src="/api/game/frame?${sidQuery}thumb=1&t=${Date.now()}" alt="${accAttr}">
-              <div class="stream-card-info">
-                <span class="stream-card-name">${accAttr}${t.pid ? ` (PID ${t.pid})` : ''}</span>
-                <span class="stream-card-fps">Seq ${t.frameSeq}</span>
-              </div>
-            </div>
-          `;
-        }).join('');
-
-        this.streamCardsGrid.querySelectorAll('.stream-card').forEach(card => {
-          card.addEventListener('click', () => {
-            this.openStreamFocus(card.getAttribute('data-account'), card.getAttribute('data-session'));
-          });
-        });
-      } else {
-        this.refreshStreamThumbnails(streamTargets);
-      }
-    } catch {}
-  }
-
-  refreshStreamThumbnails(streamTargets = []) {
-    if (!this.streamCardsGrid || this.isStreamFocusActive || this.activeTab !== 'tab-stream') return;
-    const now = Date.now();
-    this.streamCardsGrid.querySelectorAll('.stream-card').forEach(card => {
-      const sid = card.getAttribute('data-session') || '';
-      const acc = card.getAttribute('data-account') || '';
-      const matched = streamTargets.find(t => (t.sessionId || '') === sid && (t.accountId || 'Host') === acc);
-      if (matched) {
-        const fpsEl = card.querySelector('.stream-card-fps');
-        if (fpsEl) fpsEl.textContent = `Seq ${matched.frameSeq}`;
-      }
-    });
-    this.streamCardsGrid.querySelectorAll('.stream-thumb').forEach(img => {
-      if (img.dataset.loading === '1') {
-        const started = Number(img.dataset.loadStarted || 0);
-        if (now - started < 3000) return;
-      }
-      const sid = img.getAttribute('data-session') || '';
-      const sidQuery = sid ? `sessionId=${encodeURIComponent(sid)}&` : '';
-      img.dataset.loading = '1';
-      img.dataset.loadStarted = String(now);
-      if (!img.dataset.listenersAttached) {
-        img.dataset.listenersAttached = '1';
-        img.addEventListener('load', () => { img.dataset.loading = '0'; });
-        img.addEventListener('error', () => { img.dataset.loading = '0'; });
-      }
-      img.src = `/api/game/frame?${sidQuery}thumb=1&t=${now}`;
-    });
-  }
-
-  openStreamFocus(accountId, sessionId) {
-    this.isStreamFocusActive = true;
-    this.focusedPlayerId = accountId;
-    this.focusedSessionId = sessionId || null;
-
-    if (this.streamGridContainer) this.streamGridContainer.classList.add('hidden');
-    if (this.streamFocusContainer) this.streamFocusContainer.classList.remove('hidden');
-
-    if (this.focusPlayerName) this.focusPlayerName.textContent = accountId || 'Jogador';
-    if (this.focusPlayerSession) {
-      this.focusPlayerSession.textContent = sessionId
-        ? `Sessão: ${sessionId.substring(0, 12)}...`
-        : 'Host Standby';
-    }
-
-    if (this.streamCtx && this.streamCanvas) {
-      this.streamCtx.fillStyle = '#070b14';
-      this.streamCtx.fillRect(0, 0, this.streamCanvas.width, this.streamCanvas.height);
-    }
-
-    if (this.streamAnimationId) {
-      cancelAnimationFrame(this.streamAnimationId);
-      this.streamAnimationId = null;
-    }
-    this.startFocusedStreamLoop();
-  }
-
-  closeStreamFocus() {
-    this.isStreamFocusActive = false;
-    this.focusedPlayerId = null;
-    this.focusedSessionId = null;
-    if (this.streamAnimationId) {
-      cancelAnimationFrame(this.streamAnimationId);
-      this.streamAnimationId = null;
-    }
-
-    if (this.streamFocusContainer) this.streamFocusContainer.classList.add('hidden');
-    if (this.streamGridContainer) this.streamGridContainer.classList.remove('hidden');
-  }
-
-  startFocusedStreamLoop() {
-    const frameImg = new Image();
-    let isFetching = false;
-    const activeSid = this.focusedSessionId;
-
-    const render = () => {
-      if (!this.isStreamFocusActive) return;
-
-      const now = performance.now();
-      if (!isFetching && (now - this.lastFrameTime >= 33)) { // Target ~30 FPS
-        isFetching = true;
-        this.lastFrameTime = now;
-        const sidQuery = activeSid ? `sessionId=${encodeURIComponent(activeSid)}&` : '';
-        frameImg.src = `/api/game/frame?${sidQuery}t=${Date.now()}`;
-        frameImg.onload = () => {
-          if (this.streamCtx && this.isStreamFocusActive && frameImg.naturalWidth > 0 && frameImg.naturalHeight > 0) {
-            const cw = this.streamCanvas.width;
-            const ch = this.streamCanvas.height;
-            const scale = Math.min(cw / frameImg.naturalWidth, ch / frameImg.naturalHeight);
-            const dw = Math.max(1, Math.round(frameImg.naturalWidth * scale));
-            const dh = Math.max(1, Math.round(frameImg.naturalHeight * scale));
-            const dx = Math.floor((cw - dw) / 2);
-            const dy = Math.floor((ch - dh) / 2);
-            this.streamCtx.fillStyle = '#070b14';
-            this.streamCtx.fillRect(0, 0, cw, ch);
-            this.streamCtx.drawImage(frameImg, dx, dy, dw, dh);
-            this.frameCount++;
-            if (now - this.lastFpsCheckTime >= 1000) {
-              this.currentFps = Math.round((this.frameCount * 1000) / (now - this.lastFpsCheckTime));
-              this.frameCount = 0;
-              this.lastFpsCheckTime = now;
-              if (this.focusStreamStats) {
-                this.focusStreamStats.textContent = `${this.currentFps} FPS | ${frameImg.naturalWidth}x${frameImg.naturalHeight} | Transmissão Isolada`;
-              }
-            }
-          }
-          isFetching = false;
-        };
-        frameImg.onerror = () => {
-          isFetching = false;
-        };
-      }
-
-      this.streamAnimationId = requestAnimationFrame(render);
-    };
-
-    this.streamAnimationId = requestAnimationFrame(render);
   }
 
   // ── Operations & Actions ─────────────────────────────────────────
@@ -747,13 +509,12 @@ class AdminDashboard {
         { key: 'AION_GAME_PORT', label: 'Porta do Game Server', type: 'number', hot: true, desc: 'Porta TCP do Game Server (padrão 7777).' },
         { key: 'LAN_CUSTOM_DOMAIN', label: 'Domínio Personalizado LAN', type: 'text', hot: true, desc: 'Nome DNS mDNS/Local exibido no painel.' },
         { key: 'CLOUDFLARE_CUSTOM_DOMAIN', label: 'Domínio Cloudflare Tunnel', type: 'text', hot: true, desc: 'Hostname público do túnel Cloudflare.' },
-        { key: 'STREAM_MAX_FPS', label: 'FPS Máximo do Stream', type: 'number', hot: true, desc: 'Taxa máxima de quadros enviada aos navegadores.' },
-        { key: 'FRAME_CAPTURE_QUALITY', label: 'Qualidade JPEG do Stream (10-100)', type: 'number', hot: true, desc: 'Compressão de quadro para captura ao vivo.' },
+        { key: 'AION_TARGET_FPS', label: 'Taxa de Quadros Alvo (FPS)', type: 'number', hot: true, desc: 'Limite alvo de quadros da AION WEB ENGINE no navegador.' },
         { key: 'AION_DEFAULT_BACKEND', label: 'Backend Gráfico Padrão', type: 'select', options: ['AUTO', 'WEBGPU', 'WEBGL2'], hot: true, desc: 'API gráfica preferencial para novos clientes.' },
         { key: 'AION_DEFAULT_QUALITY', label: 'Qualidade Gráfica Padrão', type: 'select', options: ['HIGH', 'MEDIUM', 'LOW'], hot: true, desc: 'Qualidade padrão de renderização na viewport.' },
-        { key: 'RENDER_SCALE', label: 'Escala de Renderização', type: 'text', hot: true, desc: 'Fator de escala da captura (ex: 1.0 ou 0.75).' },
+        { key: 'RENDER_SCALE', label: 'Escala de Renderização', type: 'text', hot: true, desc: 'Fator de escala do canvas WebGPU/WebGL2 (ex: 1.0 ou 0.75).' },
         { key: 'GRAPHICS_QUALITY_PRESET', label: 'Preset Gráfico', type: 'select', options: ['low', 'medium', 'high', 'ultra'], hot: true, desc: 'Perfil de qualidade de renderização.' },
-        { key: 'AFK_IDLE_ENABLED', label: 'Modo Economia AFK Ativo', type: 'select', options: ['true', 'false'], hot: true, desc: 'Pausa renderização e silencia áudio do worker quando inativo.' },
+        { key: 'AFK_IDLE_ENABLED', label: 'Modo Economia AFK Ativo', type: 'select', options: ['true', 'false'], hot: true, desc: 'Reduz taxa de renderização e silencia áudio quando inativo.' },
         { key: 'AFK_DISCONNECT_ENABLED', label: 'Desconexão Automática AFK', type: 'select', options: ['false', 'true'], hot: true, desc: 'Desconecta sessões ociosas para liberar vagas.' },
         { key: 'AFK_IDLE_TIMEOUT', label: 'Timeout AFK (segundos)', type: 'number', hot: true, desc: 'Segundos sem interação antes de entrar em modo AFK.' },
         { key: 'SYSTEM_MEMORY_LIMIT_GB', label: 'Limite de RAM do Job Object (GB)', type: 'number', hot: false, desc: 'Teto de memória do grupo de processos no Launcher.' },
@@ -820,11 +581,6 @@ class AdminDashboard {
         this.fetchLogs();
       }
     }, 2000);
-    setInterval(() => {
-      if (!document.hidden && this.activeTab === 'tab-stream' && !this.isStreamFocusActive) {
-        this.refreshStreamTvGrid();
-      }
-    }, 500);
   }
 }
 

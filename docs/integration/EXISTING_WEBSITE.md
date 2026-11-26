@@ -10,8 +10,8 @@ Este guia ensina, passo a passo, como integrar o **AION WEB ENGINE** a uma infra
 Neste cenário de produção, o operador possui um domínio próprio (ex: `exemplo.com`) gerenciado na Cloudflare e deseja disponibilizar o jogo diretamente no navegador, sem exigir que os jogadores instalem executáveis locais ou o Launcher portátil.
 
 A arquitetura adota a **segregação completa de subdomínios**:
-1. **URL do Jogador (`https://game.exemplo.com`)**: Servida publicamente para acesso ao viewport WebGPU/WebGL2, chat e conexões de jogo.
-2. **URL Administrativa (`https://admin-game.exemplo.com`)**: Painel de orquestração técnica, telemetria de CPU/RAM, Stream TV e gerenciamento de sessões, estritamente protegido por autenticação e regras de firewall Cloudflare.
+1. **URL do Jogador (`https://game.exemplo.com`)**: Servida publicamente para acesso ao viewport WebGPU/WebGL2, assets BYOC (`Range 206`) e proxy `/ws/aion`.
+2. **URL Administrativa (`https://admin-game.exemplo.com`)**: Painel de orquestração técnica, telemetria de CPU/RAM, gerenciamento de sessões e fila de espera, estritamente protegido por autenticação e regras de firewall Cloudflare.
 
 ```mermaid
 flowchart TD
@@ -226,7 +226,7 @@ No painel do domínio na Cloudflare:
 
 ### 5.3 Regras de Cache (Cache Rules)
 > [!WARNING]
-> O WebSocket, as APIs de sessão e os dados de streaming dinâmicos **NUNCA** devem ser armazenados em cache pela CDN.
+> O WebSocket (`/ws/aion`), as APIs de sessão e rotas administrativas **NUNCA** devem ser armazenados em cache pela CDN.
 
 Crie uma regra de cache para `game.exemplo.com`:
 - **Condição:** `URI Path` começa com `/api/` OU `URI Path` começa com `/ws`

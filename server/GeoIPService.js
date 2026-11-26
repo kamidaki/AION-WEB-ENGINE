@@ -1,7 +1,6 @@
 // server/GeoIPService.js
-// Aion Classic 5.0 — Geographic Firewall & IP Access Control Service
-// Ported and adapted from Aion Classic Emulator (GeoIPFilterService.java)
-// Lost Academy Group — High-performance, lock-free, zero-allocation CIDR matching
+// AION WEB PORT — Geographic Firewall & IP Access Control Service
+// High-performance, lock-free, zero-allocation CIDR matching
 
 import fs from 'node:fs';
 import path from 'node:path';

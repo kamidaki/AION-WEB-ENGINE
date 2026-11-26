@@ -1,6 +1,6 @@
 // server/SecurityShield.js
-// Aion Classic 5.0 — Multi-Layer Defense, Rate Limiter & Anti-Flood Shield
-// Lost Academy Group — Enterprise Security Architecture
+// AION WEB PORT — Multi-Layer Defense, Rate Limiter & Anti-Flood Shield
+// AION WEB ENGINE — Security & Access Governance
 
 export class SecurityShield {
   constructor(options = {}) {
@@ -12,14 +12,14 @@ export class SecurityShield {
     this.wsMessageCounts = new Map(); // socketId -> { count, resetTime }
     this.activeConnections = new Map(); // ip -> active sockets count
     this.lastBlockAlert = new Map(); // ip -> last alert timestamp (flood prevention)
-    this.streamingBuckets = new Map(); // ip -> { windowStart, count } for streaming pipeline
+    this.byocAssetBuckets = new Map(); // ip -> { windowStart, count } for progressive BYOC asset range requests
 
     // Demand-driven cleanup interval (0% CPU idle: only runs when tracked records exist)
     this.cleanupInterval = null;
   }
 
   _ensureCleanup() {
-    const hasItems = this.blockedIps.size > 0 || this.requestCounts.size > 0 || this.lastBlockAlert.size > 0 || this.streamingBuckets.size > 0;
+    const hasItems = this.blockedIps.size > 0 || this.requestCounts.size > 0 || this.lastBlockAlert.size > 0 || this.byocAssetBuckets.size > 0;
     if (hasItems && !this.cleanupInterval) {
       this.cleanupInterval = setInterval(() => this._cleanup(), 60000);
       if (this.cleanupInterval.unref) {
@@ -37,7 +37,7 @@ export class SecurityShield {
       this.cleanupInterval = null;
     }
     this.lastBlockAlert.clear();
-    this.streamingBuckets.clear();
+    this.byocAssetBuckets.clear();
   }
 
   reload() {
@@ -76,9 +76,9 @@ export class SecurityShield {
         this.lastBlockAlert.delete(ip);
       }
     }
-    for (const [ip, bucket] of this.streamingBuckets.entries()) {
+    for (const [ip, bucket] of this.byocAssetBuckets.entries()) {
       if (now - bucket.windowStart > 5000) {
-        this.streamingBuckets.delete(ip);
+        this.byocAssetBuckets.delete(ip);
       }
     }
     this._ensureCleanup();
@@ -154,13 +154,14 @@ export class SecurityShield {
     return false;
   }
 
-  isStreamingOrExemptRoute(pathname) {
+  isExemptOrAssetRoute(pathname) {
     if (!pathname || typeof pathname !== 'string') return false;
     return (
-      pathname === '/api/game/frame' ||
-      pathname === '/api/game/input' ||
+      pathname.startsWith('/api/byoc/') ||
+      pathname.startsWith('/api/vfs/') ||
       pathname === '/api/admin/metrics' ||
       pathname === '/api/health' ||
+      pathname === '/api/status' ||
       pathname.startsWith('/ws/')
     );
   }
@@ -179,7 +180,7 @@ export class SecurityShield {
   }
 
   /**
-   * Evaluates HTTP request rate with dedicated streaming policies and alert deduplication.
+   * Evaluates HTTP request rate with dedicated policies for BYOC progressive asset loading and alert deduplication.
    * Returns: { allowed: boolean, newlyBlocked: boolean, reason?: string }
    */
   evaluateRateLimit(ip, pathname = '', options = {}) {
@@ -188,18 +189,18 @@ export class SecurityShield {
     }
 
     const isLoopback = this.isLoopbackOrLan(ip);
-    const isExempt = this.isStreamingOrExemptRoute(pathname);
+    const isExempt = this.isExemptOrAssetRoute(pathname);
 
-    // Mandate: Loopback / LAN requests, real-time streaming, and internal metrics NEVER get blocked
+    // Mandate: Loopback / LAN requests and internal metrics NEVER get blocked
     if (isLoopback) {
       if (isExempt || pathname.startsWith('/api/admin/')) {
         return { allowed: true, newlyBlocked: false };
       }
     }
 
-    // Dedicated high-rate bucket for real-time streaming routes (/api/game/frame, /api/game/input)
-    if (pathname === '/api/game/frame' || pathname === '/api/game/input') {
-      return this._checkStreamingRateLimit(ip, options);
+    // Dedicated high-rate bucket for incremental BYOC PAK range requests
+    if (pathname.startsWith('/api/byoc/') || pathname.startsWith('/api/vfs/')) {
+      return this._checkByocRangeRateLimit(ip, options);
     }
 
     // Check if IP is currently under an active block
@@ -238,30 +239,28 @@ export class SecurityShield {
     return { allowed: true, newlyBlocked: false };
   }
 
-  _checkStreamingRateLimit(ip, options = {}) {
-    // Loopback or trusted LAN streaming runs without restriction
+  _checkByocRangeRateLimit(ip, options = {}) {
     if (this.isLoopbackOrLan(ip)) {
       return { allowed: true, newlyBlocked: false };
     }
 
     const now = Date.now();
-    let tracker = this.streamingBuckets.get(ip);
+    let tracker = this.byocAssetBuckets.get(ip);
     if (!tracker || now - tracker.windowStart >= 1000) {
       tracker = { windowStart: now, count: 0 };
-      this.streamingBuckets.set(ip, tracker);
+      this.byocAssetBuckets.set(ip, tracker);
     }
 
     tracker.count++;
 
-    // Authenticated active session allows up to 120 FPS frame/input streaming
-    const maxFps = options.hasActiveSession ? 120 : 30;
-    if (tracker.count > maxFps) {
+    const maxReqPerSec = options.hasActiveSession ? 240 : 60;
+    if (tracker.count > maxReqPerSec) {
       const lastLogged = this.lastBlockAlert.get(ip) || 0;
       const shouldLog = (now - lastLogged) >= 60000;
       if (shouldLog) {
         this.lastBlockAlert.set(ip, now);
       }
-      return { allowed: false, newlyBlocked: shouldLog, reason: 'STREAMING_RATE_LIMIT_EXCEEDED' };
+      return { allowed: false, newlyBlocked: shouldLog, reason: 'ASSET_RANGE_RATE_LIMIT_EXCEEDED' };
     }
 
     return { allowed: true, newlyBlocked: false };

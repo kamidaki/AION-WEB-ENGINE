@@ -23,7 +23,7 @@
 - **Justificativa:** `XRenderOGL` depende fortemente de OpenGL 1.x fixo, `wgl*`, `NVParse` e NVIDIA Cg, incompatíveis com WebGPU. O `RAL` JS existente ja possui shader WGSL/GLSL funcional com iluminacao Half-Lambert, neblina exponencial e tone mapping ACES Filmic.
 
 ## ADR-005 (ATIVA / `IMPLEMENTADO`): Proxy Minimo WebSocket -> TCP (`/ws/aion`) para LoginServer (`:2106`) e GameServer (`:7777`)
-- **Decisao:** Como navegadores nao abrem conexoes TCP cruas, o transporte de pacotes binarios AION Classic 5.0 ocorre via [AionWsTcpProxy.js](../server/AionWsTcpProxy.js) (`WebSocketServer({ noServer: true })` em `/ws/aion`, compartilhando o servidor HTTP com `/ws/scene` por roteador unico `upgrade` em `server.js`) ligado apenas a endpoints allowlisted (`127.0.0.1:2106` e `:7777`), sem descriptografia no servidor Node.
+- **Decisao:** Como navegadores nao abrem conexoes TCP cruas, o transporte de pacotes binarios AION ocorre via [AionWsTcpProxy.js](../server/AionWsTcpProxy.js) (`WebSocketServer({ noServer: true })` em `/ws/aion` via roteador `upgrade` em `server.js`) ligado apenas a endpoints allowlisted (`127.0.0.1:2106` e `:7777`), sem descriptografia no servidor Node.
 - **Status:** `IMPLEMENTADO` na Fase 5 e validado ponta a ponta em suite automatizada com criptografia executada integralmente no C++ WASM (`AionNetAion.cpp`).
 
 ## ADR-007 (ATIVA / `IMPLEMENTADO`): Decoder Nativo C++ WASM de Binary XML `0x80` e `materials.xml` em vez de `.mtln` Inexistente

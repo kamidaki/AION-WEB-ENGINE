@@ -1,7 +1,7 @@
 // cloudflare/worker.js
-// Cloudflare Edge Worker Shield for Aion Classic Web Runtime
-// Lost Academy Group — Hardened Edge Gateway & Anti-Abuse Firewall
-// Authorizes only requests originating from Aion Web, protects against Layer 7 DDoS, and enforces rate limits.
+// Cloudflare Edge Worker Shield for AION WEB PORT / AION WEB ENGINE
+// Hardened Edge Gateway & Anti-Abuse Firewall
+// Protects against Layer 7 DDoS and enforces sliding-window rate limits.
 
 const CONFIG = {
   CLIENT_INTEGRITY_TOKEN: 'GENERATE_SECURE_TOKEN_HERE',
@@ -18,7 +18,7 @@ const CONFIG = {
 // In-memory rate limiting cache for Edge execution contexts
 const ipRateLimit = new Map();
 
-function isRateLimited(ip, isApi, isStreaming) {
+function isRateLimited(ip, isApi, isByocRange) {
   const now = Date.now();
   let record = ipRateLimit.get(ip);
   if (!record) {
@@ -34,8 +34,8 @@ function isRateLimited(ip, isApi, isStreaming) {
 
   record.count++;
 
-  // Streaming routes (canvas frames / user input) allow up to 3600 rpm (60 fps)
-  if (isStreaming) {
+  // Progressive HTTP Range BYOC asset fetches allow higher burst throughput
+  if (isByocRange) {
     return record.count > 3600;
   }
 
@@ -80,7 +80,7 @@ export default {
     const userAgent = request.headers.get('User-Agent') || '';
     const isApi = url.pathname.startsWith('/api/');
     const isWs = url.pathname.startsWith('/ws/');
-    const isStreaming = url.pathname === '/api/game/frame' || url.pathname === '/api/game/input' || url.pathname === '/api/game/status';
+    const isByocRange = url.pathname.startsWith('/api/byoc/') || url.pathname.startsWith('/api/vfs/');
 
     // 1. Block Automated Vulnerability Scanners
     if (isMaliciousUserAgent(userAgent)) {
@@ -93,7 +93,7 @@ export default {
     }
 
     // 3. Sliding-window Rate Limiting
-    if (isRateLimited(clientIp, isApi, isStreaming)) {
+    if (isRateLimited(clientIp, isApi, isByocRange)) {
       return new Response(JSON.stringify({
         error: 'Too Many Requests',
         message: 'Rate limit exceeded. Please wait a moment.'

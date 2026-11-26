@@ -1,4 +1,4 @@
-# Referência Completa de Configuração (`.env`) — AION WEB ENGINE
+# Referência Completa de Configuração (`.env`) — AION WEB PORT / AION WEB ENGINE
 
 Este documento descreve detalhadamente cada uma das variáveis de configuração suportadas pelo **ConfigManager** e carregadas através do arquivo `.env`.
 
@@ -60,14 +60,15 @@ Este documento descreve detalhadamente cada uma das variáveis de configuração
 
 | Variável | Tipo | Padrão | Descrição |
 | :--- | :---: | :---: | :--- |
-| `AION_CLIENT_PATH` | Caminho | — | Diretório raiz da instalação do cliente Aion Classic 5.0 (somente leitura para streaming Range `206` de 22 `.pak`). |
+| `AION_CLIENT_PATH` | Caminho | — | Diretório raiz da instalação do cliente AION BYOC (somente leitura para descoberta dinamica e carregamento progressivo Range `206` de `.pak`). |
+| `AION_CLIENT_PROFILE` | String | `auto` | Seleciona adaptador de compatibilidade por versão do cliente (`auto`, `classic_5_0`, `aion_4_8`). |
 | `AION_LOGIN_HOST` | String | `127.0.0.1` | Host allowlisted de destino TCP para o LoginServer no proxy `/ws/aion`. |
-| `AION_LOGIN_PORT` | Número | `2106` | Porta TCP do LoginServer (padrão AION 5.0). |
+| `AION_LOGIN_PORT` | Número | `2106` | Porta TCP do LoginServer (padrão 2106). |
 | `AION_GAME_HOST` | String | `127.0.0.1` | Host allowlisted de destino TCP para o GameServer no proxy `/ws/aion`. |
-| `AION_GAME_PORT` | Número | `7777` | Porta TCP do GameServer AION Classic 5.0 (`7777` padrão no emulador; `7778` também aceita na allowlist). |
+| `AION_GAME_PORT` | Número | `7777` | Porta TCP do GameServer (`7777` padrão; `7778` também aceita na allowlist). |
 | `AION_ALLOW_LOOPBACK_TEST_PORTS` | Booleano | `false` | Em ambiente de testes (`NODE_ENV=test` ou `'1'`), libera portas efêmeras em loopback para `/ws/aion`. |
-| `AION_BIN_START_COMMAND` *(OBSOLETO)* | String | — | Parâmetro legado exclusivo de `?mode=legacy` (`Aion.bin -webPort`); ignorado no modo WASM padrão. |
-| `AION_LANG_PARAM` *(OBSOLETO)* | String | `-lang:BRA` | Parâmetro legado do cliente desktop em `?mode=legacy`. |
+| `AION_LANG_PARAM` | String | `-lang:BRA` | Idioma L10N preferencial montado sobre `Data/` e `Textures/` pela VFS Web. |
+| `AION_CC_PARAM` | String | `-cc:2` | Código de país passado ao protocolo de autenticação pelo perfil de cliente. |
 
 ---
 

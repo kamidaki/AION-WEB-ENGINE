@@ -164,13 +164,10 @@ public class AionConnection extends AConnection {
 
 ---
 
-## 4. Marcador `ncotp = 0x57454250` (`WEBP`) e Compatibilidade Legada `-webPort`
+## 4. Marcador `ncotp = 0x57454250` (`WEBP`) e Compatibilidade com Protocolo
 
-- **Cliente CryEngine WASM (Atual — Fase 5):** Grava explicitamente `ncotp = 0x57454250` (`"WEBP"` em ASCII) no bloco RSA-1024 de `CM_LOGIN` dentro de `AionNetAion.cpp`, compatível diretamente com `CM_LOGIN.java` sem requerer `Aion.bin` nem `version.dll`.
-- **Cliente Windows Legado (`OBSOLETO` — apenas `?mode=legacy`):** Injetava argumentos de linha de comando via `version.dll`:
-  ```bash
-  bin64\Aion.bin -ip:<SERVER_IP> -port:<LOGIN_PORT> -lang:<LANG> -cc:2 -dss -dce -probability -multithread -webPort
-  ```
+- **AION WEB ENGINE (`AionNetAion.cpp`):** Grava explicitamente `ncotp = 0x57454250` (`"WEBP"` em ASCII) no bloco RSA-1024 de `CM_LOGIN`, compatível diretamente com `CM_LOGIN.java` sem requerer executáveis Win32 em servidor ou proxy de captura de vídeo.
+- **Adaptadores de Versão:** Detalhes específicos de flags e compatibilidade por perfil de cliente (como Classic 5.0 vs Aion 4.8) são encapsulados em adaptadores isolados em `version.dll` auditada em [VERSION_DLL.md](./VERSION_DLL.md).
 
 ### Recomendações de Idioma:
 - Nosso ambiente interno utiliza `-lang:BRA`.

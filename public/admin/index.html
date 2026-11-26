@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Aion Classic 5.0 — Administrative Dashboard & Stream TV</title>
+  <title>AION WEB PORT — Painel Administrativo</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="stylesheet" href="/admin/admin.css">
 </head>
@@ -13,8 +13,8 @@
     <div class="dock-brand">
       <span class="dock-brand-icon">A</span>
       <div class="dock-brand-text">
-        <span class="brand-title">Aion Classic</span>
-        <span class="brand-version">5.0</span>
+        <span class="brand-title">AION WEB PORT</span>
+        <span class="brand-version">ENGINE</span>
       </div>
       <span id="badge-server-status" class="status-pill offline">OFFLINE</span>
     </div>
@@ -28,10 +28,6 @@
         <svg class="dock-icon" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
         <span>Players</span>
         <span class="dock-badge" id="dock-badge-players">0</span>
-      </button>
-      <button class="dock-item" data-tab="tab-stream" title="Stream TV: Monitoramento Visual">
-        <svg class="dock-icon" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12zM10 7.5v7l5.5-3.5L10 7.5z"/></svg>
-        <span class="stream-text">Stream TV</span>
       </button>
       <button class="dock-item" data-tab="tab-queue" title="Fila de Espera">
         <svg class="dock-icon" viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12z"/></svg>
@@ -102,7 +98,7 @@
         <!-- Server Status Card with Authentic Artwork -->
         <div class="panel-card server-artwork-card">
           <div class="artwork-container">
-            <img src="/assets/artwork/classic_5_0_eu_card.png" alt="Aion Classic 5.0" class="server-card-art">
+            <img src="/assets/artwork/hero_card_backdrop.png" alt="AION WEB ENGINE" class="server-card-art">
             <div class="artwork-overlay">
               <div class="switch-pill-container">
                 <span class="switch-label">Server Active</span>
@@ -125,7 +121,7 @@
             <li><span class="lbl">Controle GeoIP:</span> <strong id="lbl-geoip-status" class="tag green">ATIVO (BR)</strong></li>
             <li><span class="lbl">Acesso Externo:</span> <strong id="lbl-ext-access" class="tag yellow">LAN APENAS</strong></li>
             <li><span class="lbl">Uptime do Servidor:</span> <strong id="lbl-uptime">0s</strong></li>
-            <li><span class="lbl">Pré-carregamento Aion:</span> <strong id="lbl-preloading" class="tag">AGUARDANDO ATIVAÇÃO</strong></li>
+            <li><span class="lbl">Runtime do Motor:</span> <strong id="lbl-preloading" class="tag">AGUARDANDO ATIVAÇÃO</strong></li>
           </ul>
         </div>
       </div>
@@ -159,47 +155,7 @@
       </div>
     </section>
 
-    <!-- 3. STREAM TV VIEW (Requirement 10) -->
-    <section id="tab-stream" class="view-panel">
-      <!-- Grid View (10 per row, 5 cols responsive) -->
-      <div id="stream-grid-container" class="stream-container">
-        <div class="panel-header-actions">
-          <div>
-            <h3 class="panel-title">Stream TV — Monitoramento Visual em Tempo Real</h3>
-            <p class="panel-subtitle">Visualização adaptativa sob demanda. Clique em qualquer jogador para ampliar em 30 FPS.</p>
-          </div>
-          <div class="stream-controls">
-            <span class="tag green">Captura Sob Demanda Ativa</span>
-            <span id="stream-player-count" class="counter-badge">0 Jogadores</span>
-          </div>
-        </div>
-
-        <div class="player-cards-grid" id="stream-cards-grid">
-          <!-- Dynamic cards injected here -->
-          <div class="stream-empty-state">
-            <svg class="empty-icon" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg>
-            <p>Aguardando conexões de jogadores para iniciar a grade de transmissão.</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Expanded Player View (30 FPS) -->
-      <div id="stream-focus-container" class="stream-focus-container hidden">
-        <div class="focus-header">
-          <div class="focus-player-meta">
-            <h2 id="focus-player-name">Jogador #</h2>
-            <span class="tag state-tag" id="focus-player-session">Sessão: -</span>
-            <span class="tag green" id="focus-stream-stats">30 FPS | 1080p | Latência: 4ms</span>
-          </div>
-          <button id="btn-close-focus" class="btn-action secondary">Voltar para Grade</button>
-        </div>
-        <div class="focus-canvas-wrapper">
-          <canvas id="stream-canvas" width="1280" height="720"></canvas>
-        </div>
-      </div>
-    </section>
-
-    <!-- 4. QUEUE VIEW -->
+    <!-- 3. QUEUE VIEW -->
     <section id="tab-queue" class="view-panel">
       <div class="panel-card full-width">
         <div class="panel-header-actions">
@@ -313,12 +269,12 @@
                 <td><span class="tag green">ATIVO</span></td>
               </tr>
               <tr>
-                <td><strong>Aion.bin (Win32)</strong></td>
+                <td><strong>Web Client (WASM/WebGPU)</strong></td>
                 <td id="proc-aion-pid">-</td>
-                <td>Cliente Oficial CryEngine (-webPort Headless)</td>
-                <td id="proc-aion-cpu">0.0%</td>
-                <td id="proc-aion-ram">0 MB</td>
-                <td id="proc-aion-status"><span class="tag">STANDBY</span></td>
+                <td>AION WEB ENGINE Local no Navegador (BYOC + /ws/aion)</td>
+                <td id="proc-aion-cpu">-</td>
+                <td id="proc-aion-ram">-</td>
+                <td id="proc-aion-status"><span class="tag green">NATIVO WEB</span></td>
               </tr>
             </tbody>
           </table>

@@ -1,6 +1,6 @@
 // server/SessionManager.js
-// MMORPG Session Security, Waiting Queue & Multi-Device Governance
-// Lost Academy Group — Enterprise Player Management & Anti-Fraud Architecture
+// AION WEB PORT — Session Security, Waiting Queue & Multi-Device Governance
+// AION WEB ENGINE — Player Session & Anti-Fraud Architecture
 
 import crypto from 'node:crypto';
 import logger from './Logger.js';
@@ -847,7 +847,7 @@ export class SessionManager {
     return acquireRes;
   }
 
-  async adminSafeDisconnect(accountId, adminInfo = {}, aionHostEngine = null) {
+  async adminSafeDisconnect(accountId, adminInfo = {}, sessionHooks = null) {
     const session = this.activeSessions.get(accountId);
     if (!session) {
       return { ok: false, code: 'ERR_SESSION_NOT_FOUND', message: `Sessão ativa para '${accountId}' não foi localizada.` };
@@ -868,16 +868,14 @@ export class SessionManager {
       ip: session.ip
     });
 
-    let confirmed = false;
+    let confirmed = true;
     let errorDetail = null;
 
     try {
-      if (aionHostEngine && typeof aionHostEngine.requestPlayerLogout === 'function') {
-        const result = await aionHostEngine.requestPlayerLogout(accountId, sessionId);
+      if (sessionHooks && typeof sessionHooks.requestPlayerLogout === 'function') {
+        const result = await sessionHooks.requestPlayerLogout(accountId, sessionId);
         confirmed = !!result.ok;
         if (!result.ok) errorDetail = result.error;
-      } else {
-        confirmed = true;
       }
     } catch (e) {
       errorDetail = e.message;
@@ -916,12 +914,12 @@ export class SessionManager {
     };
   }
 
-  async adminSafeDisconnectAll(adminInfo = {}, aionHostEngine = null) {
+  async adminSafeDisconnectAll(adminInfo = {}, sessionHooks = null) {
     const results = [];
     const accounts = Array.from(this.activeSessions.keys());
     for (const accountId of accounts) {
       try {
-        const res = await this.adminSafeDisconnect(accountId, adminInfo, aionHostEngine);
+        const res = await this.adminSafeDisconnect(accountId, adminInfo, sessionHooks);
         results.push({ accountId, ...res });
       } catch (err) {
         results.push({ accountId, ok: false, error: err.message });

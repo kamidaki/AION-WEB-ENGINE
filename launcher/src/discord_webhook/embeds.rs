@@ -1,5 +1,5 @@
 // launcher/src/discord_webhook/embeds.rs
-// Generates professional Obsidian-themed Discord Embeds for AION WEB ENGINE notifications
+// Generates Obsidian-themed Discord Embeds for AION WEB PORT / AION WEB ENGINE notifications
 
 use super::events::DiscordEvent;
 use serde_json::{json, Value};
@@ -18,7 +18,7 @@ impl EmbedBuilder {
                 status,
             } => {
                 let title = format!("[STATUS] {} - {}", app_name, event_name);
-                let desc = "O motor de jogo nativo do Aion foi inicializado com sucesso e conectado ao barramento de streaming Web Port.".to_string();
+                let desc = "O servidor web AION WEB PORT e o runtime AION WEB ENGINE (WebAssembly/WebGPU) foram inicializados e estao operacionais.".to_string();
                 let color = 0x00FFCC; // Neon Cyan
                 let fields = vec![
                     json!({"name": "Versao Web Engine", "value": version, "inline": true}),
@@ -171,7 +171,7 @@ impl EmbedBuilder {
                     "color": color,
                     "fields": fields,
                     "footer": {
-                        "text": "Aion Web Engine • Lost Academy Group • Autonomous Production Runtime"
+                        "text": "AION WEB PORT • AION WEB ENGINE"
                     }
                 }
             ]

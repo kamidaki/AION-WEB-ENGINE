@@ -197,16 +197,12 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
   });
 
   // =========================================================================
-  // 7. Native Rust Bridge Executable
+  // 7. Zero Streaming Bridge Verification
   // =========================================================================
-  await t.test('7. Compiled Rust Native Bridge: aion_bridge.exe is present and executes subcommands', () => {
+  await t.test('7. Zero Streaming Bridge: Legacy aion_bridge artifacts completely purged', () => {
     const bridgePath = path.join(ROOT_DIR, 'server', 'native', 'aion_bridge.exe');
-    assert.ok(fs.existsSync(bridgePath), 'Compiled aion_bridge.exe must exist in server/native/');
-
-    const res = spawnSync(bridgePath, ['--version'], { encoding: 'utf-8', timeout: 5000 });
-    assert.strictEqual(res.status, 0, `aion_bridge --version should exit with 0, got ${res.status}`);
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf-8'));
-    assert.ok(res.stdout.includes(`aion_bridge ${pkg.version}`), `Must report aion_bridge ${pkg.version}`);
+    assert.strictEqual(fs.existsSync(bridgePath), false, 'Legacy aion_bridge.exe must be removed');
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'launcher', 'src', 'bridge_main.rs')), false, 'bridge_main.rs must be removed');
   });
 
   // =========================================================================
@@ -223,17 +219,13 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
   // =========================================================================
   // 9. Multitouch Camera & Pinch-Zoom Gestures in MobileControls
   // =========================================================================
-  await t.test('9. Multitouch Mobile Camera: Dispatches right mouse down/up and handles pinch zoom', () => {
+  await t.test('9. Multitouch Mobile Camera: Handles touch camera orbit deltas and pinch zoom locally', () => {
     const mobileJsPath = path.join(ROOT_DIR, 'public', 'js', 'ui', 'MobileControls.js');
     const mobileJs = fs.readFileSync(mobileJsPath, 'utf-8');
 
-    // Verify right-button down/up lifecycle
-    assert.ok(mobileJs.includes("button: 2") && mobileJs.includes("buttons: 2"), 'Must dispatch mousedown button 2 for camera orbit');
-    assert.ok(mobileJs.includes("button: 2") && mobileJs.includes("buttons: 0"), 'Must dispatch mouseup button 2 on camera release');
-
-    // Verify pinch zoom distance calculation
-    assert.ok(mobileJs.includes("pinchInitialDist"), 'Must track pinch gesture distance');
-    assert.ok(mobileJs.includes("type: 'wheel'"), 'Must dispatch wheel events on pinch zoom');
+    assert.ok(mobileJs.includes('pinchInitialDist'), 'Must track pinch gesture distance');
+    assert.ok(mobileJs.includes('_pendingOrbitDeltaAzimuth'), 'Must track coalesced camera orbit delta azimuth');
+    assert.ok(mobileJs.includes('_pendingOrbitDeltaElevation'), 'Must track coalesced camera orbit delta elevation');
   });
 
   // =========================================================================
@@ -249,9 +241,9 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
     // Verify in-game cursor synchronization
     assert.ok(sceneCode.includes("this.cursorManager?.setCursor(CursorState.CAMERA)"), 'Must switch to CAMERA cursor during right-drag');
     assert.ok(sceneCode.includes("this.cursorManager?.resetToDefault()"), 'Must reset cursor to default on mouseup/blur');
-    assert.ok(sceneCode.includes("msg.cursor"), 'Must process cursor updates from server WebSocket packets');
+    assert.ok(sceneCode.includes("this.cursorManager?.updateFromWorldContext"), 'Must synchronize cursor from world picking context');
 
-    // Verify artificial keyboard-triggered cursor heuristics are removed (Phase 3.3)
+    // Verify artificial keyboard-triggered cursor heuristics are removed
     assert.ok(!sceneCode.includes("if (e.code === 'KeyC') {\n        this.cursorManager?.setCursor(CursorState.ATTACK);"),
       'Must NOT artificially switch cursor based on KeyC');
     assert.ok(!sceneCode.includes("if (e.code === 'KeyF') {\n        this.cursorManager?.setCursor(CursorState.COMMUNICATION);"),
@@ -294,63 +286,21 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
   });
 
   // =========================================================================
-  // 12. Phase 3 & 7: Offscreen -webPort Window Discovery, Kernel Coordinate Alignment & Rust Capture Daemon
+  // 12 & 13. Browser-Native Engine Invariants, AFK Audio Governance & Touch UI
   // =========================================================================
-  await t.test('12. Native Rust Bridge & Host Engine: Hidden window discovery, WM_CHAR text input, and Rust capture daemon', () => {
-    const bridgeRsPath = path.join(ROOT_DIR, 'launcher', 'src', 'bridge_main.rs');
-    const bridgeRs = fs.readFileSync(bridgeRsPath, 'utf-8');
+  await t.test('12. Browser-Native Architecture: No Aion.bin host launcher/capture daemon & local Web Audio governance', () => {
+    const launcherRs = fs.readFileSync(path.join(ROOT_DIR, 'launcher', 'src', 'main.rs'), 'utf-8');
+    assert.strictEqual(launcherRs.includes('/api/game/launch'), false, 'Launcher must not spawn Aion.bin via /api/game/launch');
+    assert.strictEqual(launcherRs.includes('/api/game/frame'), false, 'Launcher must not poll video frames');
 
-    // Verify is_aion_game_window does NOT reject hidden -webPort windows (SW_HIDE)
-    const fnMatch = bridgeRs.match(/fn is_aion_game_window\(hwnd: HWND\) -> bool \{([\s\S]*?)\n\}/);
-    assert.ok(fnMatch, 'is_aion_game_window must exist in bridge_main.rs');
-    assert.ok(!fnMatch[1].includes('IsWindowVisible(hwnd) == 0'),
-      'is_aion_game_window must NOT reject hidden -webPort windows where IsWindowVisible is 0');
-
-    // Verify kernel-space coordinate alignment, r_Fullscreen CVar override, and WM_CHAR support
-    assert.ok(bridgeRs.includes('align_hidden_window_to_cursor'), 'bridge_main.rs must align hidden window coordinates');
-    assert.ok(bridgeRs.includes('disable_r_fullscreen_cvar'), 'bridge_main.rs must disable r_Fullscreen CVar so Game.dll uses WM_MOUSEMOVE lParam');
-    assert.ok(bridgeRs.includes('WM_CHAR'), 'bridge_main.rs must dispatch WM_CHAR for text input');
-    assert.ok(bridgeRs.includes('set_aion_audio_mute'), 'bridge_main.rs must implement CoreAudio session mute for AFK');
-    assert.ok(bridgeRs.includes('stream_frames'), 'bridge_main.rs must implement native frame streaming daemon');
-
-    // Verify C++ Native Bridge Implementation (Tri-Layer Architecture Mandate)
-    const bridgeCppPath = path.join(ROOT_DIR, 'server', 'native', 'aion_bridge.cpp');
-    assert.ok(fs.existsSync(bridgeCppPath), 'server/native/aion_bridge.cpp must exist as C++ native core');
-    const bridgeCpp = fs.readFileSync(bridgeCppPath, 'utf-8');
-    assert.ok(bridgeCpp.includes('IsAionGameWindow'), 'aion_bridge.cpp must implement IsAionGameWindow');
-    assert.ok(bridgeCpp.includes('AlignHiddenWindowToCursor'), 'aion_bridge.cpp must implement AlignHiddenWindowToCursor');
-    assert.ok(bridgeCpp.includes('DisableRFullscreenCvar'), 'aion_bridge.cpp must implement DisableRFullscreenCvar');
-    assert.ok(bridgeCpp.includes('WM_CHAR'), 'aion_bridge.cpp must dispatch WM_CHAR');
-    assert.ok(bridgeCpp.includes('SetAionAudioMute'), 'aion_bridge.cpp must implement SetAionAudioMute WASAPI control');
-    assert.ok(bridgeCpp.includes('StreamFrames'), 'aion_bridge.cpp must implement StreamFrames daemon');
-    assert.ok(bridgeCpp.includes('wic_encode_bgra_to_jpeg'), 'aion_bridge.cpp must call WIC SIMD JPEG encoder');
-
-    // Verify AionHostEngine prioritizes aion_bridge.exe for capture daemon
-    const hostEnginePath = path.join(ROOT_DIR, 'server', 'AionHostEngine.js');
-    const hostEngine = fs.readFileSync(hostEnginePath, 'utf-8');
-    assert.ok(hostEngine.includes("['capture', '--daemon', '--fps=60']"),
-      'AionHostEngine must prioritize Rust bridge for 60 FPS capture daemon');
-    assert.ok(hostEngine.includes('setAudioMuted(muted)'),
-      'AionHostEngine must expose setAudioMuted(muted)');
-  });
-
-  // =========================================================================
-  // 13. Phase 4 & 6: AFK Audio Synchronization & Sheikah Terminal Desktop vs Touchscreen Adaptation
-  // =========================================================================
-  await t.test('13. AFK Audio & Sheikah Terminal: Host audio mute sync, desktop touch hiding, and live control bindings', () => {
     const html = fs.readFileSync(path.join(ROOT_DIR, 'public', 'index.html'), 'utf-8');
     const appJs = fs.readFileSync(path.join(ROOT_DIR, 'public', 'js', 'app.js'), 'utf-8');
-    const sceneServerJs = fs.readFileSync(path.join(ROOT_DIR, 'server', 'SceneServer.js'), 'utf-8');
 
-    // Phase 6: Touchscreen container in HTML and capability-driven visibility in app.js
     assert.ok(html.includes('id="sheikah-touchscreen-section"'), 'index.html must wrap touchscreen options in #sheikah-touchscreen-section');
     assert.ok(appJs.includes('_syncTouchscreenSectionVisibility'), 'app.js must dynamically hide touchscreen options on non-touch desktops');
     assert.ok(appJs.includes('_applySettingsLive'), 'app.js must apply all Sheikah Terminal options in real time');
-
-    // Phase 4: AFK audio governance and host synchronization
-    assert.ok(appJs.includes('_syncHostAudioMute'), 'app.js must synchronize AFK audio mute state with host engine');
+    assert.ok(appJs.includes('_syncHostAudioMute'), 'app.js must synchronize AFK audio mute state with WebAudio bridge');
     assert.ok(appJs.includes('mediaSavedStates'), 'app.js must preserve media volume and playback state across AFK transitions');
-    assert.ok(sceneServerJs.includes("msg.type === 'AFK_STATE'"), 'SceneServer must process AFK_STATE and synchronize host audio');
   });
 
 });

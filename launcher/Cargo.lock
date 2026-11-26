@@ -41,7 +41,6 @@ dependencies = [
 name = "aion_web_port"
 version = "1.2.4"
 dependencies = [
- "cc",
  "eframe",
  "image",
  "reqwest",

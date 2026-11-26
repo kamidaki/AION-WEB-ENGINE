@@ -1,5 +1,5 @@
-# Cloudflare Argo Tunnel Configuration for Aion Classic Web Runtime
-# Lost Academy Group — High-Security Tunnel Specification
+# Cloudflare Argo Tunnel Configuration for AION WEB PORT / AION WEB ENGINE
+# High-Security Tunnel Specification
 
 tunnel: aion-web-port
 # credentials-file: ~/.cloudflared/<tunnel-id>.json
@@ -16,9 +16,9 @@ originRequest:
 
 # Ingress Rules — Route traffic securely to local node web runtime
 ingress:
-  # 1. WebSocket Scene Delta & Input Sync
+  # 1. AION Binary Protocol WebSocket Relay (/ws/aion)
   - hostname: lostacademygroup-ext.com
-    path: ^/ws/scene
+    path: ^/ws/aion
     service: http://127.0.0.1:3000
     originRequest:
       noTLSVerify: true

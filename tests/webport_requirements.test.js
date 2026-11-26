@@ -19,8 +19,7 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { generateUUID, sha256Hex } from '../public/js/utils/crypto-compat.js';
-import { AionHostEngine } from '../server/AionHostEngine.js';
-import { SceneServer } from '../server/SceneServer.js';
+import { AionWsTcpProxy } from '../server/AionWsTcpProxy.js';
 import server from '../server/server.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -80,7 +79,7 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
   await t.test('2. Universal SHA-256 fallback: Byte-exact hashing without crypto.subtle', async () => {
     const testCases = [
       '',
-      'Aion Classic 5.0 Browser Port',
+      'AION WEB PORT',
       'The quick brown fox jumps over the lazy dog',
       Buffer.alloc(8192, 0x5a).toString('utf-8')
     ];
@@ -135,43 +134,36 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
   });
 
   // =========================================================================
-  // 4. Autonomous Login Engine: Elimination of Active Port 2106 Socket Probes
+  // 4. Local WASM Engine Architecture: Zero Host Aion.bin Spawning or Streaming
   // =========================================================================
-  await t.test('4. Autonomous Login Engine: Eliminates port 2106 TCP ping flood', async () => {
-    const engine = new AionHostEngine();
-    const emuStatus = await engine.checkEmulator();
-
-    assert.equal(emuStatus.autonomous, true, 'checkEmulator must operate autonomously');
-    assert.equal(emuStatus.managedByGame, true, 'Login connectivity must be managed autonomously by Aion.bin');
-    assert.equal(emuStatus.loginPort, 2106, 'Target login port should be 2106');
-    assert.ok(engine.startCommand.includes('-webPort'), 'Client startCommand must pass -webPort parameter');
-    engine.stop();
+  await t.test('4. Local WASM Engine Architecture: Eliminates port 2106 probe flood and frame streaming', () => {
+    const serverSrc = fs.readFileSync(path.join(ROOT_DIR, 'server', 'server.js'), 'utf-8');
+    assert.equal(serverSrc.includes('/api/game/frame'), false, 'server.js must not expose /api/game/frame');
+    assert.equal(serverSrc.includes('/ws/scene'), false, 'server.js must not expose /ws/scene');
+    assert.equal(serverSrc.includes('AionHostEngine'), false, 'server.js must not instantiate AionHostEngine');
   });
 
   // =========================================================================
-  // 5. Zero-Delay Native Input Bridge: Dispatches INPUT_GAME immediately
+  // 5. Binary Network Proxy: AionWsTcpProxy Allowlist & Framing Validation
   // =========================================================================
-  await t.test('5. Zero-Delay Native Input Bridge: Dispatches INPUT_GAME immediately', () => {
-    let dispatchedPayload = null;
-    const mockHostEngine = {
-      dispatchInput: (payload) => {
-        dispatchedPayload = payload;
-        return true;
-      }
-    };
-    const mockSessionManager = { sessions: new Map() };
-    const mockHttpServer = new http.Server();
-
-    const scene = new SceneServer(mockHttpServer, mockSessionManager, mockHostEngine);
-    const clientState = {};
-
-    scene.handleClientMessage(clientState, {
-      type: 'INPUT_GAME',
-      event: { type: 'click', button: 0, x: 640, y: 360 }
-    });
-
-    assert.deepEqual(dispatchedPayload, { type: 'click', button: 0, x: 640, y: 360 });
-    scene.close();
+  await t.test('5. Binary Network Proxy: AionWsTcpProxy enforces strict target allowlist', () => {
+    const proxy = new AionWsTcpProxy();
+    assert.equal(typeof proxy.resolveTarget, 'function', 'AionWsTcpProxy must expose resolveTarget');
+    assert.equal(typeof proxy.closeAll, 'function', 'AionWsTcpProxy must expose closeAll');
+    const loginRes = proxy.resolveTarget('/ws/aion?target=login');
+    assert.equal(loginRes.ok, true);
+    assert.equal(loginRes.port, 2106);
+    const expectedGamePort = parseInt(process.env.AION_GAME_PORT || '7777', 10) || 7777;
+    const gameRes = proxy.resolveTarget('/ws/aion?target=game');
+    assert.equal(gameRes.ok, true);
+    assert.equal(gameRes.port, expectedGamePort);
+    const explicitGameRes = proxy.resolveTarget('/ws/aion?target=game&port=7777');
+    assert.equal(explicitGameRes.ok, true);
+    assert.equal(explicitGameRes.port, 7777);
+    const blockedRes = proxy.resolveTarget('/ws/aion?target=login&host=169.254.169.254&port=80');
+    assert.equal(blockedRes.ok, false);
+    assert.equal(blockedRes.code, 'TARGET_NOT_ALLOWED');
+    proxy.closeAll();
   });
 
   // =========================================================================
@@ -338,16 +330,13 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
     assert.ok(html.includes('id="diagnostic-items"'), 'Must have diagnostic items container');
     assert.ok(html.includes('id="btn-diag-continue"'), 'Must have continue button for diagnostics');
 
-    // 8. Hardware Input Injection in window_input.py
-    const winInputPath = path.join(ROOT_DIR, 'server', 'native', 'window_input.py');
-    const winInput = fs.readFileSync(winInputPath, 'utf-8');
-    assert.ok(winInput.includes('SetCursorPos'), 'window_input.py must position cursor with SetCursorPos');
-    assert.ok(winInput.includes('mouse_event'), 'window_input.py must simulate hardware mouse with mouse_event');
-    assert.ok(winInput.includes('keybd_event'), 'window_input.py must simulate hardware keyboard with keybd_event');
-    assert.ok(winInput.includes('focus_aion_window'), 'window_input.py must ensure game window focus');
+    // 8. Browser WASM Input Capture (CWebInput + DOM listeners)
+    const sceneContent = fs.readFileSync(sceneJsPath, 'utf-8');
+    const cryInputSrc = fs.readFileSync(path.join(ROOT_DIR, 'engine-wasm', 'src', 'CryInputAion.cpp'), 'utf-8');
+    assert.ok(cryInputSrc.includes('CWebInput'), 'CryInputAion.cpp must implement CWebInput');
+    assert.ok(sceneContent.includes('keydown'), 'AionScene must attach DOM keyboard capture');
 
     // 9. Fullscreen & Keyboard Lock in AionScene.js
-    const sceneContent = fs.readFileSync(sceneJsPath, 'utf-8');
     assert.ok(sceneContent.includes('enterFullscreenAndLock'), 'AionScene must implement enterFullscreenAndLock');
     assert.ok(sceneContent.includes('navigator.keyboard.lock'), 'AionScene must lock keyboard to eliminate exit fullscreen banners');
 
@@ -372,7 +361,6 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
       path.join(ROOT_DIR, 'public'),
       path.join(ROOT_DIR, 'public', 'assets'),
       path.join(ROOT_DIR, 'server'),
-      path.join(ROOT_DIR, 'server', 'native'),
       path.join(ROOT_DIR, 'launcher'),
       path.join(ROOT_DIR, 'cloudflare'),
       path.join(ROOT_DIR, 'docs'),
@@ -384,13 +372,9 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
       assert.ok(fs.existsSync(htaccess), `.htaccess must exist in ${path.relative(ROOT_DIR, dir) || 'root'}`);
     }
 
-    // 2. Verify fallback frame is authentic login screen, NOT loading screen
-    const engine = new AionHostEngine();
-    assert.ok(
-      engine.fallbackFramePath.endsWith('loading_login.png'),
-      'fallbackFramePath must point to loading_login.png to ensure login screen display'
-    );
-    engine.stop();
+    // 2. Verify legacy AionHostEngine.js and SceneServer.js files are permanently absent
+    assert.equal(fs.existsSync(path.join(ROOT_DIR, 'server', 'AionHostEngine.js')), false, 'AionHostEngine.js must remain removed');
+    assert.equal(fs.existsSync(path.join(ROOT_DIR, 'server', 'SceneServer.js')), false, 'SceneServer.js must remain removed');
 
     // 3. Verify ClientProtection attaches security headers
     const clientProtectionPath = path.join(ROOT_DIR, 'public', 'js', 'security', 'ClientProtection.js');
@@ -426,9 +410,7 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
 
   // Teardown hook to ensure process terminates cleanly without hanging test runner
   t.after(async () => {
-    const { aionHostEngine, sceneServer, sessionManager } = await import('../server/server.js');
-    aionHostEngine?.stop();
-    sceneServer?.close();
+    const { sessionManager } = await import('../server/server.js');
     sessionManager?.close();
     http.globalAgent?.destroy();
     if (server.listening) {

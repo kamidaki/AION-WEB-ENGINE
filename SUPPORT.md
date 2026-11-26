@@ -1,4 +1,4 @@
-# Política de Suporte e Escopo do Projeto — AION WEB ENGINE
+# Política de Suporte e Escopo do Projeto — AION WEB PORT
 
 <p align="center">
   <a href="./SUPPORT.md"><img src="https://img.shields.io/badge/Idioma-Portugu%C3%AAs_Brasil_(Padr%C3%A3o)-10b981?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR Padrão" /></a>
@@ -14,7 +14,7 @@
 
 > [!CAUTION]
 > **DECLARAÇÃO OFICIAL: NENHUM SUPORTE OU AJUDA TÉCNICA SERÁ CONCEDIDA**  
-> O **AION WEB ENGINE** é disponibilizado estritamente **"COMO É" (*AS-IS*)**, exclusivamente para **testes, preservação digital e estudos técnicos de engenharia**.  
+> O **AION WEB PORT** e a **AION WEB ENGINE** são disponibilizados estritamente **"COMO É" (*AS-IS*)**, exclusivamente para **testes, preservação digital e estudos técnicos de engenharia**.  
 > **A equipe responsável pelo projeto NÃO fornece suporte técnico para emuladores particulares, clientes customizados, códigos binários ou infraestruturas externas.**
 
 ---
@@ -51,9 +51,9 @@ Toda a arquitetura e os guias técnicos estão documentados para consulta públi
 
 | Tema de Estudo | Português Brasil (Padrão) | English (Opcional) |
 | :--- | :---: | :---: |
-| **Arquitetura do Motor e Runtime Web** | [`docs/architecture/ARCHITECTURE.md`](./docs/architecture/ARCHITECTURE.md) | [`docs/en/development/ARCHITECTURE.md`](./docs/en/development/ARCHITECTURE.md) |
-| **Guia de Instalação e Configuração** | [`docs/installation/INSTALLATION.md`](./docs/installation/INSTALLATION.md) | [`docs/en/installation/INSTALLATION.md`](./docs/en/installation/INSTALLATION.md) |
-| **Variáveis de Ambiente (`.env.example`)** | [`docs/installation/CONFIGURATION.md`](./docs/installation/CONFIGURATION.md) | [`docs/en/installation/CONFIGURATION.md`](./docs/en/installation/CONFIGURATION.md) |
+| **Arquitetura do Motor e Runtime Web** | [`docs/architecture.md`](./docs/architecture.md) | [`docs/en/README.md`](./docs/en/README.md) |
+| **Guia de Instalação e Configuração** | [`docs/installation/INSTALLATION.md`](./docs/installation/INSTALLATION.md) | — |
+| **Variáveis de Ambiente (`.env.example`)** | [`docs/installation/CONFIGURATION.md`](./docs/installation/CONFIGURATION.md) | — |
 | **Contrato de Compatibilidade com Emuladores** | [`docs/reverse-engineering/EMULATOR_COMPATIBILITY.md`](./docs/reverse-engineering/EMULATOR_COMPATIBILITY.md) | — |
 | **Integração com Website Existente e Cloudflare** | [`docs/integration/EXISTING_WEBSITE.md`](./docs/integration/EXISTING_WEBSITE.md) | — |
 | **Regras Explícitas de Contribuição e PR** | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | [`docs/en/CONTRIBUTING.md`](./docs/en/CONTRIBUTING.md) |

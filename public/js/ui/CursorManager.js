@@ -1,7 +1,6 @@
 // public/js/ui/CursorManager.js
-// Aion Classic 5.0 Authentic Native Cursor Preservation System (Requirement 6)
-// Synchronizes directly with Game.dll's native cursor manager (0x1801b3c80 / 0x180b24a14)
-// and 3D world picking states using the 68 authentic resources extracted from cursor.pak.
+// AION WEB ENGINE — Authentic Native Cursor System
+// Maps interactive UI & 3D world picking hover states to extracted client cursor assets.
 
 export const CursorState = {
   BASIC: 'basic',

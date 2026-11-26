@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { WebSocket } from 'ws';
-import server, { sessionManager, sceneServer, aionHostEngine } from '../server/server.js';
+import server, { sessionManager, aionTcpProxy } from '../server/server.js';
 
 const PORT = 3001; // Use separate port for test server
 
@@ -83,132 +83,40 @@ test('Server End-to-End & Protocol Integration Suite', async (t) => {
     assert.ok(char.name.startsWith('Aion_Classic_Character_Elyos'));
   });
 
-  await t.test('6. WebSocket /ws/scene handshake and Model A delta packets (ZERO VIDEO STREAMING)', async () => {
-    const ws = new WebSocket(`ws://localhost:${PORT}/ws/scene?sessionId=${aliceSessionId}`);
-    
-    const firstMsg = await new Promise((resolve, reject) => {
-      ws.on('message', (data) => resolve(JSON.parse(data.toString())));
-      ws.on('error', reject);
+  await t.test('6. WebSocket /ws/aion binary proxy enforces strict target allowlist', async () => {
+    const ws = new WebSocket(`ws://localhost:${PORT}/ws/aion?target=unauthorized_host:9999`);
+    const closedCode = await new Promise((resolve) => {
+      ws.once('close', (code) => resolve(code));
+      ws.once('error', () => {});
     });
-
-    assert.equal(firstMsg.type, 'INIT_SCENE');
-    assert.equal(firstMsg.protocol, 'MODEL_A_DELTA');
-
-    const deltaMsg = await new Promise((resolve, reject) => {
-      ws.on('message', (data) => {
-        const msg = JSON.parse(data.toString());
-        if (msg.type === 'SCENE_DELTA') resolve(msg);
-      });
-      ws.on('error', reject);
-    });
-
-    assert.equal(deltaMsg.type, 'SCENE_DELTA');
-    assert.ok(deltaMsg.lighting.sunDir);
-    assert.ok(deltaMsg.entities.length > 0);
-    assert.equal(deltaMsg.entities[0].id, 'player_char_01');
-
-    await new Promise((resolve) => {
-      ws.on('close', resolve);
-      ws.close();
-    });
+    assert.ok(closedCode === 1008 || closedCode === 1006, `Expected policy close on disallowed target, got ${closedCode}`);
   });
 
-  await t.test('7. GET /api/game/status returns valid host status & emulator connectivity', async () => {
-    const res = await request('/api/game/status');
+  await t.test('7. GET /api/status and /api/health return valid browser-native runtime status', async () => {
+    const res = await request('/api/status');
     assert.equal(res.status, 200);
     const data = JSON.parse(res.body);
     assert.equal(data.ok, true);
-    assert.equal(data.mode, 'HOST_GAME_ENGINE_WEB_PORT');
-    assert.ok(data.dualPlayable);
-    assert.ok(data.emulator);
-    assert.equal(typeof data.emulator.loginPort, 'number');
+    assert.equal(data.executionMode, 'BROWSER_WASM_WEBGPU');
+    assert.equal(data.engine, 'AION WEB ENGINE');
+
+    const healthRes = await request('/api/health');
+    assert.equal(healthRes.status, 200);
+    assert.equal(JSON.parse(healthRes.body).ok, true);
   });
 
-  await t.test('8. POST /api/game/launch triggers host launch check', async () => {
-    const res = await request('/api/game/launch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({})
-    });
-    assert.equal(res.status, 200);
-    const data = JSON.parse(res.body);
-    if (!data.success && data.error === 'AION_CLIENT_PATH_MISSING') {
-      // In CI or environments without local Aion Classic installation
-      assert.equal(data.error, 'AION_CLIENT_PATH_MISSING');
-      return;
-    }
-    assert.equal(data.success, true);
-    assert.ok(data.process);
-  });
-
-  await t.test('9. GET /api/game/frame serves authentic image frame buffer', async () => {
-    const res = await request('/api/game/frame');
-    assert.equal(res.status, 200);
-    const contentType = res.headers['content-type'];
-    assert.ok(contentType.includes('image/jpeg') || contentType.includes('image/png'), 'Must serve JPEG or PNG frame');
-    assert.ok(res.body.length > 100, 'Frame buffer must be non-empty');
-  });
-
-  await t.test('10. POST /api/game/input dispatches player input packet', async () => {
-    const res = await request('/api/game/input', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        type: 'mousemove',
-        normX: 0.5,
-        normY: 0.5,
-        timestamp: Date.now()
-      })
-    });
-    assert.equal(res.status, 200);
-    const data = JSON.parse(res.body);
-    assert.equal(data.ok, true);
-    assert.equal(data.dispatched, true);
-  });
-
-  await t.test('11. POST /api/game/login accepts authenticated credentials and rejects empty credentials', async () => {
-    // 1. Rejects missing credentials
-    const emptyRes = await request('/api/game/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({})
-    });
-    assert.equal(emptyRes.status, 400);
-
-    // 2. Accepts explicit credentials
-    const res = await request('/api/game/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: 'player_authenticated',
-        password: 'secure_password_123'
-      })
-    });
-    assert.equal(res.status, 200);
-    const data = JSON.parse(res.body);
-    assert.equal(data.ok, true);
-    assert.equal(data.username, 'player_authenticated');
-    assert.equal(data.status, 'CREDENTIALS_DISPATCHED');
-  });
-
-  await t.test('12. POST /api/game/restart endpoint is registered and triggers clean restart', async () => {
-    const origRestart = aionHostEngine.restartGame;
-    aionHostEngine.restartGame = async () => ({ success: true, restarted: true, mock: true });
-    try {
-      const res = await request('/api/game/restart', { method: 'POST' });
-      assert.equal(res.status, 200);
-      const data = JSON.parse(res.body);
-      assert.equal(data.success, true);
-      assert.equal(data.restarted, true);
-    } finally {
-      aionHostEngine.restartGame = origRestart;
-    }
+  await t.test('8. Legacy streaming endpoints (/api/game/frame, /api/game/launch, /api/game/input) are completely removed', async () => {
+    const frameRes = await request('/api/game/frame');
+    assert.equal(frameRes.status, 404);
+    const launchRes = await request('/api/game/launch', { method: 'POST', body: '{}' });
+    assert.equal(launchRes.status, 404);
+    const inputRes = await request('/api/game/input', { method: 'POST', body: '{}' });
+    assert.equal(inputRes.status, 404);
   });
 
   // Teardown hook
   t.after(async () => {
-    aionHostEngine?.stop();
-    sceneServer?.close();
+    aionTcpProxy?.closeAll?.();
     sessionManager?.close();
     http.globalAgent?.destroy();
     if (server.listening) {

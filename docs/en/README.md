@@ -1,7 +1,7 @@
-# AION Classic 5.0 Browser Port — English Notice
+# AION WEB PORT — Documentation Index
 
 > [!IMPORTANT]
-> The canonical, evidence-based technical documentation is maintained in the root `README.md` and `docs/*.md` files. Previous documents under `docs/en/` contained unverified claims (`aion_engine.wasm`, `src/wasm_engine/`, `12/12 subsystems`, `aioncloud.properties`, `cloud_server.js`, `Aion Game Cloud.exe`) and have been corrected below.
+> The canonical, evidence-based technical documentation is maintained in the root `README.md` and `docs/*.md` files. Legacy cloud/frame-streaming notes and outdated stubs have been removed; **AION WEB PORT** runs **AION WEB ENGINE** (CryEngine C/C++ in WebAssembly + WebGPU/WebGL2) directly in the browser.
 
 - [README.md](../../README.md)
 - [architecture.md](../architecture.md)

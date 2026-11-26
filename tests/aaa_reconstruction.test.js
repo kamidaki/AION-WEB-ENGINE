@@ -7,7 +7,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import server, { sessionManager, aionHostEngine, getServerState, ServerState } from '../server/server.js';
+import server, { sessionManager, getServerState, ServerState } from '../server/server.js';
 import geoIPService from '../server/GeoIPService.js';
 import securityShield from '../server/SecurityShield.js';
 
@@ -151,7 +151,7 @@ test('AAA Reconstruction: GeoIP, Waiting Queue, Security & Admin Suite', async (
     // 1. GET /admin returns Dashboard HTML with Dock Navbar
     const resHtml = await testReq('/admin');
     assert.equal(resHtml.status, 200);
-    assert.ok(resHtml.body.includes('Stream TV'));
+    assert.ok(resHtml.body.includes('AION WEB PORT'));
     assert.ok(resHtml.body.includes('dock-nav'));
 
     // 2. GET /admin/admin.css and /admin/admin.js are served
@@ -197,7 +197,6 @@ test('AAA Reconstruction: GeoIP, Waiting Queue, Security & Admin Suite', async (
   });
 
   t.after(async () => {
-    aionHostEngine?.stop();
     sessionManager?.close();
     http.globalAgent?.destroy();
     if (server.listening) {

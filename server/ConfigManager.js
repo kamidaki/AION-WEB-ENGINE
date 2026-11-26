@@ -1,6 +1,6 @@
 // server/ConfigManager.js
-// Aion Classic 5.0 — Centralized Configuration Engine & LRU Dynamic Cache
-// Lost Academy Group — Universal Portability & Configuration Bootstrap
+// AION WEB PORT — Centralized Configuration Engine & LRU Dynamic Cache
+// AION WEB ENGINE — Universal Portability & Configuration Bootstrap
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -207,8 +207,8 @@ export class ConfigManager {
 
     const lines = [
       '# ==============================================================================',
-      '# Aion Classic 5.0 — Web Runtime & Cloud Infrastructure Configuration',
-      '# Lost Academy Group — Enterprise Production Environment',
+      '# AION WEB PORT / AION WEB ENGINE — Runtime Configuration',
+      '# Browser-Native WebAssembly & WebGPU Infrastructure',
       '# ==============================================================================\n'
     ];
 

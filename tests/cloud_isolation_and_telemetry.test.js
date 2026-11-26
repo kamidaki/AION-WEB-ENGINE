@@ -1,144 +1,66 @@
 // tests/cloud_isolation_and_telemetry.test.js
-// Aion Classic 5.0 - True Multi-Session Cloud Gaming Isolation & Telemetry Verification Suite
+// AION WEB PORT - Multi-Session Isolation & Telemetry Verification Suite
 
-import { test, describe, before, after } from 'node:test';
+import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { AionHostEngine } from '../server/AionHostEngine.js';
 import { ConfigManager } from '../server/ConfigManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.dirname(__dirname);
 
-describe('Multi-Session Cloud Gaming Isolation & Telemetry Suite', () => {
-  const dummyChildren = [];
+describe('Multi-Session Isolation & Telemetry Suite', () => {
+  test('1. SessionManager enforces strict per-session authentication and resource isolation across simultaneous players', async () => {
+    const { SessionManager } = await import('../server/SessionManager.js');
+    const sm = new SessionManager({ maxPlayers: 10, maxSessionsPerDevice: 5, leaseDurationMs: 10000 });
+    try {
+      const s1 = sm.acquireSession('player_one', 'tab_1', { ip: '192.168.1.10', deviceId: 'dev_1' });
+      const s2 = sm.acquireSession('player_two', 'tab_2', { ip: '192.168.1.11', deviceId: 'dev_2' });
+      const s3 = sm.acquireSession('player_three', 'tab_3', { ip: '192.168.1.12', deviceId: 'dev_3' });
 
-  function spawnDummyWorkerPid() {
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-      stdio: 'ignore',
-      windowsHide: true
-    });
-    dummyChildren.push(child);
-    return child.pid;
-  }
+      assert.strictEqual(s1.ok, true);
+      assert.strictEqual(s2.ok, true);
+      assert.strictEqual(s3.ok, true);
+      assert.notStrictEqual(s1.session.sessionId, s2.session.sessionId);
+      assert.notStrictEqual(s2.session.sessionId, s3.session.sessionId);
 
-  after(() => {
-    for (const c of dummyChildren) {
-      try { c.kill('SIGKILL'); } catch {}
+      // Cross-session read/mutation must be rejected
+      const crossAccess = sm.validateSessionAccess(s2.session.sessionId, s1.session.sessionId, s1.session.authToken);
+      assert.strictEqual(crossAccess.ok, false);
+      assert.strictEqual(crossAccess.code, 'ERR_CROSS_SESSION_FORBIDDEN');
+
+      // Releasing session 1 preserves sessions 2 & 3
+      sm.releaseSession(s1.session.sessionId);
+      assert.strictEqual(sm.getActiveSessionsCount(), 2);
+      assert.strictEqual(sm.validateSessionAccess(s2.session.sessionId, s2.session.sessionId, s2.session.authToken).ok, true);
+      assert.strictEqual(sm.validateSessionAccess(s3.session.sessionId, s3.session.sessionId, s3.session.authToken).ok, true);
+    } finally {
+      sm.dispose();
     }
   });
 
-  test('1. AionHostEngine enforces strict per-session worker frame and input isolation across 3 simultaneous players (zero screen mirroring)', async () => {
-    const engine = new AionHostEngine({ rootDir: ROOT_DIR });
-    const pid1 = spawnDummyWorkerPid();
-    const pid2 = spawnDummyWorkerPid();
-    const pid3 = spawnDummyWorkerPid();
-
-    const registerWorker = (sid, acc, pid) => {
-      const w = engine._createWorkerRecord(sid, sid, acc);
-      w.pid = pid;
-      w.status = 'running';
-      w.lastCachedFrameTime = 5000;
-      engine.workers.set(sid, w);
-      engine.pidToWorkerKey.set(pid, sid);
-      return w;
-    };
-
-    const w1 = registerWorker('sess_cloud_1', 'player_one', pid1);
-    const w2 = registerWorker('sess_cloud_2', 'player_two', pid2);
-    const w3 = registerWorker('sess_cloud_3', 'player_three', pid3);
-
-    const frame1 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x11, ...Buffer.alloc(120, 0x11)]);
-    const frame2 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x02, 0x22, ...Buffer.alloc(120, 0x22)]);
-    const frame3 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x03, 0x33, ...Buffer.alloc(120, 0x33)]);
-
-    engine._publishFrame(frame1, 'sess_cloud_1');
-    engine._publishFrame(frame2, 'sess_cloud_2');
-    engine._publishFrame(frame3, 'sess_cloud_3');
-
-    const got1 = await engine.captureFrame('sess_cloud_1');
-    const got2 = await engine.captureFrame('sess_cloud_2');
-    const got3 = await engine.captureFrame('sess_cloud_3');
-
-    assert.ok(Buffer.compare(got1, frame1) === 0, 'Session 1 must receive strictly Worker 1 frame');
-    assert.ok(Buffer.compare(got2, frame2) === 0, 'Session 2 must receive strictly Worker 2 frame');
-    assert.ok(Buffer.compare(got3, frame3) === 0, 'Session 3 must receive strictly Worker 3 frame');
-    assert.ok(Buffer.compare(got1, got2) !== 0 && Buffer.compare(got2, got3) !== 0, 'Sessions must NEVER mirror identical frames');
-
-    // A 4th unlaunched session MUST NOT receive Session 1/2/3's screen
-    const leaked = await engine.waitForFrame(0, 80, 'sess_unlaunched_4');
-    assert.strictEqual(leaked, null, 'Unlaunched session must NEVER leak sibling player frames');
-
-    // Input isolation: dispatching to sess_cloud_2 invalidates only w2 and blocks sess_unlaunched_4
-    const sent2 = engine.dispatchInput({ sessionId: 'sess_cloud_2', type: 'keydown', key: 'W' });
-    const blocked4 = engine.dispatchInput({ sessionId: 'sess_unlaunched_4', type: 'keydown', key: 'W' });
-    assert.strictEqual(sent2, true);
-    assert.strictEqual(blocked4, false, 'Unlaunched session input must be rejected instead of hitting sibling PID');
-    assert.strictEqual(w2.lastCachedFrameTime, 0);
-    assert.notStrictEqual(w1.lastCachedFrameTime, 0, 'Worker 1 frame cache must remain untouched by Worker 2 input');
-    assert.notStrictEqual(w3.lastCachedFrameTime, 0, 'Worker 3 frame cache must remain untouched by Worker 2 input');
-
-    // Independent frame sequences per session
-    engine._publishFrame(frame2, 'sess_cloud_2');
-    assert.strictEqual(engine.getFrameSeq('sess_cloud_1'), 1);
-    assert.strictEqual(engine.getFrameSeq('sess_cloud_2'), 2);
-    assert.strictEqual(engine.getFrameSeq('sess_cloud_3'), 1);
-    assert.strictEqual(engine.getFrameSeq('sess_unlaunched_4'), 0);
-
-    // Stopping session 1 must preserve sessions 2 & 3
-    w1.pid = 0; // avoid killing external PID until after(); test worker map isolation
-    engine.pidToWorkerKey.delete(pid1);
-    engine.stopSessionWorker('sess_cloud_1');
-    const summary = engine.getWorkersSummary();
-    assert.strictEqual(summary.some(s => s.sessionId === 'sess_cloud_1'), false);
-    assert.strictEqual(summary.some(s => s.sessionId === 'sess_cloud_2'), true);
-    assert.strictEqual(summary.some(s => s.sessionId === 'sess_cloud_3'), true);
-  });
-
-  test('2. Live HTTP server exposes per-session frame routing, real RX/TX socket throughput, and multi-worker metrics', async () => {
+  test('2. Live HTTP server exposes local WASM runtime status, real RX/TX socket throughput, and admin metrics without streaming', async () => {
     process.env.NODE_ENV = 'test';
     const mod = await import('../server/server.js');
     const testPort = await mod.startServerWithAutoPort(19450, 30);
 
     try {
-      const dummyPidA = spawnDummyWorkerPid();
-      const dummyPidB = spawnDummyWorkerPid();
+      const statusRes = await fetch(`http://127.0.0.1:${testPort}/api/status`);
+      assert.strictEqual(statusRes.status, 200);
+      const statusData = await statusRes.json();
+      assert.strictEqual(statusData.ok, true);
+      assert.strictEqual(statusData.product, 'AION WEB PORT');
+      assert.strictEqual(statusData.engine, 'AION WEB ENGINE');
+      assert.strictEqual(statusData.executionMode, 'BROWSER_WASM_WEBGPU');
 
-      const wA = mod.aionHostEngine._createWorkerRecord('http_sess_a', 'http_sess_a', 'acc_alpha');
-      wA.pid = dummyPidA;
-      wA.status = 'running';
-      mod.aionHostEngine.workers.set('http_sess_a', wA);
-      mod.aionHostEngine.pidToWorkerKey.set(dummyPidA, 'http_sess_a');
+      // Verify legacy video streaming endpoint is gone
+      const legacyFrameRes = await fetch(`http://127.0.0.1:${testPort}/api/game/frame`);
+      assert.ok(legacyFrameRes.status === 404 || legacyFrameRes.status === 410, 'Legacy /api/game/frame must not exist');
 
-      const wB = mod.aionHostEngine._createWorkerRecord('http_sess_b', 'http_sess_b', 'acc_beta');
-      wB.pid = dummyPidB;
-      wB.status = 'running';
-      mod.aionHostEngine.workers.set('http_sess_b', wB);
-      mod.aionHostEngine.pidToWorkerKey.set(dummyPidB, 'http_sess_b');
-
-      const jpegA = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xaa, ...Buffer.alloc(150, 0x55)]);
-      const jpegB = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xbb, ...Buffer.alloc(150, 0x77)]);
-      mod.aionHostEngine._publishFrame(jpegA, 'http_sess_a');
-      mod.aionHostEngine._publishFrame(jpegB, 'http_sess_b');
-      mod.aionHostEngine._publishFrame(jpegB, 'http_sess_b');
-
-      const resA = await fetch(`http://127.0.0.1:${testPort}/api/game/frame?sessionId=http_sess_a`);
-      assert.strictEqual(resA.status, 200);
-      assert.strictEqual(resA.headers.get('x-frame-seq'), '1');
-      const bufA = Buffer.from(await resA.arrayBuffer());
-      assert.ok(Buffer.compare(bufA, jpegA) === 0);
-
-      const resB = await fetch(`http://127.0.0.1:${testPort}/api/game/frame?sessionId=http_sess_b`);
-      assert.strictEqual(resB.status, 200);
-      assert.strictEqual(resB.headers.get('x-frame-seq'), '2');
-      const bufB = Buffer.from(await resB.arrayBuffer());
-      assert.ok(Buffer.compare(bufB, jpegB) === 0);
-
-      // Verify /api/admin/metrics real RX/TX socket counters and multi-worker process tree
+      // Verify /api/admin/metrics real RX/TX socket counters
       await new Promise(r => setTimeout(r, 300));
       const metricsRes = await fetch(`http://127.0.0.1:${testPort}/api/admin/metrics`);
       assert.strictEqual(metricsRes.status, 200);
@@ -148,16 +70,7 @@ describe('Multi-Session Cloud Gaming Isolation & Telemetry Suite', () => {
       assert.ok(metrics.networkRxBytesTotal > 0, 'Real HTTP RX bytes counter must track socket traffic');
       assert.ok(metrics.networkTxBytesTotal > 0, 'Real HTTP TX bytes counter must track socket traffic');
       assert.ok(typeof metrics.networkTotalKbps === 'number' && metrics.networkTotalKbps >= 0);
-      assert.ok(Array.isArray(metrics.processTree.workers) && metrics.processTree.workers.length >= 2);
       assert.ok(typeof metrics.lanUrl === 'string' && metrics.lanUrl.includes(String(testPort)));
-
-      // Clean up test workers before shutdown without killing unrelated system PIDs
-      wA.pid = 0;
-      wB.pid = 0;
-      mod.aionHostEngine.pidToWorkerKey.delete(dummyPidA);
-      mod.aionHostEngine.pidToWorkerKey.delete(dummyPidB);
-      mod.aionHostEngine.workers.delete('http_sess_a');
-      mod.aionHostEngine.workers.delete('http_sess_b');
     } finally {
       const srv = mod.default || mod.server;
       if (srv) {
@@ -174,13 +87,11 @@ describe('Multi-Session Cloud Gaming Isolation & Telemetry Suite', () => {
     const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
     const filesToCheck = [
       'server/server.js',
-      'server/AionHostEngine.js',
       'server/SessionManager.js',
       'server/ConfigManager.js',
       'public/js/app.js',
       'public/admin/admin.js',
-      'launcher/src/main.rs',
-      'launcher/src/bridge_main.rs'
+      'launcher/src/main.rs'
     ];
     for (const rel of filesToCheck) {
       const content = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf-8');
@@ -207,21 +118,6 @@ describe('Multi-Session Cloud Gaming Isolation & Telemetry Suite', () => {
       if (prevLan === undefined) delete process.env.LAN_CUSTOM_DOMAIN; else process.env.LAN_CUSTOM_DOMAIN = prevLan;
       if (prevCf === undefined) delete process.env.CLOUDFLARE_CUSTOM_DOMAIN; else process.env.CLOUDFLARE_CUSTOM_DOMAIN = prevCf;
     }
-
-    // Dead worker cleanup inside AionHostEngine.checkProcess()
-    const engine = new AionHostEngine({ clientPath: 'D:\\GameForge\\aionclassic' });
-    let killCount = 0;
-    const fakeW = engine._createWorkerRecord('dead_sess', 'dead_sess', 'ghost_acc');
-    fakeW.pid = 999999; // dead OS pid
-    fakeW.status = 'running';
-    fakeW.inputWorker = { stdin: { destroy() {} }, kill() { killCount++; } };
-    fakeW.captureWorker = { stdout: { destroy() {} }, kill() { killCount++; } };
-    engine.workers.set('dead_sess', fakeW);
-    engine.pidToWorkerKey.set(999999, 'dead_sess');
-
-    engine.checkProcess(true);
-    assert.strictEqual(engine.workers.has('dead_sess'), false, 'Dead worker must be evicted by checkProcess');
-    assert.strictEqual(killCount, 2, 'Capture and input daemons of dead worker must both be terminated');
 
     // Queue detail contract: waitDurationSec & reasonCode match launcher/admin UI expectations
     const sm = new SessionManager({ maxPlayers: 1, maxSessionsPerDevice: 5, leaseDurationMs: 10000 });
@@ -267,8 +163,7 @@ describe('Multi-Session Cloud Gaming Isolation & Telemetry Suite', () => {
         ['GET', '/api/admin/logs'],
         ['POST', '/api/update/check'],
         ['POST', '/api/update/download'],
-        ['POST', '/api/update/apply'],
-        ['POST', '/api/game/stop']
+        ['POST', '/api/update/apply']
       ]) {
         const res = await fetch(`http://127.0.0.1:${testPort}${p}`, {
           method: m,
@@ -479,10 +374,10 @@ describe('Multi-Session Cloud Gaming Isolation & Telemetry Suite', () => {
     const appJs = fs.readFileSync(path.join(ROOT_DIR, 'public/js/app.js'), 'utf-8');
     assert.ok(appJs.includes('/api/config/graphics'), 'app.js must query /api/config/graphics for default backend/quality');
 
-    const sceneServerJs = fs.readFileSync(path.join(ROOT_DIR, 'server/SceneServer.js'), 'utf-8');
+    const aionSceneJs = fs.readFileSync(path.join(ROOT_DIR, 'public/js/scene/AionScene.js'), 'utf-8');
     assert.ok(
-      sceneServerJs.includes('setAudioMuted(shouldMuteTarget, clientState.sessionId)'),
-      'SceneServer AFK_STATE must scope mute/unmute to clientState.sessionId'
+      aionSceneJs.includes('this.soundBridge') || aionSceneJs.includes('WebAudioSoundBridge'),
+      'AionScene must integrate client-side WebAudioSoundBridge without server streaming'
     );
 
     const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
@@ -491,12 +386,10 @@ describe('Multi-Session Cloud Gaming Isolation & Telemetry Suite', () => {
       'public/admin/admin.js',
       'public/admin/index.html',
       'public/js/app.js',
-      'server/SceneServer.js',
+      'public/js/scene/AionScene.js',
       'server/server.js',
       'launcher/src/main.rs',
-      'launcher/src/bridge_main.rs',
-      'docs/releases/CHANGELOG.md',
-      'docs/architecture/ARCHITECTURE.md'
+      'docs/architecture.md'
     ]) {
       const content = fs.readFileSync(path.join(ROOT_DIR, relPath), 'utf-8');
       assert.strictEqual(emojiRegex.test(content), false, `Unexpected emoji found in ${relPath}`);

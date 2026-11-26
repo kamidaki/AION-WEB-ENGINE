@@ -1,5 +1,5 @@
 // public/js/ui/MobileControls.js
-// Aion Classic Web Port — Mobile Touch Engine & Zelda BOTW Virtual Gamepad System
+// AION WEB PORT — Mobile Touch Engine & Virtual Gamepad System
 // Provides authentic MMORPG multitouch controls: compact 360-degree analog joystick,
 // touch camera rotation, gesture zoom, Zelda BOTW action buttons (Attack, Jump, Target, Sit/Stand),
 // 10-skill expandable quickbars with hold-and-drag-up gesture, touchscreen gestures, and Web Speech API voice commands.
@@ -464,13 +464,6 @@ export class MobileControls {
             this.pinchInitialDist = currentDist;
             if (this.scene) {
               this.scene.distance = Math.max(2.0, Math.min(35.0, (this.scene.distance || 8.0) - deltaDist * 0.04));
-              if (this.scene.engineMode === 'LIVE_GAME') {
-                this.scene._dispatchInputToHost({
-                  type: 'wheel',
-                  deltaY: -deltaDist * 2.5,
-                  timestamp: Date.now()
-                });
-              }
             }
           }
           return;
@@ -481,19 +474,6 @@ export class MobileControls {
         const totalDist = Math.hypot(e.clientX - this.cameraStartX, e.clientY - this.cameraStartY);
         if (!this.cameraDragStarted && totalDist >= 14) {
           this.cameraDragStarted = true;
-          if (this.scene && this.scene.engineMode === 'LIVE_GAME') {
-            const rect = this.scene.canvas.getBoundingClientRect();
-            const normX = Math.max(0, Math.min(1, (this.cameraStartX - rect.left) / rect.width));
-            const normY = Math.max(0, Math.min(1, (this.cameraStartY - rect.top) / rect.height));
-            this.scene._dispatchInputToHost({
-              type: 'mousedown',
-              button: 2,
-              buttons: 2,
-              normX,
-              normY,
-              timestamp: Date.now()
-            });
-          }
         }
 
         if (!this.cameraDragStarted) return;
@@ -506,25 +486,9 @@ export class MobileControls {
         if (this.scene) {
           this.scene.azimuth = (this.scene.azimuth - dx * 0.45) % 360.0;
           this.scene.elevation = Math.max(-10.0, Math.min(85.0, this.scene.elevation + dy * 0.35));
-
-          if (this.scene.engineMode === 'LIVE_GAME') {
-            const rect = this.scene.canvas.getBoundingClientRect();
-            const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-            this.scene._dispatchCoalescedMouseMove({
-              type: 'mousemove',
-              buttons: 2,
-              normX,
-              normY,
-              deltaX: dx,
-              deltaY: dy,
-              timestamp: Date.now()
-            }, e);
-          } else {
-            this.scene._pendingOrbitDeltaAzimuth = (this.scene._pendingOrbitDeltaAzimuth || 0) - dx * 0.45;
-            this.scene._pendingOrbitDeltaElevation = (this.scene._pendingOrbitDeltaElevation || 0) + dy * 0.35;
-            this.scene._dispatchCoalescedOrbit?.(e);
-          }
+          this.scene._pendingOrbitDeltaAzimuth = (this.scene._pendingOrbitDeltaAzimuth || 0) - dx * 0.45;
+          this.scene._pendingOrbitDeltaElevation = (this.scene._pendingOrbitDeltaElevation || 0) + dy * 0.35;
+          this.scene._dispatchCoalescedOrbit?.(e);
         }
       });
 
@@ -582,54 +546,12 @@ export class MobileControls {
         }
 
         if (this.activeCameraPointers.size === 0) {
-          if (this.scene && this.scene.engineMode === 'LIVE_GAME') {
-            const rect = this.scene.canvas.getBoundingClientRect();
-            const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-
-            if (this.cameraDragStarted) {
-              this.scene._dispatchInputToHost({
-                type: 'mouseup',
-                button: 2,
-                buttons: 0,
-                normX,
-                normY,
-                timestamp: Date.now()
-              });
-            } else if (!gestureHandled) {
-              // Tap without drag -> forward genuine left-click interaction to the game UI/world
-              this.scene._dispatchInputToHost({
-                type: 'mousedown',
-                button: 0,
-                buttons: 1,
-                normX,
-                normY,
-                timestamp: Date.now()
-              });
-              setTimeout(() => {
-                this.scene?._dispatchInputToHost({
-                  type: 'mouseup',
-                  button: 0,
-                  buttons: 0,
-                  normX,
-                  normY,
-                  timestamp: Date.now()
-                });
-              }, 35);
-            }
-          } else if (this.scene && this.scene.engineMode === 'MODEL_A_SCENE') {
-            if (this.scene._pendingOrbitDeltaAzimuth || this.scene._pendingOrbitDeltaElevation) {
-              if (this.scene.ws && this.scene.ws.readyState === WebSocket.OPEN) {
-                this.scene.ws.send(JSON.stringify({
-                  type: 'INPUT_ORBIT',
-                  sessionId: this.scene.sessionId,
-                  deltaAzimuth: this.scene._pendingOrbitDeltaAzimuth,
-                  deltaElevation: this.scene._pendingOrbitDeltaElevation
-                }));
-              }
-              this.scene._pendingOrbitDeltaAzimuth = 0;
-              this.scene._pendingOrbitDeltaElevation = 0;
-            }
+          if (this.scene && !this.cameraDragStarted && !gestureHandled) {
+            this.scene.handleWorldClick?.(e.clientX, e.clientY, e);
+          }
+          if (this.scene) {
+            this.scene._pendingOrbitDeltaAzimuth = 0;
+            this.scene._pendingOrbitDeltaElevation = 0;
           }
           this.cameraDragStarted = false;
         } else if (this.activeCameraPointers.size === 1) {

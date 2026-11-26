@@ -1,6 +1,6 @@
-# Guia de Instalação e Primeiro Setup — AION WEB ENGINE
+# Guia de Instalação e Primeiro Setup — AION WEB PORT / AION WEB ENGINE
 
-Este guia orienta a instalação e configuração inicial do ambiente de execução do **AION WEB ENGINE**.
+Este guia orienta a instalação e configuração inicial do **AION WEB PORT** e da engine **AION WEB ENGINE**.
 
 ---
 
@@ -10,9 +10,9 @@ Este guia orienta a instalação e configuração inicial do ambiente de execuç
 - **Node.js:** Versão 20 LTS ou superior (testado com `v26.12.1`).
 - **Emscripten SDK (`emcc 7.0.1`) + CMake + Ninja (Opcional):** Necessário apenas caso deseje recompilar `engine-wasm/` via `scripts\build_wasm.bat` (`public/wasm/aion_cryengine.wasm` já acompanha o repositório).
 - **Python 3.10+ (Opcional):** Para o script offline [PakExtractor.py](../../server/PakExtractor.py).
-- **Cliente Aion Classic 5.0 (BYOC):** Pasta local do cliente Aion Classic (acesso somente leitura por HTTP `Range 206` ou arraste/seleção local de `.pak` no navegador).
+- **Cliente AION BYOC:** Pasta local de cliente suportado pelo adaptador de versão (ex.: AION Classic 5.0, acesso somente leitura por HTTP `Range 206` ou seleção/arraste local de `.pak` no navegador).
 
-*(Nota: O Launcher/Bridge Windows Rust/C++ com `aion_bridge.exe` pertence exclusivamente ao modo legado `OBSOLETO` `?mode=legacy`.)*
+*(Nota: O runtime executa localmente no navegador em WebAssembly/WebGPU sem qualquer streaming de vídeo remoto.)*
 
 ---
 

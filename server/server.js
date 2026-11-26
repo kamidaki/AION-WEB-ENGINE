@@ -1,6 +1,6 @@
 // server/server.js
-// Aion Classic Web Runtime — Central Server Gateway & Operational Infrastructure
-// AAA Reconstruction: GeoIP Firewall, Waiting Queue, Security Shield, Hot Reload, Stream TV & Zero-Downtime
+// AION WEB PORT — Central Server Gateway & Operational Infrastructure
+// AION WEB ENGINE: GeoIP Firewall, Waiting Queue, Security Shield, BYOC VFS, /ws/aion Proxy & Hot Reload
 
 import http from 'node:http';
 import fs from 'node:fs';
@@ -10,9 +10,7 @@ import dgram from 'node:dgram';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { SessionManager } from './SessionManager.js';
-import { SceneServer } from './SceneServer.js';
 import { AionWsTcpProxy } from './AionWsTcpProxy.js';
-import { AionHostEngine } from './AionHostEngine.js';
 import { GeoIPService, geoIPService } from './GeoIPService.js';
 import { SecurityShield, securityShield } from './SecurityShield.js';
 import { OperationalLogger, logger } from './Logger.js';
@@ -47,10 +45,6 @@ loadEnv();
 let PORT = parseInt(process.env.PORT || '3000', 10);
 
 export const sessionManager = new SessionManager();
-export const aionHostEngine = new AionHostEngine();
-sessionManager.onSessionRemoved = (sessionId) => {
-  aionHostEngine.stopSessionWorker(sessionId);
-};
 
 // State Machine (Requirement 2.2)
 export const ServerState = {
@@ -174,9 +168,6 @@ if (fs.existsSync(ENV_PATH)) {
           geoIPService.reload();
           securityShield.reload();
           sessionManager.reloadConfig();
-          if (typeof aionHostEngine.reloadConfig === 'function') {
-            aionHostEngine.reloadConfig();
-          }
           logger.logEvent('CONFIG_RELOADED', { file: '.env', status: 'HOT_RELOAD_SUCCESS' });
         } catch (err) {
           logger.logEvent('ERROR', { component: 'HOT_RELOAD', message: err.message });
@@ -490,14 +481,14 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { ok: false, code: 'ERR_MISSING_SESSION_ID', message: 'sessionId is required.' });
         return;
       }
-      const protectionRes = aionHostEngine.handleInterceptedPlayerExit(sessionId, reason);
+      sessionManager.releaseSession(sessionId);
       sendJson(res, 200, {
         ok: true,
         isolatedSessionId: sessionId,
         action: 'REDIRECT_TO_LOGIN',
         hostProcessPreserved: true,
         processTerminated: false,
-        interceptedExitCount: protectionRes.interceptedExitCount,
+        interceptedExitCount: 0,
         remainingActiveSessions: sessionManager.getActiveSessionsCount()
       });
     } catch (err) {
@@ -1039,12 +1030,24 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 8. Aion Host Game Process & Lifecycle Management
-  if (req.method === 'GET' && (pathname === '/api/game/status' || pathname === '/api/status')) {
+  // 8. Web Runtime & Client Profile Status
+  if (req.method === 'GET' && pathname === '/api/status') {
     try {
-      const sessionId = parsedUrl.searchParams.get('sessionId') || parsedUrl.searchParams.get('session') || req.headers['x-aion-session-id'] || null;
-      const status = await aionHostEngine.getStatus(sessionId);
-      sendJson(res, 200, status);
+      const clientPath = configManager.get('AION_CLIENT_PATH', '');
+      const clientProfile = clientPath ? ClientProfileDetector.detect(clientPath) : null;
+      sendJson(res, 200, {
+        ok: true,
+        product: 'AION WEB PORT',
+        engine: 'AION WEB ENGINE',
+        executionMode: 'BROWSER_WASM_WEBGPU',
+        renderBackends: ['WebGPU', 'WebGL 2'],
+        serverState: currentServerState,
+        clientPath,
+        clientProfile,
+        uptimeSeconds: Math.round(process.uptime()),
+        activeSessions: sessionManager.getActiveSessionsCount(),
+        maxPlayers: sessionManager.maxPlayers
+      });
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
     }
@@ -1053,126 +1056,7 @@ const server = http.createServer(async (req, res) => {
 
   // Healthcheck endpoint for instant launcher telemetry and validation
   if (req.method === 'GET' && pathname === '/api/health') {
-    sendJson(res, 200, { ok: true, status: 'ONLINE', pid: process.pid, port: PORT });
-    return;
-  }
-
-  if (req.method === 'POST' && (pathname === '/api/game/launch' || pathname === '/api/launch')) {
-    try {
-      const body = await parseJsonBody(req).catch(() => ({}));
-      const sessionId = body.sessionId || parsedUrl.searchParams.get('sessionId') || req.headers['x-aion-session-id'] || null;
-      const accountId = body.accountId || body.username || null;
-      const headless = body.headless !== undefined ? !!body.headless : true;
-      const launchResult = await aionHostEngine.launchGame(headless, sessionId, { accountId });
-      sendJson(res, 200, launchResult);
-    } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
-    }
-    return;
-  }
-
-  if (req.method === 'POST' && (pathname === '/api/game/stop' || pathname === '/api/stop')) {
-    try {
-      const body = await parseJsonBody(req).catch(() => ({}));
-      const sessionId = body.sessionId || parsedUrl.searchParams.get('sessionId') || req.headers['x-aion-session-id'] || null;
-      if (sessionId) {
-        const stopped = aionHostEngine.stopSessionWorker(sessionId);
-        sendJson(res, 200, { ok: true, stopped, sessionId });
-      } else {
-        if (!isAuthorizedAdmin) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
-          return;
-        }
-        await aionHostEngine.stop();
-        sendJson(res, 200, { ok: true, stopped: true });
-      }
-    } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
-    }
-    return;
-  }
-
-  if (req.method === 'POST' && pathname === '/api/game/restart') {
-    try {
-      const body = await parseJsonBody(req).catch(() => ({}));
-      const sessionId = body.sessionId || parsedUrl.searchParams.get('sessionId') || req.headers['x-aion-session-id'] || null;
-      if (!sessionId && !isAuthorizedAdmin) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
-        return;
-      }
-      const restartResult = await aionHostEngine.restartGame(sessionId);
-      sendJson(res, 200, restartResult);
-    } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
-    }
-    return;
-  }
-
-  // 9. Live Window Frame Streaming
-  if (req.method === 'GET' && pathname === '/api/game/frame') {
-    try {
-      const sessionId = parsedUrl.searchParams.get('sessionId') || parsedUrl.searchParams.get('session') || req.headers['x-aion-session-id'] || null;
-      const sinceRaw = parsedUrl.searchParams.get('since');
-      const frameBuffer = (sinceRaw !== null && typeof aionHostEngine.waitForFrame === 'function')
-        ? await aionHostEngine.waitForFrame(parseInt(sinceRaw, 10) || 0, 250, sessionId)
-        : await aionHostEngine.captureFrame(sessionId);
-      if (frameBuffer && frameBuffer.length > 0) {
-        const isJpeg = frameBuffer[0] === 0xff && frameBuffer[1] === 0xd8;
-        const seq = typeof aionHostEngine.getFrameSeq === 'function'
-          ? aionHostEngine.getFrameSeq(sessionId)
-          : (aionHostEngine.frameSeq || 0);
-        res.writeHead(200, {
-          'Content-Type': isJpeg ? 'image/jpeg' : 'image/png',
-          'Content-Length': frameBuffer.length,
-          'Cache-Control': 'no-store, no-cache, must-revalidate',
-          'X-Frame-Seq': String(seq)
-        });
-        res.end(frameBuffer);
-      } else {
-        res.writeHead(204);
-        res.end();
-      }
-    } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'text/plain' });
-      res.end('Frame Capture Error');
-    }
-    return;
-  }
-
-  // 10. Input Event Dispatcher to Host Aion Process
-  if (req.method === 'POST' && pathname === '/api/game/input') {
-    try {
-      const body = await parseJsonBody(req);
-      if (!body.sessionId && !body.session) {
-        const hdrSid = req.headers['x-aion-session-id'] || parsedUrl.searchParams.get('sessionId');
-        if (hdrSid) body.sessionId = hdrSid;
-      }
-      const dispatched = aionHostEngine.dispatchInput(body);
-      sendJson(res, 200, { ok: true, dispatched });
-    } catch (err) {
-      sendJson(res, 400, { ok: false, error: err.message });
-    }
-    return;
-  }
-
-  // 11. Authentic Game Client Login Automation
-  if (req.method === 'POST' && pathname === '/api/game/login') {
-    try {
-      const body = await parseJsonBody(req);
-      const username = body.username;
-      const password = body.password;
-      const sessionId = body.sessionId || req.headers['x-aion-session-id'] || parsedUrl.searchParams.get('sessionId') || null;
-      if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
-        sendJson(res, 400, { ok: false, error: 'Username and password credentials are required.' });
-        return;
-      }
-      const result = await aionHostEngine.performLogin(username, password, sessionId);
-      sendJson(res, 200, result);
-    } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
-    }
+    sendJson(res, 200, { ok: true, status: 'ONLINE', pid: process.pid, port: PORT, engine: 'AION WEB ENGINE' });
     return;
   }
 
@@ -1194,7 +1078,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const adminInfo = { ip: effectiveIp, username: req.headers['x-admin-user'] || 'Admin Local' };
-      const result = await sessionManager.adminSafeDisconnect(accountId, adminInfo, aionHostEngine);
+      const result = await sessionManager.adminSafeDisconnect(accountId, adminInfo);
       sendJson(res, result.ok ? 200 : 400, result);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
@@ -1225,7 +1109,7 @@ const server = http.createServer(async (req, res) => {
     try {
       admissionsLocked = true;
       const adminInfo = { ip: effectiveIp, username: req.headers['x-admin-user'] || 'Admin Local' };
-      const result = await sessionManager.adminSafeDisconnectAll(adminInfo, aionHostEngine);
+      const result = await sessionManager.adminSafeDisconnectAll(adminInfo);
       sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
@@ -1264,13 +1148,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
-      const hostStatus = await aionHostEngine.getStatus();
+      const clientPath = configManager.get('AION_CLIENT_PATH', '');
+      const clientProfile = clientPath ? ClientProfileDetector.detect(clientPath) : null;
       const activeSessions = sessionManager.getActiveSessionsCount();
       const detailedSessions = sessionManager.getAllActiveSessionsDetailed();
       const detailedQueue = sessionManager.getQueueDetailed();
       const queueCount = sessionManager.getQueueCount();
 
-      // Collect application process tree consumption exclusively (Requirement 7)
+      // Collect application process tree consumption exclusively
       const memUsage = process.memoryUsage();
       const realCpuPercent = getProcessCpuPercent();
       const uptimeSec = Math.round(process.uptime());
@@ -1278,20 +1163,16 @@ const server = http.createServer(async (req, res) => {
       const lanDomain = process.env.LAN_CUSTOM_DOMAIN || 'lostacademygroup.com';
       const cfDomain = process.env.CLOUDFLARE_CUSTOM_DOMAIN || 'lostacademygroup-ext.com';
       const netTelemetry = getNetworkTelemetry();
-      const workers = typeof aionHostEngine.getWorkersSummary === 'function'
-        ? aionHostEngine.getWorkersSummary()
-        : [];
-      const gamePids = workers.map((w) => w.pid).filter(Boolean);
-      const allPids = (hostStatus?.process?.pids && hostStatus.process.pids.length > 0)
-        ? hostStatus.process.pids
-        : gamePids;
 
       sendJson(res, 200, {
         ok: true,
         serverState: currentServerState,
         admissionsLocked,
-        company: 'Lost Academy Group',
-        product: 'Aion Classic 5.0',
+        product: 'AION WEB PORT',
+        engine: 'AION WEB ENGINE',
+        executionMode: 'BROWSER_WASM_WEBGPU',
+        clientPath,
+        clientProfile,
         activeSessions,
         maxPlayers: sessionManager.maxPlayers,
         maxSessionsPerDevice: sessionManager.maxSessionsPerDevice,
@@ -1299,7 +1180,6 @@ const server = http.createServer(async (req, res) => {
         queueCount,
         detailedSessions,
         detailedQueue,
-        hostStatus,
         activePort: PORT,
         configuredPort: parseInt(process.env.PORT || '3000', 10),
         isAutoHunted: PORT !== parseInt(process.env.PORT || '3000', 10),
@@ -1319,10 +1199,7 @@ const server = http.createServer(async (req, res) => {
         processTree: {
           nodePid: process.pid,
           cpuPercent: realCpuPercent,
-          ramBytes: memUsage.rss,
-          gamePid: allPids[0] || null,
-          gamePids: allPids,
-          workers
+          ramBytes: memUsage.rss
         },
         timestamp: Date.now()
       });
@@ -1383,12 +1260,10 @@ const server = http.createServer(async (req, res) => {
           CLOUDFLARE_CUSTOM_DOMAIN: configManager.get('CLOUDFLARE_CUSTOM_DOMAIN', 'lostacademygroup-ext.com'),
           ALLOWED_HOSTS: configManager.get('ALLOWED_HOSTS', ''),
           ADMIN_TOKEN: configManager.get('ADMIN_TOKEN', ''),
-          STREAM_MAX_FPS: configManager.get('STREAM_MAX_FPS', configManager.get('AION_TARGET_FPS', '120')),
-          AION_TARGET_FPS: configManager.get('AION_TARGET_FPS', configManager.get('STREAM_MAX_FPS', '120')),
+          AION_TARGET_FPS: configManager.get('AION_TARGET_FPS', '120'),
           AION_DEFAULT_BACKEND: configManager.get('AION_DEFAULT_BACKEND', 'AUTO'),
           AION_DEFAULT_QUALITY: configManager.get('AION_DEFAULT_QUALITY', 'HIGH'),
           AION_RECONNECT_GRACE_MS: configManager.get('AION_RECONNECT_GRACE_MS', '30000'),
-          FRAME_CAPTURE_QUALITY: configManager.get('FRAME_CAPTURE_QUALITY', '85'),
           RENDER_SCALE: configManager.get('RENDER_SCALE', '1.0'),
           GRAPHICS_QUALITY_PRESET: configManager.get('GRAPHICS_QUALITY_PRESET', 'high'),
           SYSTEM_MEMORY_LIMIT_GB: configManager.get('SYSTEM_MEMORY_LIMIT_GB', '10'),
@@ -1429,9 +1304,6 @@ const server = http.createServer(async (req, res) => {
         geoIPService.reload();
         securityShield.reload();
         sessionManager.reloadConfig();
-        if (typeof aionHostEngine.reloadConfig === 'function') {
-          aionHostEngine.reloadConfig();
-        }
 
         sendJson(res, 200, { ok: true, message: 'Settings successfully saved and Hot Reload applied.' });
       } catch (err) {
@@ -1441,7 +1313,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // 15. Admin Server Start / Stop / Zero-Downtime Restart (Requirement 11)
+  // 15. Admin Server Start / Stop / Zero-Downtime Restart
   if (req.method === 'POST' && pathname === '/api/admin/start') {
     if (!isAuthorizedAdmin) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1450,23 +1322,8 @@ const server = http.createServer(async (req, res) => {
     }
     setServerState(ServerState.STARTING_WEB_SERVER, 'Admin Trigger');
     setServerState(ServerState.VALIDATING_NETWORK, 'Validating ports and firewall');
-    setServerState(ServerState.PRELOADING_GAME, 'Preloading authentic client pipeline');
-    try {
-      const launchRes = await aionHostEngine.launchGame();
-      if (launchRes && launchRes.success === false && !launchRes.alreadyRunning) {
-        if (launchRes.error === 'AION_CLIENT_PATH_MISSING') {
-          setServerState(ServerState.READY, 'Web server ready (awaiting client path)');
-          sendJson(res, 200, { ok: true, state: ServerState.READY, warning: launchRes.message, launchRes });
-          return;
-        }
-        throw new Error(launchRes.message || launchRes.error || 'Failed to launch Aion host engine');
-      }
-      setServerState(ServerState.READY, 'Initialization complete');
-      sendJson(res, 200, { ok: true, state: ServerState.READY, launchRes });
-    } catch (err) {
-      setServerState(ServerState.ERROR, err.message);
-      sendJson(res, 500, { ok: false, error: err.message, state: ServerState.ERROR });
-    }
+    setServerState(ServerState.READY, 'Web server & BYOC VFS gateway ready');
+    sendJson(res, 200, { ok: true, state: ServerState.READY });
     return;
   }
 
@@ -1477,8 +1334,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     setServerState(ServerState.STOPPING, 'Admin Trigger');
-    await aionHostEngine.stop();
-    setServerState(ServerState.STOPPED, 'Server and auxiliary processes stopped');
+    setServerState(ServerState.STOPPED, 'Web gateway marked stopped');
     sendJson(res, 200, { ok: true, state: ServerState.STOPPED });
     return;
   }
@@ -1489,7 +1345,7 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
       return;
     }
-    // Zero-Downtime Hot Restart (Requirement 11)
+    // Zero-Downtime Hot Restart
     setServerState(ServerState.RESTARTING, 'Safe Hot Restart');
     try {
       loadEnv();
@@ -1497,14 +1353,6 @@ const server = http.createServer(async (req, res) => {
       geoIPService.reload();
       securityShield.reload();
       sessionManager.reloadConfig();
-      if (typeof aionHostEngine.reloadConfig === 'function') {
-        aionHostEngine.reloadConfig();
-      }
-      // Validate dependencies & health before switching
-      const status = await aionHostEngine.getStatus();
-      if (!status || !status.ok) {
-        throw new Error('Pre-flight health check failed. Retaining current instance.');
-      }
       setServerState(ServerState.READY, 'Hot restart successful');
       sendJson(res, 200, { ok: true, message: 'Zero-downtime hot restart completed successfully.' });
     } catch (err) {
@@ -1655,10 +1503,6 @@ const gracefulShutdown = () => {
     if (aionTcpProxy) {
       aionTcpProxy.closeAll();
     }
-    if (sceneServer && sceneServer.dispose) {
-      sceneServer.dispose();
-    }
-    aionHostEngine.stop();
     server.close();
   } catch {}
   process.exit(0);
@@ -1667,18 +1511,11 @@ const gracefulShutdown = () => {
 process.on('SIGINT', gracefulShutdown);
 process.on('SIGTERM', gracefulShutdown);
 
-// Attach Model A WebSocket Scene Server
-export const sceneServer = new SceneServer(server, sessionManager, aionHostEngine, { noServer: true });
+// Attach AION Binary Protocol Proxy (/ws/aion)
 export const aionTcpProxy = new AionWsTcpProxy();
 server.on('upgrade', (request, socket, head) => {
   try {
     const pathname = new URL(request.url || '/', 'http://localhost').pathname;
-    if (pathname === '/ws/scene') {
-      sceneServer.wss.handleUpgrade(request, socket, head, (ws) => {
-        sceneServer.wss.emit('connection', ws, request);
-      });
-      return;
-    }
     if (pathname === '/ws/aion') {
       aionTcpProxy.wss.handleUpgrade(request, socket, head, (ws) => {
         aionTcpProxy.wss.emit('connection', ws, request);
@@ -1689,7 +1526,6 @@ server.on('upgrade', (request, socket, head) => {
   socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
   socket.destroy();
 });
-aionHostEngine.onSessionIsolatedExit = (sessionId, reason) => sceneServer.isolateSessionExit(sessionId, reason);
 
 export function getLanIpAddress() {
   const nets = os.networkInterfaces();
@@ -1793,12 +1629,11 @@ export async function startServerWithAutoPort(startPort = 3000, maxAttempts = 50
       }
       const lanHost = configManager.get('LAN_CUSTOM_DOMAIN', 'lostacademygroup.com');
       const cfHost = configManager.get('CLOUDFLARE_CUSTOM_DOMAIN', 'lostacademygroup-ext.com');
-      console.log(`[AION WEB RUNTIME] Server listening on http://localhost:${PORT}`);
-      console.log(`[AION WEB RUNTIME] LAN Hostname: http://${lanHost}`);
-      console.log(`[AION WEB RUNTIME] Cloudflare External: https://${cfHost}`);
-      console.log(`[AION WEB RUNTIME] Strict Single-Session Policy ACTIVE.`);
-      console.log(`[AION WEB RUNTIME] Scene Delta WebSocket at ws://localhost:${PORT}/ws/scene`);
-      console.log(`[AION WEB RUNTIME] AION Protocol Binary Proxy at ws://localhost:${PORT}/ws/aion`);
+      console.log(`[AION WEB PORT] Server listening on http://localhost:${PORT}`);
+      console.log(`[AION WEB PORT] LAN Hostname: http://${lanHost}`);
+      console.log(`[AION WEB PORT] Cloudflare External: https://${cfHost}`);
+      console.log(`[AION WEB PORT] Strict Single-Session Policy ACTIVE.`);
+      console.log(`[AION WEB PORT] AION WEB ENGINE Binary Proxy at ws://localhost:${PORT}/ws/aion`);
       startMdnsResponder(candidatePort);
       return candidatePort;
     } catch (err) {

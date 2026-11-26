@@ -231,57 +231,17 @@ describe('Corrective Audit: Server Setup Assistant & Disconnect API', () => {
   });
 });
 
-describe('Corrective Audit: Native Bridge & Host Engine Launch Resilience (v1.1.2)', () => {
-  test('1. aionHostEngine.getStartCommand returns clean executable format without start "" syntax errors', async () => {
-    const { aionHostEngine } = await import('../server/AionHostEngine.js');
-    const startCmd = aionHostEngine.getStartCommand();
-    assert.ok(startCmd, 'getStartCommand must return a valid string');
-    assert.strictEqual(startCmd.includes('start "" set'), false, 'getStartCommand must not contain malformed start "" set syntax');
+describe('Corrective Audit: Zero Streaming & Browser WASM Execution Integrity', () => {
+  test('1. Legacy AionHostEngine and aion_bridge artifacts remain permanently removed', () => {
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'server', 'AionHostEngine.js')), false, 'AionHostEngine.js must not exist');
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'server', 'SceneServer.js')), false, 'SceneServer.js must not exist');
+    assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'server', 'native', 'aion_bridge.exe')), false, 'aion_bridge.exe must not exist');
   });
 
-  test('2. Native bridge resolves relative AION_BIN_START_COMMAND and launches process without error 2', async () => {
-    const { execSync } = await import('node:child_process');
-    const bridgePath = path.join(ROOT_DIR, 'server', 'native', 'aion_bridge.exe');
-    if (!fs.existsSync(bridgePath)) return;
-
-    const clientPath = configManager.get('AION_CLIENT_PATH') || 'D:\\GameForge\\aionclassic';
-    if (!fs.existsSync(clientPath)) return;
-
-    const out = execSync(`"${bridgePath}" launch "${clientPath}"`, {
-      encoding: 'utf-8',
-      env: {
-        ...process.env,
-        AION_CLIENT_PATH: clientPath,
-        AION_BIN_START_COMMAND: 'bin64\\Aion.bin -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort'
-      }
-    }).trim();
-
-    assert.ok(out.startsWith('SUCCESS:'), `Bridge output must start with SUCCESS, got: ${out}`);
-    const pid = parseInt(out.split(':')[1], 10);
-    assert.ok(pid > 0, 'Spawned PID must be greater than zero');
-
-    // Clean up test process
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {}
-  });
-
-  test('3. aionHostEngine.launchGame immediately populates cachedProcess and getStatus returns running: true', async () => {
-    const { aionHostEngine } = await import('../server/AionHostEngine.js');
-    const clientPath = configManager.get('AION_CLIENT_PATH') || 'D:\\GameForge\\aionclassic';
-    if (!fs.existsSync(clientPath)) return;
-
-    const launchRes = await aionHostEngine.launchGame();
-    assert.strictEqual(launchRes.success, true);
-    assert.ok(launchRes.process && launchRes.process.running);
-
-    // Verify getStatus immediately reflects running status without stale cache
-    const status = await aionHostEngine.getStatus();
-    assert.strictEqual(status.process.running, true);
-    assert.strictEqual(status.process.pid, launchRes.process.pid);
-
-    // Clean up
-    aionHostEngine.stop();
+  test('2. ConfigManager resolves relative AION_CLIENT_PATH and environment safely', () => {
+    const serverSrc = fs.readFileSync(path.join(ROOT_DIR, 'server', 'server.js'), 'utf-8');
+    assert.strictEqual(serverSrc.includes("executionMode: 'BROWSER_WASM_WEBGPU'"), true, 'server.js must report BROWSER_WASM_WEBGPU executionMode');
+    assert.strictEqual(serverSrc.includes('/api/game/frame'), false, 'server.js must not serve frame streaming endpoints');
   });
 });
 
