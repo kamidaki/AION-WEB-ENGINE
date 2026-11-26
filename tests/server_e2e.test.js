@@ -63,24 +63,23 @@ test('Server End-to-End & Protocol Integration Suite', async (t) => {
     assert.equal(data.code, 'ERR_SESSION_ALREADY_ACTIVE');
   });
 
-  await t.test('4. GET /api/resources/manifest serves valid manifest with SHA-256', async () => {
+  await t.test('4. Legacy /api/resources/manifest endpoint is permanently removed', async () => {
     const res = await request('/api/resources/manifest');
-    assert.equal(res.status, 200);
-    const data = JSON.parse(res.body);
-    assert.ok(Array.isArray(data.assets));
-    assert.ok(data.assets.length >= 4);
+    assert.ok(res.status === 404 || res.status === 410, `Expected 404/410 on removed /api/resources/manifest, got ${res.status}`);
   });
 
-  await t.test('5. Static assets: authentic terrain and character meshes are served', async () => {
+  await t.test('5. Legacy static mock assets (terrain_mesh.json / character_mesh.json) are removed and /api/byoc/paks uses dynamic discovery', async () => {
     const resTerrain = await request('/assets/terrain_mesh.json');
-    assert.equal(resTerrain.status, 200);
-    const terrain = JSON.parse(resTerrain.body);
-    assert.ok(terrain.name.startsWith('Aion_Classic_Terrain'));
+    assert.equal(resTerrain.status, 404);
 
     const resChar = await request('/assets/character_mesh.json');
-    assert.equal(resChar.status, 200);
-    const char = JSON.parse(resChar.body);
-    assert.ok(char.name.startsWith('Aion_Classic_Character_Elyos'));
+    assert.equal(resChar.status, 404);
+
+    const resPaks = await request('/api/byoc/paks');
+    assert.equal(resPaks.status, 200);
+    const paksJson = JSON.parse(resPaks.body);
+    assert.equal(paksJson.ok, true);
+    assert.equal(typeof paksJson.pakCount, 'number');
   });
 
   await t.test('6. WebSocket /ws/aion binary proxy enforces strict target allowlist', async () => {

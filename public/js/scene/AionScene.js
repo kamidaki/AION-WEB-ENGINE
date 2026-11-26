@@ -173,14 +173,24 @@ export class AionScene {
   }
 
   /**
-   * Builds a fast spatial index over `assets.terrain_mesh` for O(1) bilinear terrain elevation queries.
+   * Builds a spatial height index over a loaded terrain mesh or heightfield for bilinear queries.
    */
   _buildTerrainHeightIndex() {
-    const terrainData = this.assets && this.assets['terrain_mesh'];
-    if (terrainData && Array.isArray(terrainData.verts) && terrainData.verts.length > 0) {
+    const heightfield = this.assets && this.assets.heightfield;
+    const wTerrain = this.wasmTerrainMesh;
+    if (wTerrain && wTerrain.vertices && Number.isFinite(wTerrain.sourceDim) && wTerrain.sourceDim >= 2) {
+      const dim = wTerrain.sourceDim;
+      const v = wTerrain.vertices;
+      this._terrainBounds = {
+        minX: v[0],
+        maxX: v[((dim - 1) * 8) + 0],
+        minZ: v[2],
+        maxZ: v[((dim * (dim - 1)) * 8) + 2]
+      };
+    } else if (heightfield && Array.isArray(heightfield.verts) && heightfield.verts.length > 0) {
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-      for (let i = 0; i < terrainData.verts.length; i++) {
-        const v = terrainData.verts[i];
+      for (let i = 0; i < heightfield.verts.length; i++) {
+        const v = heightfield.verts[i];
         if (v[0] < minX) minX = v[0];
         if (v[0] > maxX) maxX = v[0];
         if (v[2] < minZ) minZ = v[2];
@@ -203,9 +213,29 @@ export class AionScene {
    * Samples the 3D terrain elevation at world (x, z) using the loaded CryEngine heightmap mesh.
    */
   sampleTerrainHeight(x, z) {
-    const terrainData = this.assets && this.assets['terrain_mesh'];
-    if (terrainData && Array.isArray(terrainData.verts) && terrainData.verts.length >= 4) {
-      const verts = terrainData.verts;
+    const wTerrain = this.wasmTerrainMesh;
+    if (wTerrain && wTerrain.vertices && Number.isFinite(wTerrain.sourceDim) && wTerrain.sourceDim >= 2) {
+      const gridDim = wTerrain.sourceDim;
+      const v = wTerrain.vertices;
+      const bounds = this._terrainBounds || { minX: -90, maxX: 90, minZ: -90, maxZ: 90 };
+      const spanX = Math.max(0.001, bounds.maxX - bounds.minX);
+      const spanZ = Math.max(0.001, bounds.maxZ - bounds.minZ);
+      const u = Math.max(0, Math.min(1, (x - bounds.minX) / spanX)) * (gridDim - 1);
+      const w = Math.max(0, Math.min(1, (z - bounds.minZ) / spanZ)) * (gridDim - 1);
+      const ix = Math.min(gridDim - 2, Math.floor(u));
+      const iz = Math.min(gridDim - 2, Math.floor(w));
+      const fx = u - ix;
+      const fz = w - iz;
+      const h00 = v[(iz * gridDim + ix) * 8 + 1] ?? 0;
+      const h10 = v[(iz * gridDim + (ix + 1)) * 8 + 1] ?? 0;
+      const h01 = v[((iz + 1) * gridDim + ix) * 8 + 1] ?? 0;
+      const h11 = v[((iz + 1) * gridDim + (ix + 1)) * 8 + 1] ?? 0;
+      return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+    }
+
+    const heightfield = this.assets && this.assets.heightfield;
+    if (heightfield && Array.isArray(heightfield.verts) && heightfield.verts.length >= 4) {
+      const verts = heightfield.verts;
       const gridDim = Math.round(Math.sqrt(verts.length));
       if (gridDim * gridDim === verts.length && this._terrainBounds) {
         const { minX, maxX, minZ, maxZ } = this._terrainBounds;
@@ -217,16 +247,16 @@ export class AionScene {
         const iz = Math.min(gridDim - 2, Math.floor(v));
         const fx = u - ix;
         const fz = v - iz;
-        const h00 = verts[iz * gridDim + ix]?.[1] ?? 2.23;
-        const h10 = verts[iz * gridDim + (ix + 1)]?.[1] ?? 2.23;
-        const h01 = verts[(iz + 1) * gridDim + ix]?.[1] ?? 2.23;
-        const h11 = verts[(iz + 1) * gridDim + (ix + 1)]?.[1] ?? 2.23;
+        const h00 = verts[iz * gridDim + ix]?.[1] ?? 0;
+        const h10 = verts[iz * gridDim + (ix + 1)]?.[1] ?? 0;
+        const h01 = verts[(iz + 1) * gridDim + ix]?.[1] ?? 0;
+        const h11 = verts[(iz + 1) * gridDim + (ix + 1)]?.[1] ?? 0;
         const h0 = h00 * (1 - fx) + h10 * fx;
         const h1 = h01 * (1 - fx) + h11 * fx;
         return h0 * (1 - fz) + h1 * fz;
       }
     }
-    return 2.23;
+    return Number.isFinite(this.wasmCharHomeGroundY) ? this.wasmCharHomeGroundY : 0;
   }
 
   /**
@@ -238,7 +268,7 @@ export class AionScene {
     if (e.target === this.canvas) return false;
     const el = e.target;
     if (typeof el.closest === 'function') {
-      if (el.closest('#settings-modal, #diagnostic-modal, #blocker-modal, #corner-hud, #wasm-engine-hud, #btn-settings-corner, #btn-fullscreen-toggle, .sheikah-modal-backdrop, button, select, input, textarea, label, a')) {
+      if (el.closest('#settings-modal, #diagnostic-modal, #blocker-modal, #corner-hud, #cry-ui-root, #btn-settings-corner, #btn-fullscreen-toggle, .sheikah-modal-backdrop, button, select, input, textarea, label, a')) {
         return true;
       }
     }

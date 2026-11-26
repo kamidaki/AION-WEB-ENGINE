@@ -122,40 +122,20 @@ test('Graphics Backends (WebGPU + WebGL2 Exclusively), 3D Raycast Math & Native 
     assert.ok(!caps.supportedBackends.includes('WebGL 1'));
   });
 
-  await t.test('5. Authentic Asset Manifest: Verifies all extracted CryEngine assets exist with valid SHA-256 digests', () => {
-    const manifestPath = path.join(ASSETS_DIR, 'manifest.json');
-    assert.ok(fs.existsSync(manifestPath), 'manifest.json must exist');
-
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
-    assert.ok(manifest.assets.length >= 4, 'Must have at least 4 authentic assets');
-
-    for (const item of manifest.assets) {
-      const filePath = path.join(ASSETS_DIR, item.filename);
-      assert.ok(fs.existsSync(filePath), `Asset file ${item.filename} must exist on disk`);
-      const stat = fs.statSync(filePath);
-      assert.equal(stat.size, item.size, `File size of ${item.filename} must match manifest`);
-      assert.ok(item.sha256.length === 64, `SHA-256 digest of ${item.filename} must be 64 hex chars`);
-      const fileBuffer = fs.readFileSync(filePath);
-      const actualDigest = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-      assert.equal(actualDigest, item.sha256, `SHA-256 of ${item.filename} must match file content on disk`);
-    }
+  await t.test('5. Mock Asset Purge: Static JSON meshes, fake screenshots and manual manifest are permanently removed', () => {
+    assert.equal(fs.existsSync(path.join(ASSETS_DIR, 'manifest.json')), false, 'manifest.json must be removed');
+    assert.equal(fs.existsSync(path.join(ASSETS_DIR, 'terrain_mesh.json')), false, 'terrain_mesh.json must be removed');
+    assert.equal(fs.existsSync(path.join(ASSETS_DIR, 'character_mesh.json')), false, 'character_mesh.json must be removed');
+    assert.equal(fs.existsSync(path.join(ASSETS_DIR, 'terrain_diffuse.png')), false, 'terrain_diffuse.png must be removed');
+    assert.equal(fs.existsSync(path.join(ASSETS_DIR, 'character_diffuse.png')), false, 'character_diffuse.png must be removed');
+    assert.equal(fs.existsSync(path.join(ASSETS_DIR, 'screens')), false, 'public/assets/screens mock directory must be removed');
   });
 
-  await t.test('6. Authentic Terrain Mesh & Character Mesh: Confirms land_map.h32 and CGF Elyos geometry', () => {
-    const terrainPath = path.join(ASSETS_DIR, 'terrain_mesh.json');
-    assert.ok(fs.existsSync(terrainPath));
-
-    const terrain = JSON.parse(fs.readFileSync(terrainPath, 'utf-8'));
-    assert.ok(terrain.name.startsWith('Aion_Classic_Terrain'));
-    assert.equal(terrain.vertex_count, 4096);
-    assert.equal(terrain.index_count, 23814);
-
-    const charPath = path.join(ASSETS_DIR, 'character_mesh.json');
-    assert.ok(fs.existsSync(charPath));
-
-    const charMesh = JSON.parse(fs.readFileSync(charPath, 'utf-8'));
-    assert.ok(charMesh.name.startsWith('Aion_Classic_Character_Elyos'));
-    assert.ok(charMesh.vertex_count >= 759);
+  await t.test('6. CryEngine Native WebAssembly Binary & Client Asset Cache Module Exist', () => {
+    const wasmPath = path.join(ROOT_DIR, 'public', 'wasm', 'aion_cryengine.wasm');
+    assert.ok(fs.existsSync(wasmPath), 'Compiled CryEngine WASM binary must exist');
+    const wasmClientPath = path.join(ROOT_DIR, 'public', 'js', 'wasm', 'CryEngineWasmClient.js');
+    assert.ok(fs.existsSync(wasmClientPath), 'CryEngineWasmClient.js must exist');
   });
 
   await t.test('7. Authentic Aion Native Cursor Preservation (Requirement 6)', () => {

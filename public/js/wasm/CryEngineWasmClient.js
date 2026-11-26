@@ -563,49 +563,6 @@ export class CryEngineWasmClient {
     };
   }
 
-  static createProceduralGridTerrain(gridRes = 48, worldSize = 140.0) {
-    const verts = new Float32Array(gridRes * gridRes * 8);
-    const indices = new Uint32Array((gridRes - 1) * (gridRes - 1) * 6);
-    const half = worldSize * 0.5;
-    for (let z = 0; z < gridRes; z++) {
-      for (let x = 0; x < gridRes; x++) {
-        const u = x / (gridRes - 1);
-        const v = z / (gridRes - 1);
-        const wx = -half + u * worldSize;
-        const wz = -half + v * worldSize;
-        const wy = Math.sin(wx * 0.08) * Math.cos(wz * 0.08) * 1.4;
-        const idx = (z * gridRes + x) * 8;
-        verts[idx + 0] = wx;
-        verts[idx + 1] = wy;
-        verts[idx + 2] = wz;
-        verts[idx + 3] = 0;
-        verts[idx + 4] = 1;
-        verts[idx + 5] = 0;
-        verts[idx + 6] = u * 8.0;
-        verts[idx + 7] = v * 8.0;
-      }
-    }
-    let k = 0;
-    for (let z = 0; z < gridRes - 1; z++) {
-      for (let x = 0; x < gridRes - 1; x++) {
-        const i0 = z * gridRes + x;
-        const i1 = i0 + 1;
-        const i2 = (z + 1) * gridRes + x;
-        const i3 = i2 + 1;
-        indices[k++] = i0; indices[k++] = i2; indices[k++] = i1;
-        indices[k++] = i1; indices[k++] = i2; indices[k++] = i3;
-      }
-    }
-    return {
-      name: 'atreia_baseline_grid',
-      sourceDim: gridRes,
-      vertexCount: gridRes * gridRes,
-      indexCount: indices.length,
-      vertices: verts,
-      indices
-    };
-  }
-
   // ---------- Fase 3: CryAnimation (Skeleton + .caf 0x0829 + CrySkinFull) ----------
   async initAnimationSystem({
     skeletonPath = 'lf.cgf',
@@ -1312,30 +1269,53 @@ export class CryEngineWasmClient {
     return { count, entities };
   }
 
-  async bootstrapByocScene(onProgress = () => {}) {
+  async discoverAndMountClientPaks(onProgress = () => {}, options = {}) {
     await this.init();
 
+    const activeLang = String(options.language || 'bra').trim().toLowerCase();
     let mountedCount = 0;
+    let availablePaks = [];
+    const bootScopes = [
+      /^levels\/login\//i,
+      /^data\/(ui|strings|fonts|material|skybox)\//i,
+      /^sounds\/ui\//i
+    ];
+    const langDataRe = new RegExp(`^l10n\\/${activeLang}\\/data\\/`, 'i');
+
     try {
       const catalogRes = await fetch('/api/byoc/paks');
       if (catalogRes.ok) {
         const catalog = await catalogRes.json();
         if (catalog.ok && Array.isArray(catalog.paks)) {
-          const ordered = [...catalog.paks].sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
-          for (const pak of ordered) {
+          availablePaks = catalog.paks;
+          const bootPaks = catalog.paks
+            .filter((p) => {
+              const k = String(p.key || p.relPath || '').toLowerCase();
+              const size = p.sizeBytes || 0;
+              if (bootScopes.some((re) => re.test(k))) return true;
+              return langDataRe.test(k) && size <= 25 * 1024 * 1024;
+            })
+            .sort((a, b) => (a.sizeBytes || 0) - (b.sizeBytes || 0));
+
+          for (const pak of bootPaks) {
             try {
-              onProgress?.(`INDEXANDO STREAM VFS: ${pak.filename}...`);
-              const pakUrl = `/api/byoc/pak?key=${encodeURIComponent(pak.key)}`;
-              const res = await this.mountPakStreamFromUrl(pak.filename, pakUrl, pak.sizeBytes || 0, Boolean(catalog.supportsRange));
+              onProgress?.(`MONTANDO VFS CD-ONLY: ${pak.relPath || pak.filename}...`);
+              const pakUrl = `/api/byoc/pak?path=${encodeURIComponent(pak.relPath || pak.key)}`;
+              const res = await this.mountPakStreamFromUrl(
+                pak.filename,
+                pakUrl,
+                pak.sizeBytes || 0,
+                Boolean(catalog.supportsRange)
+              );
               if (res.ok) mountedCount++;
             } catch (pakErr) {
-              console.warn(`[CryWASM] Skipping BYOC ${pak.filename}:`, pakErr?.message || pakErr);
+              console.warn(`[CryWASM] Skipping client PAK ${pak.relPath || pak.filename}:`, pakErr?.message || pakErr);
             }
           }
         }
       }
     } catch (err) {
-      console.warn('[CryWASM] BYOC catalog unavailable, continuing in local drop mode:', err?.message || err);
+      console.warn('[CryWASM] Client PAK discovery unavailable, continuing cleanly:', err?.message || err);
     }
 
     const cgfEntries = this.listEntries('.cgf');
@@ -1344,201 +1324,30 @@ export class CryEngineWasmClient {
     const cafEntries = this.listEntries('.caf');
     const ttfEntries = this.listEntries('.ttf');
     const oggEntries = this.listEntries('.ogg');
+    const xmlEntries = this.listEntries('.xml');
 
-    let terrain = null;
-    let terrainTexture = null;
-    if (h32Entries.length > 0) {
-      onProgress?.('DECODIFICANDO TERRENO .H32 E HEIGHTFIELD CRYPHYSICS...');
-      terrain = await this.buildTerrainH32FromPakAsync(h32Entries[0], 64, 180.0, 0.008);
-    }
-    const coverTexName = ddsEntries.find((e) => /cover_low_000\.dds$/i.test(e)) || null;
-    if (coverTexName) {
-      terrainTexture = await this.loadDdsFromPakAsync(coverTexName);
-    }
-    if (!terrain) {
-      terrain = CryEngineWasmClient.createProceduralGridTerrain(48, 140.0);
-    }
-
-    const terrainGroundY = CryEngineWasmClient.sampleHeightFromTerrainMesh(terrain, 0, 0);
-
-    // 1. Initialize real C++ CryAnimation skeleton + .caf + CrySkinFull skinned character
-    let animationSystem = null;
-    const skelEntry = cgfEntries.find((e) => /(?:^|\/)lf\.cgf$/i.test(e)) || null;
-    const defaultCaf = cafEntries.find((e) => /lf_nidle_001_loop\.caf$/i.test(e)) || cafEntries[0] || null;
-    if (skelEntry) {
-      onProgress?.('INICIALIZANDO CRYANIMATION (105 OSSOS + CRYSKINFULL)...');
-      const slotSpecs = [
-        { slot: 0, pattern: /(?:^|\/)lfch_a001_body\.cgf$/i, label: 'Elyos Armor Body' },
-        { slot: 1, pattern: /(?:^|\/)lf001_head\.cgf$/i, label: 'Elyos Head', diffuseOverride: 'lf001_head_d24.dds' },
-        { slot: 2, pattern: /(?:^|\/)lfch_a001a_leg\.cgf$/i, label: 'Elyos Greaves', diffuseOverride: 'lfch_a001_leg.dds' },
-        { slot: 3, pattern: /(?:^|\/)lfch_a001a_hand\.cgf$/i, label: 'Elyos Gauntlets', diffuseOverride: 'lfch_a001_hand.dds' },
-        { slot: 4, pattern: /(?:^|\/)lfch_a001_foot\.cgf$/i, label: 'Elyos Boots', diffuseOverride: 'lfch_a001_foot.dds' }
-      ];
-      const slots = [];
-      for (const sp of slotSpecs) {
-        const matchPath = cgfEntries.find((e) => sp.pattern.test(e));
-        if (matchPath) {
-          slots.push({
-            slot: sp.slot,
-            path: matchPath,
-            label: sp.label,
-            scale: 0.018,
-            rootOffsetY: terrainGroundY - 0.14,
-            diffuseOverride: sp.diffuseOverride || null
-          });
-        }
-      }
-      if (slots.length > 0) {
-        animationSystem = await this.initAnimationSystem({
-          skeletonPath: skelEntry,
-          cafPath: defaultCaf,
-          slots,
-          ddsEntries
-        });
-      }
-    }
-
-    // 2. Fallback or preview static CGF mesh
-    const preferredCgf =
-      cgfEntries.find((e) => /lf001_head\.cgf$/i.test(e)) ||
-      cgfEntries[0] ||
-      null;
-    const cgfMesh = !animationSystem && preferredCgf
-      ? await this.loadCgfFromPakAsync(preferredCgf, 0.28)
-      : null;
-    const preferredDds =
-      ddsEntries.find((e) => /lf001_head_d24\.dds$/i.test(e)) ||
-      ddsEntries.find((e) => /lf001_head_d\d+\.dds$/i.test(e)) ||
-      ddsEntries.find((e) => !/cover_low_/i.test(e)) ||
-      null;
-    const materialBundle = cgfMesh
-      ? await this.loadMaterialBundleForMesh(cgfMesh, preferredDds, ddsEntries)
-      : (animationSystem?.slots?.[0]?.materialBundle || {});
-
-    // 3. Parse Level.pak brush.lst + load placed world props from Levels/common
-    const brushScene = await this.loadBrushScene('brush.lst', 0.08);
-    const propSpecs = [
-      {
-        pattern: /login_c50_select_01a\.cgf$/i,
-        label: 'Prop: Select Pedestal',
-        diffuseOverride: 'testbox/custom/login_c50_select_002.dds',
-        scale: 0.0022,
-        offsetX: -3.2,
-        offsetZ: 2.2,
-        alignBottomToGround: 0.0
-      },
-      {
-        pattern: /testbox_01a\.cgf$/i,
-        label: 'Prop: Relic Chest (testbox_01a)',
-        scale: 0.004,
-        offsetX: 3.4,
-        offsetZ: -1.8,
-        alignBottomToGround: 0.0
-      },
-      {
-        pattern: /pr_r_loginplatform_04d\.cgf$/i,
-        label: 'Prop: Rune Tower (loginplatform_04d)',
-        scale: 0.0028,
-        offsetX: -5.2,
-        offsetZ: -4.2,
-        alignBottomToGround: 0.0
-      }
-    ];
-    const worldProps = [];
-    const physicsEntities = [];
-
-    if (animationSystem) {
-      let minX = Infinity, minY = Infinity, minZ = Infinity;
-      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-      for (const sl of animationSystem.slots) {
-        const b = sl.bounds || [0, 0, 0, 0, 0, 0];
-        minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]); minZ = Math.min(minZ, b[2]);
-        maxX = Math.max(maxX, b[3]); maxY = Math.max(maxY, b[4]); maxZ = Math.max(maxZ, b[5]);
-      }
-      physicsEntities.push({
-        label: `Character: Daeva (${animationSystem.boneCount} bones)`,
-        preferredId: 100,
-        minBounds: [minX - 0.15, minY, minZ - 0.15],
-        maxBounds: [maxX + 0.15, maxY + 0.05, maxZ + 0.15],
-        slotKind: 'character'
-      });
-    }
-
-    onProgress?.('CARREGANDO OBJETOS DO MUNDO (BRUSH.LST + LEVELS/COMMON)...');
-    let nextPropId = 101;
-    for (const ps of propSpecs) {
-      const entry = cgfEntries.find((e) => ps.pattern.test(e));
-      if (!entry) continue;
-      const mesh = await this.loadCgfFromPakAsync(entry, ps.scale);
-      if (!mesh) continue;
-      const mat = await this.loadMaterialBundleForMesh(mesh, ps.diffuseOverride || null, ddsEntries);
-      const b = mesh.bounds || [-1, 0, -1, 1, 2, 1];
-      const groundY = CryEngineWasmClient.sampleHeightFromTerrainMesh(terrain, ps.offsetX, ps.offsetZ);
-      const cx = (b[0] + b[3]) * 0.5;
-      const cz = (b[2] + b[5]) * 0.5;
-      const ty = groundY - b[1] + (ps.alignBottomToGround || 0);
-      const tx = ps.offsetX - cx;
-      const tz = ps.offsetZ - cz;
-      const modelMatrix = new Float32Array([
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        tx, ty, tz, 1
-      ]);
-      const worldMin = [b[0] + tx, b[1] + ty, b[2] + tz];
-      const worldMax = [b[3] + tx, b[4] + ty, b[5] + tz];
-      const entityId = nextPropId++;
-      worldProps.push({
-        id: `wasm_prop_${entityId}`,
-        physEntityId: entityId,
-        name: entry,
-        label: ps.label,
-        mesh,
-        materialBundle: mat,
-        modelMatrix,
-        worldBounds: [worldMin, worldMax]
-      });
-      physicsEntities.push({
-        label: ps.label,
-        preferredId: entityId,
-        minBounds: worldMin,
-        maxBounds: worldMax,
-        slotKind: 'prop'
-      });
-    }
-
-    onProgress?.('REGISTRANDO CRYPHYSICS (HEIGHTFIELD + COLISORES)...');
-    const physicsSummary = this.registerPhysicsTerrainAndEntities(physicsEntities);
-
-    // 4. Fase 4: CryFont (FreeType 2 + AIONAtreia.ttf), CryScriptSystem (Lua 4.1) & Audio Catalog
     let fontSystem = null;
-    let fontNameplateTex = null;
     const preferredFont =
       ttfEntries.find((e) => /aionatreia\.ttf$/i.test(e)) ||
-      ttfEntries.find((e) => /asiafontnhh-14px\.ttf$/i.test(e)) ||
       ttfEntries[0] ||
       null;
     if (preferredFont) {
-      onProgress?.('CARREGANDO CRYFONT (FREETYPE 2)...');
+      onProgress?.('INICIALIZANDO CRYFONT (FREETYPE 2)...');
       const fRes = await this.loadFontFromPakAsync(preferredFont);
       if (fRes.ok) {
         fontSystem = fRes;
-        fontNameplateTex = this.renderTextRgba('Daeva [Lv.50]', 28, 0x7CEEFFFA);
       }
     }
 
     const defaultUiSound = oggEntries.find((e) => /(?:^|\/)01open\.ogg$/i.test(e)) || oggEntries[0] || null;
-    const defaultAmbientSound = oggEntries.find((e) => /ambient_chain\.ogg$/i.test(e)) || null;
     const defaultMusicTrack = oggEntries.find((e) => /login_bgm-light\.ogg$/i.test(e))
       || oggEntries.find((e) => /login_bgm-main\.ogg$/i.test(e))
       || null;
 
-    // 5. Fase 5: Decode authentic 0x80 UI Binary XML & External Materials XML
-    const xmlEntries = this.listEntries('.xml');
     let externalMaterials = [];
     const materialsXmlEntry = xmlEntries.find((e) => /(?:^|\/)materials\.xml$/i.test(e));
     if (materialsXmlEntry) {
-      onProgress?.('CARREGANDO MATERIALS.XML EXTERNO...');
+      onProgress?.('CARREGANDO MATERIALS.XML DO CLIENTE...');
       const matRes = await this.loadMaterialsFromPakAsync(materialsXmlEntry);
       if (matRes.ok) externalMaterials = matRes.materials;
     }
@@ -1584,6 +1393,7 @@ export class CryEngineWasmClient {
     );
 
     return {
+      availablePaks,
       mountedCount,
       totalEntries: this.module._aion_pak_get_entry_count(),
       bytesFetchedOverNetwork: this.bytesFetchedOverNetwork,
@@ -1597,24 +1407,12 @@ export class CryEngineWasmClient {
       externalMaterials,
       uiScreens,
       xmlUiSummary,
-      terrain,
-      terrainTexture,
-      terrainGroundY,
-      animationSystem,
-      brushScene,
-      worldProps,
-      physicsSummary,
       fontSystem,
-      fontNameplateTex,
       audioCatalog: {
         uiClick: defaultUiSound,
-        ambientLoop: defaultAmbientSound,
         musicTrack: defaultMusicTrack
       },
-      luaInit,
-      cgfMesh,
-      texture: materialBundle.diffuse || null,
-      materialBundle
+      luaInit
     };
   }
 }

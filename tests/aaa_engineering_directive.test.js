@@ -118,8 +118,13 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
   };
   globalThis.requestAnimationFrame = () => 0; // Controlled manual frame stepping in tests
 
-  const terrainMesh = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'public', 'assets', 'terrain_mesh.json'), 'utf-8'));
-  const charMesh = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'public', 'assets', 'character_mesh.json'), 'utf-8'));
+  const heightVerts = [];
+  for (let z = 0; z < 16; z++) {
+    for (let x = 0; x < 16; x++) {
+      heightVerts.push([-64 + x * 8.5, 2.23, -64 + z * 8.5]);
+    }
+  }
+  const heightfieldFixture = { verts: heightVerts };
 
   t.after(async () => {
     sessionManager.maxPlayers = origMaxPlayers;
@@ -137,7 +142,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
   await t.test('1. Input Latency Elimination: Immediate unthrottled processing & sub-ms telemetry', () => {
     const canvas = new MockDOMTarget();
     const backend = new HeadlessBenchmarkBackend(canvas);
-    const scene = new AionScene(canvas, backend, { terrain_mesh: terrainMesh, character_mesh: charMesh }, {
+    const scene = new AionScene(canvas, backend, { heightfield: heightfieldFixture }, {
       sessionId: 'latency_test_sess',
       engineMode: 'WASM_CRYENGINE'
     });
@@ -197,7 +202,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
   await t.test('2. World Interaction: 3D Ground Click-to-Move, Terrain Raycast & Entity Differentiation', () => {
     const canvas = new MockDOMTarget();
     const backend = new HeadlessBenchmarkBackend(canvas);
-    const scene = new AionScene(canvas, backend, { terrain_mesh: terrainMesh, character_mesh: charMesh }, {
+    const scene = new AionScene(canvas, backend, { heightfield: heightfieldFixture }, {
       sessionId: 'world_pick_sess',
       engineMode: 'WASM_CRYENGINE'
     });
@@ -251,7 +256,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
   await t.test('3. Multi-Monitor / Window Focus Isolation: Immediate release and complete input block on Monitor 2', () => {
     const canvas = new MockDOMTarget();
     const backend = new HeadlessBenchmarkBackend(canvas);
-    const scene = new AionScene(canvas, backend, { terrain_mesh: terrainMesh, character_mesh: charMesh }, {
+    const scene = new AionScene(canvas, backend, { heightfield: heightfieldFixture }, {
       sessionId: 'focus_iso_sess',
       engineMode: 'WASM_CRYENGINE'
     });
@@ -377,7 +382,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
   await t.test('5. Performance Telemetry & Prolonged 500-Frame Benchmark (120 FPS Target)', () => {
     const canvas = new MockDOMTarget();
     const backend = new HeadlessBenchmarkBackend(canvas);
-    const scene = new AionScene(canvas, backend, { terrain_mesh: terrainMesh, character_mesh: charMesh }, {
+    const scene = new AionScene(canvas, backend, { heightfield: heightfieldFixture }, {
       sessionId: 'perf_bench_sess',
       engineMode: 'WASM_CRYENGINE'
     });

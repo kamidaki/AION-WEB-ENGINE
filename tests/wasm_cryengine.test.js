@@ -309,7 +309,7 @@ test('CryEngine WASM & WebGPU/WebGL2 RAL Pipeline', async (t) => {
     const port = testServer.address().port;
     try {
       const streamClient = new CryEngineWasmClient();
-      const pakUrl = `http://127.0.0.1:${port}/api/byoc/pak?key=lf_mesh`;
+      const pakUrl = `http://127.0.0.1:${port}/api/byoc/pak?path=${encodeURIComponent('Objects/pc/lf/mesh/Mesh_Meshes_000.pak')}`;
       const mRes = await streamClient.mountPakStreamFromUrl('Mesh_Meshes_000.pak', pakUrl, fs.statSync(lfMesh).size);
       assert.equal(mRes.ok, true);
       assert.equal(mRes.mode, 'stream-range');
@@ -346,14 +346,14 @@ test('CryEngine WASM & WebGPU/WebGL2 RAL Pipeline', async (t) => {
     try {
       const client = new CryEngineWasmClient();
       await client.init();
-      await client.mountPakStreamFromUrl('Mesh_Meshes_000.pak', '/api/byoc/pak?key=lf_mesh', fs.statSync(lfMeshPak).size, true);
+      await client.mountPakStreamFromUrl('Mesh_Meshes_000.pak', '/api/byoc/pak?path=Objects/pc/lf/mesh/Mesh_Meshes_000.pak', fs.statSync(lfMeshPak).size, true);
       if (fs.existsSync(lfTexPak)) {
-        await client.mountPakStreamFromUrl('Mesh_Textures_001.pak', '/api/byoc/pak?key=lf_tex_001', fs.statSync(lfTexPak).size, true);
+        await client.mountPakStreamFromUrl('Mesh_Textures_001.pak', '/api/byoc/pak?path=Objects/pc/lf/mesh/Mesh_Textures_001.pak', fs.statSync(lfTexPak).size, true);
       }
       if (fs.existsSync(lfHeadTexPak)) {
-        await client.mountPakStreamFromUrl('Texture_Textures_001.pak', '/api/byoc/pak?key=lf_texture', fs.statSync(lfHeadTexPak).size, true);
+        await client.mountPakStreamFromUrl('Texture_Textures_001.pak', '/api/byoc/pak?path=Objects/pc/lf/texture/Texture_Textures_001.pak', fs.statSync(lfHeadTexPak).size, true);
       }
-      await client.mountPakStreamFromUrl('Animation_Animations_003.pak', '/api/byoc/pak?key=anim_003', fs.statSync(anim003Pak).size, true);
+      await client.mountPakStreamFromUrl('Animation_Animations_003.pak', '/api/byoc/pak?path=Objects/pc/lf/Animation/Animation_Animations_003.pak', fs.statSync(anim003Pak).size, true);
 
       const anim = await client.initAnimationSystem({
         skeletonPath: 'lf.cgf',
@@ -448,10 +448,9 @@ test('CryEngine WASM & WebGPU/WebGL2 RAL Pipeline', async (t) => {
     assert.equal(hitTerrain.isTerrain, true);
   });
 
-  await t.test('10. Full Fase 3-5 BYOC bootstrap streams 22 PAKs (incl. XML 0x80 & materials.xml) via HTTP Range', async () => {
+  await t.test('10. Dynamic Client PAK Discovery & CD-Only Boot mounts core dirs without showcase mock data', async () => {
     const levelPak = path.join(AION_CLIENT_DIR, 'Levels', 'login', 'Level.pak');
-    const lfMeshPak = path.join(AION_CLIENT_DIR, 'Objects', 'pc', 'lf', 'mesh', 'Mesh_Meshes_000.pak');
-    if (!fs.existsSync(levelPak) || !fs.existsSync(lfMeshPak)) {
+    if (!fs.existsSync(levelPak)) {
       return;
     }
 
@@ -467,32 +466,23 @@ test('CryEngine WASM & WebGPU/WebGL2 RAL Pipeline', async (t) => {
       const catRes = await fetch('/api/byoc/paks');
       const cat = await catRes.json();
       const keys = (cat.paks || []).map((p) => p.key);
-      assert.ok(keys.includes('anim_003'));
-      assert.ok(keys.includes('lf_tex_001'));
-      assert.ok(keys.includes('common_mesh_065'));
-      assert.ok(keys.includes('common_mesh_209'));
-      assert.ok(keys.includes('data_fonts'));
-      assert.ok(keys.includes('sounds_core'));
-      assert.ok(keys.includes('sounds_ui'));
-      assert.ok(keys.includes('sounds_music_001'));
-      assert.ok(keys.includes('data_ui'));
-      assert.ok(keys.includes('data_material'));
-      assert.ok(keys.includes('data_strings'));
+      assert.ok(cat.pakCount > 50, `Dynamic discovery must find full client PAK catalog, got ${cat.pakCount}`);
+      assert.ok(keys.includes('levels/login/level.pak'));
+      assert.ok(keys.includes('data/ui/ui.pak'));
+      assert.ok(keys.includes('data/fonts/fonts.pak'));
+      assert.ok(keys.includes('data/strings/strings.pak'));
+      assert.equal(keys.some((k) => k.startsWith('bin32/') || k.startsWith('bin64/')), false, 'CEF redistributable .pak files must be ignored');
 
       const streamClient = new CryEngineWasmClient();
-      const sceneData = await streamClient.bootstrapByocScene(() => {});
-      assert.ok(sceneData.animationSystem);
-      assert.equal(sceneData.animationSystem.boneCount, 105);
-      assert.equal(sceneData.animationSystem.slots.length, 5);
-      assert.ok(sceneData.worldProps.length >= 2);
-      assert.equal(sceneData.brushScene?.instances?.length, 257);
-      assert.equal(sceneData.physicsSummary?.terrainOk, true);
-      assert.ok(sceneData.fontSystem?.ok, 'FreeType2 font must load in BYOC bootstrap');
-      assert.ok(sceneData.fontNameplateTex?.rgbaData?.byteLength > 0, 'Nameplate RGBA8 must rasterize');
+      const sceneData = await streamClient.discoverAndMountClientPaks(() => {}, { language: 'bra' });
+      assert.equal(sceneData.animationSystem, undefined, 'Showcase Daeva animationSystem must not be auto-spawned');
+      assert.equal(sceneData.worldProps, undefined, 'Showcase hardcoded props must not be auto-spawned');
+      assert.equal(sceneData.fontNameplateTex, undefined, 'Showcase Daeva [Lv.50] nameplate must not be auto-spawned');
+      assert.ok(sceneData.fontSystem?.ok, 'FreeType2 font must load via dynamic discovery');
       assert.equal(sceneData.luaInit?.ok, true, 'Lua 4.1 init must pass');
       assert.ok(sceneData.xmlUiSummary?.decodedFiles >= 4, 'Must decode core ui_*.xml via WASM 0x80 decoder');
-      assert.ok(sceneData.xmlUiSummary?.materialCount > 0, 'Must parse Level.pak/material.pak materials');
-      assert.ok(streamClient.bytesFetchedOverNetwork < 6_000_000, `Expected < 6.0MB initial BYOC stream across 22 PAKs, got ${streamClient.bytesFetchedOverNetwork}`);
+      assert.ok(sceneData.xmlUiSummary?.materialCount > 0, 'Must parse material definitions');
+      assert.ok(streamClient.bytesFetchedOverNetwork < 12_000_000, `Expected < 12.0MB initial CD-only boot stream across discovered directories, got ${streamClient.bytesFetchedOverNetwork}`);
     } finally {
       globalThis.fetch = origFetch;
       await new Promise((resolve) => testServer.close(resolve));
@@ -515,7 +505,7 @@ test('CryEngine WASM & WebGPU/WebGL2 RAL Pipeline', async (t) => {
     const port = testServer.address().port;
     try {
       const client = new CryEngineWasmClient();
-      const pakUrl = `http://127.0.0.1:${port}/api/byoc/pak?key=data_fonts`;
+      const pakUrl = `http://127.0.0.1:${port}/api/byoc/pak?path=data/fonts/fonts.pak`;
       const mRes = await client.mountPakStreamFromUrl('fonts.pak', pakUrl, fs.statSync(fontsPak).size, true);
       assert.equal(mRes.ok, true);
 
@@ -523,7 +513,7 @@ test('CryEngine WASM & WebGPU/WebGL2 RAL Pipeline', async (t) => {
       assert.equal(fontRes.ok, true);
       assert.ok(fontRes.glyphCount > 50, `Expected real glyph table, got ${fontRes.glyphCount}`);
 
-      const tex = client.renderTextRgba('Daeva [Lv.50]', 28, 0x7CEEFFFA);
+      const tex = client.renderTextRgba('AION WEB ENGINE', 28, 0x7CEEFFFA);
       assert.ok(tex && tex.width > 40 && tex.height >= 24);
       assert.equal(tex.rgbaData.byteLength, tex.width * tex.height * 4);
       let nonBgPixels = 0;
@@ -591,8 +581,8 @@ test('CryEngine WASM & WebGPU/WebGL2 RAL Pipeline', async (t) => {
     const port = testServer.address().port;
     try {
       const client = new CryEngineWasmClient();
-      const uiRes = await client.mountPakStreamFromUrl('UI_Sounds.pak', `http://127.0.0.1:${port}/api/byoc/pak?key=sounds_ui`, fs.statSync(uiSndPak).size, true);
-      const coreRes = await client.mountPakStreamFromUrl('Sounds.pak', `http://127.0.0.1:${port}/api/byoc/pak?key=sounds_core`, fs.statSync(coreSndPak).size, true);
+      const uiRes = await client.mountPakStreamFromUrl('UI.pak', `http://127.0.0.1:${port}/api/byoc/pak?path=Sounds/UI/UI.pak`, fs.statSync(uiSndPak).size, true);
+      const coreRes = await client.mountPakStreamFromUrl('Sounds.pak', `http://127.0.0.1:${port}/api/byoc/pak?path=Sounds/Sounds.pak`, fs.statSync(coreSndPak).size, true);
       assert.equal(uiRes.ok, true);
       assert.equal(coreRes.ok, true);
 

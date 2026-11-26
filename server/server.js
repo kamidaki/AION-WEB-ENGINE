@@ -238,11 +238,7 @@ function primeAssetsIntoMemory() {
     'index.html',
     'favicon.ico',
     'assets/logo.png',
-    'assets/android-chrome-512x512.png',
-    'assets/manifest.json',
-    'assets/character_mesh.json',
-    'assets/terrain_mesh.json',
-    'assets/loading/loading_login.png'
+    'assets/android-chrome-512x512.png'
   ];
   for (const rel of criticalFiles) {
     const fp = path.join(PUBLIC_DIR, rel);
@@ -253,7 +249,7 @@ function primeAssetsIntoMemory() {
       } catch {}
     }
   }
-  console.log(`[AION WEB RUNTIME] Primed ${MEMORY_CACHE.size} assets in memory.`);
+  console.log(`[AION WEB RUNTIME] Primed ${MEMORY_CACHE.size} shell assets in memory.`);
 }
 primeAssetsIntoMemory();
 
@@ -778,191 +774,111 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 7. Resource Manifest
-  if (req.method === 'GET' && pathname === '/api/resources/manifest') {
-    const manifestPath = path.join(PUBLIC_DIR, 'assets', 'manifest.json');
-    if (fs.existsSync(manifestPath)) {
-      const data = fs.readFileSync(manifestPath, 'utf-8');
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=3600'
-      });
-      res.end(data);
-    } else {
-      sendJson(res, 404, { error: 'Manifest not found. Run extractor first.' });
-    }
-    return;
-  }
+  // 7. Dynamic Client PAK Discovery & HTTP Range 206 VFS Serving (Read-Only BYOC)
+  const IGNORED_PAK_DIRS = new Set(['bin32', 'bin64', 'locales', 'cef', '$patch$', '__pycache__']);
+  const IGNORED_PAK_FILES = new Set([
+    'resources.pak',
+    'chrome_100_percent.pak',
+    'chrome_200_percent.pak',
+    'headless_lib.pak',
+    'headless_lib_data.pak',
+    'cef.pak',
+    'cef_100_percent.pak',
+    'cef_200_percent.pak',
+    'cef_extensions.pak',
+    'devtools_resources.pak'
+  ]);
+  const pakCatalogCache = { clientRoot: '', timestamp: 0, items: [] };
 
-  // 7b. Read-Only BYOC Client Asset Catalog & Static PAK Serving for Browser WASM CryEngine
-  const resolveByocAllowlist = () => {
+  const isAllowedClientPakRel = (relPosixLower) => {
+    if (!relPosixLower || relPosixLower.includes('..') || relPosixLower.includes('\0') || /^[a-z]:/i.test(relPosixLower)) {
+      return false;
+    }
+    if (!relPosixLower.endsWith('.pak')) return false;
+    const parts = relPosixLower.split('/');
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!parts[i] || IGNORED_PAK_DIRS.has(parts[i]) || parts[i].startsWith('.')) return false;
+    }
+    const base = parts[parts.length - 1];
+    if (!base || IGNORED_PAK_FILES.has(base) || base.startsWith('chrome_')) return false;
+    return true;
+  };
+
+  const discoverClientPaks = (forceRefresh = false) => {
     const clientRoot = String(
       configManager.get('AION_CLIENT_PATH', '') ||
       process.env.AION_CLIENT_PATH ||
       ''
     ).trim();
-    const allowlist = {
-      login_level: {
-        key: 'login_level',
-        filename: 'Level.pak',
-        relPath: path.join('Levels', 'login', 'Level.pak'),
-        label: 'Levels/login/Level.pak (Terrain H32)'
-      },
-      lf_texture: {
-        key: 'lf_texture',
-        filename: 'Texture_Textures_001.pak',
-        relPath: path.join('Objects', 'pc', 'lf', 'texture', 'Texture_Textures_001.pak'),
-        label: 'Objects/pc/lf/texture/Texture_Textures_001.pak (Elyos Head Textures)'
-      },
-      lf_tex_001: {
-        key: 'lf_tex_001',
-        filename: 'Mesh_Textures_001.pak',
-        relPath: path.join('Objects', 'pc', 'lf', 'mesh', 'Mesh_Textures_001.pak'),
-        label: 'Objects/pc/lf/mesh/Mesh_Textures_001.pak (Elyos Armor PBR Textures)'
-      },
-      lf_mesh: {
-        key: 'lf_mesh',
-        filename: 'Mesh_Meshes_000.pak',
-        relPath: path.join('Objects', 'pc', 'lf', 'mesh', 'Mesh_Meshes_000.pak'),
-        label: 'Objects/pc/lf/mesh/Mesh_Meshes_000.pak (Elyos CGF Meshes & Skeleton)'
-      },
-      anim_003: {
-        key: 'anim_003',
-        filename: 'Animation_Animations_003.pak',
-        relPath: path.join('Objects', 'pc', 'lf', 'Animation', 'Animation_Animations_003.pak'),
-        label: 'Objects/pc/lf/Animation/Animation_Animations_003.pak (Idle Animations)'
-      },
-      anim_000: {
-        key: 'anim_000',
-        filename: 'Animation_Animations_000.pak',
-        relPath: path.join('Objects', 'pc', 'lf', 'Animation', 'Animation_Animations_000.pak'),
-        label: 'Objects/pc/lf/Animation/Animation_Animations_000.pak (Combat/Aerial Animations)'
-      },
-      anim_004: {
-        key: 'anim_004',
-        filename: 'Animation_Animations_004.pak',
-        relPath: path.join('Objects', 'pc', 'lf', 'Animation', 'Animation_Animations_004.pak'),
-        label: 'Objects/pc/lf/Animation/Animation_Animations_004.pak (Walk/Run Animations)'
-      },
-      common_mesh_065: {
-        key: 'common_mesh_065',
-        filename: 'Mesh_Meshes_065.pak',
-        relPath: path.join('Levels', 'common', 'Mesh_Meshes_065.pak'),
-        label: 'Levels/common/Mesh_Meshes_065.pak (Common Props)'
-      },
-      common_mesh_209: {
-        key: 'common_mesh_209',
-        filename: 'Mesh_Meshes_209.pak',
-        relPath: path.join('Levels', 'common', 'Mesh_Meshes_209.pak'),
-        label: 'Levels/common/Mesh_Meshes_209.pak (Rune Platform Props)'
-      },
-      common_mesh_255: {
-        key: 'common_mesh_255',
-        filename: 'Mesh_Meshes_255.pak',
-        relPath: path.join('Levels', 'common', 'Mesh_Meshes_255.pak'),
-        label: 'Levels/common/Mesh_Meshes_255.pak (Login Select Pedestal)'
-      },
-      common_tex_036: {
-        key: 'common_tex_036',
-        filename: 'Mesh_Textures_036.pak',
-        relPath: path.join('Levels', 'common', 'Mesh_Textures_036.pak'),
-        label: 'Levels/common/Mesh_Textures_036.pak (Testbox Diffuse)'
-      },
-      common_tex_064: {
-        key: 'common_tex_064',
-        filename: 'Mesh_Textures_064.pak',
-        relPath: path.join('Levels', 'common', 'Mesh_Textures_064.pak'),
-        label: 'Levels/common/Mesh_Textures_064.pak (Testbox Normal)'
-      },
-      common_tex_076: {
-        key: 'common_tex_076',
-        filename: 'Mesh_Textures_076.pak',
-        relPath: path.join('Levels', 'common', 'Mesh_Textures_076.pak'),
-        label: 'Levels/common/Mesh_Textures_076.pak (Rune Platform Textures)'
-      },
-      common_tex_106: {
-        key: 'common_tex_106',
-        filename: 'Mesh_Textures_106.pak',
-        relPath: path.join('Levels', 'common', 'Mesh_Textures_106.pak'),
-        label: 'Levels/common/Mesh_Textures_106.pak (Login Select Textures)'
-      },
-      objects_meshes: {
-        key: 'objects_meshes',
-        filename: 'objects_Meshes.pak',
-        relPath: path.join('Objects', 'objects_Meshes.pak'),
-        label: 'Objects/objects_Meshes.pak (World Props & Architecture)'
-      },
-      data_fonts: {
-        key: 'data_fonts',
-        filename: 'fonts.pak',
-        relPath: path.join('data', 'fonts', 'fonts.pak'),
-        label: 'data/fonts/fonts.pak (AIONAtreia TrueType Fonts)'
-      },
-      sounds_core: {
-        key: 'sounds_core',
-        filename: 'Sounds.pak',
-        relPath: path.join('Sounds', 'Sounds.pak'),
-        label: 'Sounds/Sounds.pak (Ambient Ogg Audio)'
-      },
-      sounds_ui: {
-        key: 'sounds_ui',
-        filename: 'UI_Sounds.pak',
-        relPath: path.join('Sounds', 'UI', 'UI.pak'),
-        label: 'Sounds/UI/UI.pak (UI SFX Ogg Audio)'
-      },
-      sounds_music_001: {
-        key: 'sounds_music_001',
-        filename: 'Music_Pak_001.pak',
-        relPath: path.join('Sounds', 'music', 'Pak_001.pak'),
-        label: 'Sounds/music/Pak_001.pak (Login BGM Ogg Vorbis)'
-      },
-      data_ui: {
-        key: 'data_ui',
-        filename: 'UI.pak',
-        relPath: path.join('Data', 'ui', 'ui.pak'),
-        label: 'Data/ui/ui.pak (AION 0x80 Binary XML UI Layouts)'
-      },
-      data_material: {
-        key: 'data_material',
-        filename: 'material.pak',
-        relPath: path.join('Data', 'material', 'material.pak'),
-        label: 'Data/material/material.pak (Material XML Definitions)'
-      },
-      data_strings: {
-        key: 'data_strings',
-        filename: 'Strings.pak',
-        relPath: path.join('Data', 'Strings', 'Strings.pak'),
-        label: 'Data/Strings/Strings.pak (0x80 Localization Tables)'
+    const items = [];
+    if (!clientRoot || !fs.existsSync(clientRoot)) {
+      pakCatalogCache.clientRoot = '';
+      pakCatalogCache.timestamp = 0;
+      pakCatalogCache.items = [];
+      return { clientRoot, items };
+    }
+    const resolvedRoot = path.resolve(clientRoot);
+    const now = Date.now();
+    if (!forceRefresh && pakCatalogCache.clientRoot === resolvedRoot && (now - pakCatalogCache.timestamp) < 30000) {
+      return { clientRoot: resolvedRoot, items: pakCatalogCache.items };
+    }
+    const walk = (dir, depth = 0) => {
+      if (depth > 8) return;
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of entries) {
+        const nameLower = ent.name.toLowerCase();
+        const abs = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (!IGNORED_PAK_DIRS.has(nameLower) && !nameLower.startsWith('.')) {
+            walk(abs, depth + 1);
+          }
+          continue;
+        }
+        if (!ent.isFile() || !nameLower.endsWith('.pak')) continue;
+        if (IGNORED_PAK_FILES.has(nameLower) || nameLower.startsWith('chrome_')) continue;
+        const relPosix = path.relative(resolvedRoot, abs).replace(/\\/g, '/');
+        const key = relPosix.toLowerCase();
+        const parentDir = path.posix.dirname(key);
+        const bindRoot = (!parentDir || parentDir === '.') ? '' : `${parentDir}/`;
+        try {
+          const st = fs.statSync(abs);
+          items.push({
+            key,
+            filename: ent.name,
+            relPath: relPosix,
+            bindRoot,
+            absPath: abs,
+            sizeBytes: st.size
+          });
+        } catch {}
       }
     };
-    const items = [];
-    if (clientRoot && fs.existsSync(clientRoot)) {
-      for (const item of Object.values(allowlist)) {
-        const abs = path.resolve(clientRoot, item.relPath);
-        if (abs.startsWith(path.resolve(clientRoot)) && fs.existsSync(abs)) {
-          try {
-            const st = fs.statSync(abs);
-            if (st.isFile()) {
-              items.push({ ...item, absPath: abs, sizeBytes: st.size });
-            }
-          } catch {}
-        }
-      }
-    }
-    return { clientRoot, items };
+    walk(resolvedRoot, 0);
+    items.sort((a, b) => a.key.localeCompare(b.key));
+    pakCatalogCache.clientRoot = resolvedRoot;
+    pakCatalogCache.timestamp = now;
+    pakCatalogCache.items = items;
+    return { clientRoot: resolvedRoot, items };
   };
 
   if (req.method === 'GET' && pathname === '/api/byoc/paks') {
-    const { items } = resolveByocAllowlist();
+    const force = parsedUrl.searchParams.get('refresh') === '1';
+    const { items } = discoverClientPaks(force);
     sendJson(res, 200, {
       ok: true,
       available: items.length > 0,
       supportsRange: true,
-      paks: items.map(({ key, filename, relPath, label, sizeBytes }) => ({
+      pakCount: items.length,
+      paks: items.map(({ key, filename, relPath, bindRoot, sizeBytes }) => ({
         key,
         filename,
         relPath,
-        label,
+        bindRoot,
         sizeBytes
       }))
     });
@@ -970,9 +886,34 @@ const server = http.createServer(async (req, res) => {
   }
 
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/byoc/pak') {
-    const key = String(parsedUrl.searchParams.get('key') || '').trim();
-    const { items } = resolveByocAllowlist();
-    const match = items.find(i => i.key === key);
+    const rawKey = String(parsedUrl.searchParams.get('path') || parsedUrl.searchParams.get('key') || '').trim();
+    const cleanRel = rawKey.replace(/\\/g, '/').replace(/^\/+/, '');
+    const normKey = cleanRel.toLowerCase();
+    const clientRoot = String(
+      configManager.get('AION_CLIENT_PATH', '') ||
+      process.env.AION_CLIENT_PATH ||
+      ''
+    ).trim();
+    if (!clientRoot || !isAllowedClientPakRel(normKey)) {
+      sendJson(res, 404, { ok: false, error: 'BYOC PAK key not available.' });
+      return;
+    }
+    const resolvedRoot = path.resolve(clientRoot);
+    let match = null;
+    if (pakCatalogCache.clientRoot === resolvedRoot && pakCatalogCache.items.length > 0) {
+      match = pakCatalogCache.items.find((i) => i.key === normKey) || null;
+    }
+    if (!match) {
+      const targetAbs = path.resolve(resolvedRoot, ...cleanRel.split('/'));
+      if (targetAbs.startsWith(resolvedRoot + path.sep) && fs.existsSync(targetAbs)) {
+        try {
+          const st = fs.statSync(targetAbs);
+          if (st.isFile()) {
+            match = { key: normKey, absPath: targetAbs, sizeBytes: st.size };
+          }
+        } catch {}
+      }
+    }
     if (!match) {
       sendJson(res, 404, { ok: false, error: 'BYOC PAK key not available.' });
       return;

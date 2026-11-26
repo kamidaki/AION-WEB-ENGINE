@@ -16,7 +16,6 @@ import { ConnectionMonitor } from './net/ConnectionMonitor.js';
 import { MobileControls } from './ui/MobileControls.js';
 import { CryEngineWasmClient } from './wasm/CryEngineWasmClient.js?v=phase5';
 import { AionProtocolClient } from './net/AionProtocolClient.js?v=phase5';
-import { AionGameUiOverlay } from './ui/AionGameUiOverlay.js?v=phase5';
 
 class AionApp {
   constructor() {
@@ -928,404 +927,12 @@ class AionApp {
     }
   }
 
-  _initWasmHud(sceneData) {
-    const hud = document.getElementById('wasm-engine-hud');
-    const badge = document.getElementById('wasm-hud-backend');
-    const status = document.getElementById('wasm-hud-status');
-    const refreshPhase4 = () => {
-      const phase4El = document.getElementById('wasm-hud-phase4');
-      if (!phase4El) return;
-      const st = this.wasmSceneState || {};
-      const fontLabel = st.fontSystem?.fontName
-        ? `${st.fontSystem.fontName.split('/').pop()} (FT2)`
-        : 'N/A';
-      const inputSummary = this.scene?.lastWasmInputState?.summary || 'IDLE';
-      const audioSt = this.scene?.soundBridge?.getStatusSummary?.() || { state: 'standby', muted: false };
-      const audioLabel = audioSt.muted ? 'MUDO' : (audioSt.state === 'running' ? 'ATIVO' : audioSt.state.toUpperCase());
-      const luaLabel = st.luaInit?.ok ? 'Lua4.1 OK' : 'Lua4.1';
-      phase4El.textContent = `Fonte: ${fontLabel} | Input: ${inputSummary} | Audio: ${audioLabel} | ${luaLabel}`;
-
-      const phase5El = document.getElementById('wasm-hud-phase5');
-      if (phase5El) {
-        const xSum = st.xmlUiSummary || {};
-        const netPhase = this.protocolClient?.phase || 'OFFLINE';
-        const remCount = this.wasmClient?.getWorldEntities?.().count || 0;
-        phase5El.textContent = `XML 0x80: ${xSum.decodedFiles || 0} | Mats: ${xSum.materialCount || 0} | Rede: ${netPhase} (${remCount} ent)`;
-      }
-    };
-
-    const telemetry = document.getElementById('wasm-hud-telemetry');
-    const cafSel = document.getElementById('wasm-caf-select');
-    const cgfSel = document.getElementById('wasm-cgf-select');
-    const ddsSel = document.getElementById('wasm-dds-select');
-    const fileInput = document.getElementById('wasm-file-input');
-    const audioBtn = document.getElementById('wasm-audio-btn');
-    const lockBtn = document.getElementById('wasm-lock-btn');
-    const luaInput = document.getElementById('wasm-lua-input');
-    const luaRun = document.getElementById('wasm-lua-run');
-    const luaOut = document.getElementById('wasm-lua-output');
-    if (!hud) return;
-
-    hud.style.display = 'block';
-    this.wasmSceneState = sceneData;
-
-    const refreshTelemetry = () => {
-      if (!telemetry) return;
-      const st = this.wasmSceneState || {};
-      const anim = st.animationSystem;
-      const bones = anim?.boneCount || 0;
-      const animName = anim?.activeCaf ? anim.activeCaf.split('/').pop() : 'estático';
-      const physEnts = st.physicsSummary?.entityCount || 0;
-      const propCount = st.worldProps?.length || 0;
-      const hit = this.scene?.lastWasmRaycastHit;
-      const rayStr = hit?.hit
-        ? `${hit.label} (${hit.distance.toFixed(1)}m @ [${hit.hitPos.map((v) => v.toFixed(1)).join(', ')}])`
-        : 'clique no viewport';
-      telemetry.textContent = `Ossos: ${bones} | Anim: ${animName} | Objetos: ${propCount + (anim ? 1 : 0)} (Phys: ${physEnts}) | Raycast: ${rayStr}`;
-      refreshPhase4();
-    };
-
-    const refreshHud = () => {
-      if (badge) {
-        badge.textContent = this.activeBackendType || 'WebGPU';
-      }
-      const st = this.wasmSceneState || {};
-      const pakCount = this.wasmClient ? this.wasmClient.mountedPaks.length : (st.mountedCount || 0);
-      const entryCount = this.wasmClient?.module ? this.wasmClient.module._aion_pak_get_entry_count() : (st.totalEntries || 0);
-      const slotCount = st.animationSystem?.slots?.length || 0;
-      const meshInfo = st.cgfMesh
-        ? `${st.cgfMesh.vertexCount} vtx / ${st.cgfMesh.indexCount} idx (ver 0x${st.cgfMesh.cgfVersion.toString(16)})`
-        : (slotCount > 0 ? `Personagem ${slotCount} slots (${st.worldProps?.length || 0} props)` : 'Terreno H32 ativo');
-      const mb = st.materialBundle || {};
-      const mapFlags = [
-        (mb.diffuse || st.texture) ? 'D' : null,
-        mb.normal ? 'N' : null,
-        mb.specular ? 'S' : null,
-        mb.emissive ? 'E' : null
-      ].filter(Boolean).join('+') || 'N/A';
-      const activeDiff = mb.diffuse || st.texture;
-      const texInfo = activeDiff
-        ? `${activeDiff.width}x${activeDiff.height} (BC:${activeDiff.bcFormat} ${mapFlags})`
-        : 'Sem DDS';
-      const netKb = this.wasmClient ? Math.round((this.wasmClient.bytesFetchedOverNetwork || 0) / 1024) : 0;
-      if (status) {
-        status.textContent = `PAKs: ${pakCount} | Entradas: ${entryCount} | ${meshInfo} | DDS: ${texInfo} | VFS: ${netKb} KB`;
-      }
-      if (cafSel) {
-        const list = (st.cafEntries || []).slice(0, 250);
-        cafSel.textContent = '';
-        if (list.length === 0) {
-          const opt = document.createElement('option');
-          opt.value = '';
-          opt.textContent = 'Sem animações .CAF montadas';
-          cafSel.appendChild(opt);
-        } else {
-          for (const n of list) {
-            const opt = document.createElement('option');
-            opt.value = n;
-            opt.textContent = n;
-            cafSel.appendChild(opt);
-          }
-          if (st.animationSystem?.activeCaf && list.includes(st.animationSystem.activeCaf)) {
-            cafSel.value = st.animationSystem.activeCaf;
-          }
-        }
-      }
-      if (cgfSel) {
-        const list = (st.cgfEntries || []).slice(0, 250);
-        cgfSel.textContent = '';
-        if (list.length === 0) {
-          const opt = document.createElement('option');
-          opt.value = '';
-          opt.textContent = 'Solte ou importe um .PAK / .CGF';
-          cgfSel.appendChild(opt);
-        } else {
-          for (const n of list) {
-            const opt = document.createElement('option');
-            opt.value = n;
-            opt.textContent = n;
-            cgfSel.appendChild(opt);
-          }
-          if (st.cgfMesh?.name && list.includes(st.cgfMesh.name)) {
-            cgfSel.value = st.cgfMesh.name;
-          }
-        }
-      }
-      if (ddsSel) {
-        const list = (st.ddsEntries || []).slice(0, 250);
-        ddsSel.textContent = '';
-        if (list.length === 0) {
-          const opt = document.createElement('option');
-          opt.value = '';
-          opt.textContent = 'Solte ou importe um .DDS';
-          ddsSel.appendChild(opt);
-        } else {
-          for (const n of list) {
-            const opt = document.createElement('option');
-            opt.value = n;
-            opt.textContent = n;
-            ddsSel.appendChild(opt);
-          }
-          if (activeDiff?.name && list.includes(activeDiff.name)) {
-            ddsSel.value = activeDiff.name;
-          }
-        }
-      }
-      refreshTelemetry();
-    };
-
-    this._refreshWasmHud = refreshHud;
-    if (!this.protocolClient && this.wasmClient) {
-      this.protocolClient = new AionProtocolClient(this.wasmClient, {
-        onStatus: (stObj) => {
-          this.gameUiOverlay?.updateStatus(stObj);
-          refreshPhase4();
-        },
-        onServers: (servers) => {
-          this.gameUiOverlay?.renderServers(servers);
-        },
-        onCharacters: (chars) => {
-          this.gameUiOverlay?.renderCharacters(chars);
-        },
-        onPlayerSpawn: (spawnEv) => {
-          this.scene?.setWasmWorldOrigin?.(spawnEv);
-          refreshPhase4();
-        },
-        onWorldEntities: (entities) => {
-          this.scene?.setWasmRemoteEntities?.(entities);
-          refreshTelemetry();
-        },
-        onChatMessage: (chat) => {
-          this.gameUiOverlay?.appendChatLine(chat.senderName || `#${chat.senderObjectId}`, chat.message);
-        },
-        onError: (errMsg) => {
-          this.gameUiOverlay?.appendChatLine('Rede', errMsg);
-          refreshPhase4();
-        }
-      });
-    }
-    if (!this.gameUiOverlay && this.wasmClient) {
-      this.gameUiOverlay = new AionGameUiOverlay({
-        wasmClient: this.wasmClient,
-        protocolClient: this.protocolClient,
-        scene: this.scene,
-        uiScreens: sceneData?.uiScreens || {},
-        externalMaterials: sceneData?.externalMaterials || [],
-        xmlUiSummary: sceneData?.xmlUiSummary || {}
-      });
-    }
-    if (this.scene) {
-      this.scene.onWasmRaycastHit = () => refreshTelemetry();
-      this.scene.onWasmInputState = () => refreshPhase4();
-      this.scene.onWasmPlayerMoved = (ax, ay, az, h) => {
-        this.protocolClient?.sendMove(ax, ay, az, h, 0xE0);
-      };
-    }
-    if (luaOut && sceneData?.luaInit?.output) {
-      luaOut.textContent = sceneData.luaInit.output;
-    }
-    refreshHud();
-
-    if (audioBtn && !audioBtn._wasmBound) {
-      audioBtn._wasmBound = true;
-      let bgmPlaying = false;
-      audioBtn.addEventListener('click', async () => {
-        if (!this.wasmClient || !this.scene?.soundBridge) return;
-        const sb = this.scene.soundBridge;
-        await sb.unlock();
-        const cat = this.wasmSceneState?.audioCatalog || {};
-        if (!bgmPlaying) {
-          bgmPlaying = true;
-          sb.setMuted(false);
-          if (cat.uiClick) this.wasmClient.playSound2D(cat.uiClick, 0.75, false);
-          if (cat.musicTrack) {
-            this.wasmClient.playMusic(cat.musicTrack, 0.5, true);
-          } else if (cat.ambientLoop) {
-            this.wasmClient.playSound3D(cat.ambientLoop, [-3.2, 2.0, 2.2], 0.85, true, 2.0, 45.0);
-          }
-          audioBtn.textContent = 'BGM/Audio: ON';
-        } else {
-          bgmPlaying = false;
-          this.wasmClient.stopMusic();
-          sb.setMuted(true);
-          audioBtn.textContent = 'BGM/Audio: OFF';
-        }
-        sb.drainWasmCommands();
-        refreshPhase4();
-      });
-    }
-
-    if (lockBtn && !lockBtn._wasmBound) {
-      lockBtn._wasmBound = true;
-      lockBtn.addEventListener('click', () => {
-        if (!this.canvas || typeof this.canvas.requestPointerLock !== 'function') return;
-        try { this.canvas.requestPointerLock(); } catch {}
-      });
-    }
-
-    const executeLuaConsole = () => {
-      if (!this.wasmClient || !luaInput || !luaOut) return;
-      const expr = luaInput.value.trim();
-      if (!expr) return;
-      const res = this.wasmClient.evalLua(expr);
-      luaOut.textContent = res.ok
-        ? (res.output || '(ok)')
-        : `ERR: ${res.error || 'falha Lua'}`;
-      if (this.scene?.soundBridge) {
-        this.scene.soundBridge.drainWasmCommands();
-      }
-      refreshPhase4();
-    };
-    if (luaRun && !luaRun._wasmBound) {
-      luaRun._wasmBound = true;
-      luaRun.addEventListener('click', executeLuaConsole);
-    }
-    if (luaInput && !luaInput._wasmBound) {
-      luaInput._wasmBound = true;
-      luaInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          executeLuaConsole();
-        }
-      });
-    }
-
-    if (cafSel && !cafSel._wasmBound) {
-      cafSel._wasmBound = true;
-      cafSel.addEventListener('change', async () => {
-        if (!this.wasmClient || !cafSel.value) return;
-        const res = await this.wasmClient.loadCafAnimation(cafSel.value);
-        if (res?.ok && this.wasmSceneState?.animationSystem) {
-          this.wasmSceneState.animationSystem.activeCaf = res.cafPath;
-          this.wasmSceneState.animationSystem.duration = res.duration;
-          this.wasmSceneState.animationSystem.controllerCount = res.controllerCount;
-          if (this.scene) {
-            this.scene.wasmAnimDuration = res.duration || 5.0;
-            this.scene.wasmAnimTimeSec = 0.0;
-          }
-          refreshHud();
-        }
-      });
-    }
-
-    if (cgfSel && !cgfSel._wasmBound) {
-      cgfSel._wasmBound = true;
-      cgfSel.addEventListener('change', async () => {
-        if (!this.wasmClient || !cgfSel.value) return;
-        const mesh = await this.wasmClient.loadCgfFromPakAsync(cgfSel.value, 0.28);
-        if (mesh) {
-          this.wasmSceneState.cgfMesh = mesh;
-          this.wasmSceneState.materialBundle = await this.wasmClient.loadMaterialBundleForMesh(
-            mesh,
-            null,
-            this.wasmSceneState.ddsEntries
-          );
-          this.wasmSceneState.texture = this.wasmSceneState.materialBundle.diffuse || this.wasmSceneState.texture;
-          this.scene.setWasmSceneData(this.wasmSceneState);
-          refreshHud();
-        }
-      });
-    }
-
-    if (ddsSel && !ddsSel._wasmBound) {
-      ddsSel._wasmBound = true;
-      ddsSel.addEventListener('change', async () => {
-        if (!this.wasmClient || !ddsSel.value) return;
-        const bundle = await this.wasmClient.loadMaterialBundleForMesh(
-          this.wasmSceneState.cgfMesh,
-          ddsSel.value,
-          this.wasmSceneState.ddsEntries
-        );
-        if (bundle && bundle.diffuse) {
-          this.wasmSceneState.materialBundle = bundle;
-          this.wasmSceneState.texture = bundle.diffuse;
-          this.scene.setWasmSceneData(this.wasmSceneState);
-          refreshHud();
-        }
-      });
-    }
-
-    const handleLocalFiles = async (fileList) => {
-      if (!this.wasmClient || !fileList || fileList.length === 0) return;
-      for (const file of fileList) {
-        const lower = file.name.toLowerCase();
-        if (lower.endsWith('.pak')) {
-          await this.wasmClient.mountPakStreamFromFile(file);
-        } else if (lower.endsWith('.cgf')) {
-          const buf = await file.arrayBuffer();
-          const mesh = this.wasmClient.loadCgfBytes(file.name, buf, 0.28);
-          if (mesh) this.wasmSceneState.cgfMesh = mesh;
-        } else if (lower.endsWith('.caf')) {
-          const buf = new Uint8Array(await file.arrayBuffer());
-          const m = this.wasmClient.module;
-          const ptr = m._malloc(buf.byteLength);
-          try {
-            m.HEAPU8.set(buf, ptr);
-            const ok = this.wasmClient._withCStr(file.name, (np) => m._aion_anim_load_caf_from_pak?.(np) ? 1 : 0);
-            if (!ok) {
-              // Fallback if dropped loose .caf outside mounted PAK
-              this.wasmClient.mountPak?.(file.name, buf);
-            }
-          } finally {
-            m._free(ptr);
-          }
-        } else if (lower.endsWith('.dds')) {
-          const buf = await file.arrayBuffer();
-          const tex = this.wasmClient.loadDdsBytes(buf, file.name);
-          if (tex) {
-            this.wasmSceneState.texture = tex;
-            this.wasmSceneState.materialBundle = { diffuse: tex };
-          }
-        }
-      }
-      this.wasmSceneState.cgfEntries = this.wasmClient.listEntries('.cgf');
-      this.wasmSceneState.ddsEntries = this.wasmClient.listEntries('.dds');
-      this.wasmSceneState.h32Entries = this.wasmClient.listEntries('.h32');
-      this.wasmSceneState.cafEntries = this.wasmClient.listEntries('.caf');
-      if (this.wasmSceneState.h32Entries.length > 0) {
-        const t = await this.wasmClient.buildTerrainH32FromPakAsync(this.wasmSceneState.h32Entries[0], 64, 180.0, 0.008);
-        if (t) this.wasmSceneState.terrain = t;
-      }
-      if (!this.wasmSceneState.cgfMesh && this.wasmSceneState.cgfEntries.length > 0) {
-        this.wasmSceneState.cgfMesh = await this.wasmClient.loadCgfFromPakAsync(this.wasmSceneState.cgfEntries[0], 0.28);
-      }
-      if (this.wasmSceneState.cgfMesh && !this.wasmSceneState.materialBundle?.diffuse) {
-        const bundle = await this.wasmClient.loadMaterialBundleForMesh(this.wasmSceneState.cgfMesh, null, this.wasmSceneState.ddsEntries);
-        if (bundle?.diffuse) {
-          this.wasmSceneState.materialBundle = bundle;
-          this.wasmSceneState.texture = bundle.diffuse;
-        }
-      }
-      this.scene.setWasmSceneData(this.wasmSceneState);
-      refreshHud();
-    };
-
-    if (fileInput && !fileInput._wasmBound) {
-      fileInput._wasmBound = true;
-      fileInput.addEventListener('change', (e) => handleLocalFiles(e.target.files));
-    }
-
-    if (this.canvas && !this.canvas._wasmDropBound) {
-      this.canvas._wasmDropBound = true;
-      this.canvas.addEventListener('dragover', (e) => e.preventDefault());
-      this.canvas.addEventListener('drop', (e) => {
-        e.preventDefault();
-        if (e.dataTransfer?.files) handleLocalFiles(e.dataTransfer.files);
-      });
-    }
-  }
-
   async _continueStartup() {
     this._startupInProgress = true;
     try {
-      this._setProgress(45, 'SINCRONIZANDO CACHE LOCAL (INDEXEDDB)...');
-      const assetCache = new AssetCache({
-        onProgress: (info) => {
-          const mappedPct = 45 + Math.round(info.progress * 20);
-          this._setProgress(mappedPct, (info.status || 'CARREGANDO RECURSOS...').toUpperCase());
-        }
-      });
-      this.assets = await assetCache.loadAndVerifyAssets().catch(() => ({ files: {} }));
+      this._setProgress(25, 'PREPARANDO CACHE LOCAL VFS (OPFS / INDEXEDDB)...');
+      const assetCache = new AssetCache();
+      this.assets = {};
 
       let serverGraphics = null;
       try {
@@ -1369,9 +976,10 @@ class AionApp {
 
       this._setProgress(75, 'INICIALIZANDO AION WEB ENGINE (WEBASSEMBLY)...');
       this.wasmClient = new CryEngineWasmClient({ assetCache });
-      const sceneData = await this.wasmClient.bootstrapByocScene((msg) => {
+      const sceneData = await this.wasmClient.discoverAndMountClientPaks((msg) => {
         this._setProgress(86, msg);
       });
+      this.wasmSceneState = sceneData;
 
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
         sessionId: 'wasm_local',
@@ -1384,7 +992,19 @@ class AionApp {
       });
       window.scene = this.scene;
       this.scene.setWasmSceneData(sceneData);
-      this._initWasmHud(sceneData);
+
+      if (!this.protocolClient && this.wasmClient) {
+        this.protocolClient = new AionProtocolClient(this.wasmClient, {
+          onStatus: (stObj) => console.log('[AionProtocol] Status:', stObj?.phase || ''),
+          onPlayerSpawn: (spawnEv) => this.scene?.setWasmWorldOrigin?.(spawnEv),
+          onWorldEntities: (entities) => this.scene?.setWasmRemoteEntities?.(entities)
+        });
+      }
+      if (this.scene) {
+        this.scene.onWasmPlayerMoved = (ax, ay, az, h) => {
+          this.protocolClient?.sendMove(ax, ay, az, h, 0xE0);
+        };
+      }
 
       this.mobileControls = new MobileControls(this.scene);
       window.mobileControls = this.mobileControls;
