@@ -125,30 +125,30 @@ async function main() {
 **Compatibilidade:** AION Classic 5.0 (BYOC — Somente Leitura)  
 
 ## 1. Resumo Executivo
-Lançamento estável \`v${VERSION}\` consolidando a **Reorientação Arquitetural Completa (Fases 0 a 5)** para execução nativa da **CryEngine C++ compilada em WebAssembly (`public/wasm/aion_cryengine.wasm`)** diretamente no navegador com **WebGPU** (fallback **WebGL 2**), além da atualização dos binários de suporte x64:
-- Compilação real dos subsistemas CryEngine em WebAssembly (`Emscripten 7.0.1` + `CMake/Ninja`) executando localmente no navegador sem streaming de vídeo (`/api/game/frame` ausente no fluxo padrão)
-- Streaming Virtual File System (VFS) por Central Directory sobre `22` arquivos `.pak` (`2.744` entradas) via HTTP `Range 206`, `File.slice()` e cache local OPFS/IndexedDB com boot inicial `< 6,0 MB`
-- Decodificação nativa C++ de **Binary XML `0x80`** (`52/52` XMLs em `Data/ui/ui.pak`), `<MaterialsLibrary>` (`Level.pak/materials.xml`), `Data/material/material.pak` e `Strings.pak` com `XmlFixupText`
-- Motor criptográfico e protocolo binário AION Classic 5.0 em C++ WASM (`LoginCrypt` Blowfish PI/XORPass/Checksum/RSA-1024 `'WEBP'` `0x57454250`, `GameCrypt` `SM_KEY` + rolling XOR, entidades `CIDGenerator`) com relay transparente `/ws/aion` (`:2106` / `:7777`)
-- Atualização dos binários Release x64 (`Aion.Web.Port.exe` e `aion_bridge.exe`), limpeza documental do repositório (`docs/`) e aprovação integral em **156/156** testes automatizados + verificação ao vivo em Chromium WebGPU e WebGL 2
+Lançamento estável \`v${VERSION}\` consolidando a **Reorientação Arquitetural Completa (Fases 0 a 5)** para execução nativa da **CryEngine C++ compilada em WebAssembly (\`public/wasm/aion_cryengine.wasm\`)** diretamente no navegador com **WebGPU** (fallback **WebGL 2**), além da atualização dos binários de suporte x64:
+- Compilação real dos subsistemas CryEngine em WebAssembly (\`Emscripten\` + \`CMake/Ninja\`) executando localmente no navegador sem streaming de vídeo (\`/api/game/frame\` ausente no fluxo padrão)
+- Streaming Virtual File System (VFS) por Central Directory sobre arquivos \`.pak\` via HTTP \`Range 206\`, \`File.slice()\` e cache local OPFS/IndexedDB com carregamento inicial sob demanda
+- Decodificação nativa C++ de **Binary XML \`0x80\`** (\`52/52\` XMLs em \`Data/ui/ui.pak\`), \`<MaterialsLibrary>\` (\`Level.pak/materials.xml\`), \`Data/material/material.pak\` e \`Strings.pak\` com \`XmlFixupText\`
+- Motor criptográfico e protocolo binário AION Classic 5.0 em C++ WASM (\`LoginCrypt\` Blowfish PI/XORPass/Checksum/RSA-1024 \`'WEBP'\` \`0x57454250\`, \`GameCrypt\` \`SM_KEY\` + rolling XOR, entidades \`CIDGenerator\`) com relay transparente \`/ws/aion\` (\`:2106\` / \`:7777\`)
+- Atualização dos binários Release x64 (\`Aion.Web.Port.exe\` e \`aion_bridge.exe\`), limpeza documental do repositório (\`docs/\`) e aprovação integral em **156/156** testes automatizados + verificação ao vivo em Chromium WebGPU e WebGL 2
 
 ## 2. Detalhes Técnicos da Versão
 
-### 2.1 Núcleo Nativo CryEngine WebAssembly (`engine-wasm/` -> `aion_cryengine.wasm`)
-- **Artefato publicado:** `public/wasm/aion_cryengine.wasm` (`1.554.228` bytes) + `public/wasm/aion_cryengine.js` (`80.355` bytes).
-- **`CrySystem` & VFS Streaming (`WebSystemPal.cpp`):** suporte aos magics NCSOFT, deofuscação XOR de 32 bytes (`AION_XOR_TABLE`) + `zlib` e montagem CD-only multi-GB sob demanda.
-- **`Cry3DEngine` (`CryStaticModelAion`, `DdsDecoder`, `TerrainH32`):** parsing `.cgf` `"NCAion"` (`0x0750`), materiais `0x0747` (`diffuse`, `_ddn`, `_sp`, `_illum`), terreno `.h32` + `cover_low_000.dds`, `brush.lst` (`21` geometrias / `257` instâncias) e texturas DDS (`DXT1`/`DXT3`/`DXT5` -> BC/S3TC nativo ou RGBA8 fallback).
-- **`CryAnimation` & `CryPhysics` & `CryEntitySystem`:** skinning C++ (`CrySkinFull`) para `5` slots equipáveis e esqueleto de `105` ossos com `.caf` (`0x0829`), simulação física `CPhysicalWorld` (`33` `.cpp`) com heightfield + `RayWorldIntersection` e alocação de IDs via `CIDGenerator`.
-- **`CryFont`, `CryInput`, `CrySoundSystem`, `CryScriptSystem`:** `FreeType 2` com `AIONAtreia.ttf` rasterizando placas RGBA8 (`Daeva [Lv.50]` e entidades remotas), `CWebInput` para teclado DOM/Pointer Lock/Gamepad API, parser `OggS`/Vorbis ligado à `Web Audio API` (`PannerNode` 3D) e `Lua 4.1 alpha` com hooks `ICryPak`.
+### 2.1 Núcleo Nativo CryEngine WebAssembly (\`engine-wasm/\` -> \`aion_cryengine.wasm\`)
+- **Artefato publicado:** \`public/wasm/aion_cryengine.wasm\` (\`1.554.228\` bytes) + \`public/wasm/aion_cryengine.js\` (\`80.355\` bytes).
+- **\`CrySystem\` & VFS Streaming (\`WebSystemPal.cpp\`):** suporte aos magics NCSOFT, deofuscação XOR de 32 bytes (\`AION_XOR_TABLE\`) + \`zlib\` e montagem CD-only multi-GB sob demanda.
+- **\`Cry3DEngine\` (\`CryStaticModelAion\`, \`DdsDecoder\`, \`TerrainH32\`):** parsing \`.cgf\` \`"NCAion"\` (\`0x0750\`), materiais \`0x0747\` (\`diffuse\`, \`_ddn\`, \`_sp\`, \`_illum\`), terreno \`.h32\` + \`cover_low_000.dds\`, \`brush.lst\` e texturas DDS (\`DXT1\`/\`DXT3\`/\`DXT5\` -> BC/S3TC nativo ou RGBA8 fallback).
+- **\`CryAnimation\` & \`CryPhysics\` & \`CryEntitySystem\`:** skinning C++ (\`CrySkinFull\`) e esqueleto \`.caf\` (\`0x0829\`), simulação física \`CPhysicalWorld\` com heightfield + \`RayWorldIntersection\` e alocação de IDs via \`CIDGenerator\`.
+- **\`CryFont\`, \`CryInput\`, \`CrySoundSystem\`, \`CryScriptSystem\`:** \`FreeType 2\` com \`AIONAtreia.ttf\` rasterizando placas RGBA8, \`CWebInput\` para teclado DOM/Pointer Lock/Gamepad API, parser \`OggS\`/Vorbis ligado à \`Web Audio API\` e \`Lua 4.1 alpha\` com hooks \`ICryPak\`.
 
-### 2.2 Rede, Autenticação 5.0 e UI XML `0x80` (`AionXmlAion`, `AionNetAion`, `/ws/aion`)
-- **`AionXmlAion.cpp`:** leitura verificada de `ui_login.xml`, `ui_serverselect.xml`, `ui_select.xml`, `ui_game.xml` (`52/52` XMLs `0x80` de `ui.pak`), materiais externos (`materials.xml` / `material.pak`) e `Strings.pak`.
-- **`AionNetAion.cpp` & `AionProtocolClient.js`:** fluxo completo `SM_INIT -> CM_AUTH_GG -> CM_LOGIN ('WEBP') -> SM_SERVER_LIST -> CM_PLAY -> SM_PLAY_OK -> SM_KEY -> CM_VERSION_CHECK -> CM_L2AUTH_LOGIN_CHECK -> CM_CHARACTER_LIST -> SM_PLAYER_SPAWN -> CM_LEVEL_READY` e replicação 3D (`SM_PLAYER_INFO`, `SM_NPC_INFO`, `SM_MOVE`, `SM_DELETE`, `SM_MESSAGE`).
-- **`AionWsTcpProxy.js` (`/ws/aion`):** relay binário Node.js sobre `noServer` compartilhando upgrade HTTP/WS com `/ws/scene`, framing exato LE 16-bit e allowlist estrita de destino (`127.0.0.1:2106` / `:7777`).
+### 2.2 Rede, Autenticação 5.0 e UI XML \`0x80\` (\`AionXmlAion\`, \`AionNetAion\`, \`/ws/aion\`)
+- **\`AionXmlAion.cpp\`:** leitura verificada de \`ui_login.xml\`, \`ui_serverselect.xml\`, \`ui_select.xml\`, \`ui_game.xml\` (\`52/52\` XMLs \`0x80\` de \`ui.pak\`), materiais externos (\`materials.xml\` / \`material.pak\`) e \`Strings.pak\`.
+- **\`AionNetAion.cpp\` & \`AionProtocolClient.js\`:** fluxo completo \`SM_INIT -> CM_AUTH_GG -> CM_LOGIN ('WEBP') -> SM_SERVER_LIST -> CM_PLAY -> SM_PLAY_OK -> SM_KEY -> CM_VERSION_CHECK -> CM_L2AUTH_LOGIN_CHECK -> CM_CHARACTER_LIST -> SM_PLAYER_SPAWN -> CM_LEVEL_READY\` e replicação 3D (\`SM_PLAYER_INFO\`, \`SM_NPC_INFO\`, \`SM_MOVE\`, \`SM_DELETE\`, \`SM_MESSAGE\`).
+- **\`AionWsTcpProxy.js\` (\`/ws/aion\`):** relay binário Node.js sobre \`noServer\` compartilhando upgrade HTTP/WS com \`/ws/scene\`, framing exato LE 16-bit e allowlist estrita de destino (\`127.0.0.1:2106\` / \`:7777\`).
 
 ### 2.3 Renderização WebGPU & WebGL 2 + Compatibilidade & Auto-Update
-- **WebGPU Primário + WebGL 2 Fallback (`RAL.js`, `WebGPUBackend.js`, `WebGL2Backend.js`):** pipeline PBR 4-mapas (`D+N+S+E`), cotangent normal mapping e cache-busting HTTP (`Cache-Control: no-cache` + `ETag` + `?v=phase5`).
-- **Compatibilidade Retroativa & Auto-Update (`GitHubUpdater.js`):** `Aion.Web.Port.exe` e `aion_bridge.exe` compilados para distribuição x64 junto ao pacote completo `AION-WEB-ENGINE-v${VERSION}-windows-x64.zip`, permitindo atualização incremental via `GitHubUpdater` (com validação SHA-256 e rollback) para instalações `<= v1.2.3`.
+- **WebGPU Primário + WebGL 2 Fallback (\`RAL.js\`, \`WebGPUBackend.js\`, \`WebGL2Backend.js\`):** pipeline PBR 4-mapas (\`D+N+S+E\`), cotangent normal mapping e cache-busting HTTP (\`Cache-Control: no-cache\` + \`ETag\` + \`?v=phase5\`).
+- **Compatibilidade Retroativa & Auto-Update (\`GitHubUpdater.js\`):** \`Aion.Web.Port.exe\` e \`aion_bridge.exe\` compilados para distribuição x64 junto ao pacote completo \`AION-WEB-ENGINE-v${VERSION}-windows-x64.zip\`, permitindo atualização automática via \`GitHubUpdater\` (com validação SHA-256 e fallback \`.old\`) para instalações \`<= v1.2.3\`.
 
 ## 3. Hashes Criptográficos (SHA-256)
 Consulte os arquivos release_manifest.json e SHA256SUMS anexados nesta release.
