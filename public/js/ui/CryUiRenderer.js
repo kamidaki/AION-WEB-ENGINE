@@ -3,6 +3,8 @@
 // Skin Atlas Decoder (preloaded <Skin>/<Preset> 1-slice & 9-slice tiled DDS sprites),
 // AIONAtreia.ttf FontFace loader, L10N String Resolver, and Interactive Auth/Dialog Controller.
 
+import { resolveEngineProfile } from '../profiles/EngineProfileRegistry.js';
+
 function parseRect(str, fallback = [0, 0, 0, 0]) {
   if (!str) return fallback;
   const parts = String(str).split(',').map((n) => Number(n.trim()));
@@ -26,6 +28,12 @@ export class CryUiRenderer {
     this.wasm = options.wasmClient || null;
     this.protocol = options.protocolClient || null;
     this.scene = options.scene || null;
+    this.engineProfile = resolveEngineProfile(options.engineProfile || null);
+    this.uiDialect = this.engineProfile?.uiDialect || {
+      loginXml: 'ui_login.xml',
+      preloadSkinXmls: ['v3_lobby.xml', 'v4_lobby.xml', 'login.xml', 'ver5.xml'],
+      creditsHtml: ['credit_ver_5_0.html', 'credit.html']
+    };
     this.rootEl = options.rootEl || (typeof document !== 'undefined' ? document.getElementById('cry-ui-root') : null);
     this.onOpenOptions = options.onOpenOptions || null;
 
@@ -577,9 +585,18 @@ export class CryUiRenderer {
   }
 
   async _showCreditsModal() {
-    let text = 'AION Classic Web Runtime — AION WEB ENGINE';
+    let text = 'AION WEB ENGINE Runtime';
     try {
-      const creditEntry = this.wasm?.listEntries('.html').find((e) => /credit_ver_5_0\.html$|credit\.html$/i.test(e));
+      const creditNames = Array.isArray(this.uiDialect?.creditsHtml) && this.uiDialect.creditsHtml.length > 0
+        ? this.uiDialect.creditsHtml
+        : ['credit_ver_5_0.html', 'credit.html'];
+      const entries = this.wasm?.listEntries('.html') || [];
+      let creditEntry = null;
+      for (const candidate of creditNames) {
+        const clean = String(candidate || '').toLowerCase();
+        creditEntry = entries.find((e) => e.toLowerCase().endsWith('/' + clean) || e.toLowerCase() === clean);
+        if (creditEntry) break;
+      }
       if (creditEntry) {
         const bytes = await this.wasm.readEntryBytesAsync(creditEntry);
         if (bytes && bytes.byteLength > 0) {

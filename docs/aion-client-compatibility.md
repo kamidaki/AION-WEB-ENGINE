@@ -1,8 +1,11 @@
-# Compatibilidade com o Cliente Original AION Classic 5.0
+# Compatibilidade Multi-Versão e Perfis de Cliente (AION WEB PORT)
 
-**Diretorio de Referencia (Somente Leitura):** `D:\GameForge\aionclassic`
+> [!NOTE]
+> **Arquitetura Independente de Versão:** O **AION WEB PORT / AION WEB ENGINE** utiliza o cliente **AION Classic 5.0** como **primeira base ativa de desenvolvimento e compatibilidade**, sem vincular a arquitetura a uma única versão. Diferenças de VFS, formatos binários (`.cgf`/`.mtl`), dialetos XML de interface e revisões de protocolo são isoladas em [EngineProfileRegistry.js](../public/js/profiles/EngineProfileRegistry.js), [ClientProfileDetector.js](../server/ClientProfileDetector.js) e `launcher/src/client_profiles.rs`.
 
-Este documento compara os requisitos binarios, bibliotecas e formatos de dados do cliente AION Classic 5.0 com os fontes reconstruidos disponiveis.
+**Diretorio de Referencia de Baseline (Somente Leitura):** `D:\GameForge\aionclassic`
+
+Este documento compara os requisitos binarios, bibliotecas e formatos de dados da primeira base de compatibilidade (**AION Classic 5.0**) com os fontes reconstruidos disponiveis e descreve como perfis alternativos (`aion-4.8-lostacademy`, `aion-classic-legacy`, `aion-generic`) se integram sem `ifs` espalhados pelo código.
 
 ---
 

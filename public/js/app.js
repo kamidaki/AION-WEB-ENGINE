@@ -13,8 +13,9 @@ import { installClientProtection } from './security/ClientProtection.js';
 import { ConnectionMonitor } from './net/ConnectionMonitor.js';
 import { MobileControls } from './ui/MobileControls.js';
 import { CryEngineWasmClient } from './wasm/CryEngineWasmClient.js?v=phase5';
-import { AionProtocolClient } from './net/AionProtocolClient.js?v=phase5';
-import { CryUiRenderer } from './ui/CryUiRenderer.js?v=phase6';
+import { AionProtocolClient } from './net/AionProtocolClient.js?v=phase7';
+import { CryUiRenderer } from './ui/CryUiRenderer.js?v=phase8';
+import { resolveEngineProfile } from './profiles/EngineProfileRegistry.js';
 
 class AionApp {
   constructor() {
@@ -995,6 +996,9 @@ class AionApp {
         }
       };
       this.wasmSceneState = mergedSceneData;
+      this.engineProfile = resolveEngineProfile(
+        sceneData.clientConfig?.engineProfile || sceneData.clientConfig?.profileId || 'aion-classic-5.0'
+      );
 
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
         sessionId: 'wasm_local',
@@ -1021,27 +1025,29 @@ class AionApp {
         this.wasmClient.playMusic(mergedSceneData.audioCatalog.musicTrack, 0.48, true);
       }
 
+      if (!this.protocolClient && this.wasmClient) {
+        this.protocolClient = new AionProtocolClient(this.wasmClient, {
+          versionKey: this.engineProfile?.protocolDialect?.capabilitiesKey || 'classic',
+          onStatus: (stObj) => console.log('[AionProtocol] Status:', stObj?.phase || ''),
+          onPlayerSpawn: (spawnEv) => this.scene?.setWasmWorldOrigin?.(spawnEv),
+          onWorldEntities: (entities) => this.scene?.setWasmRemoteEntities?.(entities),
+          onQunaBalance: (qunaState) => console.log('[AionProtocol] Quna Balance:', qunaState?.paidQuna || '0')
+        });
+      }
+
       if (mergedSceneData.uiScreens?.login?.tree) {
         this._setProgress(96, 'DECODIFICANDO UI_LOGIN.XML E SKINS L10N...');
         this.cryUi = new CryUiRenderer({
           wasmClient: this.wasmClient,
           protocolClient: this.protocolClient,
           scene: this.scene,
+          engineProfile: this.engineProfile,
           onOpenOptions: () => {
             this._syncTouchscreenSectionVisibility();
             if (this.settingsModal) this.settingsModal.style.display = 'flex';
           }
         });
         await this.cryUi.renderLoginScreen(mergedSceneData.uiScreens.login.tree);
-      }
-
-      if (!this.protocolClient && this.wasmClient) {
-        this.protocolClient = new AionProtocolClient(this.wasmClient, {
-          onStatus: (stObj) => console.log('[AionProtocol] Status:', stObj?.phase || ''),
-          onPlayerSpawn: (spawnEv) => this.scene?.setWasmWorldOrigin?.(spawnEv),
-          onWorldEntities: (entities) => this.scene?.setWasmRemoteEntities?.(entities),
-          onQunaBalance: (qunaState) => console.log('[AionProtocol] Quna Balance:', qunaState?.paidQuna || '0')
-        });
       }
       if (this.scene) {
         this.scene.onWasmPlayerMoved = (ax, ay, az, h) => {

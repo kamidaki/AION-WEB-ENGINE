@@ -1171,7 +1171,7 @@ export class CryEngineWasmClient {
     return this._withCStr(String(rawText), (tp) => this.module.UTF8ToString(this.module._aion_xml_fixup_text(tp)));
   }
 
-  // ---------- Fase 5: AION Classic 5.0 CryNet Wire Crypto & World Entities ----------
+  // ---------- CryNet Wire Crypto & World Entities (Adapter-Profile Driven) ----------
   resetNetSystem() {
     if (this.initialized) this.module._aion_net_reset();
   }

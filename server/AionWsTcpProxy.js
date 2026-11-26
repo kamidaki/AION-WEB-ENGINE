@@ -1,8 +1,7 @@
 // server/AionWsTcpProxy.js
-// Transparent Binary WebSocket (/ws/aion) <-> TCP Packet Relay for AION Classic 5.0
+// Transparent Binary WebSocket (/ws/aion) <-> TCP Packet Relay for AION WEB ENGINE
 // Preserves exact browser-local CryEngine architecture: zero cloud-gaming, zero server-side rendering,
-// zero plaintext sniffing. Relays 2-byte LE length-framed AION packets to allowlisted Login (:2106)
-// and Game (:7777) endpoints only.
+// zero plaintext sniffing. Relays 2-byte LE length-framed AION packets to allowlisted Login and Game endpoints only.
 
 import net from 'node:net';
 import { WebSocketServer } from 'ws';

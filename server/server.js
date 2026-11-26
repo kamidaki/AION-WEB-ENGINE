@@ -827,8 +827,11 @@ const server = http.createServer(async (req, res) => {
   };
 
   if (req.method === 'GET' && pathname === '/api/vfs/config') {
-    const cfg = clientVfsService.readClientConfiguration(getClientRootPath());
-    sendJson(res, 200, { ok: true, ...cfg });
+    const clientRoot = getClientRootPath();
+    const cfg = clientVfsService.readClientConfiguration(clientRoot);
+    const detected = clientRoot ? ClientProfileDetector.detect(clientRoot) : null;
+    const engineProfile = detected?.engineProfile || ClientProfileDetector.resolveProfileAdapter('aion-classic-5.0');
+    sendJson(res, 200, { ok: true, ...cfg, profileId: engineProfile.id, engineProfile });
     return;
   }
 
@@ -839,6 +842,8 @@ const server = http.createServer(async (req, res) => {
     const prefix = String(parsedUrl.searchParams.get('prefix') || '').trim();
     const pakCatalog = clientVfsService.discoverPaks(root, force, langParam);
     const cfg = clientVfsService.readClientConfiguration(root);
+    const detected = root ? ClientProfileDetector.detect(root) : null;
+    const engineProfile = detected?.engineProfile || ClientProfileDetector.resolveProfileAdapter('aion-classic-5.0');
     const looseFiles = prefix ? clientVfsService.discoverLooseFiles(root, prefix) : [];
     sendJson(res, 200, {
       ok: true,
@@ -846,6 +851,8 @@ const server = http.createServer(async (req, res) => {
       activeLanguage: pakCatalog.activeLanguage,
       supportsRange: true,
       config: cfg,
+      profileId: engineProfile.id,
+      engineProfile,
       pakCount: pakCatalog.items.length,
       paks: pakCatalog.items.map(({ key, filename, relPath, bindRoot, priority, sizeBytes }) => ({
         key,
@@ -927,11 +934,20 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && pathname === '/api/profiles') {
+    sendJson(res, 200, {
+      ok: true,
+      profiles: ClientProfileDetector.listSupportedProfiles()
+    });
+    return;
+  }
+
   // 8. Web Runtime & Client Profile Status
   if (req.method === 'GET' && pathname === '/api/status') {
     try {
       const clientPath = configManager.get('AION_CLIENT_PATH', '');
       const clientProfile = clientPath ? ClientProfileDetector.detect(clientPath) : null;
+      const engineProfile = clientProfile?.engineProfile || ClientProfileDetector.resolveProfileAdapter('aion-classic-5.0');
       sendJson(res, 200, {
         ok: true,
         product: 'AION WEB PORT',
@@ -941,6 +957,7 @@ const server = http.createServer(async (req, res) => {
         serverState: currentServerState,
         clientPath,
         clientProfile,
+        engineProfile,
         uptimeSeconds: Math.round(process.uptime()),
         activeSessions: sessionManager.getActiveSessionsCount(),
         maxPlayers: sessionManager.maxPlayers

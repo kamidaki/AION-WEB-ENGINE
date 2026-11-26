@@ -1,5 +1,5 @@
 // public/js/security/ClientProtection.js
-// Client Protection & Anti-Tamper Shield for Aion Classic Web Runtime
+// Client Protection & Anti-Tamper Shield for AION WEB PORT (AION WEB ENGINE)
 // Prevents source inspection, right-click, devtools shortcuts, and unauthorized asset extraction.
 
 export function installClientProtection() {

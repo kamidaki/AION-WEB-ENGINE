@@ -4458,7 +4458,7 @@ impl AionDashboardApp {
                         );
                     } else {
                         ui.label(
-                            RichText::new("Nenhuma versão compatível localizada (Aion Classic ou 4.8)")
+                            RichText::new("Nenhum perfil AION compatível localizado")
                                 .color(Color32::from_rgb(239, 68, 68)),
                         );
                     }
@@ -5497,7 +5497,7 @@ impl AionDashboardApp {
                         .strong(),
                 );
                 ui.add_space(8.0);
-                ui.label("Select the root directory where Aion Classic is installed:");
+                ui.label("Select the root directory of your AION client installation:");
                 ui.add_space(8.0);
 
                 ui.horizontal(|ui| {
@@ -5568,25 +5568,15 @@ impl AionDashboardApp {
                         let s_ip = self.setup_server_ip.trim().to_string();
                         let l_port = self.setup_login_port.trim().to_string();
                         let g_port = self.setup_game_port.trim().to_string();
-                        let is_lost_academy = matches!(
-                            profile.as_ref().map(|p| &p.version),
-                            Some(client_profiles::ClientVersion::Aion48LostAcademy)
-                        );
-                        let bin_rel = profile
+                        let start_cmd = profile
                             .as_ref()
-                            .map(|p| p.binary_rel_path.clone())
-                            .unwrap_or_else(|| "bin64\\Aion.bin".to_string());
-                        let start_cmd = if is_lost_academy {
-                            format!(
-                                "{} -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop -webPort",
-                                bin_rel, s_ip, l_port
-                            )
-                        } else {
-                            format!(
-                                "{} -ip:{} -port:{} -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort",
-                                bin_rel, s_ip, l_port
-                            )
-                        };
+                            .map(|p| p.build_client_args(&s_ip, &l_port))
+                            .unwrap_or_else(|| {
+                                format!(
+                                    "bin64\\Aion.bin -ip:{} -port:{} -lang:BRA -cc:2 -dss -dce -probability -multithread",
+                                    s_ip, l_port
+                                )
+                            });
                         self.env_config.vars.insert("AION_CLIENT_PATH".to_string(), clean_path);
                         self.env_config.vars.insert("AION_SERVER_IP".to_string(), s_ip);
                         self.env_config.vars.insert("AION_LOGIN_PORT".to_string(), l_port);
@@ -6885,6 +6875,14 @@ mod tests {
         let sub_profile = client_profiles::detect_client_profile(&lost_dir);
         assert!(sub_profile.is_some());
         assert_eq!(sub_profile.unwrap().version, client_profiles::ClientVersion::Aion48LostAcademy);
+
+        let generic_dir = temp_dir.join("generic_vfs");
+        std::fs::create_dir_all(generic_dir.join("Data")).unwrap();
+        std::fs::create_dir_all(generic_dir.join("Levels")).unwrap();
+        let gen_prof = client_profiles::detect_client_profile(&generic_dir).unwrap();
+        assert_eq!(gen_prof.version, client_profiles::ClientVersion::GenericAion);
+        assert_eq!(gen_prof.version.profile_id(), "aion-generic");
+        assert!(gen_prof.build_client_args("127.0.0.1", "2106").contains("-ip:127.0.0.1"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

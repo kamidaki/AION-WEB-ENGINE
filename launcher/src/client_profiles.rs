@@ -8,15 +8,26 @@ use std::path::{Path, PathBuf};
 pub enum ClientVersion {
     Classic,
     Aion48LostAcademy,
+    GenericAion,
     Unknown(String),
 }
 
 impl ClientVersion {
+    pub fn profile_id(&self) -> &'static str {
+        match self {
+            Self::Classic => "aion-classic-5.0",
+            Self::Aion48LostAcademy => "aion-4.8-lostacademy",
+            Self::GenericAion => "aion-generic",
+            Self::Unknown(_) => "aion-generic",
+        }
+    }
+
     pub fn display_name(&self) -> &'static str {
         match self {
-            Self::Classic => "Aion Classic (v5.0 Client Win32/x64)",
-            Self::Aion48LostAcademy => "Aion 4.8 (Lost Academy Group x64 Client)",
-            Self::Unknown(_) => "Cliente Aion Nao Identificado",
+            Self::Classic => "AION Classic (Adapter Win32/x64)",
+            Self::Aion48LostAcademy => "AION 4.8 (Retail / Lost Academy Adapter)",
+            Self::GenericAion => "AION Genérico (Adaptador VFS Dinâmico)",
+            Self::Unknown(_) => "Cliente AION Personalizado",
         }
     }
 
@@ -24,6 +35,7 @@ impl ClientVersion {
         match self {
             Self::Classic => "Classic",
             Self::Aion48LostAcademy => "Aion 4.8",
+            Self::GenericAion => "AION VFS",
             Self::Unknown(_) => "Personalizado",
         }
     }
@@ -48,7 +60,27 @@ impl AionClientProfile {
     }
 
     pub fn binary_exists(&self) -> bool {
-        self.full_binary_path().exists()
+        !self.binary_rel_path.is_empty() && self.full_binary_path().exists()
+    }
+
+    pub fn build_client_args(&self, server_ip: &str, login_port: &str) -> String {
+        match self.version {
+            ClientVersion::Aion48LostAcademy => format!(
+                "{} -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop",
+                self.binary_rel_path, server_ip, login_port
+            ),
+            ClientVersion::Classic => format!(
+                "{} -ip:{} -port:{} -lang:BRA -cc:2 -dss -dce -probability -multithread",
+                self.binary_rel_path, server_ip, login_port
+            ),
+            ClientVersion::GenericAion | ClientVersion::Unknown(_) => {
+                if self.binary_rel_path.is_empty() {
+                    format!("-ip:{} -port:{} -lang:BRA", server_ip, login_port)
+                } else {
+                    format!("{} -ip:{} -port:{} -lang:BRA", self.binary_rel_path, server_ip, login_port)
+                }
+            }
+        }
     }
 }
 
@@ -122,9 +154,27 @@ pub fn detect_client_profile(path: &Path) -> Option<AionClientProfile> {
             binary_rel_path: "bin32\\Aion.bin".to_string(),
             binary_name: "Aion.bin".to_string(),
             primary_process_name: "Aion.bin".to_string(),
-            default_start_args: "-ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort".to_string(),
+            default_start_args: "-ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread".to_string(),
             is_64bit: false,
             has_version_dll: version_dll.exists(),
+            has_dxvk: false,
+        });
+    }
+
+    // 3. Fallback adapter for extracted Web VFS client directories (Data + Levels/L10N without Win32 exe)
+    let has_data = path.join("Data").exists() || path.join("data").exists();
+    let has_levels = path.join("Levels").exists() || path.join("levels").exists();
+    let has_l10n = path.join("L10N").exists() || path.join("l10n").exists();
+    if has_data && (has_levels || has_l10n) {
+        return Some(AionClientProfile {
+            version: ClientVersion::GenericAion,
+            root_path: path.to_path_buf(),
+            binary_rel_path: String::new(),
+            binary_name: String::new(),
+            primary_process_name: "Aion.bin".to_string(),
+            default_start_args: "-ip:127.0.0.1 -port:2106 -lang:BRA".to_string(),
+            is_64bit: true,
+            has_version_dll: false,
             has_dxvk: false,
         });
     }
