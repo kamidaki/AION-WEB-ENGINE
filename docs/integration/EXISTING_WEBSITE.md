@@ -22,21 +22,21 @@ flowchart TD
 
     subgraph Origin ["Servidor de Aplicação (Origem Dedicada)"]
         Nginx["Reverse Proxy (Nginx)"]
-        NodeServer["Aion Web Engine (Node.js :3000)"]
-        SharedHost["Shared Host Aion.bin (-webPort)"]
+        NodeServer["Aion Web Engine + Relay /ws/aion (Node.js :3000)"]
+        ByocStore["Ativos BYOC Somente Leitura (/api/byoc/pak Range 206)"]
         
         CF_Player --> Nginx
         CF_Admin --> Nginx
         
-        Nginx -->|"Proxy Pass /ws e /api"| NodeServer
-        NodeServer <--> SharedHost
+        Nginx -->|"Proxy Pass /ws/aion e /api"| NodeServer
+        NodeServer --> ByocStore
     end
 
     subgraph Emulador ["Infraestrutura de Emulador (Local ou Remota)"]
         LS["LoginServer (:2106)"]
-        GS["GameServer (:7778)"]
-        SharedHost <--> LS
-        SharedHost <--> GS
+        GS["GameServer (:7777)"]
+        NodeServer <-->|"TCP Raw Allowlist"| LS
+        NodeServer <-->|"TCP Raw Allowlist"| GS
     end
 ```
 
@@ -45,10 +45,10 @@ flowchart TD
 ## 2. Compilação e Preparação dos Arquivos de Produção
 
 ### 2.1 Requisitos do Servidor de Origem
-- **SO:** Windows Server 2022 ou Windows 10/11 Pro (necessário para hospedar o executável x64 e drivers DirectX/OpenGL).
+- **SO:** Linux ou Windows Server/Desktop x64 (CryEngine WASM roda 100% no navegador do jogador; não requer DirectX no servidor).
 - **Node.js:** Versão 20 LTS ou superior.
-- **Python:** 3.10 ou superior.
-- **Nginx para Windows** ou Apache com `mod_proxy_wstunnel`.
+- **Emscripten SDK (`emcc 7.0.1`) (Opcional):** Necessário apenas caso deseje recompilar `engine-wasm/`.
+- **Nginx** ou Apache com suporte WebSocket (`Upgrade`/`Connection`).
 
 ### 2.2 Preparação da Aplicação
 1. Clone o repositório ou faça o download da release oficial:
@@ -103,12 +103,12 @@ AION_SESSION_SECRET=e79b1850ce540dca418bc2589e472652ea921680deff6f8e3a4a44
 AION_SESSION_LEASE_MS=15000
 AION_RECONNECT_GRACE_MS=30000
 
-# Caminhos do Cliente Aion Local (BYOC)
+# Caminhos do Cliente Aion Local (BYOC) e Relay /ws/aion
 AION_CLIENT_PATH=C:\AionClient
-AION_BIN_START_COMMAND=bin64\Aion.bin -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort
-AION_SERVER_IP=127.0.0.1
+AION_LOGIN_HOST=127.0.0.1
 AION_LOGIN_PORT=2106
-AION_GAME_PORT=7778
+AION_GAME_HOST=127.0.0.1
+AION_GAME_PORT=7777
 
 # Otimização AFK
 AFK_IDLE_ENABLED=true

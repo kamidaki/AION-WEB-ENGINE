@@ -6,6 +6,7 @@
 
 import { Mat4 } from './Math3D.js';
 import { CursorManager, CursorState } from '../ui/CursorManager.js';
+import { WebAudioSoundBridge } from '../audio/WebAudioSoundBridge.js';
 
 export class AionScene {
   constructor(canvas, backend, assets, options = {}) {
@@ -143,15 +144,36 @@ export class AionScene {
     this.running = true;
     this.isPaused = false;
     this.streamLoopActive = false;
+    this.wasmClient = options.wasmClient || null;
+    this.soundBridge = options.soundBridge || (this.wasmClient ? new WebAudioSoundBridge(this.wasmClient) : null);
+    this.onWasmRaycastHit = options.onWasmRaycastHit || null;
+    this.onWasmInputState = options.onWasmInputState || null;
+    this.lastWasmRaycastHit = null;
+    this.lastWasmInputState = { actionMask: 0, moveX: 0, moveZ: 0, summary: 'IDLE', eventCount: 0 };
+    this.wasmTerrainMesh = null;
+    this.wasmCharHomeGroundY = 0;
+    this.wasmCharHomeCenterY = 0;
+    this.wasmCharBaseBounds = null;
+    this.wasmAudioCatalog = null;
+    this.wasmAnimTimeSec = 0.0;
+    this.wasmAnimDuration = 5.0;
+    this.wasmAnimEnabled = true;
+    this._lastWasmAnimNow = 0;
     this.graphicsQuality = options.graphicsQuality || 'HIGH';
     this.renderScale = 1.0;
     this.engineCursorState = CursorState.BASIC;
     this.cursorManager = new CursorManager(this.canvas);
     this.setGraphicsQuality(this.graphicsQuality);
+    if (Number.isFinite(Number(options.renderScale)) && Number(options.renderScale) > 0) {
+      this.renderScale = Math.max(0.25, Math.min(2.0, Number(options.renderScale)));
+      this._syncCanvasResolution(true);
+    }
     this._setupInputListeners();
-    this._uploadGpuResources();
-    this._connectWebSocket();
-    this._startLiveFrameStream();
+    if (this.engineMode !== 'WASM_CRYENGINE') {
+      this._uploadGpuResources();
+      this._connectWebSocket();
+      this._startLiveFrameStream();
+    }
 
     this.lastFrameTime = performance.now();
     this.lastSimTime = this.lastFrameTime;
@@ -224,7 +246,7 @@ export class AionScene {
     if (e.target === this.canvas) return false;
     const el = e.target;
     if (typeof el.closest === 'function') {
-      if (el.closest('#settings-modal, #diagnostic-modal, #blocker-modal, #corner-hud, #btn-settings-corner, #btn-fullscreen-toggle, .sheikah-modal-backdrop, button, select, input, textarea, a')) {
+      if (el.closest('#settings-modal, #diagnostic-modal, #blocker-modal, #corner-hud, #wasm-engine-hud, #btn-settings-corner, #btn-fullscreen-toggle, .sheikah-modal-backdrop, button, select, input, textarea, label, a')) {
         return true;
       }
     }
@@ -561,7 +583,7 @@ export class AionScene {
 
   setEngineMode(mode) {
     this.engineMode = mode;
-    if (!this.streamLoopActive) {
+    if (mode === 'LIVE_GAME' && !this.streamLoopActive) {
       this._startLiveFrameStream();
     }
   }
@@ -1077,6 +1099,18 @@ export class AionScene {
         ? e.key
         : '';
 
+      if (this.engineMode === 'WASM_CRYENGINE' && this.wasmClient) {
+        const modMask = (e.ctrlKey ? 1 : 0) | (e.altKey ? 4 : 0) | (e.shiftKey ? 16 : 0);
+        this.wasmClient.feedKeyEvent(e.code, true, modMask);
+        if (e.code === 'KeyL' && typeof this.canvas.requestPointerLock === 'function') {
+          if (document.pointerLockElement === this.canvas) {
+            try { document.exitPointerLock?.(); } catch {}
+          } else {
+            try { this.canvas.requestPointerLock(); } catch {}
+          }
+        }
+      }
+
       if (this.engineMode === 'LIVE_GAME') {
         this._dispatchInputToHost({
           type: 'keydown',
@@ -1108,6 +1142,10 @@ export class AionScene {
 
     window.addEventListener('keyup', (e) => {
       this.activeKeys.delete(e.code || e.key);
+      if (this.engineMode === 'WASM_CRYENGINE' && this.wasmClient) {
+        const modMask = (e.ctrlKey ? 1 : 0) | (e.altKey ? 4 : 0) | (e.shiftKey ? 16 : 0);
+        this.wasmClient.feedKeyEvent(e.code, false, modMask);
+      }
       if (!this.hasInputFocus()) return;
       if (e.altKey || e.code === 'F11') return;
 
@@ -1273,7 +1311,7 @@ export class AionScene {
   }
 
   _connectWebSocket() {
-    if (!this.sessionId) return;
+    if (!this.sessionId || this.engineMode === 'WASM_CRYENGINE') return;
     const protocol = (typeof location !== 'undefined' && location.protocol === 'https:') ? 'wss:' : 'ws:';
     const host = (typeof location !== 'undefined' && location.host) ? location.host : 'localhost:3000';
     const wsUrl = `${protocol}//${host}/ws/scene?sessionId=${encodeURIComponent(this.sessionId)}`;
@@ -1352,7 +1390,508 @@ export class AionScene {
   async switchBackend(newBackend) {
     this.backend = newBackend;
     this.metrics.vertexCount = 0;
-    this._uploadGpuResources();
+    if (this.engineMode === 'WASM_CRYENGINE') {
+      this._uploadWasmGpuResources();
+    } else {
+      this._uploadGpuResources();
+    }
+  }
+
+  _buildRemoteUnitGeometry(halfW = 0.36, height = 1.85) {
+    // Stylized CryEngine humanoid capsule-box prism (pos3 + norm3 + uv2)
+    const hw = halfW;
+    const h = height;
+    const verts = new Float32Array([
+      // Front (+Z)
+      -hw, 0, hw,   0, 0, 1,  0, 1,
+       hw, 0, hw,   0, 0, 1,  1, 1,
+       hw, h, hw,   0, 0, 1,  1, 0,
+      -hw, h, hw,   0, 0, 1,  0, 0,
+      // Back (-Z)
+       hw, 0, -hw,  0, 0, -1, 0, 1,
+      -hw, 0, -hw,  0, 0, -1, 1, 1,
+      -hw, h, -hw,  0, 0, -1, 1, 0,
+       hw, h, -hw,  0, 0, -1, 0, 0,
+      // Left (-X)
+      -hw, 0, -hw, -1, 0, 0,  0, 1,
+      -hw, 0,  hw, -1, 0, 0,  1, 1,
+      -hw, h,  hw, -1, 0, 0,  1, 0,
+      -hw, h, -hw, -1, 0, 0,  0, 0,
+      // Right (+X)
+       hw, 0,  hw,  1, 0, 0,  0, 1,
+       hw, 0, -hw,  1, 0, 0,  1, 1,
+       hw, h, -hw,  1, 0, 0,  1, 0,
+       hw, h,  hw,  1, 0, 0,  0, 0,
+      // Top (+Y)
+      -hw, h,  hw,  0, 1, 0,  0, 1,
+       hw, h,  hw,  0, 1, 0,  1, 1,
+       hw, h, -hw,  0, 1, 0,  1, 0,
+      -hw, h, -hw,  0, 1, 0,  0, 0
+    ]);
+    const indices = new Uint32Array([
+      0, 1, 2, 0, 2, 3,
+      4, 5, 6, 4, 6, 7,
+      8, 9, 10, 8, 10, 11,
+      12, 13, 14, 12, 14, 15,
+      16, 17, 18, 16, 18, 19
+    ]);
+    return { vertices: verts, indices };
+  }
+
+  setWasmWorldOrigin(spawnEvent) {
+    if (!spawnEvent) return;
+    this.wasmWorldOrigin = {
+      worldId: spawnEvent.worldId || 0,
+      x: Number(spawnEvent.x) || 0,
+      y: Number(spawnEvent.y) || 0,
+      z: Number(spawnEvent.z) || 0
+    };
+  }
+
+  setWasmRemoteEntities(entities) {
+    if (!this.backend) return;
+    if (!this._remoteUnitGeom) {
+      this._remoteUnitGeom = this._buildRemoteUnitGeometry();
+    }
+    if (!this._remotePlateCache) {
+      this._remotePlateCache = new Map();
+    }
+    const list = Array.isArray(entities) ? entities : [];
+    const origin = this.wasmWorldOrigin || (list.length > 0 ? { x: list[0].x || 0, y: list[0].y || 0, z: list[0].z || 0 } : { x: 0, y: 0, z: 0 });
+    const nextItems = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const ent = list[i];
+      const relX = Math.max(-48, Math.min(48, (Number(ent.x) || 0) - origin.x));
+      const relZ = Math.max(-48, Math.min(48, (Number(ent.y) || 0) - origin.y));
+      const gY = (this.wasmClient && this.wasmTerrainMesh)
+        ? this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, relX, relZ)
+        : (this.wasmCharHomeGroundY || 0);
+      const yawRad = ((Number(ent.heading) || 0) * (Math.PI * 2.0)) / 120.0;
+      const c = Math.cos(yawRad);
+      const s = Math.sin(yawRad);
+      const modelMatrix = new Float32Array([
+        c, 0, -s, 0,
+        0, 1,  0, 0,
+        s, 0,  c, 0,
+        relX, gY, relZ, 1
+      ]);
+
+      const physEntityId = 2000 + (Number(ent.localEntityId) || (i + 1));
+      if (!this._registeredRemotePhysIds) this._registeredRemotePhysIds = new Set();
+      this._registeredRemotePhysIds.add(physEntityId);
+      if (this.wasmClient?.updatePhysicsEntityBox) {
+        const minB = [relX - 0.45, gY, relZ - 0.45];
+        const maxB = [relX + 0.45, gY + 1.85, relZ + 0.45];
+        if (!this.wasmClient.updatePhysicsEntityBox(physEntityId, minB, maxB)) {
+          this.wasmClient.registerPhysicsEntityBox?.(ent.name || `Entity #${ent.objectId}`, minB, maxB, physEntityId);
+        }
+      }
+
+      if (!this._sharedRemoteGpuMesh) {
+        this._sharedRemoteGpuMesh = {
+          vertexCount: Math.floor(this._remoteUnitGeom.vertices.length / 8),
+          indexCount: this._remoteUnitGeom.indices.length,
+          indexType: 32,
+          gpuVertexBuffer: this.backend.createBuffer('vertex', this._remoteUnitGeom.vertices, 'static'),
+          gpuIndexBuffer: this.backend.createBuffer('index', this._remoteUnitGeom.indices, 'static')
+        };
+      }
+
+      const tintRgba = ent.isNpc
+        ? new Uint8Array([235, 168, 72, 255])
+        : new Uint8Array([84, 198, 255, 255]);
+      if (!this._remoteTintCache) this._remoteTintCache = new Map();
+      const tintKey = ent.isNpc ? 'npc' : 'pc';
+      let tintTex = this._remoteTintCache.get(tintKey) || null;
+      if (!tintTex && typeof this.backend.createRawTexture === 'function') {
+        tintTex = this.backend.createRawTexture({ width: 1, height: 1, rgbaData: tintRgba });
+        if (tintTex) this._remoteTintCache.set(tintKey, tintTex);
+      }
+
+      nextItems.push({
+        id: `remote_ent_${ent.objectId}`,
+        physEntityId,
+        name: ent.name || `Entity #${ent.objectId}`,
+        gpuMesh: this._sharedRemoteGpuMesh,
+        gpuTexture: tintTex,
+        gpuMaterial: tintTex ? { diffuse: tintTex, emissive: tintTex, emissiveStrength: 0.25 } : null,
+        specLevel: 0.45,
+        specShininess: 32.0,
+        selfIllum: 0.25,
+        modelMatrix,
+        isRemoteEntity: true,
+        isTerrain: false
+      });
+
+      const labelText = ent.name || `#${ent.objectId}`;
+      const cacheKey = `${ent.isNpc ? 'n' : 'p'}:${labelText}`;
+      let plateEntry = this._remotePlateCache.get(cacheKey);
+      if (!plateEntry && this.wasmClient?.renderTextRgba && typeof this.backend.createRawTexture === 'function') {
+        const texDesc = this.wasmClient.renderTextRgba(labelText, 22, ent.isNpc ? 0xFFF2C266 : 0xFF7CEEFF);
+        if (texDesc && texDesc.rgbaData) {
+          const h = 0.28;
+          const hw = h * (texDesc.width / Math.max(1, texDesc.height)) * 0.5;
+          const hh = h * 0.5;
+          const pv = new Float32Array([
+            -hw, -hh, 0, 0, 0, 1, 0, 1,
+             hw, -hh, 0, 0, 0, 1, 1, 1,
+             hw,  hh, 0, 0, 0, 1, 1, 0,
+            -hw,  hh, 0, 0, 0, 1, 0, 0
+          ]);
+          const pi = new Uint32Array([0, 1, 2, 0, 2, 3]);
+          const gpuTex = this.backend.createRawTexture(texDesc);
+          plateEntry = {
+            gpuMesh: {
+              vertexCount: 4,
+              indexCount: 6,
+              indexType: 32,
+              gpuVertexBuffer: this.backend.createBuffer('vertex', pv, 'static'),
+              gpuIndexBuffer: this.backend.createBuffer('index', pi, 'static')
+            },
+            gpuTexture: gpuTex,
+            gpuMaterial: gpuTex ? { diffuse: gpuTex, emissive: gpuTex, emissiveStrength: 1.35 } : null
+          };
+          this._remotePlateCache.set(cacheKey, plateEntry);
+        }
+      }
+      if (plateEntry) {
+        const pm = new Float32Array(16);
+        Mat4.identity(pm);
+        pm[12] = relX; pm[13] = gY + 2.15; pm[14] = relZ;
+        nextItems.push({
+          id: `remote_plate_${ent.objectId}`,
+          name: `${labelText} Nameplate`,
+          gpuMesh: plateEntry.gpuMesh,
+          gpuTexture: plateEntry.gpuTexture,
+          gpuMaterial: plateEntry.gpuMaterial,
+          specLevel: 0.0,
+          specShininess: 1.0,
+          selfIllum: 1.35,
+          modelMatrix: pm,
+          isBillboard: true,
+          billboardAnchor: [relX, gY + 2.15, relZ],
+          isTerrain: false
+        });
+      }
+    }
+
+    const activePhysIds = new Set(nextItems.filter((it) => it.isRemoteEntity).map((it) => it.physEntityId));
+    if (this._registeredRemotePhysIds && this.wasmClient?.updatePhysicsEntityBox) {
+      for (const oldId of this._registeredRemotePhysIds) {
+        if (!activePhysIds.has(oldId)) {
+          this.wasmClient.updatePhysicsEntityBox(oldId, [0, -9999, 0], [0.1, -9998.9, 0.1]);
+        }
+      }
+      this._registeredRemotePhysIds = activePhysIds;
+    }
+
+    this.wasmRemoteItems = nextItems;
+  }
+
+  /**
+   * Binds local WebAssembly CryEngine assets (terrain H32 + CryAnimation skinned character slots + placed world props + CryPhysics)
+   * and enables interactive orbital camera controls & click raycasting directly on the GPU canvas.
+   */
+  setWasmSceneData({
+    terrain = null,
+    terrainTexture = null,
+    terrainGroundY = null,
+    animationSystem = null,
+    worldProps = null,
+    fontNameplateTex = null,
+    audioCatalog = null,
+    cgfMesh = null,
+    texture = null,
+    materialBundle = null
+  } = {}) {
+    this.wasmSceneItems = [];
+    this.wasmTerrainMesh = terrain || this.wasmTerrainMesh;
+    this.wasmAudioCatalog = audioCatalog || this.wasmAudioCatalog;
+    if (!this.wasmCameraInitialized) {
+      this.azimuth = 26.0;
+      this.elevation = 16.0;
+      this.distance = 6.5;
+      this.charPos = [0, 0, 0];
+      this.wasmAutoRotate = true;
+      this.wasmCameraInitialized = true;
+      this._bindWasmOrbitControls();
+    }
+
+    let groundY = Number.isFinite(terrainGroundY) ? terrainGroundY : 0;
+    if (terrain && terrain.vertices && terrain.indices) {
+      const tVertCount = Math.floor(terrain.vertices.length / 8);
+      if (!Number.isFinite(terrainGroundY) && tVertCount > 0) {
+        groundY = terrain.vertices[Math.floor(tVertCount / 2) * 8 + 1] || 0;
+      }
+      this.wasmCharHomeGroundY = groundY;
+      const tModel = new Float32Array(16);
+      Mat4.identity(tModel);
+      this.wasmSceneItems.push({
+        id: 'wasm_terrain',
+        name: terrain.name || 'terrain.h32',
+        vertices: terrain.vertices,
+        indices: terrain.indices,
+        materialDescs: terrainTexture ? { diffuse: terrainTexture } : null,
+        specLevel: 0.08,
+        specShininess: 16.0,
+        selfIllum: 0.0,
+        modelMatrix: tModel,
+        isTerrain: true
+      });
+    }
+
+    if (Array.isArray(worldProps)) {
+      for (const prop of worldProps) {
+        if (!prop?.mesh?.vertices || !prop?.mesh?.indices) continue;
+        this.wasmSceneItems.push({
+          id: prop.id || `wasm_prop_${this.wasmSceneItems.length}`,
+          physEntityId: prop.physEntityId ?? -1,
+          name: prop.label || prop.name || 'prop.cgf',
+          vertices: prop.mesh.vertices,
+          indices: prop.mesh.indices,
+          materialDescs: prop.materialBundle || null,
+          specLevel: prop.materialBundle?.specLevel ?? prop.mesh.material?.specLevel ?? 0.30,
+          specShininess: prop.materialBundle?.specShininess ?? prop.mesh.material?.specShininess ?? 32.0,
+          selfIllum: prop.materialBundle?.selfIllum ?? prop.mesh.material?.selfIllum ?? 0.0,
+          modelMatrix: prop.modelMatrix || Mat4.create(),
+          isProp: true,
+          isTerrain: false
+        });
+      }
+    }
+
+    if (animationSystem && Array.isArray(animationSystem.slots) && animationSystem.slots.length > 0) {
+      this.wasmAnimDuration = animationSystem.duration || 5.0;
+      this.wasmAnimTimeSec = 0.0;
+      this._lastWasmAnimNow = 0;
+
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      for (const sl of animationSystem.slots) {
+        if (!sl?.vertices || !sl?.indices) continue;
+        const b = sl.bounds || [0, groundY, 0, 0, groundY + 2.0, 0];
+        minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]); minZ = Math.min(minZ, b[2]);
+        maxX = Math.max(maxX, b[3]); maxY = Math.max(maxY, b[4]); maxZ = Math.max(maxZ, b[5]);
+        const identityM = new Float32Array(16);
+        Mat4.identity(identityM);
+        this.wasmSceneItems.push({
+          id: `wasm_anim_slot_${sl.slot}`,
+          slotIndex: sl.slot,
+          physEntityId: 100,
+          name: sl.label || sl.name || `slot_${sl.slot}`,
+          vertices: sl.vertices,
+          indices: sl.indices,
+          materialDescs: sl.materialBundle || null,
+          specLevel: sl.materialBundle?.specLevel ?? 0.38,
+          specShininess: sl.materialBundle?.specShininess ?? 42.0,
+          selfIllum: sl.materialBundle?.selfIllum ?? 0.0,
+          modelMatrix: identityM,
+          bufferUsage: 'dynamic',
+          isSkinned: true,
+          isTerrain: false
+        });
+      }
+      this.wasmCharBaseBounds = [minX, minY, minZ, maxX, maxY, maxZ];
+      const charCenterY = Number.isFinite(minY) && Number.isFinite(maxY)
+        ? ((minY + maxY) * 0.5) - 1.17
+        : groundY;
+      this.wasmCharHomeCenterY = charCenterY;
+      this.charPos = [0, charCenterY, 0];
+      this.distance = 6.2;
+    }
+
+    if (fontNameplateTex && fontNameplateTex.width > 0 && fontNameplateTex.height > 0 && fontNameplateTex.rgbaData) {
+      const h = 0.34;
+      const hw = h * (fontNameplateTex.width / Math.max(1, fontNameplateTex.height)) * 0.5;
+      const hh = h * 0.5;
+      const plateVerts = new Float32Array([
+        -hw, -hh, 0,  0, 0, 1,  0, 1,
+         hw, -hh, 0,  0, 0, 1,  1, 1,
+         hw,  hh, 0,  0, 0, 1,  1, 0,
+        -hw,  hh, 0,  0, 0, 1,  0, 0
+      ]);
+      const plateIndices = new Uint32Array([0, 1, 2, 0, 2, 3]);
+      const plateM = new Float32Array(16);
+      Mat4.identity(plateM);
+      plateM[12] = this.charPos[0];
+      plateM[13] = (this.wasmCharBaseBounds ? this.wasmCharBaseBounds[4] : groundY + 1.9) + 0.34;
+      plateM[14] = this.charPos[2];
+      this.wasmSceneItems.push({
+        id: 'wasm_font_nameplate',
+        name: 'CryFont FreeType2 Nameplate',
+        vertices: plateVerts,
+        indices: plateIndices,
+        materialDescs: { diffuse: fontNameplateTex, emissive: fontNameplateTex },
+        specLevel: 0.0,
+        specShininess: 1.0,
+        selfIllum: 1.35,
+        modelMatrix: plateM,
+        isBillboard: true,
+        isTerrain: false
+      });
+    }
+
+    if (cgfMesh && cgfMesh.vertices && cgfMesh.indices) {
+      const b = cgfMesh.bounds || [-1, 0, -1, 1, 2, 1];
+      const cx = (b[0] + b[3]) * 0.5;
+      const minY = b[1];
+      const cz = (b[2] + b[5]) * 0.5;
+      const hasSkinned = Boolean(animationSystem?.slots?.length);
+      const offsetX = hasSkinned ? -2.2 : 0.0;
+      const offsetZ = hasSkinned ? 1.8 : 0.0;
+      const m = new Float32Array(16);
+      Mat4.identity(m);
+      m[12] = offsetX - cx;
+      m[13] = -minY + groundY + (hasSkinned ? 0.05 : 0.6);
+      m[14] = offsetZ - cz;
+
+      if (!hasSkinned) {
+        const spanY = Math.max(1.0, b[4] - b[1]);
+        this.charPos = [0, groundY + 0.6 + spanY * 0.45, 0];
+        this.distance = Math.max(4.5, Math.min(28.0, spanY * 2.2));
+      }
+
+      const matDescs = materialBundle || (texture ? { diffuse: texture } : null);
+      this.wasmSceneItems.push({
+        id: 'wasm_cgf_primary',
+        name: cgfMesh.name || 'model.cgf',
+        vertices: cgfMesh.vertices,
+        indices: cgfMesh.indices,
+        materialDescs: matDescs,
+        specLevel: materialBundle?.specLevel ?? cgfMesh.material?.specLevel ?? 0.35,
+        specShininess: materialBundle?.specShininess ?? cgfMesh.material?.specShininess ?? 36.0,
+        selfIllum: materialBundle?.selfIllum ?? cgfMesh.material?.selfIllum ?? 0.0,
+        modelMatrix: m,
+        isTerrain: false
+      });
+    }
+
+    this._uploadWasmGpuResources();
+  }
+
+  pickWasmWorldAtClientXY(clientX, clientY) {
+    if (!this.canvas || !this.wasmClient) return null;
+    const rect = this.canvas.getBoundingClientRect ? this.canvas.getBoundingClientRect() : { left: 0, top: 0, width: 1280, height: 720 };
+    const width = Math.max(1, rect.width || this.canvas.width || 1280);
+    const height = Math.max(1, rect.height || this.canvas.height || 720);
+    const normX = Math.max(0, Math.min(1, (clientX - (rect.left || 0)) / width));
+    const normY = Math.max(0, Math.min(1, (clientY - (rect.top || 0)) / height));
+    const ndcX = normX * 2.0 - 1.0;
+    const ndcY = 1.0 - normY * 2.0;
+
+    this._updateCameraMatrices(this.canvas.width || width, this.canvas.height || height);
+    const camPos = this.lighting?.cameraPos || [0, 6, 12];
+    const ray = Mat4.unprojectRay(ndcX, ndcY, this.viewProjMatrix, camPos);
+    if (!ray) return null;
+
+    const hit = this.wasmClient.raycastWorld(ray.origin, ray.dir, 300.0);
+    this.lastWasmRaycastHit = hit;
+    if (hit?.hit && this.wasmAudioCatalog?.uiClick && this.soundBridge?.ctx?.state === 'running') {
+      this.wasmClient.playSound2D(this.wasmAudioCatalog.uiClick, 0.7, false);
+    }
+    if (typeof this.onWasmRaycastHit === 'function') {
+      this.onWasmRaycastHit(hit);
+    }
+    return hit;
+  }
+
+  _bindWasmOrbitControls() {
+    if (this._wasmControlsBound || !this.canvas) return;
+    this._wasmControlsBound = true;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    let downX = 0;
+    let downY = 0;
+    let movedPx = 0;
+
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (this.engineMode !== 'WASM_CRYENGINE') return;
+      dragging = true;
+      lastX = downX = e.clientX;
+      lastY = downY = e.clientY;
+      movedPx = 0;
+      this.wasmAutoRotate = false;
+      this.wasmClient?.feedMouseButton?.(e.button, true, (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 16 : 0));
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (this.engineMode !== 'WASM_CRYENGINE') return;
+      const isLocked = typeof document !== 'undefined' && document.pointerLockElement === this.canvas;
+      if (isLocked) {
+        const dx = e.movementX || 0;
+        const dy = e.movementY || 0;
+        this.wasmClient?.feedMouseMove?.(dx, dy, e.clientX, e.clientY);
+        this.azimuth = (this.azimuth - dx * 0.35) % 360.0;
+        this.elevation = Math.max(-25.0, Math.min(82.0, this.elevation + dy * 0.25));
+        return;
+      }
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      movedPx = Math.max(movedPx, Math.hypot(e.clientX - downX, e.clientY - downY));
+      lastX = e.clientX;
+      lastY = e.clientY;
+      this.wasmClient?.feedMouseMove?.(dx, dy, e.clientX, e.clientY);
+      this.azimuth = (this.azimuth - dx * 0.45) % 360.0;
+      this.elevation = Math.max(-25.0, Math.min(82.0, this.elevation + dy * 0.35));
+    });
+    window.addEventListener('mouseup', (e) => {
+      const wasDragging = dragging;
+      dragging = false;
+      this.wasmClient?.feedMouseButton?.(e.button, false, 0);
+      if (wasDragging && this.engineMode === 'WASM_CRYENGINE' && movedPx < 6 && !this.isEventOverUIElement(e)) {
+        this.pickWasmWorldAtClientXY(e.clientX, e.clientY);
+      }
+    });
+    this.canvas.addEventListener('wheel', (e) => {
+      if (this.engineMode !== 'WASM_CRYENGINE') return;
+      e.preventDefault();
+      this.wasmClient?.feedMouseWheel?.(e.deltaY);
+      this.distance = Math.max(2.0, Math.min(90.0, this.distance + e.deltaY * 0.01));
+    }, { passive: false });
+  }
+
+  _uploadWasmGpuResources() {
+    if (!this.backend || !Array.isArray(this.wasmSceneItems)) return;
+    let totalVerts = 0;
+    const uploadTex = (desc) => (desc && typeof this.backend.createRawTexture === 'function')
+      ? this.backend.createRawTexture(desc)
+      : null;
+
+    for (const item of this.wasmSceneItems) {
+      try {
+        const gpuVertexBuffer = this.backend.createBuffer('vertex', item.vertices, item.bufferUsage || 'static');
+        const gpuIndexBuffer = this.backend.createBuffer('index', item.indices, 'static');
+        item.gpuMesh = {
+          vertexCount: Math.floor(item.vertices.length / 8),
+          indexCount: item.indices.length,
+          indexType: 32,
+          gpuVertexBuffer,
+          gpuIndexBuffer
+        };
+        const md = item.materialDescs || {};
+        const diffuse = uploadTex(md.diffuse || item.textureDesc);
+        const normal = uploadTex(md.normal);
+        const specular = uploadTex(md.specular);
+        const emissive = uploadTex(md.emissive);
+        item.gpuTexture = diffuse;
+        item.gpuMaterial = (diffuse || normal || specular || emissive)
+          ? {
+              diffuse,
+              normal,
+              specular,
+              emissive,
+              normalStrength: item.isTerrain ? 0.5 : 0.9,
+              emissiveStrength: item.selfIllum > 0 ? item.selfIllum : 0.75
+            }
+          : null;
+        totalVerts += item.gpuMesh.vertexCount;
+      } catch (err) {
+        console.warn(`[AionScene] WASM GPU upload error for ${item.name}:`, err?.message || err);
+      }
+    }
+    this.metrics.vertexCount = totalVerts;
   }
 
   pauseRendering() {
@@ -1380,10 +1919,35 @@ export class AionScene {
     if (dtSec <= 0) return;
     dtSec = Math.min(dtSec, 1.0);
 
-    // 1. Keyboard WASD movement when focused
-    let moveX = 0;
-    let moveZ = 0;
-    if (this.hasInputFocus()) {
+    // 0. Poll CryInput + Gamepad state in WASM_CRYENGINE mode
+    let wasmInputState = null;
+    if (this.engineMode === 'WASM_CRYENGINE' && this.wasmClient && this.wasmClient.initialized) {
+      try {
+        const pads = typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : null;
+        const gp = pads ? pads[0] : null;
+        if (gp && gp.axes) {
+          let btnMask = 0;
+          if (gp.buttons) {
+            for (let b = 0; b < Math.min(16, gp.buttons.length); b++) {
+              if (gp.buttons[b]?.pressed) btnMask |= (1 << b);
+            }
+          }
+          this.wasmClient.feedGamepadState(gp.axes[0] || 0, gp.axes[1] || 0, gp.axes[2] || 0, gp.axes[3] || 0, btnMask);
+        }
+      } catch {}
+      wasmInputState = this.wasmClient.updateInput(this.hasInputFocus());
+      if (wasmInputState.summary !== this.lastWasmInputState?.summary) {
+        this.lastWasmInputState = wasmInputState;
+        if (typeof this.onWasmInputState === 'function') this.onWasmInputState(wasmInputState);
+      } else {
+        this.lastWasmInputState = wasmInputState;
+      }
+    }
+
+    // 1. Keyboard WASD + Gamepad movement when focused
+    let moveX = wasmInputState ? wasmInputState.moveX : 0;
+    let moveZ = wasmInputState ? wasmInputState.moveZ : 0;
+    if (this.hasInputFocus() && moveX === 0 && moveZ === 0) {
       if (this.activeKeys.has('KeyW') || this.activeKeys.has('ArrowUp')) moveZ -= 1;
       if (this.activeKeys.has('KeyS') || this.activeKeys.has('ArrowDown')) moveZ += 1;
       if (this.activeKeys.has('KeyA') || this.activeKeys.has('ArrowLeft')) moveX -= 1;
@@ -1391,6 +1955,7 @@ export class AionScene {
     }
 
     if (moveX !== 0 || moveZ !== 0) {
+      this.wasmAutoRotate = false;
       const azRad = this.azimuth * (Math.PI / 180.0);
       const forwardX = -Math.sin(azRad);
       const forwardZ = -Math.cos(azRad);
@@ -1404,8 +1969,31 @@ export class AionScene {
 
       this.charPos[0] = Math.max(-240, Math.min(240, this.charPos[0] + (worldDx / len) * step));
       this.charPos[2] = Math.max(-240, Math.min(240, this.charPos[2] + (worldDz / len) * step));
-      this.charPos[1] = this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
+      if (this.engineMode === 'WASM_CRYENGINE' && this.wasmTerrainMesh) {
+        const gY = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, this.charPos[0], this.charPos[2]);
+        const deltaGround = gY - this.wasmCharHomeGroundY;
+        this.charPos[1] = this.wasmCharHomeCenterY + deltaGround;
+      } else {
+        this.charPos[1] = this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
+      }
       this.charRotY = Math.atan2(worldDx, worldDz);
+
+      if (this.engineMode === 'WASM_CRYENGINE' && this.wasmCharBaseBounds) {
+        const dy = this.charPos[1] - this.wasmCharHomeCenterY;
+        const b = this.wasmCharBaseBounds;
+        this.wasmClient.updatePhysicsEntityBox(
+          100,
+          [b[0] + this.charPos[0] - 0.15, b[1] + dy, b[2] + this.charPos[2] - 0.15],
+          [b[3] + this.charPos[0] + 0.15, b[4] + dy + 0.05, b[5] + this.charPos[2] + 0.15]
+        );
+      }
+      const nowMoveMs = performance.now();
+      if (typeof this.onWasmPlayerMoved === 'function' && (nowMoveMs - (this._lastNetMoveSentMs || 0)) >= 250) {
+        this._lastNetMoveSentMs = nowMoveMs;
+        const orig = this.wasmWorldOrigin || { x: 0, y: 0, z: 0 };
+        const aionHeading = Math.round((((this.charRotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
+        this.onWasmPlayerMoved(orig.x + this.charPos[0], orig.y + this.charPos[2], orig.z + (this.charPos[1] - this.wasmCharHomeCenterY), aionHeading);
+      }
       return;
     }
 
@@ -1505,6 +2093,113 @@ export class AionScene {
     this._syncCanvasResolution(false);
     const width = this.canvas.width;
     const height = this.canvas.height;
+
+    if (this.engineMode === 'WASM_CRYENGINE') {
+      if (this.wasmAutoRotate) {
+        this.azimuth = (this.azimuth + 0.14) % 360.0;
+      }
+      const animNow = performance.now();
+      const animDt = this._lastWasmAnimNow > 0 ? Math.min(0.1, (animNow - this._lastWasmAnimNow) * 0.001) : 0.0;
+      this._lastWasmAnimNow = animNow;
+      if (this.wasmClient && this.wasmAnimEnabled && this.wasmSceneItems?.some((it) => it.isSkinned)) {
+        const dur = Math.max(0.05, this.wasmAnimDuration || 5.0);
+        this.wasmAnimTimeSec = (this.wasmAnimTimeSec + animDt) % dur;
+        this.wasmClient.updateAnimation(this.wasmAnimTimeSec);
+        if (typeof this.backend.updateBuffer === 'function') {
+          for (let i = 0; i < this.wasmSceneItems.length; i++) {
+            const it = this.wasmSceneItems[i];
+            if (!it.isSkinned || !it.gpuMesh?.gpuVertexBuffer) continue;
+            const vView = this.wasmClient.getSlotVerticesView(it.slotIndex);
+            if (vView) {
+              this.backend.updateBuffer(it.gpuMesh.gpuVertexBuffer, vView, 0, 'vertex');
+            }
+          }
+        }
+      }
+      this._updateCameraMatrices(width, height);
+      if (this.wasmClient && this.soundBridge) {
+        const eye = this.lighting?.cameraPos || [0, 6, 12];
+        const fx = this.target[0] - eye[0];
+        const fy = this.target[1] - eye[1];
+        const fz = this.target[2] - eye[2];
+        const fLen = Math.hypot(fx, fy, fz) || 1.0;
+        this.wasmClient.setAudioListener(eye, [fx / fLen, fy / fLen, fz / fLen], [0, 1, 0]);
+        this.soundBridge.drainWasmCommands();
+      }
+      this.backend.beginFrame([0.04, 0.07, 0.12, 1.0], 1.0);
+
+      const wasmLighting = this.lighting || {
+        sunDir: [0.45, 0.78, 0.42],
+        sunColor: [1.18, 1.12, 1.02],
+        ambientColor: [0.36, 0.42, 0.54],
+        fogColor: [0.05, 0.09, 0.16],
+        fogDensity: 0.0022,
+        cameraPos: [0, 6, 12],
+        specularStrength: 0.35,
+        shininess: 48.0,
+        gamma: 2.2
+      };
+
+      const renderLists = [this.wasmSceneItems || [], this.wasmRemoteItems || []];
+      const dyChar = this.wasmCharHomeCenterY ? (this.charPos[1] - this.wasmCharHomeCenterY) : 0;
+      const yawC = Math.cos(this.charRotY || 0);
+      const yawS = Math.sin(this.charRotY || 0);
+      const eyeCam = this.lighting?.cameraPos || [0, 6, 12];
+      const billYaw = Math.atan2(eyeCam[0] - this.charPos[0], eyeCam[2] - this.charPos[2]);
+      const bC = Math.cos(billYaw);
+      const bS = Math.sin(billYaw);
+
+      let totalDrawCalls = 0;
+      for (const items of renderLists) {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (!item.gpuMesh) continue;
+          if (item.isSkinned) {
+            const m = item.modelMatrix;
+            m[0] = yawC;  m[1] = 0; m[2] = -yawS; m[3] = 0;
+            m[4] = 0;     m[5] = 1; m[6] = 0;     m[7] = 0;
+            m[8] = yawS;  m[9] = 0; m[10] = yawC; m[11] = 0;
+            m[12] = this.charPos[0]; m[13] = dyChar; m[14] = this.charPos[2]; m[15] = 1;
+          } else if (item.isBillboard) {
+            const m = item.modelMatrix;
+            if (Array.isArray(item.billboardAnchor)) {
+              const ax = item.billboardAnchor[0], ay = item.billboardAnchor[1], az = item.billboardAnchor[2];
+              const rYaw = Math.atan2(eyeCam[0] - ax, eyeCam[2] - az);
+              const rc = Math.cos(rYaw), rs = Math.sin(rYaw);
+              m[0] = rc;  m[1] = 0; m[2] = -rs; m[3] = 0;
+              m[4] = 0;   m[5] = 1; m[6] = 0;   m[7] = 0;
+              m[8] = rs;  m[9] = 0; m[10] = rc; m[11] = 0;
+              m[12] = ax; m[13] = ay; m[14] = az; m[15] = 1;
+            } else {
+              m[0] = bC;  m[1] = 0; m[2] = -bS; m[3] = 0;
+              m[4] = 0;   m[5] = 1; m[6] = 0;   m[7] = 0;
+              m[8] = bS;  m[9] = 0; m[10] = bC; m[11] = 0;
+              m[12] = this.charPos[0];
+              m[13] = (this.wasmCharBaseBounds ? this.wasmCharBaseBounds[4] : 2.0) + dyChar + 0.34;
+              m[14] = this.charPos[2];
+              m[15] = 1;
+            }
+          }
+          this.backend.drawIndexed(
+            item.gpuMesh,
+            item.modelMatrix,
+            this.viewProjMatrix,
+            {
+              ...wasmLighting,
+              specularStrength: item.specLevel ?? wasmLighting.specularStrength ?? 0.32,
+              shininess: item.specShininess ?? wasmLighting.shininess ?? 36.0,
+              emissiveStrength: item.selfIllum ?? 0.75,
+              hasTexture: item.gpuTexture ? 1.0 : 0.0
+            },
+            item.gpuMaterial || item.gpuTexture || null
+          );
+          totalDrawCalls++;
+        }
+      }
+      this.metrics.drawCalls = totalDrawCalls;
+      this.backend.endFrame();
+      return;
+    }
 
     // Authentic game frame presentation on pure black backdrop (no white borders, no fake sky)
     this.backend.beginFrame([0.0, 0.0, 0.0, 1.0]);

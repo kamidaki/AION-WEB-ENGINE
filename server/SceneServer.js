@@ -6,10 +6,12 @@
 import { WebSocketServer } from 'ws';
 
 export class SceneServer {
-  constructor(httpServer, sessionManager, hostEngine = null) {
+  constructor(httpServer, sessionManager, hostEngine = null, options = {}) {
     this.sessionManager = sessionManager;
     this.hostEngine = hostEngine;
-    this.wss = new WebSocketServer({ server: httpServer, path: '/ws/scene' });
+    this.wss = options.noServer
+      ? new WebSocketServer({ noServer: true })
+      : new WebSocketServer({ server: httpServer, path: '/ws/scene' });
     this.clients = new Map(); // ws -> clientState
     this.sessionClients = new Map(); // sessionId -> clientState
     this.frameSequence = 0;
@@ -203,9 +205,12 @@ export class SceneServer {
       if (!clientState.isAfk) {
         clientState.lastInputTime = Date.now();
       }
-      const allAfk = Array.from(this.clients.values()).every((c) => c.isAfk);
+      const hasMultiWorkers = (this.hostEngine?.workers?.size || 0) > 1;
+      const shouldMuteTarget = hasMultiWorkers
+        ? clientState.isAfk
+        : Array.from(this.clients.values()).every((c) => c.isAfk);
       if (this.hostEngine && typeof this.hostEngine.setAudioMuted === 'function') {
-        this.hostEngine.setAudioMuted(allAfk);
+        this.hostEngine.setAudioMuted(shouldMuteTarget, clientState.sessionId);
       }
       if (clientState.ws && clientState.ws.readyState === clientState.ws.OPEN) {
         try {
@@ -213,7 +218,7 @@ export class SceneServer {
             type: 'AFK_STATE_SYNC',
             sessionId: clientState.sessionId,
             isAfk: clientState.isAfk,
-            audioMuted: allAfk
+            audioMuted: shouldMuteTarget
           }));
         } catch {}
       }

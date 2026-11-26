@@ -45,7 +45,15 @@ uniform float uSpecularStrength;
 uniform float uShininess;
 uniform float uGamma;
 uniform sampler2D uSampler;
+uniform sampler2D uNormalMap;
+uniform sampler2D uSpecularMap;
+uniform sampler2D uEmissiveMap;
 uniform int uHasTexture;
+uniform int uHasNormalMap;
+uniform int uHasSpecularMap;
+uniform int uHasEmissiveMap;
+uniform float uNormalStrength;
+uniform float uEmissiveStrength;
 
 out vec4 fragColor;
 
@@ -59,14 +67,14 @@ vec3 acesToneMap(vec3 x) {
 }
 
 void main() {
-  // Micro-surface normal perturbation matching WebGPU dpdx/dpdy
+  // Micro-surface normal perturbation + optional _ddn.dds tangent-space normal map via cotangent frame
   vec3 dPdx = dFdx(vWorldPos);
   vec3 dPdy = dFdy(vWorldPos);
+  vec2 dUVdx = dFdx(vUV);
+  vec2 dUVdy = dFdy(vUV);
+  vec3 baseN = normalize(vWorldNormal);
   vec3 geoN = normalize(cross(dPdx, dPdy));
-  vec3 N = normalize(mix(vWorldNormal, geoN, 0.12));
-  vec3 L = normalize(uSunDir);
-  vec3 V = normalize(uCameraPos - vWorldPos);
-  vec3 H = normalize(L + V);
+  vec3 N = normalize(mix(baseN, geoN, 0.08));
 
   vec4 texColor = vec4(0.78, 0.75, 0.68, 1.0);
   if (uHasTexture > 0) {
@@ -77,6 +85,20 @@ void main() {
       return;
     }
   }
+
+  if (uHasNormalMap > 0) {
+    vec3 r2perp = cross(dPdy, baseN);
+    vec3 r1perp = cross(baseN, dPdx);
+    vec3 T = r2perp * dUVdx.x + r1perp * dUVdy.x;
+    vec3 B = r2perp * dUVdx.y + r1perp * dUVdy.y;
+    float invmax = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-6));
+    vec3 nMap = texture(uNormalMap, vUV).xyz * 2.0 - vec3(1.0);
+    N = normalize(baseN + (T * (nMap.x * invmax) + B * (nMap.y * invmax)) * max(uNormalStrength, 0.65));
+  }
+
+  vec3 L = normalize(uSunDir);
+  vec3 V = normalize(uCameraPos - vWorldPos);
+  vec3 H = normalize(L + V);
 
   // Convert sRGB texture sample to linear space
   vec3 baseLinear = pow(max(texColor.rgb, vec3(0.0)), vec3(2.2));
@@ -94,13 +116,23 @@ void main() {
   float aoFactor = clamp(0.72 + 0.28 * N.y, 0.45, 1.0);
   vec3 ambient = mix(groundBounce, skyAmbient, hemiFactor) * aoFactor;
 
-  // Blinn-Phong Specular Reflection
+  // Blinn-Phong Specular Reflection + optional _sp.dds Specular Map
   float specStrength = max(uSpecularStrength, 0.22);
-  float shininess = max(uShininess, 32.0);
+  if (uHasSpecularMap > 0) {
+    vec3 spTex = texture(uSpecularMap, vUV).rgb;
+    float spLuma = dot(spTex, vec3(0.299, 0.587, 0.114));
+    specStrength *= (0.25 + spLuma * 1.8);
+  }
+  float shininess = max(uShininess, 24.0);
   float specTerm = pow(max(dot(N, H), 0.0), shininess) * specStrength * shadowFactor;
   vec3 specular = uSunColor * specTerm;
 
-  vec3 litLinear = (ambient + diffuse) * baseLinear + specular * 0.35;
+  vec3 emissive = vec3(0.0);
+  if (uHasEmissiveMap > 0) {
+    emissive = pow(max(texture(uEmissiveMap, vUV).rgb, vec3(0.0)), vec3(2.2)) * max(uEmissiveStrength, 0.65);
+  }
+
+  vec3 litLinear = (ambient + diffuse) * baseLinear + specular * 0.35 + emissive;
 
   // CryEngine Atmospheric Distance Fog
   float dist = length(vWorldPos - uCameraPos);
@@ -126,6 +158,7 @@ export class WebGL2Backend extends IRenderBackend {
     this.uniforms = {};
     this.dummyTexture = null;
     this.extAnisotropic = null;
+    this.extS3tc = null;
     this.maxAnisotropy = 1;
     this.allocatedBuffers = new Set();
     this.allocatedTextures = new Set();
@@ -172,6 +205,7 @@ export class WebGL2Backend extends IRenderBackend {
     const extS3tc = typeof gl.getExtension === 'function'
       ? (gl.getExtension('WEBGL_compressed_texture_s3tc') || gl.getExtension('WEBKIT_WEBGL_compressed_texture_s3tc'))
       : null;
+    this.extS3tc = extS3tc;
     const extFloat = typeof gl.getExtension === 'function'
       ? gl.getExtension('EXT_color_buffer_float')
       : null;
@@ -251,15 +285,29 @@ export class WebGL2Backend extends IRenderBackend {
       uShininess: gl.getUniformLocation(this.program, 'uShininess'),
       uGamma: gl.getUniformLocation(this.program, 'uGamma'),
       uSampler: gl.getUniformLocation(this.program, 'uSampler'),
-      uHasTexture: gl.getUniformLocation(this.program, 'uHasTexture')
+      uNormalMap: gl.getUniformLocation(this.program, 'uNormalMap'),
+      uSpecularMap: gl.getUniformLocation(this.program, 'uSpecularMap'),
+      uEmissiveMap: gl.getUniformLocation(this.program, 'uEmissiveMap'),
+      uHasTexture: gl.getUniformLocation(this.program, 'uHasTexture'),
+      uHasNormalMap: gl.getUniformLocation(this.program, 'uHasNormalMap'),
+      uHasSpecularMap: gl.getUniformLocation(this.program, 'uHasSpecularMap'),
+      uHasEmissiveMap: gl.getUniformLocation(this.program, 'uHasEmissiveMap'),
+      uNormalStrength: gl.getUniformLocation(this.program, 'uNormalStrength'),
+      uEmissiveStrength: gl.getUniformLocation(this.program, 'uEmissiveStrength')
     };
   }
 
   _createDummyTexture() {
     const gl = this.gl;
-    this.dummyTexture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.dummyTexture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    const mk = (rgba) => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(rgba));
+      return t;
+    };
+    this.dummyTexture = mk([255, 255, 255, 255]);
+    this.dummyNormalTexture = mk([128, 128, 255, 255]);
+    this.dummyBlackTexture = mk([0, 0, 0, 255]);
   }
 
   createBuffer(type, data, usage) {
@@ -267,9 +315,17 @@ export class WebGL2Backend extends IRenderBackend {
     const buffer = gl.createBuffer();
     const target = type === 'vertex' ? gl.ARRAY_BUFFER : gl.ELEMENT_ARRAY_BUFFER;
     gl.bindBuffer(target, buffer);
-    gl.bufferData(target, data, gl.STATIC_DRAW);
+    gl.bufferData(target, data, usage === 'dynamic' ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     this.allocatedBuffers.add(buffer);
     return buffer;
+  }
+
+  updateBuffer(buffer, data, offsetBytes = 0, type = 'vertex') {
+    if (this.disposed || !this.gl || !buffer || !data) return;
+    const gl = this.gl;
+    const target = type === 'index' ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
+    gl.bindBuffer(target, buffer);
+    gl.bufferSubData(target, offsetBytes, data);
   }
 
   createTexture(image) {
@@ -362,15 +418,46 @@ export class WebGL2Backend extends IRenderBackend {
       gl.uniform1f(this.uniforms.uGamma, lighting.gamma ?? 2.2);
     }
 
+    const isMatBundle = Boolean(
+      texture &&
+      typeof texture === 'object' &&
+      ('diffuse' in texture || 'normal' in texture || 'specular' in texture || 'emissive' in texture)
+    );
+    const diffuseTex = isMatBundle ? (texture.diffuse || null) : texture;
+    const normalTex = isMatBundle ? (texture.normal || null) : null;
+    const specularTex = isMatBundle ? (texture.specular || null) : null;
+    const emissiveTex = isMatBundle ? (texture.emissive || null) : null;
+
     gl.activeTexture(gl.TEXTURE0);
-    if (texture) {
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniform1i(this.uniforms.uHasTexture, texture._isLiveStream ? 2 : 1);
+    if (diffuseTex) {
+      gl.bindTexture(gl.TEXTURE_2D, diffuseTex);
+      gl.uniform1i(this.uniforms.uHasTexture, diffuseTex._isLiveStream ? 2 : 1);
     } else {
       gl.bindTexture(gl.TEXTURE_2D, this.dummyTexture);
       gl.uniform1i(this.uniforms.uHasTexture, 0);
     }
     gl.uniform1i(this.uniforms.uSampler, 0);
+
+    if (this.uniforms.uNormalMap) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, normalTex || this.dummyNormalTexture || this.dummyTexture);
+      gl.uniform1i(this.uniforms.uNormalMap, 1);
+      gl.uniform1i(this.uniforms.uHasNormalMap, normalTex ? 1 : 0);
+      gl.uniform1f(this.uniforms.uNormalStrength, (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85);
+    }
+    if (this.uniforms.uSpecularMap) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, specularTex || this.dummyTexture);
+      gl.uniform1i(this.uniforms.uSpecularMap, 2);
+      gl.uniform1i(this.uniforms.uHasSpecularMap, specularTex ? 1 : 0);
+    }
+    if (this.uniforms.uEmissiveMap) {
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, emissiveTex || this.dummyBlackTexture || this.dummyTexture);
+      gl.uniform1i(this.uniforms.uEmissiveMap, 3);
+      gl.uniform1i(this.uniforms.uHasEmissiveMap, emissiveTex ? 1 : 0);
+      gl.uniform1f(this.uniforms.uEmissiveStrength, (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.85);
+    }
 
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.gpuVertexBuffer);
     gl.enableVertexAttribArray(0);

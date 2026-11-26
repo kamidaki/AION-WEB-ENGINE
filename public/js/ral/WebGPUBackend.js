@@ -12,13 +12,18 @@ struct Uniforms {
   sunColor: vec4<f32>,
   ambientColor: vec4<f32>,
   fogColor: vec4<f32>,
-  params: vec4<f32>,     // x: fogDensity, y: hasTexture, z: specularStrength, w: shininess
-  cameraPos: vec4<f32>   // xyz: cameraPos, w: gamma
+  params: vec4<f32>,          // x: fogDensity, y: hasTexture, z: specularStrength, w: shininess
+  cameraPos: vec4<f32>,       // xyz: cameraPos, w: gamma
+  materialParams: vec4<f32>,  // x: normalStrength, y: specularMapGain, z: emissiveStrength, w: reserved
+  materialFlags: vec4<f32>    // x: hasNormalMap, y: hasSpecularMap, z: hasEmissiveMap, w: diffuseGain
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var s_sampler: sampler;
 @group(0) @binding(2) var t_diffuse: texture_2d<f32>;
+@group(0) @binding(3) var t_normal: texture_2d<f32>;
+@group(0) @binding(4) var t_specular: texture_2d<f32>;
+@group(0) @binding(5) var t_emissive: texture_2d<f32>;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -55,26 +60,46 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-  // Micro-surface normal detail via screen-space derivatives + world normal
+  // Micro-surface normal detail + optional tangent-space _ddn.dds normal mapping via screen-space cotangent frame
   let dPdx = dpdx(in.worldPos);
   let dPdy = dpdy(in.worldPos);
+  let dUVdx = dpdx(in.uv);
+  let dUVdy = dpdy(in.uv);
+  let baseN = normalize(in.worldNormal);
   let geoN = normalize(cross(dPdx, dPdy));
-  let N = normalize(mix(in.worldNormal, geoN, 0.12));
+  var N = normalize(mix(baseN, geoN, 0.08));
+
+  let texColor = select(
+    vec4<f32>(0.78, 0.75, 0.68, 1.0),
+    textureSample(t_diffuse, s_sampler, in.uv),
+    u.params.y > 0.5
+  );
+  let normSample = textureSample(t_normal, s_sampler, in.uv).xyz;
+  let specSample = textureSample(t_specular, s_sampler, in.uv).rgb;
+  let illumSample = textureSample(t_emissive, s_sampler, in.uv).rgb;
+
+  if (u.params.y > 1.5) {
+    // Live native stream frame passthrough (already tone-mapped by CryEngine D3D9)
+    return vec4<f32>(texColor.rgb, 1.0);
+  }
+
+  if (u.materialFlags.x > 0.5) {
+    let r2perp = cross(dPdy, baseN);
+    let r1perp = cross(baseN, dPdx);
+    let T = r2perp * dUVdx.x + r1perp * dUVdy.x;
+    let B = r2perp * dUVdx.y + r1perp * dUVdy.y;
+    let invmax = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-6));
+    let nMap = normSample * 2.0 - vec3<f32>(1.0);
+    let nStr = max(u.materialParams.x, 0.65);
+    N = normalize(baseN + (T * (nMap.x * invmax) + B * (nMap.y * invmax)) * nStr);
+  }
+
   let L = normalize(u.sunDir.xyz);
   let V = normalize(u.cameraPos.xyz - in.worldPos);
   let H = normalize(L + V);
 
-  var texColor = vec4<f32>(0.78, 0.75, 0.68, 1.0);
-  if (u.params.y > 0.5) {
-    texColor = textureSample(t_diffuse, s_sampler, in.uv);
-    if (u.params.y > 1.5) {
-      // Live native stream frame passthrough (already tone-mapped by CryEngine D3D9)
-      return vec4<f32>(texColor.rgb, 1.0);
-    }
-  }
-
   // Convert sRGB texture sample to linear space for physically consistent lighting
-  let baseLinear = pow(max(texColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+  let baseLinear = pow(max(texColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)) * max(u.materialFlags.w, 1.0);
 
   // CryEngine 1 Outdoor Half-Lambert Wrap Diffuse + Self-Shadowing Slope Attenuation
   let rawNdotL = dot(N, L);
@@ -89,13 +114,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let aoFactor = clamp(0.72 + 0.28 * N.y, 0.45, 1.0);
   let ambient = mix(groundBounce, skyAmbient, hemiFactor) * aoFactor;
 
-  // Blinn-Phong Specular Reflection + Fresnel Rim
-  let specStrength = max(u.params.z, 0.22);
-  let shininess = max(u.params.w, 32.0);
+  // Blinn-Phong Specular Reflection + optional _sp.dds Specular Map Modulation
+  var specStrength = max(u.params.z, 0.22);
+  if (u.materialFlags.y > 0.5) {
+    let specLuma = dot(specSample, vec3<f32>(0.299, 0.587, 0.114));
+    specStrength = specStrength * (0.25 + specLuma * max(u.materialParams.y, 1.8));
+  }
+  let shininess = max(u.params.w, 24.0);
   let specTerm = pow(max(dot(N, H), 0.0), shininess) * specStrength * shadowFactor;
   let specular = u.sunColor.rgb * specTerm;
 
-  var litLinear = (ambient + diffuse) * baseLinear + specular * 0.35;
+  var emissive = vec3<f32>(0.0);
+  if (u.materialFlags.z > 0.5) {
+    emissive = pow(max(illumSample, vec3<f32>(0.0)), vec3<f32>(2.2)) * max(u.materialParams.z, 0.65);
+  }
+
+  var litLinear = (ambient + diffuse) * baseLinear + specular * 0.35 + emissive;
 
   // CryEngine Atmospheric Distance & Height Fog
   let dist = length(in.worldPos - u.cameraPos.xyz);
@@ -295,19 +329,26 @@ export class WebGPUBackend extends IRenderBackend {
   }
 
   _createDummyTexture() {
-    this.dummyTexture = this.device.createTexture({
-      size: [1, 1],
-      format: 'rgba8unorm',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
-    });
-    const whitePixel = new Uint8Array([255, 255, 255, 255]);
-    this.device.queue.writeTexture(
-      { texture: this.dummyTexture },
-      whitePixel,
-      { bytesPerRow: 4 },
-      [1, 1]
-    );
+    const mk1x1 = (rgba) => {
+      const tex = this.device.createTexture({
+        size: [1, 1, 1],
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+      });
+      this.device.queue.writeTexture(
+        { texture: tex },
+        new Uint8Array(rgba),
+        { bytesPerRow: 4, rowsPerImage: 1 },
+        [1, 1, 1]
+      );
+      return tex;
+    };
+    this.dummyTexture = mk1x1([255, 255, 255, 255]);
     this.dummyTextureView = this.dummyTexture.createView();
+    this.dummyNormalTexture = mk1x1([128, 128, 255, 255]);
+    this.dummyNormalView = this.dummyNormalTexture.createView();
+    this.dummyBlackTexture = mk1x1([0, 0, 0, 255]);
+    this.dummyBlackView = this.dummyBlackTexture.createView();
   }
 
   createBuffer(type, data, usage) {
@@ -330,6 +371,11 @@ export class WebGPUBackend extends IRenderBackend {
     }
     buffer.unmap();
     return buffer;
+  }
+
+  updateBuffer(buffer, data, offsetBytes = 0) {
+    if (this.disposed || !this.device || !buffer || !data) return;
+    this.device.queue.writeBuffer(buffer, offsetBytes, data);
   }
 
   createTexture(image) {
@@ -461,9 +507,19 @@ export class WebGPUBackend extends IRenderBackend {
     uData[46] = lighting.fogColor[2];
     uData[47] = 1.0;
 
+    const isMatBundle = Boolean(
+      texture &&
+      typeof texture === 'object' &&
+      ('diffuse' in texture || 'normal' in texture || 'specular' in texture || 'emissive' in texture)
+    );
+    const diffuseTex = isMatBundle ? (texture.diffuse || null) : texture;
+    const normalTex = isMatBundle ? (texture.normal || null) : null;
+    const specularTex = isMatBundle ? (texture.specular || null) : null;
+    const emissiveTex = isMatBundle ? (texture.emissive || null) : null;
+
     // params (x: fogDensity, y: hasTexture [1=3D texture, 2=live stream], z: specularStrength, w: shininess)
     uData[48] = lighting.fogDensity;
-    uData[49] = texture ? (texture._isLiveStream ? 2.0 : 1.0) : 0.0;
+    uData[49] = diffuseTex ? (diffuseTex._isLiveStream ? 2.0 : 1.0) : 0.0;
     uData[50] = lighting.specularStrength ?? 0.28;
     uData[51] = lighting.shininess ?? 36.0;
 
@@ -474,18 +530,38 @@ export class WebGPUBackend extends IRenderBackend {
     uData[54] = camPos[2];
     uData[55] = lighting.gamma ?? 2.2;
 
+    // materialParams (x: normalStrength, y: specularMapGain, z: emissiveStrength, w: 0)
+    uData[56] = (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85;
+    uData[57] = (isMatBundle && Number.isFinite(texture.specularGain)) ? texture.specularGain : 1.8;
+    uData[58] = (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : (lighting.emissiveStrength ?? 0.85);
+    uData[59] = 0.0;
+
+    // materialFlags (x: hasNormal, y: hasSpecular, z: hasEmissive, w: diffuseGain)
+    uData[60] = normalTex ? 1.0 : 0.0;
+    uData[61] = specularTex ? 1.0 : 0.0;
+    uData[62] = emissiveTex ? 1.0 : 0.0;
+    uData[63] = 1.0;
+
     this.device.queue.writeBuffer(this.uniformBuffer, byteOffset, uData);
 
-    const texView = texture
-      ? (texture._cachedView || (texture._cachedView = texture.createView()))
-      : (this.dummyTextureView || this.dummyTexture.createView());
+    const viewOf = (tex, fallbackView) => tex
+      ? (tex._cachedView || (tex._cachedView = tex.createView()))
+      : fallbackView;
+
+    const texView = viewOf(diffuseTex, this.dummyTextureView || this.dummyTexture.createView());
+    const normView = viewOf(normalTex, this.dummyNormalView || this.dummyTextureView || this.dummyTexture.createView());
+    const specView = viewOf(specularTex, this.dummyTextureView || this.dummyTexture.createView());
+    const illumView = viewOf(emissiveTex, this.dummyBlackView || this.dummyTextureView || this.dummyTexture.createView());
 
     const bindGroup = this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.uniformBuffer, offset: byteOffset, size: UNIFORM_STRIDE } },
         { binding: 1, resource: this.defaultSampler },
-        { binding: 2, resource: texView }
+        { binding: 2, resource: texView },
+        { binding: 3, resource: normView },
+        { binding: 4, resource: specView },
+        { binding: 5, resource: illumView }
       ]
     });
 

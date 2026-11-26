@@ -10,10 +10,13 @@ import { WebGPUBackend } from './ral/WebGPUBackend.js';
 import { WebGL2Backend } from './ral/WebGL2Backend.js';
 import { ClientSession } from './security/ClientSession.js';
 import { AssetCache } from './storage/AssetCache.js';
-import { AionScene } from './scene/AionScene.js';
+import { AionScene } from './scene/AionScene.js?v=phase5';
 import { installClientProtection } from './security/ClientProtection.js';
 import { ConnectionMonitor } from './net/ConnectionMonitor.js';
 import { MobileControls } from './ui/MobileControls.js';
+import { CryEngineWasmClient } from './wasm/CryEngineWasmClient.js?v=phase5';
+import { AionProtocolClient } from './net/AionProtocolClient.js?v=phase5';
+import { AionGameUiOverlay } from './ui/AionGameUiOverlay.js?v=phase5';
 
 class AionApp {
   constructor() {
@@ -26,6 +29,8 @@ class AionApp {
     this.scene = null;
     this.assets = null;
     this.mobileControls = null;
+    this.wasmClient = null;
+    this.wasmSceneState = null;
 
     // Minimal Loading Screen DOM Elements (Requirement 1)
     this.loadingScreen = document.getElementById('loading-screen');
@@ -89,7 +94,7 @@ class AionApp {
       statusEndpoint: '/api/game/status',
       onDisconnect: (reason) => {
         console.warn('[AionApp] Disconnect hook triggered:', reason);
-        if (this.scene) {
+        if (this.scene && this.scene.engineMode === 'LIVE_GAME') {
           this.scene.pauseRendering();
         }
       },
@@ -331,6 +336,8 @@ class AionApp {
   }
 
   _syncHostAudioMute(shouldMute) {
+    const sid = this.session?.sessionId || null;
+    if (!sid) return;
     const muteFlag = Boolean(shouldMute);
     if (this._lastHostAudioMuted === muteFlag && !this.isAfk) return;
     this._lastHostAudioMuted = muteFlag;
@@ -346,6 +353,7 @@ class AionApp {
 
     const packet = {
       type: 'audio_mute',
+      sessionId: sid,
       muted: muteFlag,
       timestamp: Date.now()
     };
@@ -356,7 +364,10 @@ class AionApp {
       try {
         fetch('/api/game/input', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(sid ? { 'X-Aion-Session-Id': sid } : {})
+          },
           body: JSON.stringify(packet)
         }).catch(() => {});
       } catch {}
@@ -423,11 +434,12 @@ class AionApp {
       }
 
       const isVisible = !document.hidden;
-      const shouldMute = !isVisible || this.isAfk;
+      const isAfkActive = Boolean(this.afkEnabled && this.isAfk);
+      const shouldMute = !isVisible || isAfkActive;
 
       if (!isVisible && this.scene) {
         this.scene.pauseRendering();
-      } else if (isVisible && !this.isAfk && this.scene) {
+      } else if (isVisible && !isAfkActive && this.scene) {
         this.scene.resumeRendering();
       }
 
@@ -488,6 +500,11 @@ class AionApp {
     // Mobile Audio Unlock: resume AudioContext and unlock hardware audio pipeline on user touches
     const unlockAudio = () => {
       this.resumeAudio();
+      if (this.scene?.soundBridge && !this.audioMutedByFocus && !this.isAfk) {
+        this.scene.soundBridge.unlock().then(() => {
+          this.scene.soundBridge.drainWasmCommands();
+        }).catch(() => {});
+      }
       try {
         if (!this._audioHardwareProbed) {
           this._audioHardwareProbed = true;
@@ -544,6 +561,10 @@ class AionApp {
       try {
         await this._initBackend(renderer);
         await this.scene.switchBackend(this.activeBackend);
+        const wasmBadge = document.getElementById('wasm-hud-backend');
+        if (wasmBadge) {
+          wasmBadge.textContent = this.activeBackendType || renderer;
+        }
       } catch (err) {
         console.warn('[AionApp] Live renderer switch notice:', err?.message || err);
       }
@@ -933,59 +954,555 @@ class AionApp {
     }
   }
 
+  _initWasmHud(sceneData) {
+    const hud = document.getElementById('wasm-engine-hud');
+    const badge = document.getElementById('wasm-hud-backend');
+    const status = document.getElementById('wasm-hud-status');
+    const refreshPhase4 = () => {
+      const phase4El = document.getElementById('wasm-hud-phase4');
+      if (!phase4El) return;
+      const st = this.wasmSceneState || {};
+      const fontLabel = st.fontSystem?.fontName
+        ? `${st.fontSystem.fontName.split('/').pop()} (FT2)`
+        : 'N/A';
+      const inputSummary = this.scene?.lastWasmInputState?.summary || 'IDLE';
+      const audioSt = this.scene?.soundBridge?.getStatusSummary?.() || { state: 'standby', muted: false };
+      const audioLabel = audioSt.muted ? 'MUDO' : (audioSt.state === 'running' ? 'ATIVO' : audioSt.state.toUpperCase());
+      const luaLabel = st.luaInit?.ok ? 'Lua4.1 OK' : 'Lua4.1';
+      phase4El.textContent = `Fonte: ${fontLabel} | Input: ${inputSummary} | Audio: ${audioLabel} | ${luaLabel}`;
+
+      const phase5El = document.getElementById('wasm-hud-phase5');
+      if (phase5El) {
+        const xSum = st.xmlUiSummary || {};
+        const netPhase = this.protocolClient?.phase || 'OFFLINE';
+        const remCount = this.wasmClient?.getWorldEntities?.().count || 0;
+        phase5El.textContent = `XML 0x80: ${xSum.decodedFiles || 0} | Mats: ${xSum.materialCount || 0} | Rede: ${netPhase} (${remCount} ent)`;
+      }
+    };
+
+    const telemetry = document.getElementById('wasm-hud-telemetry');
+    const cafSel = document.getElementById('wasm-caf-select');
+    const cgfSel = document.getElementById('wasm-cgf-select');
+    const ddsSel = document.getElementById('wasm-dds-select');
+    const fileInput = document.getElementById('wasm-file-input');
+    const audioBtn = document.getElementById('wasm-audio-btn');
+    const lockBtn = document.getElementById('wasm-lock-btn');
+    const luaInput = document.getElementById('wasm-lua-input');
+    const luaRun = document.getElementById('wasm-lua-run');
+    const luaOut = document.getElementById('wasm-lua-output');
+    if (!hud) return;
+
+    hud.style.display = 'block';
+    this.wasmSceneState = sceneData;
+
+    const refreshTelemetry = () => {
+      if (!telemetry) return;
+      const st = this.wasmSceneState || {};
+      const anim = st.animationSystem;
+      const bones = anim?.boneCount || 0;
+      const animName = anim?.activeCaf ? anim.activeCaf.split('/').pop() : 'estático';
+      const physEnts = st.physicsSummary?.entityCount || 0;
+      const propCount = st.worldProps?.length || 0;
+      const hit = this.scene?.lastWasmRaycastHit;
+      const rayStr = hit?.hit
+        ? `${hit.label} (${hit.distance.toFixed(1)}m @ [${hit.hitPos.map((v) => v.toFixed(1)).join(', ')}])`
+        : 'clique no viewport';
+      telemetry.textContent = `Ossos: ${bones} | Anim: ${animName} | Objetos: ${propCount + (anim ? 1 : 0)} (Phys: ${physEnts}) | Raycast: ${rayStr}`;
+      refreshPhase4();
+    };
+
+    const refreshHud = () => {
+      if (badge) {
+        badge.textContent = this.activeBackendType || 'WebGPU';
+      }
+      const st = this.wasmSceneState || {};
+      const pakCount = this.wasmClient ? this.wasmClient.mountedPaks.length : (st.mountedCount || 0);
+      const entryCount = this.wasmClient?.module ? this.wasmClient.module._aion_pak_get_entry_count() : (st.totalEntries || 0);
+      const slotCount = st.animationSystem?.slots?.length || 0;
+      const meshInfo = st.cgfMesh
+        ? `${st.cgfMesh.vertexCount} vtx / ${st.cgfMesh.indexCount} idx (ver 0x${st.cgfMesh.cgfVersion.toString(16)})`
+        : (slotCount > 0 ? `Personagem ${slotCount} slots (${st.worldProps?.length || 0} props)` : 'Terreno H32 ativo');
+      const mb = st.materialBundle || {};
+      const mapFlags = [
+        (mb.diffuse || st.texture) ? 'D' : null,
+        mb.normal ? 'N' : null,
+        mb.specular ? 'S' : null,
+        mb.emissive ? 'E' : null
+      ].filter(Boolean).join('+') || 'N/A';
+      const activeDiff = mb.diffuse || st.texture;
+      const texInfo = activeDiff
+        ? `${activeDiff.width}x${activeDiff.height} (BC:${activeDiff.bcFormat} ${mapFlags})`
+        : 'Sem DDS';
+      const netKb = this.wasmClient ? Math.round((this.wasmClient.bytesFetchedOverNetwork || 0) / 1024) : 0;
+      if (status) {
+        status.textContent = `PAKs: ${pakCount} | Entradas: ${entryCount} | ${meshInfo} | DDS: ${texInfo} | VFS: ${netKb} KB`;
+      }
+      if (cafSel) {
+        const list = (st.cafEntries || []).slice(0, 250);
+        cafSel.textContent = '';
+        if (list.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Sem animações .CAF montadas';
+          cafSel.appendChild(opt);
+        } else {
+          for (const n of list) {
+            const opt = document.createElement('option');
+            opt.value = n;
+            opt.textContent = n;
+            cafSel.appendChild(opt);
+          }
+          if (st.animationSystem?.activeCaf && list.includes(st.animationSystem.activeCaf)) {
+            cafSel.value = st.animationSystem.activeCaf;
+          }
+        }
+      }
+      if (cgfSel) {
+        const list = (st.cgfEntries || []).slice(0, 250);
+        cgfSel.textContent = '';
+        if (list.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Solte ou importe um .PAK / .CGF';
+          cgfSel.appendChild(opt);
+        } else {
+          for (const n of list) {
+            const opt = document.createElement('option');
+            opt.value = n;
+            opt.textContent = n;
+            cgfSel.appendChild(opt);
+          }
+          if (st.cgfMesh?.name && list.includes(st.cgfMesh.name)) {
+            cgfSel.value = st.cgfMesh.name;
+          }
+        }
+      }
+      if (ddsSel) {
+        const list = (st.ddsEntries || []).slice(0, 250);
+        ddsSel.textContent = '';
+        if (list.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Solte ou importe um .DDS';
+          ddsSel.appendChild(opt);
+        } else {
+          for (const n of list) {
+            const opt = document.createElement('option');
+            opt.value = n;
+            opt.textContent = n;
+            ddsSel.appendChild(opt);
+          }
+          if (activeDiff?.name && list.includes(activeDiff.name)) {
+            ddsSel.value = activeDiff.name;
+          }
+        }
+      }
+      refreshTelemetry();
+    };
+
+    this._refreshWasmHud = refreshHud;
+    if (!this.protocolClient && this.wasmClient) {
+      this.protocolClient = new AionProtocolClient(this.wasmClient, {
+        onStatus: (stObj) => {
+          this.gameUiOverlay?.updateStatus(stObj);
+          refreshPhase4();
+        },
+        onServers: (servers) => {
+          this.gameUiOverlay?.renderServers(servers);
+        },
+        onCharacters: (chars) => {
+          this.gameUiOverlay?.renderCharacters(chars);
+        },
+        onPlayerSpawn: (spawnEv) => {
+          this.scene?.setWasmWorldOrigin?.(spawnEv);
+          refreshPhase4();
+        },
+        onWorldEntities: (entities) => {
+          this.scene?.setWasmRemoteEntities?.(entities);
+          refreshTelemetry();
+        },
+        onChatMessage: (chat) => {
+          this.gameUiOverlay?.appendChatLine(chat.senderName || `#${chat.senderObjectId}`, chat.message);
+        },
+        onError: (errMsg) => {
+          this.gameUiOverlay?.appendChatLine('Rede', errMsg);
+          refreshPhase4();
+        }
+      });
+    }
+    if (!this.gameUiOverlay && this.wasmClient) {
+      this.gameUiOverlay = new AionGameUiOverlay({
+        wasmClient: this.wasmClient,
+        protocolClient: this.protocolClient,
+        scene: this.scene,
+        uiScreens: sceneData?.uiScreens || {},
+        externalMaterials: sceneData?.externalMaterials || [],
+        xmlUiSummary: sceneData?.xmlUiSummary || {}
+      });
+    }
+    if (this.scene) {
+      this.scene.onWasmRaycastHit = () => refreshTelemetry();
+      this.scene.onWasmInputState = () => refreshPhase4();
+      this.scene.onWasmPlayerMoved = (ax, ay, az, h) => {
+        this.protocolClient?.sendMove(ax, ay, az, h, 0xE0);
+      };
+    }
+    if (luaOut && sceneData?.luaInit?.output) {
+      luaOut.textContent = sceneData.luaInit.output;
+    }
+    refreshHud();
+
+    if (audioBtn && !audioBtn._wasmBound) {
+      audioBtn._wasmBound = true;
+      let bgmPlaying = false;
+      audioBtn.addEventListener('click', async () => {
+        if (!this.wasmClient || !this.scene?.soundBridge) return;
+        const sb = this.scene.soundBridge;
+        await sb.unlock();
+        const cat = this.wasmSceneState?.audioCatalog || {};
+        if (!bgmPlaying) {
+          bgmPlaying = true;
+          sb.setMuted(false);
+          if (cat.uiClick) this.wasmClient.playSound2D(cat.uiClick, 0.75, false);
+          if (cat.musicTrack) {
+            this.wasmClient.playMusic(cat.musicTrack, 0.5, true);
+          } else if (cat.ambientLoop) {
+            this.wasmClient.playSound3D(cat.ambientLoop, [-3.2, 2.0, 2.2], 0.85, true, 2.0, 45.0);
+          }
+          audioBtn.textContent = 'BGM/Audio: ON';
+        } else {
+          bgmPlaying = false;
+          this.wasmClient.stopMusic();
+          sb.setMuted(true);
+          audioBtn.textContent = 'BGM/Audio: OFF';
+        }
+        sb.drainWasmCommands();
+        refreshPhase4();
+      });
+    }
+
+    if (lockBtn && !lockBtn._wasmBound) {
+      lockBtn._wasmBound = true;
+      lockBtn.addEventListener('click', () => {
+        if (!this.canvas || typeof this.canvas.requestPointerLock !== 'function') return;
+        try { this.canvas.requestPointerLock(); } catch {}
+      });
+    }
+
+    const executeLuaConsole = () => {
+      if (!this.wasmClient || !luaInput || !luaOut) return;
+      const expr = luaInput.value.trim();
+      if (!expr) return;
+      const res = this.wasmClient.evalLua(expr);
+      luaOut.textContent = res.ok
+        ? (res.output || '(ok)')
+        : `ERR: ${res.error || 'falha Lua'}`;
+      if (this.scene?.soundBridge) {
+        this.scene.soundBridge.drainWasmCommands();
+      }
+      refreshPhase4();
+    };
+    if (luaRun && !luaRun._wasmBound) {
+      luaRun._wasmBound = true;
+      luaRun.addEventListener('click', executeLuaConsole);
+    }
+    if (luaInput && !luaInput._wasmBound) {
+      luaInput._wasmBound = true;
+      luaInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          executeLuaConsole();
+        }
+      });
+    }
+
+    if (cafSel && !cafSel._wasmBound) {
+      cafSel._wasmBound = true;
+      cafSel.addEventListener('change', async () => {
+        if (!this.wasmClient || !cafSel.value) return;
+        const res = await this.wasmClient.loadCafAnimation(cafSel.value);
+        if (res?.ok && this.wasmSceneState?.animationSystem) {
+          this.wasmSceneState.animationSystem.activeCaf = res.cafPath;
+          this.wasmSceneState.animationSystem.duration = res.duration;
+          this.wasmSceneState.animationSystem.controllerCount = res.controllerCount;
+          if (this.scene) {
+            this.scene.wasmAnimDuration = res.duration || 5.0;
+            this.scene.wasmAnimTimeSec = 0.0;
+          }
+          refreshHud();
+        }
+      });
+    }
+
+    if (cgfSel && !cgfSel._wasmBound) {
+      cgfSel._wasmBound = true;
+      cgfSel.addEventListener('change', async () => {
+        if (!this.wasmClient || !cgfSel.value) return;
+        const mesh = await this.wasmClient.loadCgfFromPakAsync(cgfSel.value, 0.28);
+        if (mesh) {
+          this.wasmSceneState.cgfMesh = mesh;
+          this.wasmSceneState.materialBundle = await this.wasmClient.loadMaterialBundleForMesh(
+            mesh,
+            null,
+            this.wasmSceneState.ddsEntries
+          );
+          this.wasmSceneState.texture = this.wasmSceneState.materialBundle.diffuse || this.wasmSceneState.texture;
+          this.scene.setWasmSceneData(this.wasmSceneState);
+          refreshHud();
+        }
+      });
+    }
+
+    if (ddsSel && !ddsSel._wasmBound) {
+      ddsSel._wasmBound = true;
+      ddsSel.addEventListener('change', async () => {
+        if (!this.wasmClient || !ddsSel.value) return;
+        const bundle = await this.wasmClient.loadMaterialBundleForMesh(
+          this.wasmSceneState.cgfMesh,
+          ddsSel.value,
+          this.wasmSceneState.ddsEntries
+        );
+        if (bundle && bundle.diffuse) {
+          this.wasmSceneState.materialBundle = bundle;
+          this.wasmSceneState.texture = bundle.diffuse;
+          this.scene.setWasmSceneData(this.wasmSceneState);
+          refreshHud();
+        }
+      });
+    }
+
+    const handleLocalFiles = async (fileList) => {
+      if (!this.wasmClient || !fileList || fileList.length === 0) return;
+      for (const file of fileList) {
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.pak')) {
+          await this.wasmClient.mountPakStreamFromFile(file);
+        } else if (lower.endsWith('.cgf')) {
+          const buf = await file.arrayBuffer();
+          const mesh = this.wasmClient.loadCgfBytes(file.name, buf, 0.28);
+          if (mesh) this.wasmSceneState.cgfMesh = mesh;
+        } else if (lower.endsWith('.caf')) {
+          const buf = new Uint8Array(await file.arrayBuffer());
+          const m = this.wasmClient.module;
+          const ptr = m._malloc(buf.byteLength);
+          try {
+            m.HEAPU8.set(buf, ptr);
+            const ok = this.wasmClient._withCStr(file.name, (np) => m._aion_anim_load_caf_from_pak?.(np) ? 1 : 0);
+            if (!ok) {
+              // Fallback if dropped loose .caf outside mounted PAK
+              this.wasmClient.mountPak?.(file.name, buf);
+            }
+          } finally {
+            m._free(ptr);
+          }
+        } else if (lower.endsWith('.dds')) {
+          const buf = await file.arrayBuffer();
+          const tex = this.wasmClient.loadDdsBytes(buf, file.name);
+          if (tex) {
+            this.wasmSceneState.texture = tex;
+            this.wasmSceneState.materialBundle = { diffuse: tex };
+          }
+        }
+      }
+      this.wasmSceneState.cgfEntries = this.wasmClient.listEntries('.cgf');
+      this.wasmSceneState.ddsEntries = this.wasmClient.listEntries('.dds');
+      this.wasmSceneState.h32Entries = this.wasmClient.listEntries('.h32');
+      this.wasmSceneState.cafEntries = this.wasmClient.listEntries('.caf');
+      if (this.wasmSceneState.h32Entries.length > 0) {
+        const t = await this.wasmClient.buildTerrainH32FromPakAsync(this.wasmSceneState.h32Entries[0], 64, 180.0, 0.008);
+        if (t) this.wasmSceneState.terrain = t;
+      }
+      if (!this.wasmSceneState.cgfMesh && this.wasmSceneState.cgfEntries.length > 0) {
+        this.wasmSceneState.cgfMesh = await this.wasmClient.loadCgfFromPakAsync(this.wasmSceneState.cgfEntries[0], 0.28);
+      }
+      if (this.wasmSceneState.cgfMesh && !this.wasmSceneState.materialBundle?.diffuse) {
+        const bundle = await this.wasmClient.loadMaterialBundleForMesh(this.wasmSceneState.cgfMesh, null, this.wasmSceneState.ddsEntries);
+        if (bundle?.diffuse) {
+          this.wasmSceneState.materialBundle = bundle;
+          this.wasmSceneState.texture = bundle.diffuse;
+        }
+      }
+      this.scene.setWasmSceneData(this.wasmSceneState);
+      refreshHud();
+    };
+
+    if (fileInput && !fileInput._wasmBound) {
+      fileInput._wasmBound = true;
+      fileInput.addEventListener('change', (e) => handleLocalFiles(e.target.files));
+    }
+
+    if (this.canvas && !this.canvas._wasmDropBound) {
+      this.canvas._wasmDropBound = true;
+      this.canvas.addEventListener('dragover', (e) => e.preventDefault());
+      this.canvas.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer?.files) handleLocalFiles(e.dataTransfer.files);
+      });
+    }
+  }
+
   async _continueStartup() {
     this._startupInProgress = true;
     try {
-      this._setProgress(35, 'AUTENTICANDO SESSÃO EXCLUSIVA...');
-      if (!this.session) {
-        this.session = new ClientSession({
-          onDuplicateDetected: (err) => this._showBlockerModal(err),
-          onSessionRevoked: (err) => this._showBlockerModal({ message: err.message || 'Sessão Revogada' }),
-          onSessionAcquired: (sess) => {
-            console.log('[Aion Web] Exclusive Session Granted:', sess.sessionId);
+      const urlMode = (typeof window !== 'undefined' && window.location)
+        ? new URLSearchParams(window.location.search).get('mode')
+        : null;
+      const isLegacyHostMode = urlMode === 'legacy';
+
+      if (isLegacyHostMode) {
+        this._setProgress(35, 'AUTENTICANDO SESSÃO EXCLUSIVA...');
+        if (!this.session) {
+          this.session = new ClientSession({
+            onDuplicateDetected: (err) => this._showBlockerModal(err),
+            onSessionRevoked: (err) => this._handleSessionRevoked(err),
+            onQueueWaiting: (info) => {
+              const pos = info.position || (info.ticket && info.ticket.position) || 1;
+              const est = info.estimatedWaitSec || (info.ticket && info.ticket.estimatedWaitSec) || 15;
+              this._setProgress(35, `FILA DE ESPERA — POSIÇÃO #${pos} (ESTIMATIVA ${est}s — AGUARDANDO LIBERAÇÃO)...`);
+            },
+            onQueuePromoted: () => {
+              this._continueStartup();
+            },
+            onQueueRejected: (err) => {
+              this._startupInProgress = false;
+              this._setProgress(0, 'FILA EXPIRADA: ' + (err.message || 'Recarregue para tentar novamente'));
+            },
+            onSessionAcquired: (sess) => {
+              console.log('[Aion Web] Exclusive Session Granted:', sess.sessionId);
+            }
+          });
+        }
+
+        const sessionRes = this.session.sessionId
+          ? await this.session.heartbeat()
+          : await this.session.acquire();
+        if (!sessionRes.ok) {
+          if (sessionRes.queued) {
+            this._startupInProgress = false;
           }
-        });
+          return;
+        }
       }
 
-      if (!this.session.sessionId) {
-        const sessionRes = await this.session.acquire();
-        if (!sessionRes.ok) return;
-      }
-
-      this._setProgress(55, 'SINCRONIZANDO DADOS E CACHE DO JOGO...');
+      this._setProgress(45, 'SINCRONIZANDO CACHE LOCAL (INDEXEDDB)...');
       const assetCache = new AssetCache({
         onProgress: (info) => {
-          const mappedPct = 50 + Math.round(info.progress * 30);
+          const mappedPct = 45 + Math.round(info.progress * 20);
           this._setProgress(mappedPct, (info.status || 'CARREGANDO RECURSOS...').toUpperCase());
         }
       });
-      this.assets = await assetCache.loadAndVerifyAssets();
+      this.assets = await assetCache.loadAndVerifyAssets().catch(() => ({ files: {} }));
 
-      this._setProgress(82, 'CONECTANDO AO CLIENTE DO JOGO...');
+      let serverGraphics = null;
       try {
-        const statusRes = await fetch('/api/game/status');
+        const gfxRes = await fetch('/api/config/graphics');
+        if (gfxRes.ok) {
+          serverGraphics = await gfxRes.json();
+        }
+      } catch {}
+
+      const savedSettings = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
+      const mapBackendName = (val) => {
+        const norm = String(val || '').trim().toUpperCase();
+        if (norm === 'WEBGPU') return BackendType.WEBGPU;
+        if (norm === 'WEBGL2' || norm === 'WEBGL 2') return BackendType.WEBGL2;
+        return null;
+      };
+
+      const urlRenderer = (typeof window !== 'undefined' && window.location)
+        ? mapBackendName(new URLSearchParams(window.location.search).get('renderer'))
+        : null;
+
+      const targetBackendType = urlRenderer || (
+        (savedSettings.renderer && savedSettings.renderer !== 'AUTO')
+          ? savedSettings.renderer
+          : (mapBackendName(serverGraphics?.defaultBackend) || this.capabilities.recommendedBackend)
+      );
+      const targetQuality = savedSettings.graphics || String(serverGraphics?.defaultQuality || 'HIGH').toUpperCase();
+      const targetRenderScale = (!savedSettings.graphics && Number.isFinite(Number(serverGraphics?.renderScale)))
+        ? Number(serverGraphics.renderScale)
+        : undefined;
+
+      if (this.modalGraphicsSelect && !savedSettings.graphics) {
+        this.modalGraphicsSelect.value = targetQuality;
+      }
+      if (this.modalRendererSelect && !savedSettings.renderer) {
+        this.modalRendererSelect.value = targetBackendType;
+      }
+
+      this._setProgress(65, `INICIALIZANDO RENDERIZADOR (${targetBackendType})...`);
+      await this._initBackend(targetBackendType);
+
+      if (!isLegacyHostMode) {
+        this._setProgress(75, 'INICIALIZANDO CRYENGINE WEBASSEMBLY NO NAVEGADOR...');
+        this.wasmClient = new CryEngineWasmClient({ assetCache });
+        const sceneData = await this.wasmClient.bootstrapByocScene((msg) => {
+          this._setProgress(86, msg);
+        });
+
+        this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
+          sessionId: 'wasm_local',
+          engineMode: 'WASM_CRYENGINE',
+          wasmClient: this.wasmClient,
+          graphicsQuality: targetQuality,
+          renderScale: targetRenderScale,
+          onMetrics: (m) => this._updateTelemetryHud(m),
+          onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
+        });
+        window.scene = this.scene;
+        this.scene.setWasmSceneData(sceneData);
+        this._initWasmHud(sceneData);
+
+        this.mobileControls = new MobileControls(this.scene);
+        window.mobileControls = this.mobileControls;
+        this._syncTouchscreenSectionVisibility();
+        if (this.modalMobileToggle) {
+          this.modalMobileToggle.checked = this.mobileControls.enabled;
+        }
+        this.canvas?.focus?.();
+
+        this._setProgress(100, 'CRYENGINE WASM ATIVA NO NAVEGADOR');
+        setTimeout(() => {
+          this._fadeLoadingScreen();
+        }, 400);
+
+        this._startupInProgress = false;
+        this._startupCompleted = true;
+        console.log('[Aion Web] Native Browser CryEngine WASM Viewport Active.');
+        return;
+      }
+
+      this._setProgress(82, 'CONECTANDO AO CLIENTE LEGADO...');
+      try {
+        const sidQuery = encodeURIComponent(this.session.sessionId);
+        const statusRes = await fetch(`/api/game/status?sessionId=${sidQuery}`);
         const statusData = await statusRes.json();
-        if (!statusData.process?.running) {
-          this._setProgress(86, 'INICIANDO MOTOR NATIVO (AION.BIN)...');
-          await fetch('/api/game/launch', { method: 'POST' });
+        if (!statusData.sessionWorkerRunning) {
+          this._setProgress(86, 'INICIANDO INSTÂNCIA EXCLUSIVA (AION.BIN)...');
+          const launchRes = await fetch('/api/game/launch', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Aion-Session-Id': this.session.sessionId
+            },
+            body: JSON.stringify({
+              sessionId: this.session.sessionId,
+              accountId: this.session.accountId || null,
+              headless: true
+            })
+          });
+          await launchRes.json().catch(() => null);
         }
       } catch (e) {
         console.warn('[Aion Web] Host process bridge notice:', e.message);
       }
 
-      this._setProgress(94, 'COMPILANDO SHADERS E CRIANDO VIEWPORT...');
-      const savedSettings = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
-      const targetBackendType = savedSettings.renderer && savedSettings.renderer !== 'AUTO'
-        ? savedSettings.renderer
-        : this.capabilities.recommendedBackend;
-
-      await this._initBackend(targetBackendType);
-
-      // Start Viewport Scene - Always enforce LIVE_GAME for authentic game streaming on all connections
+      // Deprecated legacy host-stream viewport (?mode=legacy)
       this.scene = new AionScene(this.canvas, this.activeBackend, this.assets, {
         sessionId: this.session.sessionId,
         engineMode: 'LIVE_GAME',
-        graphicsQuality: savedSettings.graphics || 'HIGH',
+        graphicsQuality: targetQuality,
+        renderScale: targetRenderScale,
         onMetrics: (m) => this._updateTelemetryHud(m),
         onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
       });
@@ -1000,7 +1517,14 @@ class AionApp {
       }
       this.canvas?.focus?.();
 
-      // Start Connection Health Monitor
+      // Start Connection Health Monitor scoped to this player's session
+      if (Number.isFinite(Number(serverGraphics?.reconnectGraceMs)) && Number(serverGraphics.reconnectGraceMs) > 0) {
+        this.connectionMonitor.maxReconnectAttempts = Math.max(
+          3,
+          Math.min(60, Math.ceil(Number(serverGraphics.reconnectGraceMs) / 2500))
+        );
+      }
+      this.connectionMonitor.statusEndpoint = `/api/game/status?sessionId=${encodeURIComponent(this.session.sessionId)}`;
       this.connectionMonitor.start();
 
       this._setProgress(100, 'ENTRANDO EM ATREIA...');
@@ -1029,9 +1553,22 @@ class AionApp {
   }
 
   async _initBackend(type) {
+    const hadPriorBackend = Boolean(this.activeBackend);
     if (this.activeBackend) {
       this.activeBackend.dispose();
       this.activeBackend = null;
+    }
+
+    // Browsers disallow calling getContext('webgl2') on a canvas previously bound to 'webgpu' (and vice versa)
+    if (hadPriorBackend && this.canvas && this.canvas.parentNode) {
+      const freshCanvas = this.canvas.cloneNode(false);
+      this.canvas.parentNode.replaceChild(freshCanvas, this.canvas);
+      this.canvas = freshCanvas;
+      if (this.scene) {
+        this.scene.canvas = freshCanvas;
+        this.scene._wasmControlsBound = false;
+        this.scene._bindWasmOrbitControls?.();
+      }
     }
 
     let backend = null;
@@ -1111,13 +1648,14 @@ class AionApp {
         const data = await res.json();
         if (data.ok) {
           this.afkEnabled = data.enabled !== false;
+          this.afkDisconnectEnabled = data.disconnectEnabled === true;
           this.afkTimeoutMs = (data.timeoutSeconds || 30) * 1000;
           this.afkOverlayOpacity = data.overlayOpacity || 0.80;
         }
       }
     } catch {}
 
-    if (!this.afkEnabled) return;
+    if (!this.afkEnabled && !this.afkDisconnectEnabled) return;
 
     if (this.afkOverlay) {
       this.afkOverlay.style.background = `rgba(0, 0, 0, ${this.afkOverlayOpacity})`;
@@ -1154,7 +1692,11 @@ class AionApp {
   }
 
   _resetAfkTimer() {
-    if (!this.afkEnabled || this.isAfk) return;
+    if (this.afkDisconnectTimer) {
+      clearTimeout(this.afkDisconnectTimer);
+      this.afkDisconnectTimer = null;
+    }
+    if ((!this.afkEnabled && !this.afkDisconnectEnabled) || this.isAfk) return;
     if (this.afkTimer) clearTimeout(this.afkTimer);
     this.afkTimer = setTimeout(() => {
       this._enterAfk();
@@ -1166,11 +1708,26 @@ class AionApp {
     this.isAfk = true;
     console.log('[Aion Web] Inactivity detected. Entering AFK/IDLE power-saving mode.');
 
-    this.scene.pauseRendering();
+    if (this.afkEnabled) {
+      this.scene.pauseRendering();
+      if (this.afkOverlay) {
+        this.afkOverlay.classList.remove('fade-out');
+        this.afkOverlay.style.display = 'flex';
+      }
+    }
 
-    if (this.afkOverlay) {
-      this.afkOverlay.classList.remove('fade-out');
-      this.afkOverlay.style.display = 'flex';
+    if (this.afkDisconnectEnabled && this.session && this.session.sessionId) {
+      const graceDelayMs = Math.max(this.afkTimeoutMs, 30000);
+      this.afkDisconnectTimer = setTimeout(() => {
+        if (this.isAfk && this.session && this.session.sessionId) {
+          console.log('[Aion Web] AFK_DISCONNECT_ENABLED triggered after extended inactivity.');
+          this.session.disconnect('AFK_IDLE_DISCONNECT');
+          this._handleSessionRevoked({
+            code: 'ERR_AFK_DISCONNECTED',
+            message: 'Sessão encerrada automaticamente por ociosidade para liberar o slot no servidor.'
+          });
+        }
+      }, graceDelayMs);
     }
 
     if (document.exitPointerLock && document.pointerLockElement) {
@@ -1181,6 +1738,10 @@ class AionApp {
   }
 
   _resumeFromAfk() {
+    if (this.afkDisconnectTimer) {
+      clearTimeout(this.afkDisconnectTimer);
+      this.afkDisconnectTimer = null;
+    }
     if (!this.isAfk) return;
     this.isAfk = false;
     console.log('[Aion Web] User interaction detected. Resuming from AFK/IDLE mode.');
@@ -1201,6 +1762,36 @@ class AionApp {
     if (this._handleAudioFocus) this._handleAudioFocus();
     this._resetAfkTimer();
     this.canvas?.focus?.();
+  }
+
+  _handleSessionRevoked(err = {}) {
+    if (this.scene) {
+      try { this.scene.pauseRendering(); } catch {}
+    }
+    if (this.connectionMonitor && typeof this.connectionMonitor.stop === 'function') {
+      try { this.connectionMonitor.stop(); } catch {}
+    }
+    const code = err.code || '';
+    if (code === 'ERR_SESSION_NOT_FOUND' || code === 'ERR_AFK_DISCONNECTED' || err.status === 401) {
+      if (this.afkOverlay) this.afkOverlay.style.display = 'none';
+      if (this.blockerModal) this.blockerModal.style.display = 'none';
+      if (this.loadingScreen) {
+        this.loadingScreen.classList.remove('fading');
+        this.loadingScreen.style.display = 'flex';
+      }
+      const msg = err.message || 'Sessão desconectada pelo servidor ou por inatividade.';
+      this._setProgress(100, `${msg.toUpperCase()} (CLIQUE PARA RECONECTAR)`);
+      if (this.loadingScreen && !this._reloginListenerAttached) {
+        this._reloginListenerAttached = true;
+        this.loadingScreen.addEventListener('click', () => {
+          if (this.session && !this.session.sessionId && !this._startupInProgress) {
+            this._continueStartup();
+          }
+        });
+      }
+      return;
+    }
+    this._showBlockerModal(err);
   }
 
   _showBlockerModal(err) {

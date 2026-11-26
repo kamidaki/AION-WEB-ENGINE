@@ -1,6 +1,6 @@
 [package]
 name = "aion_web_port"
-version = "1.2.3"
+version = "1.2.4"
 edition = "2021"
 authors = ["Lost Academy Group"]
 description = "AION WEB ENGINE — Browser Port Server & Admin Dashboard Launcher"

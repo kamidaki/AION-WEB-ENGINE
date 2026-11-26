@@ -12,30 +12,31 @@ Este documento estabelece o contrato técnico oficial de compatibilidade entre o
 
 ---
 
-## 1. Fluxo de Vida de Conexão e Sessão Web
+## 1. Fluxo de Vida de Conexão e Sessão Web (CryEngine WASM `/ws/aion`)
 
-Quando o motor do Web Port orquestra a execução de um cliente nativo para streaming web ou conecta clientes ao LoginServer / GameServer, o seguinte fluxo sequencial ocorre:
+Na arquitetura nativa em navegador (`WASM_CRYENGINE` / Fase 5), toda criptografia (`LoginCrypt` Blowfish/XORPass/Checksum/RSA-1024 `'WEBP'` `0x57454250` e `GameCrypt` `SM_KEY`/Rolling-XOR) ocorre localmente dentro de [AionNetAion.cpp](../../engine-wasm/src/AionNetAion.cpp), trafegando via proxy binário transparente `/ws/aion` ([AionWsTcpProxy.js](../../server/AionWsTcpProxy.js)) até o LoginServer (`:2106`) e GameServer (`:7777`):
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Player as Jogador (Navegador)
-    participant WP as Web Port Engine (Node.js)
-    participant Host as Processo Hospedeiro (Aion.bin)
-    participant LS as LoginServer (Java)
-    participant GS as GameServer (Java)
+    actor Player as Jogador (Navegador + CryEngine WASM)
+    participant Proxy as Proxy Binário WS->TCP (/ws/aion)
+    participant LS as LoginServer (TCP :2106)
+    participant GS as GameServer (TCP :7777)
 
-    Player->>WP: Abertura de WebSocket / Autenticação Web
-    WP->>Host: Despacho de Input / Inicialização Headless (-webPort)
-    Host->>LS: Conexão TCP 2106 (CM_LOGIN com flag WebPort)
-    LS-->>Host: SM_LOGIN_OK (Sessão Web Marcada)
-    Host->>GS: Conexão TCP 7778 (CM_ENTER_WORLD)
-    GS-->>Host: SM_ENTER_WORLD_CHECK
-    Player->>WP: Fechamento de Aba / Timeout AFK / Logout
-    WP->>GS: Disparo de Desconexão / Sessão Expirada
-    GS-->>Host: Encerramento de Sessão Individual
-    Note over Host: version.dll intercepta ExitProcess(0)<br/>Shared Host PERMANECE ATIVO!
+    Player->>Proxy: WebSocket /ws/aion?target=login
+    Proxy->>LS: Conexão TCP 2106 (stream LE 16-bit)
+    LS-->>Player: SM_INIT (Blowfish+XORPass+RSA Scrambled)
+    Player->>LS: CM_AUTH_GG + CM_LOGIN (RSA 'WEBP' 0x57454250)
+    LS-->>Player: SM_LOGIN_OK + SM_SERVER_LIST + SM_PLAY_OK
+    Player->>Proxy: WebSocket /ws/aion?target=game
+    Proxy->>GS: Conexão TCP 7777
+    GS-->>Player: SM_KEY (Chave Dinâmica GameCrypt)
+    Player->>GS: CM_VERSION_CHECK + CM_L2AUTH_LOGIN_CHECK + CM_ENTER_WORLD
+    GS-->>Player: SM_PLAYER_SPAWN + SM_PLAYER_INFO + SM_NPC_INFO + SM_MOVE + SM_MESSAGE
 ```
+
+*(Nota Histórica `[LEGADO OBSOLETO]`: No modo descontinuado `?mode=legacy`, o host Windows iniciava `Aion.bin -webPort` com `version.dll` e `AionHostEngine.js`. Esse fluxo não é utilizado no cliente WASM/WebGPU padrão.)*
 
 ---
 
@@ -163,12 +164,13 @@ public class AionConnection extends AConnection {
 
 ---
 
-## 4. Comunicação e Argumentos de Inicialização
+## 4. Marcador `ncotp = 0x57454250` (`WEBP`) e Compatibilidade Legada `-webPort`
 
-O cliente executado sob o Web Port recebe a linha de comando injetada pela `version.dll` contendo as diretivas mandatórias:
-```bash
-bin64\Aion.bin -ip:<SERVER_IP> -port:<LOGIN_PORT> -lang:<LANG> -cc:2 -dss -dce -probability -multithread -webPort
-```
+- **Cliente CryEngine WASM (Atual — Fase 5):** Grava explicitamente `ncotp = 0x57454250` (`"WEBP"` em ASCII) no bloco RSA-1024 de `CM_LOGIN` dentro de `AionNetAion.cpp`, compatível diretamente com `CM_LOGIN.java` sem requerer `Aion.bin` nem `version.dll`.
+- **Cliente Windows Legado (`OBSOLETO` — apenas `?mode=legacy`):** Injetava argumentos de linha de comando via `version.dll`:
+  ```bash
+  bin64\Aion.bin -ip:<SERVER_IP> -port:<LOGIN_PORT> -lang:<LANG> -cc:2 -dss -dce -probability -multithread -webPort
+  ```
 
 ### Recomendações de Idioma:
 - Nosso ambiente interno utiliza `-lang:BRA`.

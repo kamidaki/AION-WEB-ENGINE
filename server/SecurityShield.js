@@ -332,19 +332,25 @@ export class SecurityShield {
     // Remove port if present
     const hostname = host.split(':')[0].toLowerCase();
     
-    // Allowed patterns: localhost, 127.0.0.1, lostacademygroup domains, local LAN (192.168.*, 10.*, 172.16.*), or configured domain
+    const lanCustom = (process.env.LAN_CUSTOM_DOMAIN || '').trim().toLowerCase();
+    const cfCustom = (process.env.CLOUDFLARE_CUSTOM_DOMAIN || '').trim().toLowerCase();
+
+    // Allowed patterns: localhost, 127.0.0.1, configured custom domains, local LAN, or trycloudflare quick tunnels
     if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' ||
         hostname === 'lostacademygroup' || hostname === 'lostacademygroup.local' ||
         hostname === 'lostacademygroup.com' || hostname === 'lostacademygroup-ext' ||
         hostname === 'lostacademygroup-ext.com' ||
-        hostname.endsWith('.lostacademygroup.com') || hostname.endsWith('.lostacademygroup-ext.com')) {
+        hostname.endsWith('.lostacademygroup.com') || hostname.endsWith('.lostacademygroup-ext.com') ||
+        (lanCustom && (hostname === lanCustom || hostname.endsWith(`.${lanCustom}`) || hostname === `${lanCustom}.local`)) ||
+        (cfCustom && (hostname === cfCustom || hostname.endsWith(`.${cfCustom}`))) ||
+        hostname.endsWith('.trycloudflare.com')) {
       return true;
     }
     if (hostname.startsWith('192.168.') || hostname.startsWith('10.') || hostname.startsWith('172.')) {
       return true;
     }
     if (process.env.ALLOWED_HOSTS) {
-      const allowed = process.env.ALLOWED_HOSTS.split(',').map(h => h.trim().toLowerCase());
+      const allowed = process.env.ALLOWED_HOSTS.split(',').map(h => h.trim().toLowerCase()).filter(Boolean);
       if (allowed.includes(hostname)) return true;
     }
 

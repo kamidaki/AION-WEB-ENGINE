@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/style.css?v=phase5">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="shortcut icon" href="/favicon.ico">
   <link rel="icon" type="image/png" sizes="512x512" href="/assets/logo.png">
@@ -181,6 +181,54 @@
           </svg>
           <span>Tentar Reconectar Agora</span>
         </button>
+      </div>
+    </div>
+
+    <!-- Native Browser CryEngine WASM Runtime Overlay (non-topbar HUD) -->
+    <div id="wasm-engine-hud" class="wasm-engine-hud" style="display: none;">
+      <div class="wasm-hud-header">
+        <span class="wasm-hud-title">AION CRYENGINE WASM</span>
+        <span id="wasm-hud-backend" class="wasm-hud-badge">WebGPU</span>
+      </div>
+      <div id="wasm-hud-status" class="wasm-hud-status">Inicializando WebAssembly...</div>
+      <div id="wasm-hud-telemetry" class="wasm-hud-status">Ossos: -- | Entidades: -- | Raycast: clique no viewport</div>
+      <div id="wasm-hud-phase4" class="wasm-hud-status">Fonte: -- | Input: IDLE | Audio: STANDBY | Lua 4.1: --</div>
+      <div id="wasm-hud-phase5" class="wasm-hud-status">XML 0x80: -- | Materiais: -- | Rede: OFFLINE</div>
+      <div class="wasm-hud-controls">
+        <div class="wasm-hud-row">
+          <button id="wasm-audio-btn" type="button" class="wasm-hud-btn">BGM/Audio: OFF</button>
+          <button id="wasm-lock-btn" type="button" class="wasm-hud-btn">Pointer Lock (L)</button>
+          <button id="wasm-net-toggle" type="button" class="wasm-hud-btn wasm-hud-btn-accent">Login / Rede 5.0</button>
+        </div>
+        <div id="wasm-net-drawer" class="wasm-net-drawer" style="display: none;">
+          <div id="wasm-xml-meta" class="wasm-hud-lua-output">UI XML 0x80 em espera</div>
+          <div id="wasm-net-status" class="wasm-hud-lua-output">DISCONNECTED</div>
+          <div class="wasm-hud-row">
+            <input id="wasm-login-user" type="text" class="wasm-hud-input" value="browser" placeholder="Usuário" />
+            <input id="wasm-login-pass" type="password" class="wasm-hud-input" value="123456" placeholder="Senha" />
+          </div>
+          <div class="wasm-hud-row">
+            <button id="wasm-login-connect" type="button" class="wasm-hud-btn wasm-hud-btn-accent">Conectar :2106</button>
+            <button id="wasm-login-disconnect" type="button" class="wasm-hud-btn">Desconectar</button>
+          </div>
+          <div id="wasm-server-list" class="wasm-hud-row wasm-net-badges"></div>
+          <div id="wasm-char-list" class="wasm-hud-row wasm-net-badges"></div>
+          <div id="wasm-chat-log" class="wasm-chat-log"></div>
+          <div class="wasm-hud-row">
+            <input id="wasm-chat-input" type="text" class="wasm-hud-input" placeholder="Chat público (SM_MESSAGE)..." />
+            <button id="wasm-chat-send" type="button" class="wasm-hud-btn wasm-hud-btn-accent">Enviar</button>
+          </div>
+        </div>
+        <select id="wasm-caf-select" class="wasm-hud-select" title="Animação CryAnimation (.caf)"></select>
+        <select id="wasm-cgf-select" class="wasm-hud-select" title="Malha CGF"></select>
+        <select id="wasm-dds-select" class="wasm-hud-select" title="Textura DDS"></select>
+        <div class="wasm-hud-row">
+          <input id="wasm-lua-input" type="text" class="wasm-hud-input" value='aion_pak_count()' placeholder="Comando Lua 4.1..." />
+          <button id="wasm-lua-run" type="button" class="wasm-hud-btn wasm-hud-btn-accent">Lua</button>
+        </div>
+        <div id="wasm-lua-output" class="wasm-hud-lua-output">Lua 4.1 pronto</div>
+        <label class="wasm-hud-upload-btn" for="wasm-file-input">Importar .PAK/.CGF/.DDS/.CAF</label>
+        <input id="wasm-file-input" type="file" accept=".pak,.cgf,.dds,.h32,.caf" multiple style="display: none;" />
       </div>
     </div>
 
@@ -358,6 +406,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js?v=phase5"></script>
 </body>
 </html>

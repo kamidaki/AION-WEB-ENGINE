@@ -1,5 +1,9 @@
 # AUDITORIA COMPARATIVA E PLANO DE MIGRAÇÃO OFICIAL DO REPOSITÓRIO
-## AION WEB ENGINE — Consolidação Oficial do Browser Port
+## AION WEB ENGINE — Registro Histórico Pré-Reorientação (`OBSOLETO` como Arquitetura Atual)
+
+> [!WARNING]
+> **DOCUMENTO HISTÓRICO (NOVEMBRO/2026 — SUPERADO PELA REORIENTAÇÃO WASM/WEBGPU):**  
+> As seções abaixo (`85/85 Testes`, `Aion.bin -webPort`, `aion_bridge.exe` e streaming JPEG compartilhado) documentam o snapshot inicial de migração de novembro de 2026 e foram formalmente classificadas como **`OBSOLETO`**. A arquitetura vigente (CryEngine C++ compilada para WebAssembly + WebGPU/WebGL2 + `/ws/aion`) encontra-se em [architecture.md](./architecture.md), [architecture-decisions.md](./architecture-decisions.md) e [validation-matrix.md](./validation-matrix.md).
 
 **Data da Auditoria:** 05 de Novembro de 2026  
 **Repositório Oficial:** `https://github.com/kamidaki/AION-WEB-ENGINE`  

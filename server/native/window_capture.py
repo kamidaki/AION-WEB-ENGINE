@@ -53,7 +53,7 @@ IGNORED_PROCESS_NAMES = {
     'chromium.exe', 'vivaldi.exe', 'arc.exe', 'cursor.exe'
 }
 
-def capture_from_shared_memory():
+def capture_from_shared_memory(target_pid=0):
     """
     Attempts to read live DirectX/DXVK backbuffer directly from version.dll shared memory.
     Header format:
@@ -66,7 +66,19 @@ def capture_from_shared_memory():
       uint64 timestamp
       uint32 dataSize
     """
-    h_map = kernel32.OpenFileMappingA(FILE_MAP_READ, False, b"Local\\AionFrameBuffer")
+    resolved_pid = target_pid
+    if resolved_pid == 0:
+        hwnd = find_aion_window(0)
+        if hwnd:
+            p = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+            resolved_pid = p.value
+
+    h_map = None
+    if resolved_pid:
+        h_map = kernel32.OpenFileMappingA(FILE_MAP_READ, False, f"Local\\AionFrameBuffer_{resolved_pid}".encode('ascii'))
+    if not h_map and target_pid == 0:
+        h_map = kernel32.OpenFileMappingA(FILE_MAP_READ, False, b"Local\\AionFrameBuffer")
     if not h_map:
         return None
 
@@ -148,21 +160,32 @@ def is_aion_game_window(hwnd):
 
     return False
 
-def find_aion_window():
-    # 1. Fast direct class lookups on current thread desktop
-    for cls in ['AIONClientWndClass1.0', 'AION Client', 'CryENGINE', 'AIONClientWndClass1']:
-        h = user32.FindWindowW(cls, None)
-        if h and is_aion_game_window(h):
-            return h
-
-    # 2. Desktop enumeration across WinSta0
+def find_aion_window(target_pid=0):
     matched_hwnd = [0]
+    def check_hwnd(hwnd):
+        if target_pid:
+            p = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+            if p.value != target_pid:
+                return False
+        return is_aion_game_window(hwnd)
+
+    def enum_cb(hwnd, lparam):
+        if check_hwnd(hwnd):
+            matched_hwnd[0] = hwnd
+            return False
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+    if matched_hwnd[0]:
+        return matched_hwnd[0]
+
     def desk_cb(desk_name, lp):
         hdesk = user32.OpenDesktopW(desk_name, 0, False, 0x01FF)
         if not hdesk:
             return True
         def wnd_cb(hwnd, lparam):
-            if is_aion_game_window(hwnd):
+            if check_hwnd(hwnd):
                 user32.SetThreadDesktop(hdesk)
                 matched_hwnd[0] = hwnd
                 return False
@@ -182,8 +205,8 @@ def find_aion_window():
 
     return 0
 
-def capture_window_gdi():
-    hwnd = find_aion_window()
+def capture_window_gdi(target_pid=0):
+    hwnd = find_aion_window(target_pid)
     if not hwnd:
         return None
 
@@ -230,23 +253,23 @@ def capture_window_gdi():
     img.save(out, format='JPEG', quality=85)
     return out.getvalue()
 
-def capture_window():
+def capture_window(target_pid=0):
     # 1. Primary: Direct GPU backbuffer shared memory from version.dll
-    frame = capture_from_shared_memory()
+    frame = capture_from_shared_memory(target_pid)
     if frame:
         return frame
 
     # 2. Secondary: Robust GDI capture across desktops
-    return capture_window_gdi()
+    return capture_window_gdi(target_pid)
 
 import time
 
-def stream_frames(fps=120):
+def stream_frames(fps=120, target_pid=0):
     interval = 1.0 / max(1, fps)
     while True:
         t_start = time.time()
         try:
-            data = capture_window()
+            data = capture_window(target_pid)
             if data and len(data) > 0:
                 header = struct.pack('>I', len(data))
                 sys.stdout.buffer.write(header + data)
@@ -262,17 +285,23 @@ def stream_frames(fps=120):
 
 if __name__ == '__main__':
     target_fps = 120
+    target_pid = 0
     for arg in sys.argv:
         if arg.startswith('--fps='):
             try:
                 target_fps = int(arg.split('=')[1])
             except ValueError:
                 pass
+        elif arg.startswith('--pid='):
+            try:
+                target_pid = int(arg.split('=')[1])
+            except ValueError:
+                pass
 
     if '--daemon' in sys.argv or '--stream' in sys.argv:
-        stream_frames(target_fps)
+        stream_frames(target_fps, target_pid)
     else:
-        data = capture_window()
+        data = capture_window(target_pid)
         if data:
             sys.stdout.buffer.write(data)
         else:

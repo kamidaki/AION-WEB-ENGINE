@@ -1,6 +1,49 @@
 # HISTÓRICO DE MUDANÇAS (CHANGELOG)
-## Aion Classic 5.0 — Registro de Atualizações e Reconstrução AAA
-**Lost Academy Group — Engenharia de Software Comercial**
+## Aion Classic 5.0 — Browser-Native WebAssembly / WebGPU & Histórico de Evolução
+
+## [2.0.0-wasm] — Novembro de 2026
+
+### Reorientação Arquitetural Completa (Fases 0 a 5: CryEngine WASM + WebGPU/WebGL2 + Protocolo 5.0)
+
+- **Compilação Nativa CryEngine C/C++ para WebAssembly (`engine-wasm/` + `scripts/build_wasm.bat`):**
+  - Pipeline `emcmake` + Ninja + Emscripten `7.0.1` gerando `public/wasm/aion_cryengine.wasm` (`1.554.228` B) e `aion_cryengine.js` (`80.355` B) sem alterar os fontes originais em `Códigos bin64`.
+  - Subsistemas reais compilados e validados: `CrySystem/zlib` (VFS streaming `Range 206` / OPFS sobre `22` `.pak` / `2.744` entradas), `Cry3DEngine` (`.cgf` `0x0750`, materiais `0x0747`, `.dds` BC1-BC3/RGBA8, terreno `.h32`, `brush.lst`), `CryAnimation` (`105` ossos + `.caf` `0x0829` + `CrySkinFull`), `CryPhysics` (`33` `.cpp` com heightfield + `RayWorldIntersection`), `CryEntitySystem` (`CIDGenerator`), `CryFont` (`FreeType 2` + `AIONAtreia.ttf`), `CryInput` (`CWebInput`), `CrySoundSystem` (`OggS`/Vorbis -> `WebAudioSoundBridge.js`) e `CryScriptSystem` (`Lua 4.1 alpha`).
+- **Fase 5 — XML Binário `0x80`, Materiais Externos, `CryNet` 5.0 e Proxy `/ws/aion`:**
+  - `AionXmlAion.cpp`: decodificação de **52/52 XMLs** `0x80` em `Data/ui/ui.pak`, `<MaterialsLibrary>` (`Level.pak/materials.xml`), `Data/material/material.pak`, `Strings.pak` e `XmlFixupText`.
+  - `AionNetAion.cpp` + `AionProtocolClient.js` + `AionWsTcpProxy.js`: criptografia AION Classic 5.0 no navegador (`BlowfishCipher` PI, `XORPass`, RSA-1024 `'WEBP'` `0x57454250`, `SM_KEY`, rolling XOR `EncryptionKeyPair`, opcodes Classic 5.0), relay binário allowlisted `/ws/aion` (`:2106`/`:7777`), UI overlay (`AionGameUiOverlay.js`) e replicação 3D (`SM_PLAYER_INFO`/`SM_NPC_INFO`/`SM_MOVE`/`SM_DELETE`) com placas FreeType 2 no `AionScene.js`.
+- **Renderização WebGPU & WebGL2 + Documentação Evidencial:**
+  - Execução ao vivo validada em Chromium nos backends `WebGPU` e `WebGL 2` com `0` erros no console e `0` streaming de frames (`/api/game/frame`), e suíte completa com **156/156** casos aprovados em **6** suítes (`node --test --test-concurrency=1 tests`).
+
+---
+
+## [1.2.4] — Novembro de 2026 (Arquitetura Legada `OBSOLETO` — `?mode=legacy`)
+
+### Arquitetura Cloud Multi-Sessão Isolada por PID (Xbox Cloud Mode), Monitoria TV Stream e Auditoria Completa
+
+- **Isolamento Multi-Sessão Per-PID ("Xbox Cloud Mode" para Aion) (`AionHostEngine.js`, `aion_bridge.cpp`, `bridge_main.rs` & `version.dll`):**
+  - Substituição do modelo de janela compartilhada única por orquestração de múltiplos workers nativos independentes indexados por `sessionId` (`workers` Map em `AionHostEngine.js`), garantindo que cada navegador conectado na LAN/WAN receba seu próprio processo `Aion.bin` e imagem individual sem espelhamento.
+  - Isolamento estrito de recursos Win32 por PID em toda a cadeia nativa:
+    - Frame buffer dedicado por instância: `Local\AionFrameBuffer_<PID>`.
+    - Bloco de entrada atômico de 1024 bytes por instância: `Local\AionWebPortInputState_<PID>` (indexado em Rust via `OnceLock<Mutex<HashMap<DWORD, usize>>>` eliminando `static_mut_refs` na edição Rust 2024).
+    - Mutex de descarregamento e hooks por instância: `AionUnloadMutex_<PID>`.
+    - Isolamento de janela por processo (`FindWindowA`/`FindWindowW` filtrado por PID em `version.dll`) impedindo interferência entre janelas offscreen de instâncias irmãs.
+  - Isolamento de áudio WASAPI por sessão em `SceneServer.js` (`AFK_STATE` acionando `setAudioMuted(shouldMuteTarget, clientState.sessionId)`), evitando que o modo AFK de um jogador silencie a sessão de outro jogador.
+  - Limpeza automática de workers órfãos e desligamento seguro da instância vinculada quando uma sessão é removida (`onSessionRemoved` -> `stopSessionWorker`).
+
+- **Central TV Stream em Grade no Launcher (`Monitoria`) e Web Admin (`/admin/#tab-stream`):**
+  - Grade dinâmica exibindo miniaturas em tempo real de cada instância/sessão ativa com taxa de quadros (`Seq`) e alternância imediata para visualização ampliada com ações diretas (`Desconectar Seguro`, `Reiniciar Instância`, `Voltar para Grade`).
+  - Poller de TV Stream atualizado no Launcher para rastrear `(frameSeq, is_focus_mode)` por instância, renderizando imediatamente frames em resolução integral ao clicar em `Ampliar`.
+
+- **Telemetria de Rede RX/TX, Fila com Promoção/Claim e Configurações Gráficas (`/api/config/graphics`):**
+  - Medição em tempo real de tráfego de entrada e saída (RX/TX bytes/s) nos sockets HTTP/WebSocket em `server/server.js`, propagada para a aba `Rede` do Launcher e Web Admin.
+  - Fluxo completo de promoção manual na fila de espera (`adminManualConnect` -> estado `PROMOTED` -> `claimPromotedSlot`) com contabilização precisa de `waitDurationSec`.
+  - Novo endpoint `GET /api/config/graphics` consumido em `public/js/app.js` para aplicar `AION_DEFAULT_BACKEND` e `AION_DEFAULT_QUALITY` do servidor quando não há sobrescrita manual em `localStorage`.
+  - Expansão de `GET /api/admin/settings` populando os indicadores reais de Rede e Segurança no Web Admin (`#net-blocked-countries`, `#net-allow-unknown`, `#net-trusted-proxies`, `#net-whitelist-count`, `#net-blacklist-count`, `#sec-ws-limit`, `#sec-max-conn`).
+
+- **Segurança Remota, Responsividade 1280px e Auditoria de 100% das Abas:**
+  - Bloqueio `403` reforçado para acessos remotos não autenticados nos endpoints `/api/admin/*`, `/api/update/*` e `/api/game/stop`.
+  - Ajuste responsivo da barra superior (`.dock-header` / `.dock-actions`) em `public/admin/admin.css` para que os botões `Reiniciar` e `Desligar Servidor` nunca sofram corte horizontal em viewports de `1280px`.
+  - Auditoria integral das 10 abas do Launcher (`Visão Geral`, `Jogadores`, `Monitoria`, `Rede`, `Segurança`, `Cliente de Jogo`, `Gráficos`, `Atualizações`, `Inatividade AFK`, `Configurações`) e de `public/admin/admin.js`: rolagem vertical padronizada (`ScrollArea`), sincronização de flags `LostAcademy` vs `Classic`, persistência de limites de kernel em `[Aplicar Limites]`, propagação unificada de segredo via `get_admin_secret()` e tratamento fidedigno de `ok`/`reason` no atualizador.
 
 ## [1.2.3] — Novembro de 2026
 

@@ -142,11 +142,77 @@ class IndexedDbCache {
   }
 }
 
+class OpfsCache {
+  constructor(dirName = 'aion-pak-vfs') {
+    this.dirName = dirName;
+    this.dirHandle = null;
+  }
+
+  async open() {
+    if (this.dirHandle) return this.dirHandle;
+    if (typeof navigator === 'undefined' || !navigator.storage || typeof navigator.storage.getDirectory !== 'function') {
+      return null;
+    }
+    try {
+      const root = await navigator.storage.getDirectory();
+      this.dirHandle = await root.getDirectoryHandle(this.dirName, { create: true });
+      return this.dirHandle;
+    } catch {
+      return null;
+    }
+  }
+
+  static _safeKey(key) {
+    return String(key || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180);
+  }
+
+  async get(key) {
+    const dir = await this.open();
+    if (!dir) return null;
+    try {
+      const fh = await dir.getFileHandle(OpfsCache._safeKey(key), { create: false });
+      const file = await fh.getFile();
+      return await file.arrayBuffer();
+    } catch {
+      return null;
+    }
+  }
+
+  async set(key, arrayBuffer) {
+    const dir = await this.open();
+    if (!dir || !arrayBuffer) return false;
+    try {
+      const fh = await dir.getFileHandle(OpfsCache._safeKey(key), { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(arrayBuffer);
+      await writable.close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export class AssetCache {
   constructor(options = {}) {
     this.cacheName = 'aion-classic-assets-v1';
     this.idb = new IndexedDbCache();
+    this.opfs = new OpfsCache();
     this.onProgress = options.onProgress || (() => {});
+  }
+
+  async getBinaryChunk(key) {
+    const opfsHit = await this.opfs.get(key);
+    if (opfsHit && opfsHit.byteLength > 0) return opfsHit;
+    return await this.idb.get(key);
+  }
+
+  async setBinaryChunk(key, buffer, meta = {}) {
+    const storedOpfs = await this.opfs.set(key, buffer);
+    if (!storedOpfs) {
+      await this.idb.set(key, buffer, meta);
+    }
+    return true;
   }
 
   /**

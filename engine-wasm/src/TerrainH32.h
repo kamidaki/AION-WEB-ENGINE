@@ -1,0 +1,26 @@
+// engine-wasm/src/TerrainH32.h
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+namespace aion_wasm {
+
+struct TerrainMeshBuffer {
+  uint32_t gridRes = 0;
+  uint32_t sourceWidth = 0;
+  uint32_t vertexCount = 0;
+  uint32_t indexCount = 0;
+  std::vector<float> interleavedVerts; // [px, py, pz, nx, ny, nz, u, v]
+  std::vector<uint32_t> indices;
+};
+
+bool BuildTerrainFromH32(
+  const uint8_t* h32Bytes,
+  size_t len,
+  uint32_t gridRes,
+  float worldSize,
+  float heightScale,
+  TerrainMeshBuffer& out);
+
+} // namespace aion_wasm

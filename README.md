@@ -1,180 +1,60 @@
-# AION WEB ENGINE — Lost Academy Group
-## Infraestrutura de Portabilidade Web, Runtime Desacoplado & Painel Administrativo
-
-<p align="center">
-  <img src="public/assets/icons/logo-512x512.png" alt="Lost Academy Logo 512x512" width="180" height="180" />
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/AION-WEB_ENGINE-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Aion Web Engine" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.2.0_Est%C3%A1vel-10b981?style=for-the-badge&logo=github&logoColor=white" alt="v1.2.0 Stable" />
-  <img src="https://img.shields.io/badge/Distribui%C3%A7%C3%A3o-BYOC_(Bring_Your_Own_Client)-f59e0b?style=for-the-badge&logo=shield&logoColor=white" alt="BYOC" />
-  <img src="https://img.shields.io/badge/Idioma_Oficial-Portugu%C3%AAs_Brasil-6366f1?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR" />
-</p>
-
-<p align="center">
-  <a href="#arquitetura"><img src="https://img.shields.io/badge/Render-WebGPU_%2F_WebGL2-blue?style=flat-square" alt="WebGPU" /></a>
-  <a href="#segurança-e-limitações"><img src="https://img.shields.io/badge/Firewall-GeoIP_Brasil_(BR)-emerald?style=flat-square" alt="GeoIP BR" /></a>
-  <a href="#suporte-e-garantia"><img src="https://img.shields.io/badge/Suporte-COMO_%C3%89_(AS--IS)-red?style=flat-square" alt="AS-IS" /></a>
-  <a href="https://discord.gg/Sjdrsg3gcb"><img src="https://img.shields.io/badge/Discord-Acesso_por_PR-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
-</p>
+# AION Classic 5.0 Browser Port
 
 > [!IMPORTANT]
-> **DECLARAÇÃO DE NATUREZA DO PROJETO E POLÍTICA BYOC (BRING YOUR OWN CLIENT):**  
-> O **AION WEB ENGINE** é uma infraestrutura de pesquisa e engenharia de software voltada à portabilidade de clientes MMORPG legados diretamente para navegadores modernos (via WebGPU, WebGL 2.0 e WebSocket).  
-> **ESTE REPOSITÓRIO NÃO FORNECE NEM DISTRIBUI CLIENTES DE JOGO, EMULADORES, DLLs PROPRIETÁRIAS OU DADOS DE SERVIDORES.**  
-> Cada usuário e desenvolvedor é estritamente responsável por utilizar seu próprio cliente Aion Classic e seu próprio emulador (*Bring Your Own Client*).
+> **Reorientacao Arquitetural Ativa:** O objetivo deste projeto e executar o cliente **AION Classic 5.0** diretamente no navegador do jogador utilizando **C/C++ da CryEngine compilado para WebAssembly (Emscripten/Clang)**, renderizacao nativa via **WebGPU** (com fallback em **WebGL2**), armazenamento local em **IndexedDB/CacheStorage**, **Web Audio API** e rede via **WebSockets**.  
+> **O modo legado `LIVE_GAME` (streaming de frames JPEG capturados de `Aion.bin` em servidor Windows) foi formalmente classificado como `OBSOLETO` e proibido como arquitetura final.**
 
 ---
 
-## 1. Visão Geral e Arquitetura
+## Estado Real do Projeto (Classificacao Baseada em Evidencias)
 
-O AION WEB ENGINE desacopla o motor de apresentação gráfica, a telemetria do processo hospedeiro e a orquestração de rede, viabilizando a execução fluida no navegador sem necessidade de streaming de vídeo comprimido.
-
-```mermaid
-flowchart LR
-    Browser["Navegador Web<br/>(WebGPU / WebGL2)"] <-->|"WebSocket RPC<br/>Input & Scene"| Server["Servidor Node.js<br/>(Aion Web Engine :3000)"]
-    Server <-->|"Process Host Bridge<br/>version.dll Dual Mode"| Host["Processo Hospedeiro<br/>(Aion.bin -webPort)"]
-    Host <-->|"Protocolo TCP Padrão<br/>Login: 2106 / Game: 7778"| Emulator["Emulador Externo<br/>(LoginServer / GameServer)"]
-```
-
-### Principais Pilares Arquiteturais:
-1. **Render Abstraction Layer (RAL) de Alta Fidelidade:** Renderização direta no navegador utilizando pipeline WebGPU nativo com fallback automático para WebGL 2.0 (código legado WebGL 1.0 completamente removido), tone mapping ACES filmic, sRGB, normal mapping e filtro anisotrópico 16x.
-2. **Entrada de Latência Zero Sub-Milissegundo:** Memória compartilhada Win32 `Local\AionWebPortInputState` (1024 bytes) mantendo sincronismo instantâneo de estados de mouse, teclado e cursor com `version.dll`, daemon Rust (`aion_bridge.exe`) e Python bridge (< 0.25 ms de latência).
-3. **Interação 3D e Ground Click-to-Move:** Raycasting matemático de tela para o mundo 3D (`Mat4.screenToWorldRay`) com diferenciação hierárquica entre interface (UI), NPCs, jogadores, objetos interativos e terreno.
-4. **Isolamento de Foco e Multi-Monitor:** Bloqueio imediato de eventos de entrada e liberação de teclas ao perder o foco da janela ou aba (`window.blur`, `visibilitychange`), impedindo comandos acidentais no segundo monitor.
-5. **Arquitetura Multi-Sessão (100+ Jogadores Concorrentes):** Isolamento integral de inventário, progresso, câmera, entrada e posição por sessão com barreira estrita contra acesso cruzado (`ERR_CROSS_SESSION_FORBIDDEN`).
-6. **Modo Dual e Proteção de Processo da Version.dll:** Interceptação segura via Detours de `ExitProcess`, `TerminateProcess`, `RtlExitUserProcess` e `NtTerminateProcess`, protegendo o PID compartilhado de `Aion.bin` contra finalização indevida em saídas individuais de jogadores.
-
----
-
-## 2. Galeria de Screenshots Reais da Aplicação
-
-### 2.1 Interface do Jogador no Navegador
-Carregamento e checagem inicial de dados:
-
-<p align="center">
-  <img src="docs/assets/screenshots/browser_player_viewport.png" alt="Interface do Jogador no Navegador" width="90%" />
-</p>
-
----
-
-### 2.2 Inicializador Portátil GUI (Rust / egui)
-Executável administrativo nativo compilado em Rust, incorporado com estrita conformidade ao [Manual de Identidade Visual (`DESIGN_SYSTEM_VISUAL.md`)](DESIGN_SYSTEM_VISUAL.md):
-
-<p align="center">
-  <img src="docs/assets/screenshots/launcher_gui.png" alt="Launcher GUI do Aion Web Port" width="90%" />
-</p>
-
----
-
-## 3. Modelo BYOC (Bring Your Own Client)
-
-O **AION WEB ENGINE** adota oficialmente a política **BYOC**:
-- **O que fornecemos:** O motor web, os scripts de orquestração Node.js, o Launcher Rust compilado, os testes técnicos e a documentação de interoperabilidade.
-- **O que NUNCA fornecemos:**
-  - Arquivos de instalação do cliente Aion (arquivos `.pak`, texturas, áudios, modelos).
-  - Executáveis e binários proprietários (`Aion.bin`, `Game.dll`, `CrySystem.dll`).
-  - Emuladores de servidor (Java ou C++).
-  - Bancos de dados de jogo ou contas de usuários.
-
-> [!WARNING]
-> Cada operador deve obter seu próprio cliente e emulador de forma legítima, respeitando os direitos autorais aplicáveis.
-
----
-
-## 4. O Port é a Referência de Arquitetura
-
-O AION WEB ENGINE define o padrão de referência para operação web. **Clientes e emuladores externos devem se adaptar ao motor, e não o inverso.**
-
-- É estritamente vedada a submissão de Pull Requests que descaracterizem o motor para atender particularidades de emuladores privados.
-- Para entender os requisitos técnicos de integração com o emulador, consulte:
-  - [`docs/reverse-engineering/EMULATOR_COMPATIBILITY.md`](docs/reverse-engineering/EMULATOR_COMPATIBILITY.md)
-  - [`docs/reverse-engineering/VERSION_DLL.md`](docs/reverse-engineering/VERSION_DLL.md)
-
----
-
-## 5. Política Geográfica e Limitação Regional
-
-Por padrão, o AION WEB ENGINE restringe conexões de rede a endereços IP originados do **Brasil (BR)** e sub-redes locais (LAN):
-- O projeto atual foca na comunidade brasileira. Conexões internacionais não autorizadas recebem `HTTP 403 Forbidden`.
-- Operadores que desejem liberar outros países podem ajustar a variável `GEOIP_ALLOWED_COUNTRIES` no arquivo `.env`.
-
----
-
-## 6. Instalação e Execução Rápida
-
-### Requisitos:
-- Windows 10/11 ou Windows Server x64.
-- Node.js 20 LTS ou superior.
-- Python 3.10 ou superior.
-
-### Comandos:
-```powershell
-# 1. Clonar repositório
-git clone https://github.com/kamidaki/AION-WEB-ENGINE.git
-cd AION-WEB-ENGINE
-
-# 2. Instalar dependências
-npm install
-
-# 3. Configurar ambiente
-Copy-Item .env.example .env
-# Edite o .env informando o caminho do seu cliente: AION_CLIENT_PATH=C:\MeuAion
-
-# 4. Validar integridade
-npm test
-
-# 5. Iniciar motor
-npm start
-```
-
-Acesse no navegador ou use a GUI nativa:
-- **Área do Jogador:** `http://127.0.0.1:3000/` (ou pela LAN `http://lostacademygroup.com` / Cloudflare `https://lostacademygroup-ext.com`)
-- **Dashboard Administrativo:** Integrado nativamente no executável `Aion Web Port.exe` (com fallback web opcional em `http://127.0.0.1:3000/admin`)
-
----
-
-## 7. Sistema de Auto-Atualização Oficial (GitHubUpdater)
-
-O executável inclui suporte ao motor `GitHubUpdater`, que consulta lançamentos estáveis no repositório oficial `kamidaki/AION-WEB-ENGINE`.
-
-- **Canal Estável:** Monitora exclusivamente tags no formato `webport-vMAJOR.MINOR.PATCH` (ex: `webport-v1.0.0`).
-- **Versões Pré-Lançamento:** Tags de desenvolvimento (`dev-*`), testes (`test-*`) ou candidatas (`rc-*`) são ignoradas pelo canal estável.
-- **Segurança:** Todas as atualizações realizam validação SHA-256 via manifesto e possuem mecanismo de rollback automático em caso de falha.
-- **Proteção Durante o Jogo:** Se houver jogadores online, a atualização é automaticamente postergada para evitar interrupções.
-
----
-
-## 8. Documentação Técnica Completa
-
-| Categoria | Documento | Finalidade |
+| Componente | Classificacao | Evidencia Tecnica |
 | :--- | :--- | :--- |
-| **Arquitetura** | [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) | Detalhamento do motor e renderizador. |
-| **Design System** | [`DESIGN_SYSTEM_VISUAL.md`](DESIGN_SYSTEM_VISUAL.md) | Manual oficial e permanente de identidade visual e UI (Dark Obsidian Glassmorphism). |
-| **Instalação** | [`docs/installation/INSTALLATION.md`](docs/installation/INSTALLATION.md) | Guia completo de primeiro setup. |
-| **Configuração** | [`docs/installation/CONFIGURATION.md`](docs/installation/CONFIGURATION.md) | Dicionário de todas as variáveis do `.env`. |
-| **Integração Web** | [`docs/integration/EXISTING_WEBSITE.md`](docs/integration/EXISTING_WEBSITE.md) | Guia passo a passo com Cloudflare Proxy. |
-| **Emulador & DLL** | [`docs/reverse-engineering/EMULATOR_COMPATIBILITY.md`](docs/reverse-engineering/EMULATOR_COMPATIBILITY.md) | Contrato Java e exemplos de integração. |
-| **Version.dll** | [`docs/reverse-engineering/VERSION_DLL.md`](docs/reverse-engineering/VERSION_DLL.md) | Hooks C++ e modos de execução. |
-| **UI Customizada** | [`docs/distribution/ui-custom/README.md`](docs/distribution/ui-custom/README.md) | Pacote de interface `z_UI_WebPort.pak`. |
-| **Testes** | [`docs/testing/TESTING.md`](docs/testing/TESTING.md) | Suíte de testes automatizados (107 testes). |
-| **Releases** | [`docs/releases/RELEASE_PROCESS.md`](docs/releases/RELEASE_PROCESS.md) | Fluxo oficial de versionamento e publicação. |
-| **Rede & Cloudflare** | [`docs/networking/CLOUDFLARE.md`](docs/networking/CLOUDFLARE.md) | Ingress com túneis Argo e proteção WAF. |
-| **Perfis & Idiomas** | [`docs/profiles/COMPATIBILITY_PROFILES.md`](docs/profiles/COMPATIBILITY_PROFILES.md) | Compatibilidade de clientes e parâmetros de idioma. |
-| **Governança** | [`docs/governance/GOVERNANCE.md`](docs/governance/GOVERNANCE.md) | Regras da comunidade e Discord. |
+| Documentacao e auditoria tecnica reorientada | `IMPLEMENTADO` | Auditoria integral de `D:\AION CLASSIC - BROWSER PORT`, `Códigos bin64` e `D:\GameForge\aionclassic` registrada em `docs/` |
+| Camada WebGPU / WebGL2 no navegador (`public/js/ral/`) | `IMPLEMENTADO` (Primitivas 3D + BC/RGBA8) / `PARCIAL` (Renderer completo CryEngine) | `WebGPUBackend.js`, `WebGL2Backend.js` e `RAL.js` (`createRawTexture`) renderizam malhas 3D WASM (layout 32B) + texturas BC1/BC2/BC3/S3TC/RGBA8 nativas em WebGPU e WebGL2 |
+| Armazenamento e cache local (`public/js/storage/AssetCache.js`) | `IMPLEMENTADO` (Streaming CD-only + Cache OPFS/IndexedDB) | `AssetCache.js` armazena Central Directory e fatias `.pak` em OPFS/IndexedDB e `CryEngineWasmClient.js` monta streams `File.slice()` / HTTP `Range 206` multi-GB sob demanda (`< 6,0 MB` na inicializacao de `22` PAKs / `2.744` entradas incl. fontes, audio, UI XML `0x80`, materiais e strings) |
+| UI Web / Controles / Cursores (`public/js/ui/`, `public/assets/cursors/`) | `PARCIAL` (`ui.pak` `0x80` + HUD Fase 5 ativos) | `CursorManager.js` (68+ cursores `.png`), `MobileControls.js`, `#wasm-hud-phase4`, `#wasm-hud-phase5` + `AionGameUiOverlay.js` (`ui_login.xml`, `ui_serverselect.xml`, `ui_select.xml`, `ui_game.xml` decodificados de `ui.pak`), `Daeva [Lv.50]` via FreeType 2 operacionais; inventario/skills/quests completos seguem pendentes |
+| Sessao, Fila e Seguranca HTTP/WS (`server/SessionManager.js`, `SecurityShield.js`, `AionWsTcpProxy.js`) | `IMPLEMENTADO` | Validado em `npm test` (controle de sessoes, fila, rate-limit, GeoIP, `.wasm` MIME, `Cache-Control: no-cache` + `ETag`, allowlist BYOC `22` PAKs e proxy binario WS<->TCP `/ws/aion` para `:2106`/`:7777`) |
+| Leitor de arquivos `.pak` AION (`server/PakExtractor.py`) | `IMPLEMENTADO` | Le entradas ZIP com signatures `0xaf b4 ...` e tabela XOR de 32 bytes (`AION_XOR_TABLE`) sobre arquivos reais do cliente 5.0 |
+| Runtime CryEngine C++ compilado para WebAssembly (`engine-wasm/`) | `IMPLEMENTADO` (Fases 1–5: `CrySystem/zlib`, `Cry3DEngine`, `CryAnimation`, `CryPhysics`, `CryEntitySystem`, `CryFont`/FreeType 2, `CryInput`, `CrySoundSystem`, `CryScriptSystem`/Lua 4.1, `AionXmlAion`, `AionNetAion`) / `PARCIAL` (`Game.dll` combate/quests, `CryMovie`) | Emscripten `7.0.1` compila `cryphysics_wasm`, `cryanimation_wasm`, `cryentity_wasm`, `freetype2_wasm`, `lua41_wasm`, `zlib`, `Cry3DEngine` e `13` modulos Web PAL/bridge em `public/wasm/aion_cryengine.wasm` (`1.554.228` B) |
+| Backend WebGPU conectado a CryEngine WASM (`CryEngineWasmClient.js`, `AionScene.js`, `AionProtocolClient.js`, `WebAudioSoundBridge.js`) | `IMPLEMENTADO` (Terreno `.h32`, personagem animado `.cgf`/`.caf`, `brush.lst`, `CryPhysics`, FreeType 2, `IInput`, `Web Audio API`, `Lua 4.1`, XML `0x80`, `materials.xml` e replicacao 3D) | Validado em Chromium real via WebGPU e WebGL2: `22` PAKs (`2.744` entradas), `5` slots `CrySkinFull` (`105` ossos), `XML 0x80` + `materials.xml` (`26` entradas no boot), placa `Daeva [Lv.50]`, `CryInput` + raycast `CryPhysics`, audio Web Audio, Lua 4.1 e entidade remota via E2E `/ws/aion` |
+| Reconstrucao de gameplay/rede (`Game.dll` / protocolo 5.0) no navegador | `IMPLEMENTADO` (Rede Login `:2106` + Game `:7777` + Replicacao `CIDGenerator`) / `PARCIAL` (Combate, inventario e `ScriptDLL64.dll` quests) | `AionNetAion.cpp` + `AionProtocolClient.js` implementam `LoginCrypt` (Blowfish/XORPass/RSA `'WEBP'`), `GameCrypt` (`SM_KEY`/Rolling-XOR) e replicacao 3D (`SM_PLAYER_SPAWN`, `SM_PLAYER_INFO`, `SM_NPC_INFO`, `SM_MOVE`, `SM_DELETE`, `SM_MESSAGE`); gameplay de combate/quests permanece pendente |
+| Streaming de frames via `AionHostEngine.js` + `aion_bridge.exe` + `version.dll` | `OBSOLETO` | Modelo cloud/frame-streaming que executa `Aion.bin` no host Windows; proibido como destino arquitetural |
 
 ---
 
-## 9. Suporte e Garantia
+## Estrutura de Documentacao Obrigatoria
 
-O **AION WEB ENGINE** é fornecido estritamente **"COMO É" (*AS-IS*)**, sem garantias de qualquer natureza.  
-A equipe de mantenedores **não concede suporte técnico individual** para instalação, emuladores particulares ou clientes customizados. Para detalhes, leia [`SUPPORT.md`](SUPPORT.md).
+- [architecture.md](docs/architecture.md) — Arquitetura atual real vs. arquitetura-alvo nativa em navegador.
+- [cryengine-source-audit.md](docs/cryengine-source-audit.md) — Inventario completo dos codigos-fonte da CryEngine em `Códigos bin64`.
+- [aion-client-compatibility.md](docs/aion-client-compatibility.md) — Auditoria de binarios e formatos do cliente original `D:\GameForge\aionclassic`.
+- [browser-platform.md](docs/browser-platform.md) — Requisitos Web Platform, PAL, IndexedDB/CacheStorage, Web Audio, Input e WebSockets.
+- [rendering-backends.md](docs/rendering-backends.md) — Estrategia de renderizacao WebGPU (principal) e WebGL2 (compatibilidade).
+- [build-system.md](docs/build-system.md) — Sistema de compilacao e toolchain Emscripten/Clang/CMake/Ninja para WASM.
+- [migration-roadmap.md](docs/migration-roadmap.md) — Fases objetivas de reorientacao e migracao.
+- [technical-debt.md](docs/technical-debt.md) — Debitos tecnicos, lacunas reais de codigo-fonte e limitacoes.
+- [architecture-decisions.md](docs/architecture-decisions.md) — Registro historico de decisoes arquiteturais (ADRs) e decisoes superadas.
+- [validation-matrix.md](docs/validation-matrix.md) — Matriz de testes executados, ambiente e evidencias verificadas.
 
 ---
 
-## 10. Contribuição e Licença
+## Diretorios Oficiais de Referencia
 
-- **Idioma Obrigatório:** Todas as contribuições, issues e revisões devem ser em **Português (Brasil)**. Consulte [`CONTRIBUTING.md`](CONTRIBUTING.md).
-- **Código de Conduta:** Consulte [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
-- **Licença:** Distribuído sob os termos da [Licença de Pesquisa Não Comercial e Educacional](LICENSE).
+1. **Projeto Browser Port:** `D:\AION CLASSIC - BROWSER PORT`
+2. **Fontes Reconstruidos CryEngine:** `D:\AION CLASSIC 5.0 - EMULADOR\Ferramentas e Documentos\Códigos bin64`
+3. **Cliente Original Somente-Leitura (AION Classic 5.0):** `D:\GameForge\aionclassic`
+
+---
+
+## Compilacao WASM e Execucao dos Testes
+
+```powershell
+# Recompilar CryEngine C/C++ -> public/wasm/aion_cryengine.wasm (Emscripten 7.0.1)
+cmd /c scripts\build_wasm.bat
+
+# Executar todas as suites automatizadas (Node.js + CryEngine WASM + WebGPU/WebGL2 + Protocolo 5.0)
+node --test --test-concurrency=1 tests
+```
+
+> [!NOTE]
+> A suite completa totaliza **156/156** casos aprovados em **6** suites cobrindo o runtime CryEngine C++ WASM (`22` PAKs BYOC, `0x80` Binary XML, `LoginCrypt` RSA `'WEBP'`, `GameCrypt` e E2E `/ws/aion`), RAL WebGPU/WebGL2, seguranca HTTP/WS, controle de sessoes e testes de compatibilidade retroativa. Veja os detalhes verificados em [validation-matrix.md](docs/validation-matrix.md).

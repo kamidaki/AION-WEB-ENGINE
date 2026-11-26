@@ -105,26 +105,39 @@ def is_aion_game_window(hwnd):
 
 DESKTOPENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.LPCWSTR, wintypes.LPARAM)
 
-def find_aion_window():
+def find_aion_window(target_pid=0):
     global CACHED_HWND
-    if CACHED_HWND and is_aion_game_window(CACHED_HWND):
+    if not target_pid and CACHED_HWND and is_aion_game_window(CACHED_HWND):
         return CACHED_HWND
 
-    # 1. Fast direct class lookups on current thread desktop
-    for cls in ['AIONClientWndClass1.0', 'AION Client', 'CryENGINE', 'AIONClientWndClass1']:
-        h = user32.FindWindowW(cls, None)
-        if h and is_aion_game_window(h):
-            CACHED_HWND = h
-            return h
+    matched_hwnd = [0]
+    def check_hwnd(hwnd):
+        if target_pid:
+            p = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+            if p.value != target_pid:
+                return False
+        return is_aion_game_window(hwnd)
+
+    def enum_cb(hwnd, lparam):
+        if check_hwnd(hwnd):
+            matched_hwnd[0] = hwnd
+            return False
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+    if matched_hwnd[0]:
+        if not target_pid:
+            CACHED_HWND = matched_hwnd[0]
+        return matched_hwnd[0]
 
     # 2. Desktop enumeration across WinSta0
-    matched_hwnd = [0]
     def desk_cb(desk_name, lp):
         hdesk = user32.OpenDesktopW(desk_name, 0, False, 0x01FF)
         if not hdesk:
             return True
         def wnd_cb(hwnd, lparam):
-            if is_aion_game_window(hwnd):
+            if check_hwnd(hwnd):
                 user32.SetThreadDesktop(hdesk)
                 matched_hwnd[0] = hwnd
                 return False
@@ -140,7 +153,8 @@ def find_aion_window():
         user32.EnumDesktopsW(hwinsta, DESKTOPENUMPROC(desk_cb), 0)
         user32.CloseWindowStation(hwinsta)
     if matched_hwnd[0]:
-        CACHED_HWND = matched_hwnd[0]
+        if not target_pid:
+            CACHED_HWND = matched_hwnd[0]
         return matched_hwnd[0]
 
     return 0
@@ -423,14 +437,22 @@ kernel32.CreateFileMappingA.restype = wintypes.HANDLE
 kernel32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
 kernel32.MapViewOfFile.restype = ctypes.c_void_p
 
-def get_shared_input_state():
+_SHARED_BY_PID = {}
+
+def get_shared_input_state(target_pid=0):
     global _SHARED_MAP_HANDLE, _SHARED_STATE_PTR
-    if _SHARED_STATE_PTR is not None:
+    if target_pid in _SHARED_BY_PID:
+        return _SHARED_BY_PID[target_pid][1]
+    if target_pid == 0 and _SHARED_STATE_PTR is not None:
         return _SHARED_STATE_PTR
     try:
         invalid_handle = wintypes.HANDLE(-1).value
+        if target_pid:
+            map_name = f'Local\\AionWebPortInputState_{target_pid}'.encode('ascii')
+        else:
+            map_name = b'Local\\AionWebPortInputState'
         h_map = kernel32.CreateFileMappingA(
-            invalid_handle, None, 0x04, 0, ctypes.sizeof(AionWebPortInputState), b'Local\\AionWebPortInputState'
+            invalid_handle, None, 0x04, 0, ctypes.sizeof(AionWebPortInputState), map_name
         )
         if h_map:
             p_view = kernel32.MapViewOfFile(h_map, 0x000F001F, 0, 0, ctypes.sizeof(AionWebPortInputState))
@@ -447,17 +469,26 @@ def get_shared_input_state():
                     state.cursor_visible = 1
                     state.cursor_shape_id = 1
                     state.focus_isolated = 1
-                _SHARED_MAP_HANDLE = h_map
-                _SHARED_STATE_PTR = state
-                return _SHARED_STATE_PTR
+                _SHARED_BY_PID[target_pid] = (h_map, state)
+                if target_pid == 0:
+                    _SHARED_MAP_HANDLE = h_map
+                    _SHARED_STATE_PTR = state
+                return state
             kernel32.CloseHandle(h_map)
     except Exception:
         pass
     return None
 
-def dispatch_event(event_data):
+def dispatch_event(event_data, default_pid=0):
     ev_type = event_data.get('type')
-    shared_state = get_shared_input_state()
+    target_pid = int(event_data.get('pid') or default_pid or 0)
+    hwnd = find_aion_window(target_pid)
+    resolved_pid = target_pid
+    if not resolved_pid and hwnd:
+        p = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+        resolved_pid = p.value
+    shared_state = get_shared_input_state(resolved_pid)
     if shared_state is not None:
         sess_id = event_data.get('sessionId')
         if isinstance(sess_id, str) and sess_id:
@@ -472,7 +503,6 @@ def dispatch_event(event_data):
             shared_state.modifiers = 0
             for i in range(256):
                 shared_state.key_states[i] = 0
-        hwnd = find_aion_window()
         if hwnd:
             lp = make_lparam(960, 540)
             user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
@@ -487,12 +517,10 @@ def dispatch_event(event_data):
     if ev_type == 'focus':
         if shared_state is not None:
             shared_state.focus_isolated = 1
-        hwnd = find_aion_window()
         if hwnd:
             focus_aion_window(hwnd)
         return True
 
-    hwnd = find_aion_window()
     if not hwnd:
         return False
 
@@ -627,29 +655,38 @@ def dispatch_event(event_data):
 
     return True
 
-def run_daemon():
+def run_daemon(default_pid=0):
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
         try:
             data = json.loads(line)
-            dispatch_event(data)
+            dispatch_event(data, default_pid)
         except Exception:
             pass
 
 if __name__ == '__main__':
+    target_pid = 0
+    positional_arg = ''
+    for arg in sys.argv[1:]:
+        if arg.startswith('--pid='):
+            try:
+                target_pid = int(arg.split('=')[1])
+            except ValueError:
+                pass
+        elif not arg.startswith('--') and not positional_arg:
+            positional_arg = arg
+
     if '--daemon' in sys.argv:
-        run_daemon()
+        run_daemon(target_pid)
     else:
-        raw = ''
-        if len(sys.argv) > 1 and sys.argv[1] != '--daemon':
-            raw = sys.argv[1]
-        elif not sys.stdin.isatty():
+        raw = positional_arg
+        if not raw and not sys.stdin.isatty():
             raw = sys.stdin.read()
         if raw:
             try:
                 data = json.loads(raw)
-                dispatch_event(data)
+                dispatch_event(data, target_pid)
             except Exception:
                 pass

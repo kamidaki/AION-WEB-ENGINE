@@ -33,9 +33,14 @@ export class ClientSession {
     this.deviceFingerprint = this._generateFingerprint();
 
     this.heartbeatTimer = null;
+    this.queuePollTimer = null;
+    this.queueTicketId = null;
     this.onDuplicateDetected = options.onDuplicateDetected || (() => {});
     this.onSessionRevoked = options.onSessionRevoked || (() => {});
     this.onSessionAcquired = options.onSessionAcquired || (() => {});
+    this.onQueueWaiting = options.onQueueWaiting || (() => {});
+    this.onQueuePromoted = options.onQueuePromoted || (() => {});
+    this.onQueueRejected = options.onQueueRejected || (() => {});
 
     // BroadcastChannel for cross-tab instant notification
     if (typeof BroadcastChannel !== 'undefined') {
@@ -112,9 +117,15 @@ export class ClientSession {
           this.onDuplicateDetected(data);
           return { ok: false, error: data };
         }
+        const qInfo = data.queue || data.ticket;
+        if ((data.code === 'ERR_SERVER_FULL_QUEUE' || data.code === 'ERR_MAX_DEVICE_SESSIONS_EXCEEDED') && qInfo && qInfo.ticketId) {
+          this._startQueuePolling({ ...data, ticket: qInfo });
+          return { ok: false, queued: true, ticket: qInfo, error: data };
+        }
         throw new Error(data.message || 'Login failed');
       }
 
+      this._stopQueuePolling();
       this.sessionId = data.session.sessionId;
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.setItem('aion_active_session_id', this.sessionId);
@@ -138,6 +149,61 @@ export class ClientSession {
     }
   }
 
+  _startQueuePolling(initialData) {
+    this._stopQueuePolling();
+    const qObj = initialData.queue || initialData.ticket;
+    const ticketId = qObj.ticketId;
+    this.queueTicketId = ticketId;
+    this.onQueueWaiting({ ...initialData, ticket: qObj });
+
+    const pollOnce = async () => {
+      if (!this.queueTicketId || this.queueTicketId !== ticketId) return;
+      try {
+        const res = await fetch(`/api/queue/poll?ticketId=${encodeURIComponent(ticketId)}`);
+        const data = await res.json();
+        if (!data.ok) {
+          this._stopQueuePolling();
+          this.onQueueRejected(data);
+          return;
+        }
+        if (data.status === 'PROMOTED') {
+          this._stopQueuePolling();
+          const claimRes = await fetch('/api/queue/claim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ticketId })
+          });
+          const claimData = await claimRes.json();
+          if (claimData.ok && claimData.session) {
+            this.sessionId = claimData.session.sessionId;
+            if (typeof sessionStorage !== 'undefined') {
+              sessionStorage.setItem('aion_active_session_id', this.sessionId);
+            }
+            this._startHeartbeat();
+            this.onSessionAcquired(claimData.session);
+            this.onQueuePromoted(claimData.session);
+          } else {
+            this.onQueueRejected(claimData);
+          }
+          return;
+        }
+        this.onQueueWaiting({ ...initialData, ...data });
+      } catch (e) {
+        console.warn('[ClientSession] Queue poll error:', e.message);
+      }
+    };
+
+    this.queuePollTimer = setInterval(pollOnce, 2000);
+  }
+
+  _stopQueuePolling() {
+    if (this.queuePollTimer) {
+      clearInterval(this.queuePollTimer);
+      this.queuePollTimer = null;
+    }
+    this.queueTicketId = null;
+  }
+
   /**
    * Forcefully take over session from another active tab.
    */
@@ -158,6 +224,9 @@ export class ClientSession {
       }
 
       this.sessionId = data.session.sessionId;
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('aion_active_session_id', this.sessionId);
+      }
       this._startHeartbeat();
       this.onSessionAcquired(data.session);
 
@@ -190,10 +259,14 @@ export class ClientSession {
         body: JSON.stringify({ sessionId: this.sessionId })
       });
       if (resp.ok) {
+        this._startHeartbeat();
         return { ok: true, sessionId: this.sessionId };
       }
       console.warn('[ClientSession] Session lease invalid on server. Re-acquiring exclusive lock...');
       this.sessionId = null;
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem('aion_active_session_id');
+      }
       return this.acquire();
     } catch (e) {
       console.warn('[ClientSession] Heartbeat request failed:', e.message);
@@ -212,9 +285,13 @@ export class ClientSession {
           body: JSON.stringify({ sessionId: this.sessionId })
         });
         if (!resp.ok) {
-          const errData = await resp.json();
+          const errData = await resp.json().catch(() => ({}));
           this._stopHeartbeat();
-          this.onSessionRevoked(errData);
+          this.sessionId = null;
+          if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.removeItem('aion_active_session_id');
+          }
+          this.onSessionRevoked({ status: resp.status, ...errData });
         }
       } catch (e) {
         console.warn('Heartbeat ping failed:', e);
@@ -239,19 +316,20 @@ export class ClientSession {
         // Another tab has taken over
         this._stopHeartbeat();
         this.sessionId = null;
-        this.onSessionRevoked({ message: 'Session transferred to another browser window.' });
+        this.onSessionRevoked({ code: 'ERR_SESSION_TAKEOVER', message: 'Sessão transferida para outra janela do navegador.' });
       }
     } else if (data.type === 'SESSION_TAKEOVER') {
       if (data.newClientInstanceId !== this.clientInstanceId && this.sessionId) {
         this._stopHeartbeat();
         this.sessionId = null;
-        this.onSessionRevoked({ message: 'Session taken over by another window.' });
+        this.onSessionRevoked({ code: 'ERR_SESSION_TAKEOVER', message: 'Sessão assumida por outra janela do navegador.' });
       }
     }
   }
 
   disconnect(reason = 'TAB_CLOSED') {
     this._stopHeartbeat();
+    this._stopQueuePolling();
     if (typeof sessionStorage !== 'undefined') {
       sessionStorage.removeItem('aion_active_session_id');
     }
@@ -280,6 +358,7 @@ export class ClientSession {
 
   close() {
     this._stopHeartbeat();
+    this._stopQueuePolling();
     if (this.channel) {
       try {
         this.channel.close();

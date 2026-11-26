@@ -42,11 +42,10 @@ flowchart TD
 
 | Security Domain | Implemented Mechanism | Responsible Module |
 | :--- | :--- | :--- |
-| **Admin Endpoint Protection** | Loopback restriction (`127.0.0.1` / `::1`) + optional `${ENV:AION_ADMIN_TOKEN}` | [`server/cloud_server.js`](../../server/cloud_server.js) |
-| **Path Traversal Prevention** | `path.resolve()` normalization + strict prefix enforcement inside authorized `.pak` root | [`server/cloud_server.js`](../../server/cloud_server.js) |
-| **Browser Memory Isolation** | `COOP: same-origin`, `COEP: require-corp`, and `X-Content-Type-Options: nosniff` headers | [`server/cloud_server.js`](../../server/cloud_server.js) |
-| **Asset Cache Integrity** | `SHA-256` hash verification on every `.pak` slice prior to `IndexedDB` write or read | [`web/cache_worker.js`](../../web/cache_worker.js) |
-| **Secret Leak Prevention** | Dynamic runtime `${ENV:VAR}` resolution and `.env`/`.key` exclusion in `.gitignore` | [`server/config_loader.js`](../../server/config_loader.js) |
+| **Admin Endpoint Protection** | Loopback restriction (`127.0.0.1` / `::1`) + Bearer token `AION_ADMIN_SECRET` | [`server/server.js`](../../server/server.js) |
+| **Session & Rate-Limit Protection** | Queue reservations, per-device limits, and WebSocket payload limits | [`server/SessionManager.js`](../../server/SessionManager.js), [`server/SecurityShield.js`](../../server/SecurityShield.js) |
+| **Asset Cache Integrity** | `SHA-256` verification and IndexedDB/CacheStorage LRU management | [`public/js/storage/AssetCache.js`](../../public/js/storage/AssetCache.js) |
+| **Secret Leak Prevention** | Dynamic `.env` configuration and `.env`/`.key` exclusion in `.gitignore` | [`server/ConfigManager.js`](../../server/ConfigManager.js) |
 
 ---
 

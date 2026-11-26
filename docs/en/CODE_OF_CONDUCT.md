@@ -21,7 +21,7 @@
 
 ## 1. Expected Technical Standards
 
-1. **Empirical Rigor & Reproducible Evidence:** All technical discussions and code submissions must be backed by verifiable evidence: exact client version (`PE32+ bin64`), `SHA-256` DLL hashes, emulator revision, and complete automated test logs (`python tests/run_all_tests.py`).
+1. **Empirical Rigor & Reproducible Evidence:** All technical discussions and code submissions must be backed by verifiable evidence: exact client version (`PE32+ bin64`), `SHA-256` DLL hashes, emulator revision, and complete automated test logs (`npm test`, documented in [validation-matrix.md](../validation-matrix.md)).
 2. **Respect for the Zero-Support Policy (*AS-IS*):** Understand that maintainers do not provide installation, configuration, or troubleshooting support.
 3. **Visual & Bilingual Documentation Standards:** Keep all documentation clean, free of emojis and ASCII art, using Mermaid diagrams, native GitHub Markdown alerts, and maintaining bilingual parity between `docs/` (default) and `doc/en/` (optional).
 4. **Respect for Discord Access Governance:** Wait until a real technical Pull Request containing your `Discord-User: @your_username` is audited and merged before expecting write permissions on Discord.

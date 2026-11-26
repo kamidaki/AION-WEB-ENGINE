@@ -56,16 +56,18 @@ Este documento descreve detalhadamente cada uma das variáveis de configuração
 
 ---
 
-## 5. Execução do Cliente e Conexão de Jogo (BYOC)
+## 5. Execução do Cliente e Conexão de Jogo (BYOC & `/ws/aion`)
 
 | Variável | Tipo | Padrão | Descrição |
 | :--- | :---: | :---: | :--- |
-| `AION_CLIENT_PATH` | Caminho | — | Diretório raiz da instalação do cliente Aion Classic. |
-| `AION_BIN_START_COMMAND` | String | — | Linha de comando para executar `Aion.bin` com flag `-webPort`. |
-| `AION_SERVER_IP` | String | `127.0.0.1` | Endereço IP do servidor LoginServer / GameServer. |
-| `AION_LOGIN_PORT` | Número | `2106` | Porta TCP do LoginServer. |
-| `AION_GAME_PORT` | Número | `7778` | Porta TCP do GameServer. |
-| `AION_LANG_PARAM` | String | `-lang:BRA` | Parâmetro de localização (`-lang:BRA`, `-lang:ENG`, etc.). |
+| `AION_CLIENT_PATH` | Caminho | — | Diretório raiz da instalação do cliente Aion Classic 5.0 (somente leitura para streaming Range `206` de 22 `.pak`). |
+| `AION_LOGIN_HOST` | String | `127.0.0.1` | Host allowlisted de destino TCP para o LoginServer no proxy `/ws/aion`. |
+| `AION_LOGIN_PORT` | Número | `2106` | Porta TCP do LoginServer (padrão AION 5.0). |
+| `AION_GAME_HOST` | String | `127.0.0.1` | Host allowlisted de destino TCP para o GameServer no proxy `/ws/aion`. |
+| `AION_GAME_PORT` | Número | `7777` | Porta TCP do GameServer AION Classic 5.0 (`7777` padrão no emulador; `7778` também aceita na allowlist). |
+| `AION_ALLOW_LOOPBACK_TEST_PORTS` | Booleano | `false` | Em ambiente de testes (`NODE_ENV=test` ou `'1'`), libera portas efêmeras em loopback para `/ws/aion`. |
+| `AION_BIN_START_COMMAND` *(OBSOLETO)* | String | — | Parâmetro legado exclusivo de `?mode=legacy` (`Aion.bin -webPort`); ignorado no modo WASM padrão. |
+| `AION_LANG_PARAM` *(OBSOLETO)* | String | `-lang:BRA` | Parâmetro legado do cliente desktop em `?mode=legacy`. |
 
 ---
 

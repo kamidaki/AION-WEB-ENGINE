@@ -50,6 +50,128 @@ export class IRenderBackend {
     throw new Error('createTexture() not implemented');
   }
 
+  /**
+   * Uploads raw decoded or block-compressed (BC1/BC2/BC3 / S3TC) texture bytes from
+   * CryEngine WASM memory directly into WebGPU or WebGL 2 without DOM Image encoding.
+   */
+  createRawTexture({ width, height, bcFormat = 0, bcBytesPerRow = 0, bcData = null, rgbaData = null }) {
+    if (!width || !height) {
+      throw new Error('createRawTexture() requires non-zero width and height');
+    }
+
+    if (this.device) {
+      const gpuBcFormats = {
+        2: { format: 'bc1-rgba-unorm', blockBytes: 8 },
+        3: { format: 'bc2-rgba-unorm', blockBytes: 16 },
+        4: { format: 'bc3-rgba-unorm', blockBytes: 16 }
+      };
+      const bcSpec = gpuBcFormats[bcFormat];
+      const canUseBc = Boolean(
+        bcSpec &&
+        bcData &&
+        bcData.byteLength > 0 &&
+        this.capabilities?.textureCompressionBC
+      );
+
+      if (canUseBc) {
+        const blocksW = Math.max(1, Math.ceil(width / 4));
+        const blocksH = Math.max(1, Math.ceil(height / 4));
+        const alignedWidth = Math.max(4, blocksW * 4);
+        const alignedHeight = Math.max(4, blocksH * 4);
+        const bpr = bcBytesPerRow || (blocksW * bcSpec.blockBytes);
+        const expectedMin = bpr * blocksH;
+        if (bcData.byteLength >= expectedMin) {
+          try {
+            const tex = this.device.createTexture({
+              size: [alignedWidth, alignedHeight, 1],
+              format: bcSpec.format,
+              usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+            });
+            this.device.queue.writeTexture(
+              { texture: tex },
+              bcData,
+              { offset: 0, bytesPerRow: bpr, rowsPerImage: blocksH },
+              [alignedWidth, alignedHeight, 1]
+            );
+            tex._cachedView = tex.createView();
+            if (this.allocatedTextures) this.allocatedTextures.add(tex);
+            return tex;
+          } catch (bcErr) {
+            console.warn('[RAL] WebGPU BC upload fallback to RGBA8:', bcErr?.message || bcErr);
+          }
+        }
+      }
+
+      if (!rgbaData || rgbaData.byteLength < width * height * 4) {
+        throw new Error('createRawTexture() missing RGBA8 fallback data');
+      }
+      const tex = this.device.createTexture({
+        size: [width, height, 1],
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+      });
+      this.device.queue.writeTexture(
+        { texture: tex },
+        rgbaData,
+        { offset: 0, bytesPerRow: width * 4, rowsPerImage: height },
+        [width, height, 1]
+      );
+      tex._cachedView = tex.createView();
+      if (this.allocatedTextures) this.allocatedTextures.add(tex);
+      return tex;
+    }
+
+    if (this.gl) {
+      const gl = this.gl;
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+      const s3tc = this.extS3tc || (typeof gl.getExtension === 'function'
+        ? (gl.getExtension('WEBGL_compressed_texture_s3tc') || gl.getExtension('WEBKIT_WEBGL_compressed_texture_s3tc'))
+        : null);
+      const glBcFormats = s3tc ? {
+        2: s3tc.COMPRESSED_RGBA_S3TC_DXT1_EXT,
+        3: s3tc.COMPRESSED_RGBA_S3TC_DXT3_EXT,
+        4: s3tc.COMPRESSED_RGBA_S3TC_DXT5_EXT
+      } : null;
+
+      let uploaded = false;
+      if (glBcFormats && glBcFormats[bcFormat] && bcData && bcData.byteLength > 0 && typeof gl.compressedTexImage2D === 'function') {
+        try {
+          gl.compressedTexImage2D(gl.TEXTURE_2D, 0, glBcFormats[bcFormat], width, height, 0, bcData);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          uploaded = true;
+        } catch (s3tcErr) {
+          console.warn('[RAL] WebGL2 S3TC upload fallback to RGBA8:', s3tcErr?.message || s3tcErr);
+        }
+      }
+
+      if (!uploaded) {
+        if (!rgbaData || rgbaData.byteLength < width * height * 4) {
+          throw new Error('createRawTexture() missing RGBA8 fallback data for WebGL2');
+        }
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgbaData);
+        if (typeof gl.generateMipmap === 'function') {
+          gl.generateMipmap(gl.TEXTURE_2D);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        } else {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        }
+      }
+
+      if (this.extAnisotropic && this.maxAnisotropy > 1) {
+        gl.texParameterf(gl.TEXTURE_2D, this.extAnisotropic.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAnisotropy);
+      }
+      if (this.allocatedTextures) this.allocatedTextures.add(tex);
+      return tex;
+    }
+
+    throw new Error('createRawTexture() called without initialized WebGPU device or WebGL2 context');
+  }
+
   updateLiveTexture(image) {
     return this.createTexture(image);
   }

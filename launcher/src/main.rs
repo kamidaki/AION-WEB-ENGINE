@@ -319,6 +319,7 @@ pub enum ShutdownStage {
 
 #[derive(Clone, Debug)]
 pub struct PlayerSessionInfo {
+    pub session_id: String,
     pub account_id: String,
     pub ip: String,
     pub country: String,
@@ -346,6 +347,25 @@ pub struct ProcessTreeNodeInfo {
     pub status: String,
 }
 
+#[derive(Clone, Debug)]
+pub struct WorkerProcessInfo {
+    pub key: String,
+    pub session_id: Option<String>,
+    pub account_id: Option<String>,
+    pub pid: u32,
+    pub alive: bool,
+    pub frame_seq: u64,
+}
+
+#[derive(Clone)]
+struct StreamDecodedFrame {
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    _seq: u64,
+    tick: u64,
+}
+
 // Shared telemetry between background monitoring thread and GUI loop
 struct SharedTelemetry {
     state: LauncherState,
@@ -365,6 +385,7 @@ struct SharedTelemetry {
     logs: Vec<String>,
     detailed_sessions: Vec<PlayerSessionInfo>,
     detailed_queue: Vec<QueueTicketInfo>,
+    workers: Vec<WorkerProcessInfo>,
     process_tree: Vec<ProcessTreeNodeInfo>,
     uptime_seconds: u64,
     game_pid: Option<u32>,
@@ -397,12 +418,17 @@ impl EnvConfig {
             }
         }
 
-        // Essential default configurations for all 59 environment variables
+        // Essential default configurations for all environment variables
         let defaults = [
             ("NODE_ENV", "production"),
             ("PORT", "3000"),
             ("AUTO_START_APPLICATION", "false"),
             ("AUTO_START_WEB_SERVER", "false"),
+            ("LAN_CUSTOM_DOMAIN", "lostacademygroup.com"),
+            ("CLOUDFLARE_CUSTOM_DOMAIN", "lostacademygroup-ext.com"),
+            ("SYSTEM_MEMORY_LIMIT_GB", "16"),
+            ("SYSTEM_CPU_CAP_PERCENT", "95"),
+            ("SYSTEM_CPU_AFFINITY_MASK", "0"),
             ("MAX_PLAYERS", "100"),
             ("MAX_SESSIONS_PER_DEVICE", "1"),
             ("GEOIP_ENABLED", "true"),
@@ -445,8 +471,8 @@ impl EnvConfig {
             ("AION_DEFAULT_BACKEND", "AUTO"),
             ("AION_DEFAULT_QUALITY", "HIGH"),
             ("AUTO_UPDATE_ENABLED", "true"),
-            ("UPDATE_GITHUB_OWNER", ""),
-            ("UPDATE_GITHUB_REPOSITORY", ""),
+            ("UPDATE_GITHUB_OWNER", "kamidaki"),
+            ("UPDATE_GITHUB_REPOSITORY", "AION-WEB-ENGINE"),
             ("UPDATE_GITHUB_CHANNEL", "stable"),
             ("UPDATE_CHECK_INTERVAL", "3600"),
             ("UPDATE_REQUIRED", "true"),
@@ -477,7 +503,16 @@ impl EnvConfig {
         let mut out = String::from(
             "# Aion Classic Web Runtime Environment Configuration\n# Lost Academy Group — Enterprise Production Environment\n\n",
         );
+        let mut written = std::collections::HashSet::new();
         for k in &self.keys_order {
+            if let Some(v) = self.vars.get(k) {
+                out.push_str(&format!("{}={}\n", k, v));
+                written.insert(k.clone());
+            }
+        }
+        let mut extra_keys: Vec<&String> = self.vars.keys().filter(|k| !written.contains(*k)).collect();
+        extra_keys.sort();
+        for k in extra_keys {
             if let Some(v) = self.vars.get(k) {
                 out.push_str(&format!("{}={}\n", k, v));
             }
@@ -527,6 +562,19 @@ struct AionDashboardApp {
     cpu_affinity_mask: usize,
     shutdown_stage: ShutdownStage,
     shutdown_players_disconnected: usize,
+    action_toast: Arc<Mutex<Option<(String, bool)>>>,
+    stream_poller_active: Arc<AtomicBool>,
+    stream_targets_shared: Arc<Mutex<Vec<(String, Option<String>)>>>,
+    stream_focused_shared: Arc<Mutex<Option<String>>>,
+    stream_frame_rgba: Arc<Mutex<HashMap<String, StreamDecodedFrame>>>,
+    stream_textures: HashMap<String, (TextureHandle, u32, u32, u64)>,
+    stream_selected_key: Option<String>,
+    cloudflare_child: Arc<Mutex<Option<Child>>>,
+    cloudflare_url: Arc<Mutex<Option<String>>>,
+    cloudflare_running: Arc<AtomicBool>,
+    updater_status: Arc<Mutex<Option<String>>>,
+    updater_busy: Arc<AtomicBool>,
+    admin_secret_shared: Arc<Mutex<String>>,
 }
 
 struct TrayMenuIds {
@@ -693,6 +741,7 @@ impl AionDashboardApp {
             ],
             detailed_sessions: Vec::new(),
             detailed_queue: Vec::new(),
+            workers: Vec::new(),
             process_tree: vec![
                 ProcessTreeNodeInfo {
                     name: "Aion Web Port.exe (Launcher)".to_string(),
@@ -722,6 +771,102 @@ impl AionDashboardApp {
 
         let should_run = Arc::new(AtomicBool::new(true));
         let server_process = Arc::new(Mutex::new(None));
+        let action_toast: Arc<Mutex<Option<(String, bool)>>> = Arc::new(Mutex::new(None));
+        let stream_poller_active = Arc::new(AtomicBool::new(false));
+        let stream_targets_shared: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+        let stream_focused_shared: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let stream_frame_rgba: Arc<Mutex<HashMap<String, StreamDecodedFrame>>> = Arc::new(Mutex::new(HashMap::new()));
+        let cloudflare_child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+        let cloudflare_url: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let cloudflare_running = Arc::new(AtomicBool::new(false));
+        let updater_status: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let updater_busy = Arc::new(AtomicBool::new(false));
+
+        // On-demand Stream TV Frame Poller & JPEG Decoder Thread (0% CPU when Monitoria tab inactive)
+        {
+            let run_st = Arc::clone(&should_run);
+            let active_st = Arc::clone(&stream_poller_active);
+            let targets_st = Arc::clone(&stream_targets_shared);
+            let focused_st = Arc::clone(&stream_focused_shared);
+            let frames_st = Arc::clone(&stream_frame_rgba);
+            let tel_st = Arc::clone(&telemetry);
+
+            thread::spawn(move || {
+                let mut tick_counter: u64 = 0;
+                let mut last_seq_by_key: HashMap<String, (u64, bool)> = HashMap::new();
+                while run_st.load(Ordering::Relaxed) {
+                    if !active_st.load(Ordering::Relaxed) {
+                        thread::sleep(Duration::from_millis(250));
+                        continue;
+                    }
+                    let port = { tel_st.lock().unwrap().server_port };
+                    let targets = { targets_st.lock().unwrap().clone() };
+                    if targets.is_empty() {
+                        thread::sleep(Duration::from_millis(200));
+                        continue;
+                    }
+                    let focused_key = { focused_st.lock().unwrap().clone() };
+                    let is_focus_mode = focused_key.is_some();
+
+                    let mut any_fetched = false;
+                    for (key, sid_opt) in &targets {
+                        if let Some(ref fkey) = focused_key {
+                            if fkey != key {
+                                continue;
+                            }
+                        }
+                        let url = if let Some(ref sid) = sid_opt {
+                            format!("http://127.0.0.1:{}/api/game/frame?sessionId={}", port, url_encode_param(sid))
+                        } else {
+                            format!("http://127.0.0.1:{}/api/game/frame", port)
+                        };
+                        if let Some((bytes, seq)) = http_fetch_frame(&url) {
+                            let (prev_seq, prev_focus) = last_seq_by_key.get(key).copied().unwrap_or((0, false));
+                            if seq == 0 || seq != prev_seq || prev_focus != is_focus_mode {
+                                if let Ok(img) = image::load_from_memory(&bytes) {
+                                    let rgba = if !is_focus_mode && img.width() > 640 {
+                                        let target_w = 640u32;
+                                        let target_h = ((img.height() as f32 / img.width() as f32) * target_w as f32).round().max(1.0) as u32;
+                                        image::imageops::resize(&img.to_rgba8(), target_w, target_h, image::imageops::FilterType::Triangle)
+                                    } else {
+                                        img.to_rgba8()
+                                    };
+                                    let (w, h) = rgba.dimensions();
+                                    tick_counter = tick_counter.wrapping_add(1);
+                                    last_seq_by_key.insert(key.clone(), (seq, is_focus_mode));
+                                    let mut map = frames_st.lock().unwrap();
+                                    map.insert(
+                                        key.clone(),
+                                        StreamDecodedFrame {
+                                            rgba: rgba.into_raw(),
+                                            width: w,
+                                            height: h,
+                                            _seq: seq,
+                                            tick: tick_counter,
+                                        },
+                                    );
+                                    any_fetched = true;
+                                }
+                            }
+                        }
+                    }
+
+                    let active_set: std::collections::HashSet<&String> = targets.iter().map(|(k, _)| k).collect();
+                    last_seq_by_key.retain(|k, _| active_set.contains(k));
+                    {
+                        let mut map = frames_st.lock().unwrap();
+                        map.retain(|k, _| active_set.contains(k));
+                    }
+
+                    let delay_ms = if is_focus_mode {
+                        if any_fetched { 33 } else { 60 }
+                    } else {
+                        if any_fetched { 120 } else { 150 }
+                    };
+                    thread::sleep(Duration::from_millis(delay_ms));
+                }
+            });
+        }
 
         // Background Telemetry Thread (0% CPU Idle Architecture)
         let tel_clone = telemetry.clone();
@@ -731,6 +876,15 @@ impl AionDashboardApp {
         let discord_tel = discord.clone();
         let client_proc_display_bg = client_proc_display.clone();
         let client_version_str_bg = client_version_str.clone();
+        let initial_admin_secret = env_config
+            .vars
+            .get("AION_ADMIN_SECRET")
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| env_config.vars.get("ADMIN_TOKEN"))
+            .cloned()
+            .unwrap_or_default();
+        let admin_secret_shared = Arc::new(Mutex::new(initial_admin_secret));
+        let admin_secret_bg = Arc::clone(&admin_secret_shared);
 
         thread::spawn(move || {
             let mut sys = System::new_with_specifics(
@@ -738,9 +892,12 @@ impl AionDashboardApp {
             );
             let self_pid = Pid::from_u32(launcher_pid);
             let num_cpus = sys.cpus().len().max(1) as f32;
-            let mut game_pid: Option<u32> = None;
             let mut has_dispatched_start = false;
             let mut preloading_game_ticks: u32 = 0;
+
+            let attach_port: Option<u16> = std::env::var("AION_LAUNCHER_ATTACH_PORT")
+                .ok()
+                .and_then(|s| s.parse::<u16>().ok());
 
             while run_clone.load(Ordering::Relaxed) {
                 let child_pid = {
@@ -756,69 +913,11 @@ impl AionDashboardApp {
                 let mut total_cpu: f32 = 0.0;
                 let mut total_ram_bytes: u64 = 0;
 
-                if let Some(c_pid) = child_pid {
-                    // Server is active: selectively refresh launcher, node server, and game engine process
-                    let node_pid = Pid::from_u32(c_pid);
-                    let mut pids_to_track = vec![self_pid, node_pid];
-
-                    // Check if launch thread or node API has already discovered game_pid
-                    if game_pid.is_none() {
-                        if let Some(shared_gpid) = { tel_clone.lock().unwrap().game_pid } {
-                            if is_pid_alive_os(shared_gpid) {
-                                game_pid = Some(shared_gpid);
-                            }
-                        }
-                    }
-
-                    // If game_pid is not yet known, inspect OS process list directly
-                    if game_pid.is_none() {
-                        sys.refresh_processes_specifics(
-                            sysinfo::ProcessesToUpdate::All,
-                            refresh_kind,
-                        );
-                        for (pid, proc) in sys.processes() {
-                            let name = proc.name().to_string_lossy().to_lowercase();
-                            if name == "aion.bin"
-                                || name == "lostacademy.bin"
-                                || name.contains("aion.bin")
-                                || name.contains("lostacademy.bin")
-                            {
-                                game_pid = Some(pid.as_u32());
-                                tel_clone.lock().unwrap().game_pid = game_pid;
-                                break;
-                            }
-                        }
-                    }
-
-                    if let Some(g_pid) = game_pid {
-                        if is_pid_alive_os(g_pid) {
-                            if sys.process(Pid::from_u32(g_pid)).is_none() {
-                                sys.refresh_processes_specifics(
-                                    sysinfo::ProcessesToUpdate::All,
-                                    refresh_kind,
-                                );
-                            }
-                            pids_to_track.push(Pid::from_u32(g_pid));
-                        } else {
-                            game_pid = None;
-                            tel_clone.lock().unwrap().game_pid = None;
-                        }
-                    }
-
-                    sys.refresh_processes_specifics(
-                        sysinfo::ProcessesToUpdate::Some(&pids_to_track),
-                        refresh_kind,
-                    );
-
-                    for &pid in &pids_to_track {
-                        if let Some(proc) = sys.process(pid) {
-                            total_cpu += proc.cpu_usage();
-                            total_ram_bytes += proc.memory();
-                        }
-                    }
-
-                    // Poll node server admin metrics safely
-                    let port = {
+                if child_pid.is_some() || attach_port.is_some() {
+                    let c_pid = child_pid.unwrap_or(0);
+                    let port = if let Some(ap) = attach_port {
+                        ap
+                    } else {
                         let t = tel_clone.lock().unwrap();
                         t.server_port
                     };
@@ -830,15 +929,21 @@ impl AionDashboardApp {
                     let mut uptime = 0;
                     let mut sessions = Vec::new();
                     let mut queue_list = Vec::new();
+                    let mut workers_list: Vec<WorkerProcessInfo> = Vec::new();
                     let mut active_port = port;
                     let mut configured_port = port;
                     let mut is_auto_hunted = false;
                     let mut lan_address = format!("http://127.0.0.1:{}", port);
                     let mut host_status_process_running = false;
+                    let mut rx_kbps: f64 = 0.0;
+                    let mut tx_kbps: f64 = 0.0;
+                    let mut reported_pids: Vec<u32> = Vec::new();
 
-                    if let Ok(resp) =
-                        ureq_get_simple(&format!("http://127.0.0.1:{}/api/admin/metrics", port))
-                    {
+                    let cur_admin_secret = admin_secret_bg.lock().unwrap().clone();
+                    if let Ok(resp) = ureq_get_with_token(
+                        &format!("http://127.0.0.1:{}/api/admin/metrics", port),
+                        &cur_admin_secret,
+                    ) {
                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
                             is_online = parsed["ok"].as_bool().unwrap_or(false);
                             players = parsed["activeSessions"].as_u64().unwrap_or(0) as u32;
@@ -848,8 +953,46 @@ impl AionDashboardApp {
                             active_port = parsed["activePort"].as_u64().map(|p| p as u16).unwrap_or(port);
                             configured_port = parsed["configuredPort"].as_u64().map(|p| p as u16).unwrap_or(port);
                             is_auto_hunted = parsed["isAutoHunted"].as_bool().unwrap_or(false);
-                            if let Some(lan) = parsed["lanAddress"].as_str() {
-                                lan_address = lan.to_string();
+                            rx_kbps = parsed["networkTotalKbps"]
+                                .as_f64()
+                                .unwrap_or_else(|| {
+                                    parsed["networkRxKbps"].as_f64().unwrap_or(0.0)
+                                        + parsed["networkTxKbps"].as_f64().unwrap_or(0.0)
+                                });
+                            tx_kbps = parsed["networkTxKbps"].as_f64().unwrap_or(0.0);
+
+                            if let Some(lan_u) = parsed["lanUrl"].as_str().or_else(|| parsed["lanAddress"].as_str()) {
+                                lan_address = lan_u.to_string();
+                            }
+
+                            if let Some(w_arr) = parsed.get("processTree").and_then(|pt| pt.get("workers")).and_then(|v| v.as_array())
+                                .or_else(|| parsed.get("hostStatus").and_then(|h| h.get("workers")).and_then(|v| v.as_array()))
+                            {
+                                for w in w_arr {
+                                    let pid_u = w["pid"].as_u64().unwrap_or(0) as u32;
+                                    let alive = w["alive"].as_bool().unwrap_or(false) && is_pid_alive_os(pid_u);
+                                    if pid_u > 0 && is_pid_alive_os(pid_u) && !reported_pids.contains(&pid_u) {
+                                        reported_pids.push(pid_u);
+                                    }
+                                    workers_list.push(WorkerProcessInfo {
+                                        key: w["key"].as_str().unwrap_or("").to_string(),
+                                        session_id: w["sessionId"].as_str().map(|s| s.to_string()),
+                                        account_id: w["accountId"].as_str().map(|s| s.to_string()),
+                                        pid: pid_u,
+                                        alive,
+                                        frame_seq: w["frameSeq"].as_u64().unwrap_or(0),
+                                    });
+                                }
+                            }
+
+                            if let Some(gp_arr) = parsed.get("processTree").and_then(|pt| pt.get("gamePids")).and_then(|v| v.as_array()) {
+                                for p_val in gp_arr {
+                                    if let Some(p) = p_val.as_u64().map(|x| x as u32) {
+                                        if p > 0 && is_pid_alive_os(p) && !reported_pids.contains(&p) {
+                                            reported_pids.push(p);
+                                        }
+                                    }
+                                }
                             }
 
                             if let Some(proc_val) = parsed.get("hostStatus").and_then(|h| h.get("process")) {
@@ -859,18 +1002,10 @@ impl AionDashboardApp {
                                         .or_else(|| proc_val["pid"].as_str().and_then(|s| s.parse::<u32>().ok()));
                                     if let Some(p) = pid_found {
                                         if is_pid_alive_os(p) {
-                                            game_pid = Some(p);
+                                            if !reported_pids.contains(&p) {
+                                                reported_pids.push(p);
+                                            }
                                             tel_clone.lock().unwrap().game_pid = Some(p);
-                                        }
-                                    }
-                                } else {
-                                    // If OS still confirms process is alive, preserve game_pid!
-                                    if let Some(g_pid) = game_pid {
-                                        if !is_pid_alive_os(g_pid) {
-                                            game_pid = None;
-                                            tel_clone.lock().unwrap().game_pid = None;
-                                        } else {
-                                            host_status_process_running = true;
                                         }
                                     }
                                 }
@@ -879,6 +1014,10 @@ impl AionDashboardApp {
                             if let Some(sess_arr) = parsed["detailedSessions"].as_array() {
                                 for s in sess_arr {
                                     sessions.push(PlayerSessionInfo {
+                                        session_id: s["sessionId"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .to_string(),
                                         account_id: s["accountId"]
                                             .as_str()
                                             .unwrap_or("-")
@@ -903,13 +1042,22 @@ impl AionDashboardApp {
 
                             if let Some(q_arr) = parsed["detailedQueue"].as_array() {
                                 for q in q_arr {
+                                    let reason_str = q["reasonCode"]
+                                        .as_str()
+                                        .or_else(|| q["reason"].as_str())
+                                        .unwrap_or("Fila")
+                                        .to_string();
+                                    let wait_sec = q["waitDurationSec"]
+                                        .as_u64()
+                                        .or_else(|| q["waitingTimeSec"].as_u64())
+                                        .unwrap_or(0);
                                     queue_list.push(QueueTicketInfo {
                                         ticket_id: q["ticketId"].as_str().unwrap_or("-").to_string(),
                                         account_id: q["accountId"].as_str().unwrap_or("-").to_string(),
                                         ip: q["ip"].as_str().unwrap_or("127.0.0.1").to_string(),
                                         device_id: q["deviceId"].as_str().unwrap_or("-").to_string(),
-                                        reason: q["reason"].as_str().unwrap_or("Fila").to_string(),
-                                        waiting_time_sec: q["waitingTimeSec"].as_u64().unwrap_or(0),
+                                        reason: reason_str,
+                                        waiting_time_sec: wait_sec,
                                     });
                                 }
                             }
@@ -925,17 +1073,80 @@ impl AionDashboardApp {
                         }
                     }
 
+                    // Build full list of tracked PIDs: Launcher + Node + all active Aion.bin workers
+                    let mut pids_to_track = vec![self_pid];
+                    if c_pid > 0 {
+                        pids_to_track.push(Pid::from_u32(c_pid));
+                    }
+
+                    // Refresh OS processes if no workers reported yet or to discover newly spawned instances
+                    if reported_pids.is_empty() {
+                        sys.refresh_processes_specifics(
+                            sysinfo::ProcessesToUpdate::All,
+                            refresh_kind,
+                        );
+                        for (pid, proc) in sys.processes() {
+                            let name = proc.name().to_string_lossy().to_lowercase();
+                            if name == "aion.bin"
+                                || name == "lostacademy.bin"
+                                || name.contains("aion.bin")
+                                || name.contains("lostacademy.bin")
+                            {
+                                let p_u32 = pid.as_u32();
+                                if !reported_pids.contains(&p_u32) {
+                                    reported_pids.push(p_u32);
+                                }
+                            }
+                        }
+                    } else {
+                        // Ensure any worker PID missing from sys cache gets populated
+                        let needs_all = reported_pids.iter().any(|&p| sys.process(Pid::from_u32(p)).is_none());
+                        if needs_all {
+                            sys.refresh_processes_specifics(
+                                sysinfo::ProcessesToUpdate::All,
+                                refresh_kind,
+                            );
+                        }
+                    }
+
+                    reported_pids.retain(|&p| is_pid_alive_os(p));
+                    if let Some(&first_p) = reported_pids.first() {
+                        tel_clone.lock().unwrap().game_pid = Some(first_p);
+                    } else {
+                        tel_clone.lock().unwrap().game_pid = None;
+                    }
+
+                    for &g_pid in &reported_pids {
+                        let gp = Pid::from_u32(g_pid);
+                        if !pids_to_track.contains(&gp) {
+                            pids_to_track.push(gp);
+                        }
+                    }
+
+                    sys.refresh_processes_specifics(
+                        sysinfo::ProcessesToUpdate::Some(&pids_to_track),
+                        refresh_kind,
+                    );
+
+                    for &pid in &pids_to_track {
+                        if let Some(proc) = sys.process(pid) {
+                            total_cpu += proc.cpu_usage();
+                            total_ram_bytes += proc.memory();
+                        }
+                    }
+
                     // Sequential State Transition Logic (Requirement: Sequential, Game client always LAST)
                     let current_state = { tel_clone.lock().unwrap().state };
-
-                    let is_game_running_on_os = if let Some(g_pid) = game_pid {
-                        is_pid_alive_os(g_pid)
-                    } else {
-                        false
-                    };
+                    let is_game_running_on_os = !reported_pids.is_empty();
+                    if is_game_running_on_os {
+                        host_status_process_running = true;
+                    }
 
                     if is_online {
-                        if current_state == LauncherState::StartingWebServer {
+                        if current_state == LauncherState::Stopped && attach_port.is_some() {
+                            let mut t = tel_clone.lock().unwrap();
+                            t.state = LauncherState::Ready;
+                        } else if current_state == LauncherState::StartingWebServer {
                             // Step 1 Complete: Node Web Server is ONLINE!
                             {
                                 let mut t = tel_clone.lock().unwrap();
@@ -950,23 +1161,30 @@ impl AionDashboardApp {
                                     chrono_time(), client_proc_display_bg
                                 ));
                             }
-                            // Asynchronously dispatch game engine start
                             let p = active_port;
                             let tel_dispatch = Arc::clone(&tel_clone);
                             let client_display = client_proc_display_bg.clone();
+                            let secret_disp = admin_secret_bg.lock().unwrap().clone();
                             thread::spawn(move || {
-                                match ureq_post_simple_timeout(&format!("http://127.0.0.1:{}/api/game/launch", p), "{}", Duration::from_secs(30)) {
+                                match ureq_post_with_token(&format!("http://127.0.0.1:{}/api/game/launch", p), "{}", &secret_disp, Duration::from_secs(30)) {
                                     Ok(resp) => {
                                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
-                                            if !parsed["success"].as_bool().unwrap_or(false) {
-                                                let err_msg = parsed["message"].as_str().unwrap_or("Falha ao inicializar executável.");
+                                            let ok_flag = parsed["ok"].as_bool()
+                                                .or_else(|| parsed["success"].as_bool())
+                                                .unwrap_or(false);
+                                            if !ok_flag {
+                                                let err_msg = parsed["message"].as_str()
+                                                    .or_else(|| parsed["error"].as_str())
+                                                    .unwrap_or("Falha ao inicializar executável.");
                                                 let mut t = tel_dispatch.lock().unwrap();
                                                 t.logs.push(format!(
                                                     "[{}] ERROR   ETAPA 3/3: Falha no motor do jogo: {}. Verifique o caminho do cliente em Configurações.",
                                                     chrono_time(), err_msg
                                                 ));
                                             } else {
-                                                let spawned_pid = parsed["process"]["pid"].as_u64().map(|x| x as u32);
+                                                let spawned_pid = parsed["process"]["pid"].as_u64()
+                                                    .or_else(|| parsed["pid"].as_u64())
+                                                    .map(|x| x as u32);
                                                 let mut t = tel_dispatch.lock().unwrap();
                                                 if let Some(spid) = spawned_pid {
                                                     t.game_pid = Some(spid);
@@ -1042,8 +1260,8 @@ impl AionDashboardApp {
                         ));
                     }
 
-                    // Build Process Tree Telemetry
-                    let mut proc_tree = Vec::with_capacity(3);
+                    // Build Process Tree Telemetry (all active workers included!)
+                    let mut proc_tree = Vec::with_capacity(2 + reported_pids.len().max(1));
                     let l_cpu = sys.process(self_pid).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
                     let l_ram = sys.process(self_pid).map(|p| p.memory() / (1024 * 1024)).unwrap_or(80);
                     proc_tree.push(ProcessTreeNodeInfo {
@@ -1054,53 +1272,51 @@ impl AionDashboardApp {
                         status: "ONLINE".to_string(),
                     });
 
-                    if let Some(c_pid) = child_pid {
-                        let n_cpu = sys.process(Pid::from_u32(c_pid)).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
-                        let n_ram = sys.process(Pid::from_u32(c_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0);
-                        proc_tree.push(ProcessTreeNodeInfo {
-                            name: "node.exe (Servidor Web & API)".to_string(),
-                            pid: c_pid,
-                            cpu_pct: n_cpu,
-                            memory_mb: n_ram,
-                            status: if is_online { "ONLINE".to_string() } else { "INICIANDO".to_string() },
-                        });
+                    let (n_cpu, n_ram) = if c_pid > 0 {
+                        (
+                            sys.process(Pid::from_u32(c_pid)).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0),
+                            sys.process(Pid::from_u32(c_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0),
+                        )
                     } else {
-                        proc_tree.push(ProcessTreeNodeInfo {
-                            name: "node.exe (Servidor Web & API)".to_string(),
-                            pid: 0,
-                            cpu_pct: 0.0,
-                            memory_mb: 0,
-                            status: "PARADO".to_string(),
-                        });
-                    }
-
-                    let game_status = if host_status_process_running || is_game_running_on_os {
-                        "ONLINE".to_string()
-                    } else if current_state == LauncherState::PreloadingGame {
-                        "INICIANDO".to_string()
-                    } else {
-                        "OCIOSO".to_string()
+                        (0.0, 0)
                     };
+                    proc_tree.push(ProcessTreeNodeInfo {
+                        name: "node.exe (Servidor Web & API)".to_string(),
+                        pid: c_pid,
+                        cpu_pct: n_cpu,
+                        memory_mb: n_ram,
+                        status: if is_online { "ONLINE".to_string() } else { "INICIANDO".to_string() },
+                    });
 
-                    if let Some(g_pid) = game_pid {
-                        let g_cpu = sys.process(Pid::from_u32(g_pid)).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
-                        let g_ram = sys.process(Pid::from_u32(g_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0);
-                        let is_os_active = sys.process(Pid::from_u32(g_pid)).map(|p| p.cpu_usage() > 0.0 || p.memory() > 0).unwrap_or(false);
-                        let effective_status = if is_os_active || host_status_process_running {
-                            "ONLINE".to_string()
-                        } else if current_state == LauncherState::PreloadingGame {
+                    if !reported_pids.is_empty() {
+                        for (idx, &g_pid) in reported_pids.iter().enumerate() {
+                            let g_cpu = sys.process(Pid::from_u32(g_pid)).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
+                            let g_ram = sys.process(Pid::from_u32(g_pid)).map(|p| p.memory() / (1024 * 1024)).unwrap_or(0);
+                            let worker_label = workers_list
+                                .iter()
+                                .find(|w| w.pid == g_pid)
+                                .and_then(|w| w.account_id.clone().or_else(|| w.session_id.as_ref().map(|s| s.chars().take(8).collect())));
+                            let row_name = if let Some(lbl) = worker_label {
+                                format!("{} [Worker #{} · {}]", client_proc_display_bg, idx + 1, lbl)
+                            } else if reported_pids.len() > 1 {
+                                format!("{} [Worker #{}]", client_proc_display_bg, idx + 1)
+                            } else {
+                                client_proc_display_bg.clone()
+                            };
+                            proc_tree.push(ProcessTreeNodeInfo {
+                                name: row_name,
+                                pid: g_pid,
+                                cpu_pct: g_cpu,
+                                memory_mb: g_ram,
+                                status: "ONLINE".to_string(),
+                            });
+                        }
+                    } else {
+                        let game_status = if current_state == LauncherState::PreloadingGame {
                             "INICIANDO".to_string()
                         } else {
                             "OCIOSO".to_string()
                         };
-                        proc_tree.push(ProcessTreeNodeInfo {
-                            name: client_proc_display_bg.clone(),
-                            pid: g_pid,
-                            cpu_pct: g_cpu,
-                            memory_mb: g_ram,
-                            status: effective_status,
-                        });
-                    } else {
                         proc_tree.push(ProcessTreeNodeInfo {
                             name: client_proc_display_bg.clone(),
                             pid: 0,
@@ -1132,6 +1348,8 @@ impl AionDashboardApp {
                             t.cpu_history.remove(0);
                         }
                         t.ram_usage_mb = ram_mb;
+                        t.network_rx_kbps = rx_kbps;
+                        t._network_tx_kbps = tx_kbps;
                         t.online_players = players;
                         t.max_players = max_p;
                         t.queue_count = queue_c;
@@ -1139,6 +1357,7 @@ impl AionDashboardApp {
                         t.detailed_sessions = sessions;
                         t.detailed_queue = queue_list;
                         t.process_tree = proc_tree;
+                        t.workers = workers_list;
                         t.server_port = active_port;
                         t.configured_port = configured_port;
                         t.is_auto_hunted = is_auto_hunted;
@@ -1149,15 +1368,16 @@ impl AionDashboardApp {
                     thread::sleep(Duration::from_millis(2000));
                 } else {
                     has_dispatched_start = false;
-                    // Server is STOPPED (0% CPU idle target):
-                    // No sysinfo query loop when idle!
                     {
                         let mut t = tel_clone.lock().unwrap();
                         t.cpu_usage_pct = 0.0;
+                        t.network_rx_kbps = 0.0;
+                        t._network_tx_kbps = 0.0;
                         t.online_players = 0;
                         t.queue_count = 0;
                         t.detailed_sessions.clear();
                         t.detailed_queue.clear();
+                        t.workers.clear();
                         t.process_tree = vec![
                             ProcessTreeNodeInfo {
                                 name: "Aion Web Port.exe (Launcher)".to_string(),
@@ -1190,7 +1410,6 @@ impl AionDashboardApp {
                         }
                     }
 
-                    // Long sleep when inactive eliminates background CPU wakeups completely
                     thread::sleep(Duration::from_millis(5000));
                 }
             }
@@ -1199,8 +1418,25 @@ impl AionDashboardApp {
         // Initialize System Tray Icon
         let (tray_icon, tray_menu_ids) = Self::init_tray_icon(&root_dir);
 
-        // Apply 10 GB limit & CPU rate control (Job Objects / cgroups v2)
-        let _job_guard = resource_governance::apply_system_limits(10, 95, 0);
+        // Apply configured Job Object RAM & CPU rate limits from .env
+        let initial_mem_limit_gb = env_config
+            .vars
+            .get("SYSTEM_MEMORY_LIMIT_GB")
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(16)
+            .clamp(2, 64);
+        let initial_cpu_cap = env_config
+            .vars
+            .get("SYSTEM_CPU_CAP_PERCENT")
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(95)
+            .clamp(50, 100);
+        let initial_affinity = env_config
+            .vars
+            .get("SYSTEM_CPU_AFFINITY_MASK")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let _job_guard = resource_governance::apply_system_limits(initial_mem_limit_gb, initial_cpu_cap, initial_affinity);
 
         // Load mandatory icon textures (Fase 2.2)
         let icon_players_card =
@@ -1278,11 +1514,24 @@ impl AionDashboardApp {
             webhook_url_input,
             show_webhook_url: false,
             active_client_profile,
-            memory_limit_gb: 10,
-            cpu_cap_percent: 95,
-            cpu_affinity_mask: 0,
+            memory_limit_gb: initial_mem_limit_gb,
+            cpu_cap_percent: initial_cpu_cap,
+            cpu_affinity_mask: initial_affinity,
             shutdown_stage: ShutdownStage::None,
             shutdown_players_disconnected: 0,
+            action_toast,
+            stream_poller_active,
+            stream_targets_shared,
+            stream_focused_shared,
+            stream_frame_rgba,
+            stream_textures: HashMap::new(),
+            stream_selected_key: None,
+            cloudflare_child,
+            cloudflare_url,
+            cloudflare_running,
+            updater_status,
+            updater_busy,
+            admin_secret_shared,
         };
 
         if app
@@ -1348,206 +1597,25 @@ impl AionDashboardApp {
     }
 
     fn start_web_server(&self) {
-        let mut proc_guard = self.server_process.lock().unwrap();
-        if proc_guard.is_some() {
-            return;
-        }
-
         let client_path_str = self
             .env_config
             .vars
             .get("AION_CLIENT_PATH")
             .cloned()
             .unwrap_or_default();
-
-        let has_valid_client = if !client_path_str.trim().is_empty() {
-            let p = Path::new(&client_path_str);
-            p.exists() && detect_client_profile(p).is_some()
-        } else {
-            false
-        };
-
-        if !has_valid_client {
-            if let Some(fallback_path) = find_first_valid_client_path() {
-                let fallback_str = fallback_path.to_string_lossy().to_string();
-                let mut t = self.telemetry.lock().unwrap();
-                t.logs.push(format!(
-                    "[{}] INFO    Cliente Aion detectado dinamicamente em: {}",
-                    chrono_time(), fallback_str
-                ));
-            } else {
-                let mut t = self.telemetry.lock().unwrap();
-                t.logs.push(format!(
-                    "[{}] WARN  Inicialização suspensa: cliente Aion Classic não configurado. Defina o caminho em Configurações (AION_CLIENT_PATH).",
-                    chrono_time()
-                ));
-                return;
-            }
-        }
-
-        let root_dir = self.root_dir.clone();
-        let tel_clone = self.telemetry.clone();
-
-        {
-            let mut t = tel_clone.lock().unwrap();
-            t.state = LauncherState::StartingWebServer;
-            t.logs.push(format!(
-                "[{}] INFO    ETAPA 1/3: Validando dependências e ambiente do sistema...",
-                chrono_time()
-            ));
-            t.logs.push(format!(
-                "[{}] INFO    ETAPA 2/3: Inicializando Servidor Web e API Node.js...",
-                chrono_time()
-            ));
-        }
-
-        let server_script = root_dir.join("server").join("server.js");
-        let mut cmd = Command::new("node");
-        cmd.arg(&server_script)
-            .current_dir(&root_dir)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-
-        match cmd.spawn() {
-            Ok(mut child) => {
-                let stdout = child.stdout.take();
-                let stderr = child.stderr.take();
-
-                let tel_out = tel_clone.clone();
-                let discord_sec = self.discord.clone();
-                if let Some(out) = stdout {
-                    thread::spawn(move || {
-                        let reader = BufReader::new(out);
-                        for line in reader.lines().map_while(Result::ok) {
-                            if line.contains("[SECURITY_BLOCKED]") {
-                                let mut ip = "127.0.0.1".to_string();
-                                let mut reason = "VIOLACAO_POLITICA_SEGURANCA".to_string();
-                                for part in line.split_whitespace() {
-                                    if let Some(val) = part.strip_prefix("IP=") {
-                                        ip = val.trim_matches(',').to_string();
-                                    } else if let Some(val) = part.strip_prefix("REASON=") {
-                                        reason = val.trim_matches(',').to_string();
-                                    }
-                                }
-                                let incident_type = if reason.contains("GEOIP") || reason.contains("COUNTRY") {
-                                    "GEOIP_FIREWALL"
-                                } else if reason.contains("RATE_LIMIT") {
-                                    "RATE_LIMIT_EXCEEDED"
-                                } else if reason.contains("MAX_DEVICE") || reason.contains("DEVICE_LIMIT") {
-                                    "MAX_SESSIONS_PER_DEVICE"
-                                } else {
-                                    "BLOQUEIO_DE_BORDA"
-                                };
-                                discord_sec.check_security_violation(
-                                    incident_type,
-                                    &ip,
-                                    &reason,
-                                    "BLOQUEIO_TEMPORARIO",
-                                    &chrono_time(),
-                                );
-                            }
-
-                            let mut t = tel_out.lock().unwrap();
-                            if let Some(idx) = line.find("Active port: ") {
-                                if let Ok(p) = line[idx + 13..].split_whitespace().next().unwrap_or("").parse::<u16>() {
-                                    t.server_port = p;
-                                }
-                            } else if let Some(idx) = line.find("Server listening on http://localhost:") {
-                                if let Ok(p) = line[idx + 37..].split_whitespace().next().unwrap_or("").trim_matches('/').parse::<u16>() {
-                                    t.server_port = p;
-                                }
-                            }
-
-                            let l_upper = line.to_uppercase();
-                            let level = if l_upper.contains("ERROR") || l_upper.contains("EXCEPTION") || l_upper.contains("FAIL") {
-                                "ERROR"
-                            } else if l_upper.contains("WARN") || l_upper.contains("WARNING") || l_upper.contains("SECURITY_BLOCKED") {
-                                "WARN"
-                            } else if l_upper.contains("SERVER LISTENING") || l_upper.contains("ACTIVE") || l_upper.contains("SUCCESS") {
-                                "SUCCESS"
-                            } else {
-                                "INFO"
-                            };
-
-                            t.logs.push(format!("[{}] {:7} {}", chrono_time(), level, line));
-                            if t.logs.len() > 400 {
-                                t.logs.remove(0);
-                            }
-                        }
-                    });
-                }
-
-                let tel_err = tel_clone.clone();
-                if let Some(err) = stderr {
-                    thread::spawn(move || {
-                        let reader = BufReader::new(err);
-                        for line in reader.lines().map_while(Result::ok) {
-                            let mut t = tel_err.lock().unwrap();
-                            t.logs.push(format!("[{}] ERROR   {}", chrono_time(), line));
-                            if t.logs.len() > 400 {
-                                t.logs.remove(0);
-                            }
-                        }
-                    });
-                }
-
-                *proc_guard = Some(child);
-            }
-            Err(e) => {
-                let mut t = tel_clone.lock().unwrap();
-                t.state = LauncherState::Error;
-                t.logs.push(format!(
-                    "[{}] ERROR Falha ao iniciar processo do servidor: {:?}",
-                    chrono_time(),
-                    e
-                ));
-            }
-        }
+        spawn_web_server_sync(
+            &self.server_process,
+            &self.telemetry,
+            &self.discord,
+            &self.action_toast,
+            &self.root_dir,
+            &client_path_str,
+        );
     }
 
     fn stop_web_server(&self) {
-        let port = { self.telemetry.lock().unwrap().server_port };
-        // Step 1: Request graceful shutdown of Aion game engine
-        let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/game/stop", port), "{}");
-
-        let mut proc_guard = self.server_process.lock().unwrap();
-        if let Some(mut child) = proc_guard.take() {
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                let pid = child.id();
-                let _ = Command::new("taskkill")
-                    .args(["/F", "/T", "/PID", &pid.to_string()])
-                    .creation_flags(0x08000000)
-                    .output();
-                for proc_name in AION_CLIENT_PROCESS_NAMES {
-                    let _ = Command::new("taskkill")
-                        .args(["/F", "/IM", proc_name, "/T"])
-                        .creation_flags(0x08000000)
-                        .output();
-                }
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-
-        let mut t = self.telemetry.lock().unwrap();
-        t.is_server_online = false;
-        t.game_pid = None;
-        t.state = LauncherState::Stopped;
-        t.cpu_usage_pct = 0.0;
-        t.online_players = 0;
-        t.queue_count = 0;
-        t.logs.push(format!(
-            "[{}] INFO    Servidor web e motor de jogo encerrados. Sistema PARADO.",
-            chrono_time()
-        ));
+        let secret = self.get_admin_secret();
+        stop_web_server_sync(&self.server_process, &self.telemetry, &secret);
     }
 
     pub fn reapply_resource_limits(&mut self, mem_gb: u32, cpu_cap: u32, affinity: usize) {
@@ -1568,7 +1636,20 @@ impl AionDashboardApp {
 
     fn restart_web_server(&self) {
         let root_dir = self.root_dir.clone();
-        let port = { self.telemetry.lock().unwrap().server_port };
+        let (port, configured_port) = {
+            let t = self.telemetry.lock().unwrap();
+            (t.server_port, t.configured_port)
+        };
+        let force_cold_restart = port != configured_port;
+        let secret = self.get_admin_secret();
+        let client_path_str = self.get_env_str("AION_CLIENT_PATH", "");
+        let server_process = Arc::clone(&self.server_process);
+        let telemetry = Arc::clone(&self.telemetry);
+        let discord = self.discord.clone();
+        let action_toast = Arc::clone(&self.action_toast);
+
+        let env_path = root_dir.join(".env");
+        let _ = self.env_config.save(&env_path);
 
         self.discord.dispatch(DiscordEvent::EngineRestarted {
             app_name: "AION WEB ENGINE".to_string(),
@@ -1579,27 +1660,205 @@ impl AionDashboardApp {
             status: "REINICIANDO".to_string(),
         });
 
-        // Attempt zero-downtime hot restart via API if online
-        let req = format!("http://127.0.0.1:{}/api/admin/restart", port);
-        let mut performed_hot = false;
-        if let Ok(resp) = ureq_post_simple(&req, "{}") {
-            if resp.contains(r#""ok":true"#) {
-                performed_hot = true;
-                let mut t = self.telemetry.lock().unwrap();
-                t.logs.push(format!(
-                    "[{}] INFO  Hot-restart via API executado com sucesso.",
-                    chrono_time()
-                ));
+        thread::spawn(move || {
+            if !force_cold_restart {
+                let req = format!("http://127.0.0.1:{}/api/admin/restart", port);
+                if let Ok(resp) = ureq_post_with_token(&req, "{}", &secret, Duration::from_secs(10)) {
+                    if resp.contains(r#""ok":true"#) {
+                        let mut t = telemetry.lock().unwrap();
+                        t.logs.push(format!(
+                            "[{}] INFO  Hot-restart via API executado com sucesso.",
+                            chrono_time()
+                        ));
+                        *action_toast.lock().unwrap() = Some((
+                            "Servidor reiniciado via Hot-Reload sem interrupção!".to_string(),
+                            true,
+                        ));
+                        return;
+                    }
+                }
             }
-        }
 
-        if !performed_hot {
-            self.stop_web_server();
+            stop_web_server_sync(&server_process, &telemetry, &secret);
             thread::sleep(Duration::from_millis(500));
-            let env_path = root_dir.join(".env");
-            let _ = self.env_config.save(&env_path);
-            self.start_web_server();
+            spawn_web_server_sync(
+                &server_process,
+                &telemetry,
+                &discord,
+                &action_toast,
+                &root_dir,
+                &client_path_str,
+            );
+            *action_toast.lock().unwrap() = Some((
+                "Servidor Web reiniciado completamente com novas configurações.".to_string(),
+                true,
+            ));
+        });
+    }
+
+    fn start_cloudflare_tunnel(&self, port: u16) {
+        if self.cloudflare_running.load(Ordering::Relaxed) {
+            return;
         }
+        let root_dir = self.root_dir.clone();
+        let cf_child_arc = Arc::clone(&self.cloudflare_child);
+        let cf_url_arc = Arc::clone(&self.cloudflare_url);
+        let cf_running_arc = Arc::clone(&self.cloudflare_running);
+        let tel_arc = Arc::clone(&self.telemetry);
+        let toast_arc = Arc::clone(&self.action_toast);
+
+        cf_running_arc.store(true, Ordering::Relaxed);
+        *cf_url_arc.lock().unwrap() = None;
+
+        thread::spawn(move || {
+            let local_bin = root_dir.join("cloudflare").join("cloudflared.exe");
+            let alt_bin = root_dir.join("cloudflared.exe");
+            let mut exe_cmd: Option<String> = if local_bin.exists() {
+                Some(local_bin.to_string_lossy().to_string())
+            } else if alt_bin.exists() {
+                Some(alt_bin.to_string_lossy().to_string())
+            } else {
+                // Probe PATH
+                let mut probe = Command::new("where");
+                probe.arg("cloudflared");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    probe.creation_flags(0x08000000);
+                }
+                if probe.output().map(|o| o.status.success()).unwrap_or(false) {
+                    Some("cloudflared".to_string())
+                } else {
+                    None
+                }
+            };
+
+            if exe_cmd.is_none() {
+                if let Some(parent) = local_bin.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                {
+                    let mut t = tel_arc.lock().unwrap();
+                    t.logs.push(format!("[{}] INFO    Baixando cloudflared.exe oficial do GitHub...", chrono_time()));
+                }
+                let ps_cmd = format!(
+                    "Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile '{}'",
+                    local_bin.to_string_lossy()
+                );
+                let mut dl = Command::new("powershell");
+                dl.args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd]);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    dl.creation_flags(0x08000000);
+                }
+                if dl.output().map(|o| o.status.success()).unwrap_or(false) && local_bin.exists() {
+                    exe_cmd = Some(local_bin.to_string_lossy().to_string());
+                } else {
+                    cf_running_arc.store(false, Ordering::Relaxed);
+                    *toast_arc.lock().unwrap() = Some((
+                        "Não foi possível baixar/localizar cloudflared.exe. Instale manualmente em cloudflare/cloudflared.exe.".to_string(),
+                        false,
+                    ));
+                    return;
+                }
+            }
+
+            let bin = exe_cmd.unwrap();
+            let mut cmd = Command::new(&bin);
+            cmd.args(["tunnel", "--url", &format!("http://127.0.0.1:{}", port)])
+                .current_dir(&root_dir)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+
+            match cmd.spawn() {
+                Ok(mut child) => {
+                    let stdout = child.stdout.take();
+                    let stderr = child.stderr.take();
+                    *cf_child_arc.lock().unwrap() = Some(child);
+
+                    let parse_url_fn = |line: &str| -> Option<String> {
+                        for tok in line.split_whitespace() {
+                            if let Some(pos) = tok.find("https://") {
+                                let candidate = tok[pos..].trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != ':' && c != '/' && c != '.' && c != '-');
+                                if candidate.contains("trycloudflare.com") {
+                                    return Some(candidate.to_string());
+                                }
+                            }
+                        }
+                        None
+                    };
+
+                    if let Some(err) = stderr {
+                        let cf_url_e = Arc::clone(&cf_url_arc);
+                        let tel_e = Arc::clone(&tel_arc);
+                        let toast_e = Arc::clone(&toast_arc);
+                        thread::spawn(move || {
+                            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                                if let Some(u) = parse_url_fn(&line) {
+                                    *cf_url_e.lock().unwrap() = Some(u.clone());
+                                    *toast_e.lock().unwrap() = Some((format!("Túnel Cloudflare ativo: {}", u), true));
+                                    let mut t = tel_e.lock().unwrap();
+                                    t.logs.push(format!("[{}] SUCCESS Túnel Cloudflare ativo: {}", chrono_time(), u));
+                                }
+                            }
+                        });
+                    }
+                    if let Some(out) = stdout {
+                        let cf_url_o = Arc::clone(&cf_url_arc);
+                        let tel_o = Arc::clone(&tel_arc);
+                        let toast_o = Arc::clone(&toast_arc);
+                        thread::spawn(move || {
+                            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                                if let Some(u) = parse_url_fn(&line) {
+                                    *cf_url_o.lock().unwrap() = Some(u.clone());
+                                    *toast_o.lock().unwrap() = Some((format!("Túnel Cloudflare ativo: {}", u), true));
+                                    let mut t = tel_o.lock().unwrap();
+                                    t.logs.push(format!("[{}] SUCCESS Túnel Cloudflare ativo: {}", chrono_time(), u));
+                                }
+                            }
+                        });
+                    }
+
+                    // Wait for child exit
+                    loop {
+                        thread::sleep(Duration::from_millis(500));
+                        let mut guard = cf_child_arc.lock().unwrap();
+                        if let Some(ref mut c) = *guard {
+                            match c.try_wait() {
+                                Ok(Some(_)) | Err(_) => {
+                                    *guard = None;
+                                    break;
+                                }
+                                Ok(None) => {}
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    cf_running_arc.store(false, Ordering::Relaxed);
+                }
+                Err(e) => {
+                    cf_running_arc.store(false, Ordering::Relaxed);
+                    *toast_arc.lock().unwrap() = Some((format!("Falha ao iniciar cloudflared: {}", e), false));
+                }
+            }
+        });
+    }
+
+    fn stop_cloudflare_tunnel(&self) {
+        let mut guard = self.cloudflare_child.lock().unwrap();
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.cloudflare_running.store(false, Ordering::Relaxed);
+        *self.cloudflare_url.lock().unwrap() = None;
     }
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
@@ -1635,6 +1894,14 @@ impl AionDashboardApp {
         self.env_config.vars.get(key).cloned().unwrap_or_else(|| default.to_string())
     }
 
+    fn get_admin_secret(&self) -> String {
+        let primary = self.get_env_str("AION_ADMIN_SECRET", "");
+        if !primary.trim().is_empty() {
+            return primary;
+        }
+        self.get_env_str("ADMIN_TOKEN", "")
+    }
+
     fn set_env_str(&mut self, key: &str, val: String) {
         self.env_config.vars.insert(key.to_string(), val);
     }
@@ -1662,11 +1929,280 @@ impl AionDashboardApp {
     fn save_current_env(&mut self, toast_msg: &str) {
         let env_path = self.root_dir.join(".env");
         if self.env_config.save(&env_path).is_ok() {
+            {
+                let mut sec_guard = self.admin_secret_shared.lock().unwrap();
+                *sec_guard = self.get_admin_secret();
+            }
+            self.active_client_profile = self
+                .env_config
+                .vars
+                .get("AION_CLIENT_PATH")
+                .map(Path::new)
+                .and_then(detect_client_profile);
+
+            let (is_online, port) = {
+                let mut t = self.telemetry.lock().unwrap();
+                if let Some(cfg_p) = self.env_config.vars.get("PORT").and_then(|s| s.parse::<u16>().ok()) {
+                    t.configured_port = cfg_p;
+                    if !t.is_server_online {
+                        t.server_port = cfg_p;
+                    }
+                }
+                (t.is_server_online, t.server_port)
+            };
+
+            // Push settings immediately to running Node server for zero-delay Hot Reload
+            if is_online {
+                if let Ok(json_body) = serde_json::to_string(&self.env_config.vars) {
+                    let secret = self.get_admin_secret();
+                    thread::spawn(move || {
+                        let _ = ureq_post_with_token(
+                            &format!("http://127.0.0.1:{}/api/admin/settings", port),
+                            &json_body,
+                            &secret,
+                            Duration::from_secs(5),
+                        );
+                    });
+                }
+            }
+
             self.trigger_save_toast(toast_msg, true);
         } else {
             self.trigger_save_toast("Falha ao salvar no arquivo .env", false);
         }
     }
+}
+
+impl Drop for AionDashboardApp {
+    fn drop(&mut self) {
+        self.should_run.store(false, Ordering::Relaxed);
+        self.stop_cloudflare_tunnel();
+    }
+}
+
+fn clear_exited_child_if_dead(server_process: &Arc<Mutex<Option<Child>>>) -> bool {
+    let mut proc_guard = server_process.lock().unwrap();
+    if let Some(child) = proc_guard.as_mut() {
+        match child.try_wait() {
+            Ok(None) => return true,
+            _ => {
+                *proc_guard = None;
+            }
+        }
+    }
+    false
+}
+
+fn spawn_web_server_sync(
+    server_process: &Arc<Mutex<Option<Child>>>,
+    telemetry: &Arc<Mutex<SharedTelemetry>>,
+    discord: &DiscordWebhookService,
+    action_toast: &Arc<Mutex<Option<(String, bool)>>>,
+    root_dir: &Path,
+    client_path_str: &str,
+) {
+    if clear_exited_child_if_dead(server_process) {
+        return;
+    }
+
+    let has_valid_client = if !client_path_str.trim().is_empty() {
+        let p = Path::new(client_path_str);
+        p.exists() && detect_client_profile(p).is_some()
+    } else {
+        false
+    };
+
+    if !has_valid_client {
+        if let Some(fallback_path) = find_first_valid_client_path() {
+            let fallback_str = fallback_path.to_string_lossy().to_string();
+            let mut t = telemetry.lock().unwrap();
+            t.logs.push(format!(
+                "[{}] INFO    Cliente Aion detectado dinamicamente em: {}",
+                chrono_time(),
+                fallback_str
+            ));
+        } else {
+            let mut t = telemetry.lock().unwrap();
+            t.logs.push(format!(
+                "[{}] WARN  Inicialização suspensa: cliente Aion Classic não configurado. Defina o caminho em Configurações (AION_CLIENT_PATH).",
+                chrono_time()
+            ));
+            *action_toast.lock().unwrap() = Some((
+                "Cliente Aion não configurado. Defina AION_CLIENT_PATH na aba Cliente de Jogo.".to_string(),
+                false,
+            ));
+            return;
+        }
+    }
+
+    {
+        let mut t = telemetry.lock().unwrap();
+        t.state = LauncherState::StartingWebServer;
+        t.logs.push(format!(
+            "[{}] INFO    ETAPA 1/3: Validando dependências e ambiente do sistema...",
+            chrono_time()
+        ));
+        t.logs.push(format!(
+            "[{}] INFO    ETAPA 2/3: Inicializando Servidor Web e API Node.js...",
+            chrono_time()
+        ));
+    }
+
+    let server_script = root_dir.join("server").join("server.js");
+    let mut cmd = Command::new("node");
+    cmd.arg(&server_script)
+        .current_dir(root_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+
+    match cmd.spawn() {
+        Ok(mut child) => {
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+
+            let tel_out = Arc::clone(telemetry);
+            let discord_sec = discord.clone();
+            if let Some(out) = stdout {
+                thread::spawn(move || {
+                    let reader = BufReader::new(out);
+                    for line in reader.lines().map_while(Result::ok) {
+                        if line.contains("[SECURITY_BLOCKED]") {
+                            let mut ip = "127.0.0.1".to_string();
+                            let mut reason = "VIOLACAO_POLITICA_SEGURANCA".to_string();
+                            for part in line.split_whitespace() {
+                                if let Some(val) = part.strip_prefix("IP=") {
+                                    ip = val.trim_matches(',').to_string();
+                                } else if let Some(val) = part.strip_prefix("REASON=") {
+                                    reason = val.trim_matches(',').to_string();
+                                }
+                            }
+                            let incident_type = if reason.contains("GEOIP") || reason.contains("COUNTRY") {
+                                "GEOIP_FIREWALL"
+                            } else if reason.contains("RATE_LIMIT") {
+                                "RATE_LIMIT_EXCEEDED"
+                            } else if reason.contains("MAX_DEVICE") || reason.contains("DEVICE_LIMIT") {
+                                "MAX_SESSIONS_PER_DEVICE"
+                            } else {
+                                "BLOQUEIO_DE_BORDA"
+                            };
+                            discord_sec.check_security_violation(
+                                incident_type,
+                                &ip,
+                                &reason,
+                                "BLOQUEIO_TEMPORARIO",
+                                &chrono_time(),
+                            );
+                        }
+
+                        let mut t = tel_out.lock().unwrap();
+                        if let Some(idx) = line.find("Active port: ") {
+                            if let Ok(p) = line[idx + 13..].split_whitespace().next().unwrap_or("").parse::<u16>() {
+                                t.server_port = p;
+                            }
+                        } else if let Some(idx) = line.find("Server listening on http://localhost:") {
+                            if let Ok(p) = line[idx + 37..].split_whitespace().next().unwrap_or("").trim_matches('/').parse::<u16>() {
+                                t.server_port = p;
+                            }
+                        }
+
+                        let l_upper = line.to_uppercase();
+                        let level = if l_upper.contains("ERROR") || l_upper.contains("EXCEPTION") || l_upper.contains("FAIL") {
+                            "ERROR"
+                        } else if l_upper.contains("WARN") || l_upper.contains("WARNING") || l_upper.contains("SECURITY_BLOCKED") {
+                            "WARN"
+                        } else if l_upper.contains("SERVER LISTENING") || l_upper.contains("ACTIVE") || l_upper.contains("SUCCESS") {
+                            "SUCCESS"
+                        } else {
+                            "INFO"
+                        };
+
+                        t.logs.push(format!("[{}] {:7} {}", chrono_time(), level, line));
+                        if t.logs.len() > 400 {
+                            t.logs.remove(0);
+                        }
+                    }
+                });
+            }
+
+            let tel_err = Arc::clone(telemetry);
+            if let Some(err) = stderr {
+                thread::spawn(move || {
+                    let reader = BufReader::new(err);
+                    for line in reader.lines().map_while(Result::ok) {
+                        let mut t = tel_err.lock().unwrap();
+                        t.logs.push(format!("[{}] ERROR   {}", chrono_time(), line));
+                        if t.logs.len() > 400 {
+                            t.logs.remove(0);
+                        }
+                    }
+                });
+            }
+
+            *server_process.lock().unwrap() = Some(child);
+        }
+        Err(e) => {
+            let mut t = telemetry.lock().unwrap();
+            t.state = LauncherState::Error;
+            t.logs.push(format!(
+                "[{}] ERROR Falha ao iniciar processo do servidor: {:?}",
+                chrono_time(),
+                e
+            ));
+        }
+    }
+}
+
+fn stop_web_server_sync(
+    server_process: &Arc<Mutex<Option<Child>>>,
+    telemetry: &Arc<Mutex<SharedTelemetry>>,
+    secret: &str,
+) {
+    let port = { telemetry.lock().unwrap().server_port };
+    let _ = ureq_post_with_token(
+        &format!("http://127.0.0.1:{}/api/game/stop", port),
+        "{}",
+        secret,
+        Duration::from_millis(2000),
+    );
+
+    let mut proc_guard = server_process.lock().unwrap();
+    if let Some(mut child) = proc_guard.take() {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let pid = child.id();
+            let _ = Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .creation_flags(0x08000000)
+                .output();
+            for proc_name in AION_CLIENT_PROCESS_NAMES {
+                let _ = Command::new("taskkill")
+                    .args(["/F", "/IM", proc_name, "/T"])
+                    .creation_flags(0x08000000)
+                    .output();
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    let mut t = telemetry.lock().unwrap();
+    t.is_server_online = false;
+    t.game_pid = None;
+    t.state = LauncherState::Stopped;
+    t.cpu_usage_pct = 0.0;
+    t.online_players = 0;
+    t.queue_count = 0;
+    t.logs.push(format!(
+        "[{}] INFO    Servidor web e motor de jogo encerrados. Sistema PARADO.",
+        chrono_time()
+    ));
 }
 
 // ── EFRAME APP INTERFACE ───────────────────────────────────────────────────────
@@ -1720,7 +2256,11 @@ impl eframe::App for AionDashboardApp {
         if std::env::var("AION_LAUNCHER_SCREENSHOT").is_ok()
             || std::env::args().any(|a| a == "--screenshot")
         {
-            if self.frame_count >= 8 {
+            let target_frames: u32 = std::env::var("AION_LAUNCHER_SCREENSHOT_FRAMES")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(8);
+            if self.frame_count >= target_frames {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
             } else {
                 ctx.request_repaint();
@@ -1755,6 +2295,7 @@ impl eframe::App for AionDashboardApp {
             detailed_sessions,
             detailed_queue,
             process_tree,
+            workers,
         ) = {
             let t = self.telemetry.lock().unwrap();
             (
@@ -1775,6 +2316,7 @@ impl eframe::App for AionDashboardApp {
                 t.detailed_sessions.clone(),
                 t.detailed_queue.clone(),
                 t.process_tree.clone(),
+                t.workers.clone(),
             )
         };
 
@@ -2203,6 +2745,11 @@ impl eframe::App for AionDashboardApp {
                         SidebarTab::StreamTv => {
                             self.render_stream_tv_tab(
                                 ui,
+                                ctx,
+                                &detailed_sessions,
+                                &workers,
+                                port,
+                                is_online,
                                 card_bg,
                                 card_border,
                                 cyan_neon,
@@ -2375,9 +2922,14 @@ impl eframe::App for AionDashboardApp {
 
                                     if started_at.elapsed() >= Duration::from_millis(500) {
                                         let port = self.telemetry.lock().unwrap().server_port;
-                                        let secret = self.get_env_str("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988");
+                                        let secret = self.get_admin_secret();
                                         let body = format!("{{\"adminSecret\": \"{}\"}}", secret);
-                                        let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/admin/players/disconnect-all", port), &body);
+                                        let _ = ureq_post_with_token(
+                                            &format!("http://127.0.0.1:{}/api/admin/players/disconnect-all", port),
+                                            &body,
+                                            &secret,
+                                            Duration::from_millis(2000),
+                                        );
                                         self.shutdown_stage = ShutdownStage::DisconnectingPlayers(Instant::now());
                                     }
                                 }
@@ -2574,9 +3126,14 @@ impl eframe::App for AionDashboardApp {
                                         let active_count = self.telemetry.lock().unwrap().online_players as usize;
                                         self.shutdown_players_disconnected = active_count;
                                         let port = self.telemetry.lock().unwrap().server_port;
-                                        let secret = self.get_env_str("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988");
+                                        let secret = self.get_admin_secret();
                                         let body = format!("{{\"adminSecret\": \"{}\"}}", secret);
-                                        let _ = ureq_post_simple(&format!("http://127.0.0.1:{}/api/admin/shutdown/lock-admissions", port), &body);
+                                        let _ = ureq_post_with_token(
+                                            &format!("http://127.0.0.1:{}/api/admin/shutdown/lock-admissions", port),
+                                            &body,
+                                            &secret,
+                                            Duration::from_millis(2000),
+                                        );
 
                                         self.shutdown_stage = ShutdownStage::LockingAdmissions(Instant::now());
                                     }
@@ -2610,8 +3167,20 @@ impl eframe::App for AionDashboardApp {
                 }
             });
 
+        // Drain async background toast notifications (Queue Connect, Safe Disconnect, Updater)
+        let pending_toast = { self.action_toast.lock().unwrap().take() };
+        if let Some((msg, ok)) = pending_toast {
+            self.trigger_save_toast(&msg, ok);
+        }
+
+        // Toggle Stream TV frame fetcher strictly on-demand when Monitoria tab is active
+        let stream_tab_active = self.active_tab == SidebarTab::StreamTv && is_online;
+        self.stream_poller_active.store(stream_tab_active, Ordering::Relaxed);
+
         // Adaptive Request Repaint: Drops idle CPU consumption to 0%
-        if is_online {
+        if stream_tab_active {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else if is_online || self.cloudflare_running.load(Ordering::Relaxed) || self.updater_busy.load(Ordering::Relaxed) {
             ctx.request_repaint_after(Duration::from_millis(1000));
         } else if state == LauncherState::StartingWebServer || state == LauncherState::PreloadingGame {
             ctx.request_repaint_after(Duration::from_millis(500));
@@ -2642,6 +3211,10 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
+        egui::ScrollArea::vertical()
+            .id_salt("overview_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         // 1. Header Section: Visão Geral do Servidor + Status Pill + Subtitle
         ui.horizontal(|ui| {
             ui.label(
@@ -2856,8 +3429,9 @@ impl AionDashboardApp {
             text_dim,
         );
 
-        // Dynamic Memory: relative to 10 GB configured ceiling (Fase 3.2)
-        let mem_limit_mb = 10240.0;
+        // Dynamic Memory: relative to configured SYSTEM_MEMORY_LIMIT_GB ceiling
+        let mem_limit_gb = self.memory_limit_gb.max(1);
+        let mem_limit_mb = (mem_limit_gb as f32) * 1024.0;
         let mem_pct = ((ram_mb as f32 / mem_limit_mb) * 100.0).clamp(0.0, 100.0);
         let mem_color = if mem_pct <= 30.0 {
             cyan_neon
@@ -2866,7 +3440,7 @@ impl AionDashboardApp {
         } else {
             Color32::from_rgb(255, 68, 68)
         };
-        let mem_str = format!("{:.2} GB / 10 GB ({:.1}%)", (ram_mb as f32) / 1024.0, mem_pct);
+        let mem_str = format!("{:.2} GB / {} GB ({:.1}%)", (ram_mb as f32) / 1024.0, mem_limit_gb, mem_pct);
 
         // Render Card 2: Memória RAM
         render_memory_card(
@@ -3207,6 +3781,7 @@ impl AionDashboardApp {
                     }
                 }
             });
+        });
     }
 
     // ── TAB 2: JOGADORES ───────────────────────────────────────────────────────
@@ -3225,6 +3800,10 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
+        egui::ScrollArea::vertical()
+            .id_salt("players_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         ui.label(
             RichText::new("Governança de Jogadores e Sessões")
                 .font(egui::FontId::proportional(22.0))
@@ -3410,28 +3989,40 @@ impl AionDashboardApp {
                                         );
                                         if btn.clicked() {
                                             let port = self.telemetry.lock().unwrap().server_port;
-                                            let secret = self.get_env_str(
-                                                "AION_ADMIN_SECRET",
-                                                "aion_lost_academy_admin_secret_9988",
-                                            );
-                                            let body = format!(
-                                                "{{\"accountId\": \"{}\", \"adminSecret\": \"{}\"}}",
-                                                sess.account_id, secret
-                                            );
-                                            let _ = ureq_post_simple(
-                                                &format!(
-                                                    "http://127.0.0.1:{}/api/admin/players/disconnect",
-                                                    port
-                                                ),
-                                                &body,
-                                            );
-                                            self.trigger_save_toast(
-                                                &format!(
-                                                    "Desconexão segura solicitada para conta '{}'. GameServer persistido.",
-                                                    sess.account_id
-                                                ),
-                                                true,
-                                            );
+                                            let secret = self.get_admin_secret();
+                                            let acc_id = sess.account_id.clone();
+                                            let body = serde_json::json!({
+                                                "accountId": acc_id,
+                                                "adminSecret": secret
+                                            }).to_string();
+                                            let toast_arc = Arc::clone(&self.action_toast);
+                                            thread::spawn(move || {
+                                                match ureq_post_with_token(
+                                                    &format!("http://127.0.0.1:{}/api/admin/players/disconnect", port),
+                                                    &body,
+                                                    &secret,
+                                                    Duration::from_secs(10),
+                                                ) {
+                                                    Ok(resp) if resp.contains(r#""ok":true"#) => {
+                                                        *toast_arc.lock().unwrap() = Some((
+                                                            format!("Desconexão segura concluída para conta '{}'.", acc_id),
+                                                            true,
+                                                        ));
+                                                    }
+                                                    Ok(resp) => {
+                                                        *toast_arc.lock().unwrap() = Some((
+                                                            format!("Falha ao desconectar '{}': {}", acc_id, resp),
+                                                            false,
+                                                        ));
+                                                    }
+                                                    Err(e) => {
+                                                        *toast_arc.lock().unwrap() = Some((
+                                                            format!("Erro ao desconectar '{}': {}", acc_id, e),
+                                                            false,
+                                                        ));
+                                                    }
+                                                }
+                                            });
                                         }
                                         ui.end_row();
                                     }
@@ -3505,9 +4096,9 @@ impl AionDashboardApp {
                                                 .color(Color32::from_rgb(203, 213, 225)),
                                         );
 
-                                        let reason_pt = if ticket.reason.contains("DEVICE_LIMIT") {
+                                        let reason_pt = if ticket.reason.contains("DEVICE_LIMIT") || ticket.reason.contains("Limite de") {
                                             "Limite de Computador"
-                                        } else if ticket.reason.contains("SERVER_FULL") {
+                                        } else if ticket.reason.contains("SERVER_CAPACITY") || ticket.reason.contains("SERVER_FULL") || ticket.reason.contains("Capacidade") {
                                             "Servidor Lotado"
                                         } else {
                                             &ticket.reason
@@ -3524,28 +4115,41 @@ impl AionDashboardApp {
                                         );
                                         if btn.clicked() {
                                             let port = self.telemetry.lock().unwrap().server_port;
-                                            let secret = self.get_env_str(
-                                                "AION_ADMIN_SECRET",
-                                                "aion_lost_academy_admin_secret_9988",
-                                            );
-                                            let body = format!(
-                                                "{{\"ticketId\": \"{}\", \"adminSecret\": \"{}\"}}",
-                                                ticket.ticket_id, secret
-                                            );
-                                            let _ = ureq_post_simple(
-                                                &format!(
-                                                    "http://127.0.0.1:{}/api/admin/queue/connect",
-                                                    port
-                                                ),
-                                                &body,
-                                            );
-                                            self.trigger_save_toast(
-                                                &format!(
-                                                    "Acesso manual aprovado pelo administrador para '{}'!",
-                                                    ticket.account_id
-                                                ),
-                                                true,
-                                            );
+                                            let secret = self.get_admin_secret();
+                                            let t_id = ticket.ticket_id.clone();
+                                            let acc_id = ticket.account_id.clone();
+                                            let body = serde_json::json!({
+                                                "ticketId": t_id,
+                                                "adminSecret": secret
+                                            }).to_string();
+                                            let toast_arc = Arc::clone(&self.action_toast);
+                                            thread::spawn(move || {
+                                                match ureq_post_with_token(
+                                                    &format!("http://127.0.0.1:{}/api/admin/queue/connect", port),
+                                                    &body,
+                                                    &secret,
+                                                    Duration::from_secs(10),
+                                                ) {
+                                                    Ok(resp) if resp.contains(r#""ok":true"#) => {
+                                                        *toast_arc.lock().unwrap() = Some((
+                                                            format!("Acesso manual aprovado para '{}'!", acc_id),
+                                                            true,
+                                                        ));
+                                                    }
+                                                    Ok(resp) => {
+                                                        *toast_arc.lock().unwrap() = Some((
+                                                            format!("Falha ao aprovar '{}': {}", acc_id, resp),
+                                                            false,
+                                                        ));
+                                                    }
+                                                    Err(e) => {
+                                                        *toast_arc.lock().unwrap() = Some((
+                                                            format!("Erro ao aprovar '{}': {}", acc_id, e),
+                                                            false,
+                                                        ));
+                                                    }
+                                                }
+                                            });
                                         }
                                         ui.end_row();
                                     }
@@ -3554,6 +4158,7 @@ impl AionDashboardApp {
                 }
             });
         });
+        });
     }
 
     // ── TAB: MONITORIA ──────────────────────────────────────────────────────────
@@ -3561,64 +4166,435 @@ impl AionDashboardApp {
     fn render_stream_tv_tab(
         &mut self,
         ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        sessions: &[PlayerSessionInfo],
+        workers: &[WorkerProcessInfo],
+        port: u16,
+        is_online: bool,
         card_bg: Color32,
         card_border: Stroke,
         cyan_neon: Color32,
         text_muted: Color32,
         text_dim: Color32,
     ) {
-        ui.label(
-            RichText::new("Monitoramento de Jogadores")
-                .font(egui::FontId::proportional(22.0))
-                .color(Color32::WHITE)
-                .strong(),
-        );
-        ui.label(
-            RichText::new("Monitoramento em tempo real do frame buffer offscreen e sessões ativas")
-                .font(egui::FontId::proportional(12.0))
-                .color(text_muted),
-        );
+        // Build active stream targets (isolated per-session or standby workers)
+        #[derive(Clone)]
+        struct StreamTargetUi {
+            key: String,
+            session_id: Option<String>,
+            account_id: Option<String>,
+            title: String,
+            subtitle: String,
+            pid: u32,
+            frame_seq: u64,
+        }
 
-        ui.add_space(14.0);
+        let mut targets: Vec<StreamTargetUi> = Vec::new();
+        if !sessions.is_empty() {
+            for sess in sessions {
+                let matched_worker = workers.iter().find(|w| {
+                    w.session_id.as_deref() == Some(sess.session_id.as_str())
+                        || (w.account_id.as_deref() == Some(sess.account_id.as_str()) && w.alive)
+                });
+                let pid = matched_worker.map(|w| w.pid).unwrap_or(0);
+                let seq = matched_worker.map(|w| w.frame_seq).unwrap_or(0);
+                targets.push(StreamTargetUi {
+                    key: sess.session_id.clone(),
+                    session_id: Some(sess.session_id.clone()),
+                    account_id: Some(sess.account_id.clone()),
+                    title: sess.account_id.clone(),
+                    subtitle: format!("IP {} ({}) · PID {}", sess.ip, sess.country, if pid > 0 { pid.to_string() } else { "-".to_string() }),
+                    pid,
+                    frame_seq: seq,
+                });
+            }
+        } else {
+            for (idx, w) in workers.iter().enumerate() {
+                if !w.alive {
+                    continue;
+                }
+                let sid_opt = w.session_id.clone();
+                let key = sid_opt.clone().unwrap_or_else(|| format!("__worker_{}", w.pid));
+                let title = w.account_id.clone().unwrap_or_else(|| format!("Instância Host #{} (Standby)", idx + 1));
+                targets.push(StreamTargetUi {
+                    key,
+                    session_id: sid_opt,
+                    account_id: w.account_id.clone(),
+                    title,
+                    subtitle: format!("Aion.bin PID {} · Seq {}", w.pid, w.frame_seq),
+                    pid: w.pid,
+                    frame_seq: w.frame_seq,
+                });
+            }
+        }
 
-        // Viewport Simulation Frame (Dark Obsidian Glassmorphism)
-        render_card_container(
-            ui,
-            "Painel de Monitoramento ao vivo",
-            |p, c, col| draw_stream_tv_icon(p, c, col),
-            card_bg,
-            card_border,
-            cyan_neon,
-            |ui| {
+        // Sync target list and focus state to background Stream TV frame fetcher thread
+        {
+            let mut shared = self.stream_targets_shared.lock().unwrap();
+            *shared = targets
+                .iter()
+                .map(|t| (t.key.clone(), t.session_id.clone()))
+                .collect();
+        }
+        {
+            *self.stream_focused_shared.lock().unwrap() = self.stream_selected_key.clone();
+        }
+
+        // Upload any newly decoded RGBA frames into GPU egui textures
+        let active_keys: std::collections::HashSet<String> = targets.iter().map(|t| t.key.clone()).collect();
+        self.stream_textures.retain(|k, _| active_keys.contains(k));
+        {
+            let decoded_map = self.stream_frame_rgba.lock().unwrap();
+            for (k, frame) in decoded_map.iter() {
+                if !active_keys.contains(k) || frame.width == 0 || frame.height == 0 {
+                    continue;
+                }
+                let needs_upload = self
+                    .stream_textures
+                    .get(k)
+                    .map(|(_, _, _, uploaded_tick)| *uploaded_tick != frame.tick)
+                    .unwrap_or(true);
+                if needs_upload {
+                    let img = ColorImage::from_rgba_unmultiplied(
+                        [frame.width as usize, frame.height as usize],
+                        &frame.rgba,
+                    );
+                    if let Some((tex, w, h, tick)) = self.stream_textures.get_mut(k) {
+                        tex.set(img, TextureOptions::LINEAR);
+                        *w = frame.width;
+                        *h = frame.height;
+                        *tick = frame.tick;
+                    } else {
+                        let tex = ctx.load_texture(format!("stream_tv_{}", k), img, TextureOptions::LINEAR);
+                        self.stream_textures.insert(k.clone(), (tex, frame.width, frame.height, frame.tick));
+                    }
+                }
+            }
+        }
+
+        // Validate focus selection still exists
+        if let Some(ref sel) = self.stream_selected_key {
+            if !active_keys.contains(sel) {
+                self.stream_selected_key = None;
+            }
+        }
+
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
                 ui.label(
-                    RichText::new("Espelho de tela de jogadores")
+                    RichText::new("Monitoramento de Jogadores (TV Stream)")
+                        .font(egui::FontId::proportional(22.0))
+                        .color(Color32::WHITE)
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new("Visualização isolada por jogador em tempo real (cada instância com tela, conta e entrada independentes)")
                         .font(egui::FontId::proportional(12.0))
-                        .color(text_dim),
+                        .color(text_muted),
                 );
-
-                ui.add_space(10.0);
-
-                let vp_w = ui.available_width();
-                let vp_h = (ui.available_height() - 14.0).max(380.0);
-                let (vp_rect, _) = ui.allocate_exact_size(Vec2::new(vp_w, vp_h), Sense::hover());
-
-                ui.painter().rect(
-                    vp_rect,
-                    Rounding::same(8.0),
-                    Color32::from_rgb(5, 7, 11),
-                    Stroke::new(1.0, Color32::from_rgb(26, 38, 54)),
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.stream_selected_key.is_some() {
+                    if render_action_button(ui, "Voltar para Grade", false, cyan_neon).clicked() {
+                        self.stream_selected_key = None;
+                    }
+                    ui.add_space(8.0);
+                }
+                ui.label(
+                    RichText::new(format!("{} Transmissões Ativas", targets.len()))
+                        .font(egui::FontId::proportional(12.0))
+                        .color(if targets.is_empty() { text_dim } else { cyan_neon })
+                        .strong(),
                 );
+            });
+        });
 
-                // Watermark in Viewport (No grid lines, no live badge)
-                ui.painter().text(
-                    vp_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "AION WEB ENGINE · MONITORAMENTO DE JOGADORES",
-                    egui::FontId::proportional(13.0),
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 40),
+        ui.add_space(12.0);
+
+        if targets.is_empty() {
+            render_card_container(
+                ui,
+                "Painel de Monitoramento ao vivo",
+                |p, c, col| draw_stream_tv_icon(p, c, col),
+                card_bg,
+                card_border,
+                cyan_neon,
+                |ui| {
+                    let vp_w = ui.available_width();
+                    let vp_h = (ui.available_height() - 18.0).max(380.0);
+                    let (vp_rect, _) = ui.allocate_exact_size(Vec2::new(vp_w, vp_h), Sense::hover());
+
+                    ui.painter().rect(
+                        vp_rect,
+                        Rounding::same(8.0),
+                        Color32::from_rgb(5, 7, 11),
+                        Stroke::new(1.0, Color32::from_rgb(26, 38, 54)),
+                    );
+
+                    let msg = if !is_online {
+                        "SERVIDOR PARADO · INICIE O SERVIDOR PARA MONITORAR AS INSTÂNCIAS"
+                    } else {
+                        "AGUARDANDO CONEXÕES OU INSTÂNCIAS AION.BIN PARA INICIAR O MONITORAMENTO"
+                    };
+                    ui.painter().text(
+                        vp_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        msg,
+                        egui::FontId::proportional(13.0),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+                    );
+                },
+            );
+            return;
+        }
+
+        // Focused single-player live stream viewport
+        if let Some(selected_key) = self.stream_selected_key.clone() {
+            if let Some(target) = targets.iter().find(|t| t.key == selected_key).cloned() {
+                render_card_container(
+                    ui,
+                    &format!("Foco ao Vivo: {}", target.title),
+                    |p, c, col| draw_stream_tv_icon(p, c, col),
+                    card_bg,
+                    card_border,
+                    cyan_neon,
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&target.subtitle)
+                                    .font(egui::FontId::proportional(12.0))
+                                    .color(text_dim),
+                            );
+                            if let Some((_, w, h, _)) = self.stream_textures.get(&target.key) {
+                                ui.add_space(10.0);
+                                ui.label(
+                                    RichText::new(format!("{}x{}", w, h))
+                                        .font(egui::FontId::monospace(11.5))
+                                        .color(cyan_neon),
+                                );
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if let Some(ref acc) = target.account_id {
+                                    if render_action_button(ui, "Desconectar Seguro", false, Color32::from_rgb(248, 113, 113)).clicked() {
+                                        let secret = self.get_admin_secret();
+                                        let body = serde_json::json!({
+                                            "accountId": acc,
+                                            "adminSecret": secret
+                                        }).to_string();
+                                        let toast_arc = Arc::clone(&self.action_toast);
+                                        let acc_cl = acc.clone();
+                                        thread::spawn(move || {
+                                            let res = ureq_post_with_token(
+                                                &format!("http://127.0.0.1:{}/api/admin/players/disconnect", port),
+                                                &body,
+                                                &secret,
+                                                Duration::from_secs(10),
+                                            );
+                                            let msg = match res {
+                                                Ok(r) if r.contains(r#""ok":true"#) => format!("Jogador '{}' desconectado com segurança.", acc_cl),
+                                                Ok(r) => format!("Aviso ao desconectar '{}': {}", acc_cl, r),
+                                                Err(e) => format!("Erro ao desconectar '{}': {}", acc_cl, e),
+                                            };
+                                            *toast_arc.lock().unwrap() = Some((msg.clone(), msg.contains("segurança")));
+                                        });
+                                        self.stream_selected_key = None;
+                                    }
+                                    ui.add_space(8.0);
+                                }
+                                if let Some(ref sid) = target.session_id {
+                                    if render_action_button(ui, "Reiniciar Instância", false, cyan_neon).clicked() {
+                                        let secret = self.get_admin_secret();
+                                        let body = serde_json::json!({ "sessionId": sid }).to_string();
+                                        let toast_arc = Arc::clone(&self.action_toast);
+                                        thread::spawn(move || {
+                                            match ureq_post_with_token(
+                                                &format!("http://127.0.0.1:{}/api/game/restart", port),
+                                                &body,
+                                                &secret,
+                                                Duration::from_secs(20),
+                                            ) {
+                                                Ok(r) if r.contains(r#""ok":true"#) => {
+                                                    *toast_arc.lock().unwrap() = Some(("Reinicialização da instância solicitada.".to_string(), true));
+                                                }
+                                                Ok(r) => {
+                                                    *toast_arc.lock().unwrap() = Some((format!("Aviso ao reiniciar instância: {}", r), false));
+                                                }
+                                                Err(e) => {
+                                                    *toast_arc.lock().unwrap() = Some((format!("Erro ao reiniciar instância: {}", e), false));
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                        });
+
+                        ui.add_space(8.0);
+
+                        let vp_w = ui.available_width();
+                        let vp_h = (ui.available_height() - 14.0).max(260.0);
+                        let (vp_rect, _) = ui.allocate_exact_size(Vec2::new(vp_w, vp_h), Sense::hover());
+
+                        ui.painter().rect(
+                            vp_rect,
+                            Rounding::same(8.0),
+                            Color32::from_rgb(5, 7, 11),
+                            Stroke::new(1.0, Color32::from_rgb(26, 38, 54)),
+                        );
+
+                        if let Some((tex, tw, th, _)) = self.stream_textures.get(&target.key) {
+                            let img_aspect = (*tw as f32) / (*th as f32).max(1.0);
+                            let box_aspect = vp_rect.width() / vp_rect.height().max(1.0);
+                            let draw_size = if img_aspect > box_aspect {
+                                Vec2::new(vp_rect.width() - 4.0, (vp_rect.width() - 4.0) / img_aspect)
+                            } else {
+                                Vec2::new((vp_rect.height() - 4.0) * img_aspect, vp_rect.height() - 4.0)
+                            };
+                            let draw_rect = Rect::from_center_size(vp_rect.center(), draw_size);
+                            ui.painter().image(
+                                tex.id(),
+                                draw_rect,
+                                Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().text(
+                                vp_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "SINCRONIZANDO STREAM DE VÍDEO DESTA SESSÃO...",
+                                egui::FontId::proportional(13.0),
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 80),
+                            );
+                        }
+                    },
                 );
-            },
-        );
+                return;
+            }
+        }
+
+        // Grid Mode: show ALL connected players simultaneously with independent isolated streams
+        let cols: usize = if targets.len() == 1 { 1 } else { 2 };
+        let gap = 12.0;
+        let avail_w = (ui.available_width() - 14.0).max(280.0);
+        let card_w = ((avail_w - gap * ((cols - 1) as f32)) / (cols as f32)).floor().max(260.0);
+        let inner_w = (card_w - 26.0).max(200.0);
+        let preview_h = if cols == 1 {
+            (ui.available_height() - 130.0).max(320.0).min(inner_w * 9.0 / 16.0)
+        } else {
+            (inner_w * 9.0 / 16.0).max(170.0)
+        };
+        let card_h = preview_h + 84.0;
+
+        egui::ScrollArea::vertical()
+            .id_salt("stream_tv_grid_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for row in targets.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        for (c_idx, target) in row.iter().enumerate() {
+                            if c_idx > 0 {
+                                ui.add_space(gap);
+                            }
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(card_w, card_h),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    egui::Frame::none()
+                                        .fill(card_bg)
+                                        .rounding(Rounding::same(10.0))
+                                        .stroke(card_border)
+                                        .inner_margin(egui::Margin::same(12.0))
+                                        .show(ui, |ui| {
+                                            ui.set_width(inner_w);
+                                            ui.vertical(|ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.set_width(inner_w);
+                                                    ui.label(
+                                                        RichText::new(&target.title)
+                                                            .font(egui::FontId::proportional(14.0))
+                                                            .color(Color32::WHITE)
+                                                            .strong(),
+                                                    );
+                                                    ui.add_space(6.0);
+                                                    ui.label(
+                                                        RichText::new(format!("PID {}", if target.pid > 0 { target.pid.to_string() } else { "-".to_string() }))
+                                                            .font(egui::FontId::monospace(11.0))
+                                                            .color(cyan_neon),
+                                                    );
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        if render_action_button(ui, "Ampliar", false, cyan_neon).clicked() {
+                                                            self.stream_selected_key = Some(target.key.clone());
+                                                        }
+                                                    });
+                                                });
+
+                                                ui.add_space(6.0);
+
+                                                let (img_rect, img_resp) = ui.allocate_exact_size(Vec2::new(inner_w, preview_h), Sense::click());
+                                                ui.painter().rect(
+                                                    img_rect,
+                                                    Rounding::same(6.0),
+                                                    Color32::from_rgb(5, 7, 11),
+                                                    Stroke::new(1.0, Color32::from_rgb(26, 38, 54)),
+                                                );
+
+                                                if let Some((tex, tw, th, _)) = self.stream_textures.get(&target.key) {
+                                                    let img_aspect = (*tw as f32) / (*th as f32).max(1.0);
+                                                    let box_aspect = img_rect.width() / img_rect.height().max(1.0);
+                                                    let draw_size = if img_aspect > box_aspect {
+                                                        Vec2::new(img_rect.width() - 2.0, (img_rect.width() - 2.0) / img_aspect)
+                                                    } else {
+                                                        Vec2::new((img_rect.height() - 2.0) * img_aspect, img_rect.height() - 2.0)
+                                                    };
+                                                    let draw_rect = Rect::from_center_size(img_rect.center(), draw_size);
+                                                    ui.painter().image(
+                                                        tex.id(),
+                                                        draw_rect,
+                                                        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                                                        Color32::WHITE,
+                                                    );
+                                                } else {
+                                                    ui.painter().text(
+                                                        img_rect.center(),
+                                                        egui::Align2::CENTER_CENTER,
+                                                        "AGUARDANDO QUADRO DA INSTÂNCIA...",
+                                                        egui::FontId::proportional(11.5),
+                                                        Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+                                                    );
+                                                }
+
+                                                if img_resp.clicked() {
+                                                    self.stream_selected_key = Some(target.key.clone());
+                                                }
+
+                                                ui.add_space(6.0);
+                                                ui.horizontal(|ui| {
+                                                    ui.set_width(inner_w);
+                                                    ui.label(
+                                                        RichText::new(&target.subtitle)
+                                                            .font(egui::FontId::proportional(11.0))
+                                                            .color(text_dim),
+                                                    );
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        let res_txt = self.stream_textures.get(&target.key)
+                                                            .map(|(_, w, h, _)| format!("{}x{} · Seq {}", w, h, target.frame_seq))
+                                                            .unwrap_or_else(|| format!("Seq {}", target.frame_seq));
+                                                        ui.label(
+                                                            RichText::new(res_txt)
+                                                                .font(egui::FontId::monospace(10.5))
+                                                                .color(text_muted),
+                                                        );
+                                                    });
+                                                });
+                                            });
+                                        });
+                                },
+                            );
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+            });
     }
 
     // ── TAB 3: REDE ────────────────────────────────────────────────────────────
@@ -3637,6 +4613,13 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
+        let lan_domain = self.get_env_str("LAN_CUSTOM_DOMAIN", "lostacademygroup.com");
+        let cf_domain = self.get_env_str("CLOUDFLARE_CUSTOM_DOMAIN", "lostacademygroup-ext.com");
+        let lan_domain_url = format!("http://{}", lan_domain.trim());
+        let cf_domain_url = format!("https://{}", cf_domain.trim());
+        let cf_running = self.cloudflare_running.load(Ordering::Relaxed);
+        let cf_quick_url = { self.cloudflare_url.lock().unwrap().clone() };
+
         egui::ScrollArea::vertical()
             .id_salt("network_tab_scroll")
             .auto_shrink([false, false])
@@ -3649,7 +4632,7 @@ impl AionDashboardApp {
                         .strong(),
                 );
         ui.label(
-            RichText::new("Gerencie portas de escuta HTTP/WebSocket com auto-detecção, resolução mDNS na rede local e emulador Aion")
+            RichText::new("Gerencie portas de escuta HTTP/WebSocket com auto-detecção, resolução mDNS na rede local, túnel Cloudflare e emulador Aion")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
@@ -3675,7 +4658,7 @@ impl AionDashboardApp {
             render_metric_chip(
                 ui,
                 "Domínio LAN",
-                "lostacademygroup.com",
+                &lan_domain,
                 Color32::from_rgb(203, 213, 225),
                 card_bg,
                 card_border,
@@ -3684,7 +4667,7 @@ impl AionDashboardApp {
             render_metric_chip(
                 ui,
                 "Domínio Cloudflare",
-                "lostacademygroup-ext.com",
+                &cf_domain,
                 cyan_neon,
                 card_bg,
                 card_border,
@@ -3692,9 +4675,9 @@ impl AionDashboardApp {
             ui.add_space(12.0);
             render_metric_chip(
                 ui,
-                "Resolução mDNS",
-                "lostacademygroup.local",
-                Color32::from_rgb(34, 197, 94),
+                "Túnel Cloudflare",
+                if cf_running { "ONLINE" } else { "DESATIVADO" },
+                if cf_running { Color32::from_rgb(34, 197, 94) } else { text_dim },
                 card_bg,
                 card_border,
             );
@@ -3725,21 +4708,21 @@ impl AionDashboardApp {
         // Card 1: Topologia de Rede
         render_card_container(
             ui,
-            "Topologia de Rede",
+            "Topologia de Rede e Acesso Direto",
             |p, c, col| draw_globe_icon(p, c, col),
             card_bg,
             card_border,
             cyan_neon,
             |ui| {
                 ui.label(
-                    RichText::new("Acesse o jogo diretamente pelos domínios oficiais configurados, sem exibição de portas numéricas:")
+                    RichText::new("Compartilhe o endereço LAN direto (IP:Porta) com celulares/notebooks na rede local ou use os domínios configurados:")
                         .font(egui::FontId::proportional(12.0))
                         .color(text_dim),
                 );
 
                 ui.add_space(12.0);
 
-                // LAN Domain Box (No Port)
+                // LAN Direct + Custom Domain Box
                 egui::Frame::none()
                     .fill(Color32::from_rgb(11, 17, 24))
                     .rounding(Rounding::same(6.0))
@@ -3747,21 +4730,19 @@ impl AionDashboardApp {
                     .inner_margin(egui::Margin::symmetric(14.0, 10.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Acesso LAN (Rede Local):").strong().color(Color32::WHITE));
+                            ui.label(RichText::new("Acesso LAN Direto (Multi-Dispositivos):").strong().color(Color32::WHITE));
                             ui.label(
-                                RichText::new("http://lostacademygroup.com")
+                                RichText::new(lan_address)
                                     .font(egui::FontId::proportional(14.0))
                                     .color(cyan_neon)
                                     .strong(),
                             );
                         });
-
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("Domínio de rede local direto sem porta. Requer resolução mDNS ativa ou entrada 127.0.0.1 no arquivo hosts.")
-                                .font(egui::FontId::proportional(11.0))
-                                .color(text_dim),
-                        );
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Domínio mDNS LAN:").strong().color(text_muted));
+                            ui.label(RichText::new(&lan_domain_url).color(Color32::from_rgb(203, 213, 225)));
+                        });
 
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
@@ -3769,18 +4750,26 @@ impl AionDashboardApp {
                                 let _ = webbrowser::open(&format!("http://127.0.0.1:{}", port));
                             }
                             ui.add_space(8.0);
-                            if render_action_button(ui, "Copiar Link LAN", false, cyan_neon).clicked() {
+                            if render_action_button(ui, "Copiar URL LAN (IP)", false, cyan_neon).clicked() {
                                 ui.ctx().output_mut(|o| {
-                                    o.copied_text = "http://lostacademygroup.com".to_string();
+                                    o.copied_text = lan_address.to_string();
                                 });
-                                self.trigger_save_toast("Link copiado: http://lostacademygroup.com", true);
+                                self.trigger_save_toast(&format!("Link LAN copiado: {}", lan_address), true);
+                            }
+                            ui.add_space(8.0);
+                            if render_action_button(ui, "Copiar Domínio mDNS", false, cyan_neon).clicked() {
+                                ui.ctx().output_mut(|o| {
+                                    o.copied_text = lan_domain_url.clone();
+                                });
+                                self.trigger_save_toast(&format!("Link copiado: {}", lan_domain_url), true);
                             }
                         });
                     });
 
                 ui.add_space(12.0);
 
-                // Cloudflare External Domain Box (No Port - HTTPS 443 Standard)
+                // Cloudflare External Tunnel Box
+                let active_cf_target = cf_quick_url.as_deref().unwrap_or(&cf_domain_url);
                 egui::Frame::none()
                     .fill(Color32::from_rgb(11, 17, 24))
                     .rounding(Rounding::same(6.0))
@@ -3788,33 +4777,51 @@ impl AionDashboardApp {
                     .inner_margin(egui::Margin::symmetric(14.0, 10.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Acesso Externo (Cloudflare):").strong().color(Color32::WHITE));
+                            ui.label(RichText::new("Acesso Externo (Cloudflare Tunnel):").strong().color(Color32::WHITE));
                             ui.label(
-                                RichText::new("https://lostacademygroup-ext.com")
+                                RichText::new(active_cf_target)
                                     .font(egui::FontId::proportional(14.0))
-                                    .color(Color32::from_rgb(56, 189, 248))
+                                    .color(if cf_running { Color32::from_rgb(34, 197, 94) } else { Color32::from_rgb(56, 189, 248) })
                                     .strong(),
                             );
                         });
 
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new("Túnel Cloudflare com terminação SSL segura (HTTPS 443). Requer execução de cloudflare/start_cloudflare_tunnel.bat.")
-                                .font(egui::FontId::proportional(11.0))
-                                .color(text_dim),
+                            RichText::new(if cf_running {
+                                if cf_quick_url.is_some() {
+                                    "Túnel Cloudflare Argo ativo e pronto para conexões externas seguras via HTTPS."
+                                } else {
+                                    "Túnel Cloudflare inicializando... aguardando URL pública."
+                                }
+                            } else {
+                                "Inicie o Túnel Cloudflare para expor o servidor com SSL automático via cloudflared."
+                            })
+                            .font(egui::FontId::proportional(11.0))
+                            .color(text_dim),
                         );
 
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
+                            if !cf_running {
+                                if render_action_button(ui, "Iniciar Túnel Cloudflare", true, cyan_neon).clicked() {
+                                    self.start_cloudflare_tunnel(port);
+                                }
+                            } else {
+                                if render_action_button(ui, "Parar Túnel Cloudflare", false, Color32::from_rgb(239, 68, 68)).clicked() {
+                                    self.stop_cloudflare_tunnel();
+                                }
+                            }
+                            ui.add_space(8.0);
                             if render_action_button(ui, "Abrir Cloudflare", false, cyan_neon).clicked() {
-                                let _ = webbrowser::open("https://lostacademygroup-ext.com");
+                                let _ = webbrowser::open(active_cf_target);
                             }
                             ui.add_space(8.0);
                             if render_action_button(ui, "Copiar Link Cloudflare", false, cyan_neon).clicked() {
                                 ui.ctx().output_mut(|o| {
-                                    o.copied_text = "https://lostacademygroup-ext.com".to_string();
+                                    o.copied_text = active_cf_target.to_string();
                                 });
-                                self.trigger_save_toast("Link copiado: https://lostacademygroup-ext.com", true);
+                                self.trigger_save_toast(&format!("Link copiado: {}", active_cf_target), true);
                             }
                         });
                     });
@@ -3837,7 +4844,7 @@ impl AionDashboardApp {
                 ui.add_space(6.0);
 
                 ui.label(
-                    RichText::new("Respondedor mDNS ativo na porta UDP 5353 (lostacademygroup.com e lostacademygroup.local)")
+                    RichText::new(format!("Respondedor mDNS UDP 5353 configurado para {} e lostacademygroup.local", lan_domain))
                         .font(egui::FontId::proportional(11.0))
                         .color(Color32::from_rgb(34, 197, 94)),
                 );
@@ -3849,7 +4856,7 @@ impl AionDashboardApp {
         // Card 2: Access Controls & Environment
         render_card_container(
             ui,
-            "Modos de Acesso",
+            "Modos de Acesso e Domínios",
             |p, c, col| draw_globe_icon(p, c, col),
             card_bg,
             card_border,
@@ -3881,6 +4888,20 @@ impl AionDashboardApp {
                     text_muted,
                 ) {
                     self.set_env_bool("ADMIN_ACCESS_LAN_ONLY", lan_only);
+                }
+
+                ui.add_space(10.0);
+
+                let mut lan_dom_edit = self.get_env_str("LAN_CUSTOM_DOMAIN", "lostacademygroup.com");
+                if render_stylized_input(ui, "Domínio LAN (LAN_CUSTOM_DOMAIN):", &mut lan_dom_edit, "lostacademygroup.com", 240.0, text_dim) {
+                    self.set_env_str("LAN_CUSTOM_DOMAIN", lan_dom_edit);
+                }
+
+                ui.add_space(8.0);
+
+                let mut cf_dom_edit = self.get_env_str("CLOUDFLARE_CUSTOM_DOMAIN", "lostacademygroup-ext.com");
+                if render_stylized_input(ui, "Domínio Cloudflare (CLOUDFLARE_CUSTOM_DOMAIN):", &mut cf_dom_edit, "lostacademygroup-ext.com", 240.0, text_dim) {
+                    self.set_env_str("CLOUDFLARE_CUSTOM_DOMAIN", cf_dom_edit);
                 }
 
                 ui.add_space(12.0);
@@ -3935,6 +4956,10 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
+        egui::ScrollArea::vertical()
+            .id_salt("security_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         ui.label(
             RichText::new("Segurança e Proteção de Borda (WAF)")
                 .font(egui::FontId::proportional(22.0))
@@ -4131,6 +5156,7 @@ impl AionDashboardApp {
                 }
             },
         );
+        });
     }
 
     // ── TAB 5: CLIENTE DE JOGO ─────────────────────────────────────────────────
@@ -4144,6 +5170,10 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
+        egui::ScrollArea::vertical()
+            .id_salt("game_client_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         ui.label(
             RichText::new("Cliente Nativo Aion e Binários")
                 .font(egui::FontId::proportional(22.0))
@@ -4171,17 +5201,13 @@ impl AionDashboardApp {
                 ui.horizontal(|ui| {
                     if render_stylized_input(ui, "Caminho da Pasta:", &mut client_path, "C:\\Games\\AionClassic", 380.0, text_dim) {
                         self.set_env_str("AION_CLIENT_PATH", client_path.clone());
+                        self.active_client_profile = detect_client_profile(Path::new(&client_path));
                     }
 
                     if ui.button(RichText::new("Procurar...").color(Color32::WHITE)).clicked() {
-                        // Native folder picker fallback
-                        if let Ok(output) = std::process::Command::new("powershell")
-                            .args(["-NoProfile", "-Command", "[System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms') | Out-Null; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){ Write-Output $f.SelectedPath }"])
-                            .output() {
-                            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                            if !path.is_empty() {
-                                self.set_env_str("AION_CLIENT_PATH", path);
-                            }
+                        if let Some(path) = pick_folder_dialog() {
+                            self.set_env_str("AION_CLIENT_PATH", path.clone());
+                            self.active_client_profile = detect_client_profile(Path::new(&path));
                         }
                     }
                 });
@@ -4238,15 +5264,34 @@ impl AionDashboardApp {
 
         ui.add_space(16.0);
 
-        // Card 2: Command & Parameters
+        // Card 2: Command, Server Endpoints & Parameters
         render_card_container(
             ui,
-            "Parâmetros e Segredos",
+            "Parâmetros, Endereço do Servidor e Segredos",
             |p, c, col| draw_gear_icon(p, c, col),
             card_bg,
             card_border,
             cyan_neon,
             |ui| {
+                ui.horizontal(|ui| {
+                    let mut srv_ip = self.get_env_str("AION_SERVER_IP", "127.0.0.1");
+                    if render_stylized_input(ui, "IP do Emulador (AION_SERVER_IP):", &mut srv_ip, "127.0.0.1", 150.0, text_dim) {
+                        self.set_env_str("AION_SERVER_IP", srv_ip);
+                    }
+                    ui.add_space(10.0);
+                    let mut login_p = self.get_env_str("AION_LOGIN_PORT", "2106");
+                    if render_stylized_input(ui, "Login Port:", &mut login_p, "2106", 70.0, text_dim) {
+                        self.set_env_str("AION_LOGIN_PORT", login_p);
+                    }
+                    ui.add_space(10.0);
+                    let mut game_p = self.get_env_str("AION_GAME_PORT", "7778");
+                    if render_stylized_input(ui, "Game Port:", &mut game_p, "7778", 70.0, text_dim) {
+                        self.set_env_str("AION_GAME_PORT", game_p);
+                    }
+                });
+
+                ui.add_space(10.0);
+
                 let mut start_cmd = self.get_env_str("AION_BIN_START_COMMAND", "bin64\\Aion.bin -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort");
                 if render_stylized_input(ui, "Comando de Execução (AION_BIN_START_COMMAND):", &mut start_cmd, "", 480.0, text_dim) {
                     self.set_env_str("AION_BIN_START_COMMAND", start_cmd);
@@ -4275,11 +5320,42 @@ impl AionDashboardApp {
 
                 ui.add_space(16.0);
 
-                if render_action_button(ui, "Salvar Cliente", true, cyan_neon).clicked() {
-                    self.save_current_env("Configurações do cliente salvas no .env");
-                }
+                ui.horizontal(|ui| {
+                    if render_action_button(ui, "Salvar Cliente", true, cyan_neon).clicked() {
+                        self.save_current_env("Configurações do cliente salvas no .env");
+                    }
+                    ui.add_space(10.0);
+                    if render_action_button(ui, "Sincronizar Comando com IP/Porta", false, cyan_neon).clicked() {
+                        let ip = self.get_env_str("AION_SERVER_IP", "127.0.0.1");
+                        let port = self.get_env_str("AION_LOGIN_PORT", "2106");
+                        let lang = self.get_env_str("AION_LANG_PARAM", "-lang:BRA");
+                        let cc = self.get_env_str("AION_CC_PARAM", "-cc:2");
+                        let is_lost_academy = matches!(
+                            self.active_client_profile.as_ref().map(|p| &p.version),
+                            Some(client_profiles::ClientVersion::Aion48LostAcademy)
+                        );
+                        let bin_rel = self.active_client_profile
+                            .as_ref()
+                            .map(|prof| prof.binary_rel_path.clone())
+                            .unwrap_or_else(|| "bin64\\Aion.bin".to_string());
+                        let new_cmd = if is_lost_academy {
+                            format!(
+                                "{} -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop -webPort",
+                                bin_rel, ip.trim(), port.trim()
+                            )
+                        } else {
+                            format!(
+                                "{} -ip:{} -port:{} {} {} -dss -dce -probability -multithread -webPort",
+                                bin_rel, ip.trim(), port.trim(), lang.trim(), cc.trim()
+                            )
+                        };
+                        self.set_env_str("AION_BIN_START_COMMAND", new_cmd);
+                        self.save_current_env("Comando e endereço do servidor sincronizados no .env");
+                    }
+                });
             },
         );
+        });
     }
 
     // ── TAB 6: GRÁFICOS ────────────────────────────────────────────────────────
@@ -4293,6 +5369,10 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
+        egui::ScrollArea::vertical()
+            .id_salt("graphics_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         ui.label(
             RichText::new("Renderização Gráfica e Desempenho Web")
                 .font(egui::FontId::proportional(22.0))
@@ -4361,6 +5441,8 @@ impl AionDashboardApp {
                     text_muted,
                 ) {
                     self.set_env_f32("AION_TARGET_FPS", target_fps);
+                    self.set_env_f32("TARGET_FPS", target_fps);
+                    self.set_env_f32("STREAM_MAX_FPS", target_fps);
                 }
 
                 ui.add_space(10.0);
@@ -4426,6 +5508,7 @@ impl AionDashboardApp {
                 }
             },
         );
+        });
     }
 
     // ── TAB 7: ATUALIZADOR ─────────────────────────────────────────────────────
@@ -4439,6 +5522,10 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
+        egui::ScrollArea::vertical()
+            .id_salt("updater_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         ui.label(
             RichText::new("Atualizações Automáticas via GitHub")
                 .font(egui::FontId::proportional(22.0))
@@ -4474,11 +5561,12 @@ impl AionDashboardApp {
                 card_border,
             );
             ui.add_space(12.0);
+            let verify_sig = self.get_env_bool("UPDATE_VERIFY_SIGNATURE", true);
             render_metric_chip(
                 ui,
                 "Status de Integridade",
-                "Assinatura Válida",
-                Color32::from_rgb(34, 197, 94),
+                if verify_sig { "SHA-256 + Assinatura Ativa" } else { "SHA-256 (Assinatura Off)" },
+                if verify_sig { Color32::from_rgb(34, 197, 94) } else { Color32::from_rgb(245, 158, 11) },
                 card_bg,
                 card_border,
             );
@@ -4557,10 +5645,10 @@ impl AionDashboardApp {
 
         ui.add_space(16.0);
 
-        // Card 2: Channels & Repository
+        // Card 2: Channels, Repository & Live Actions
         render_card_container(
             ui,
-            "Canais de Distribuição",
+            "Canais de Distribuição e Verificação",
             |p, c, col| draw_globe_icon(p, c, col),
             card_bg,
             card_border,
@@ -4592,13 +5680,127 @@ impl AionDashboardApp {
                     self.set_env_str("UPDATE_GITHUB_REPOSITORY", repo);
                 }
 
+                let up_status_txt = { self.updater_status.lock().unwrap().clone() };
+                if let Some(msg) = up_status_txt {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(msg)
+                            .font(egui::FontId::proportional(11.5))
+                            .color(Color32::from_rgb(203, 213, 225)),
+                    );
+                }
+
                 ui.add_space(16.0);
 
-                if render_action_button(ui, "Salvar Atualizador", true, cyan_neon).clicked() {
-                    self.save_current_env("Configurações do atualizador salvas no .env");
-                }
+                let is_busy = self.updater_busy.load(Ordering::Relaxed);
+                ui.horizontal(|ui| {
+                    if render_action_button(ui, "Salvar Atualizador", true, cyan_neon).clicked() {
+                        self.save_current_env("Configurações do atualizador salvas no .env");
+                    }
+                    ui.add_space(8.0);
+
+                    let check_lbl = if is_busy { "Verificando..." } else { "Verificar Atualizações" };
+                    if render_action_button(ui, check_lbl, false, cyan_neon).clicked() && !is_busy {
+                        let port = self.telemetry.lock().unwrap().server_port;
+                        let secret = self.get_admin_secret();
+                        let busy = Arc::clone(&self.updater_busy);
+                        let status_arc = Arc::clone(&self.updater_status);
+                        let toast_arc = Arc::clone(&self.action_toast);
+                        busy.store(true, Ordering::Relaxed);
+                        thread::spawn(move || {
+                            let url = format!("http://127.0.0.1:{}/api/update/check", port);
+                            match ureq_post_with_token(&url, "{}", &secret, Duration::from_secs(15)) {
+                                Ok(resp) => {
+                                    let (ok, msg) = if let Ok(v) = serde_json::from_str::<serde_json::Value>(&resp) {
+                                        if v["updateAvailable"].as_bool().unwrap_or(false) {
+                                            (
+                                                true,
+                                                format!(
+                                                    "Nova versão disponível: {} (atual: {})",
+                                                    v["latestVersion"].as_str().unwrap_or("-"),
+                                                    v["currentVersion"].as_str().unwrap_or("-")
+                                                ),
+                                            )
+                                        } else if v["ok"].as_bool().unwrap_or(true) {
+                                            (
+                                                true,
+                                                format!(
+                                                    "Nenhuma atualização pendente (versão atual: {})",
+                                                    v["currentVersion"].as_str().unwrap_or(env!("CARGO_PKG_VERSION"))
+                                                ),
+                                            )
+                                        } else {
+                                            let reason = v["reason"]
+                                                .as_str()
+                                                .or_else(|| v["error"].as_str())
+                                                .unwrap_or(&resp);
+                                            let msg = if reason == "AUTO_UPDATE_DISABLED" {
+                                                "Auto-atualização desativada nas configurações (.env).".to_string()
+                                            } else {
+                                                format!("Aviso ao verificar: {}", reason)
+                                            };
+                                            (false, msg)
+                                        }
+                                    } else {
+                                        (resp.contains(r#""ok":true"#), format!("Resposta do atualizador: {}", resp))
+                                    };
+                                    *status_arc.lock().unwrap() = Some(msg.clone());
+                                    *toast_arc.lock().unwrap() = Some((msg, ok));
+                                }
+                                Err(e) => {
+                                    let err_msg = format!("Falha ao consultar /api/update/check (inicie o servidor): {}", e);
+                                    *status_arc.lock().unwrap() = Some(err_msg.clone());
+                                    *toast_arc.lock().unwrap() = Some((err_msg, false));
+                                }
+                            }
+                            busy.store(false, Ordering::Relaxed);
+                        });
+                    }
+
+                    ui.add_space(8.0);
+                    if render_action_button(ui, "Aplicar Atualização", false, cyan_neon).clicked() && !is_busy {
+                        let port = self.telemetry.lock().unwrap().server_port;
+                        let secret = self.get_admin_secret();
+                        let busy = Arc::clone(&self.updater_busy);
+                        let status_arc = Arc::clone(&self.updater_status);
+                        let toast_arc = Arc::clone(&self.action_toast);
+                        busy.store(true, Ordering::Relaxed);
+                        thread::spawn(move || {
+                            let url = format!("http://127.0.0.1:{}/api/update/apply", port);
+                            match ureq_post_with_token(&url, "{}", &secret, Duration::from_secs(60)) {
+                                Ok(resp) => {
+                                    let (ok, msg) = if let Ok(v) = serde_json::from_str::<serde_json::Value>(&resp) {
+                                        let ok = v["ok"].as_bool().unwrap_or(false);
+                                        let raw_msg = v["message"]
+                                            .as_str()
+                                            .or_else(|| v["error"].as_str())
+                                            .or_else(|| v["reason"].as_str())
+                                            .unwrap_or(&resp);
+                                        let msg = if raw_msg == "AUTO_UPDATE_DISABLED" {
+                                            "Auto-atualização desativada nas configurações (.env).".to_string()
+                                        } else {
+                                            raw_msg.to_string()
+                                        };
+                                        (ok, msg)
+                                    } else {
+                                        (resp.contains(r#""ok":true"#), resp)
+                                    };
+                                    *status_arc.lock().unwrap() = Some(msg.clone());
+                                    *toast_arc.lock().unwrap() = Some((msg, ok));
+                                }
+                                Err(e) => {
+                                    let err_msg = format!("Erro ao aplicar atualização: {}", e);
+                                    *status_arc.lock().unwrap() = Some(err_msg.clone());
+                                    *toast_arc.lock().unwrap() = Some((err_msg, false));
+                                }
+                            }
+                            busy.store(false, Ordering::Relaxed);
+                        });
+                    }
+                });
             },
         );
+        });
     }
 
     // ── TAB 8: AFK & IDLE ──────────────────────────────────────────────────────
@@ -4612,6 +5814,10 @@ impl AionDashboardApp {
         text_muted: Color32,
         text_dim: Color32,
     ) {
+        egui::ScrollArea::vertical()
+            .id_salt("afk_tab_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         ui.label(
             RichText::new("Economia de Recursos e Modo AFK")
                 .font(egui::FontId::proportional(22.0))
@@ -4737,6 +5943,7 @@ impl AionDashboardApp {
                 }
             },
         );
+        });
     }
 
     // ── TAB 9: CONFIGURAÇÕES GERAIS ────────────────────────────────────────────
@@ -4791,7 +5998,7 @@ impl AionDashboardApp {
                     ui,
                     &mut mem_val,
                     2.0,
-                    32.0,
+                    64.0,
                     "Teto Máximo de Memória RAM Alocada",
                     "GB",
                     cyan_neon,
@@ -4856,7 +6063,10 @@ impl AionDashboardApp {
 
                 if render_action_button(ui, "Aplicar Limites", true, cyan_neon).clicked() {
                     self.reapply_resource_limits(self.memory_limit_gb, self.cpu_cap_percent, self.cpu_affinity_mask);
-                    self.trigger_save_toast("Limites reaplicados com sucesso!", true);
+                    self.set_env_str("SYSTEM_MEMORY_LIMIT_GB", self.memory_limit_gb.to_string());
+                    self.set_env_str("SYSTEM_CPU_CAP_PERCENT", self.cpu_cap_percent.to_string());
+                    self.set_env_str("SYSTEM_CPU_AFFINITY_MASK", self.cpu_affinity_mask.to_string());
+                    self.save_current_env("Limites de kernel aplicados e salvos no .env!");
                 }
             },
         );
@@ -5045,7 +6255,19 @@ impl AionDashboardApp {
                                 if ui.add(edit).changed() {
                                     self.env_config.vars.insert(key.clone(), cur_val.clone());
                                     if is_webhook {
-                                        self.webhook_url_input = cur_val;
+                                        self.webhook_url_input = cur_val.clone();
+                                    } else if key == "SYSTEM_MEMORY_LIMIT_GB" {
+                                        if let Ok(v) = cur_val.trim().parse::<u32>() {
+                                            self.memory_limit_gb = v.clamp(2, 64);
+                                        }
+                                    } else if key == "SYSTEM_CPU_CAP_PERCENT" {
+                                        if let Ok(v) = cur_val.trim().parse::<u32>() {
+                                            self.cpu_cap_percent = v.clamp(50, 100);
+                                        }
+                                    } else if key == "SYSTEM_CPU_AFFINITY_MASK" {
+                                        if let Ok(v) = cur_val.trim().parse::<usize>() {
+                                            self.cpu_affinity_mask = v;
+                                        }
                                     }
                                 }
                                 ui.end_row();
@@ -5147,19 +6369,32 @@ impl AionDashboardApp {
                         let s_ip = self.setup_server_ip.trim().to_string();
                         let l_port = self.setup_login_port.trim().to_string();
                         let g_port = self.setup_game_port.trim().to_string();
-                        self.env_config.vars.insert("AION_CLIENT_PATH".to_string(), clean_path);
-                        self.env_config.vars.insert("AION_SERVER_IP".to_string(), s_ip.clone());
-                        self.env_config.vars.insert("AION_LOGIN_PORT".to_string(), l_port.clone());
-                        self.env_config.vars.insert("AION_GAME_PORT".to_string(), g_port);
-                        self.env_config.vars.insert(
-                            "AION_BIN_START_COMMAND".to_string(),
-                            format!(
-                                r"bin64\Aion.bin -ip:{} -port:{} -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort",
-                                s_ip, l_port
-                            ),
+                        let is_lost_academy = matches!(
+                            profile.as_ref().map(|p| &p.version),
+                            Some(client_profiles::ClientVersion::Aion48LostAcademy)
                         );
-                        let env_path = self.root_dir.join(".env");
-                        let _ = self.env_config.save(&env_path);
+                        let bin_rel = profile
+                            .as_ref()
+                            .map(|p| p.binary_rel_path.clone())
+                            .unwrap_or_else(|| "bin64\\Aion.bin".to_string());
+                        let start_cmd = if is_lost_academy {
+                            format!(
+                                "{} -ip:{} -port:{} -token:#@d@!n3l@me2026_llll0st@c@d3m7 -socketport:2130 -multithread -nowebshop -ingameshop -webPort",
+                                bin_rel, s_ip, l_port
+                            )
+                        } else {
+                            format!(
+                                "{} -ip:{} -port:{} -lang:BRA -cc:2 -dss -dce -probability -multithread -webPort",
+                                bin_rel, s_ip, l_port
+                            )
+                        };
+                        self.env_config.vars.insert("AION_CLIENT_PATH".to_string(), clean_path);
+                        self.env_config.vars.insert("AION_SERVER_IP".to_string(), s_ip);
+                        self.env_config.vars.insert("AION_LOGIN_PORT".to_string(), l_port);
+                        self.env_config.vars.insert("AION_GAME_PORT".to_string(), g_port);
+                        self.env_config.vars.insert("AION_BIN_START_COMMAND".to_string(), start_cmd);
+                        self.active_client_profile = profile;
+                        self.save_current_env("Configuração inicial concluída com sucesso");
                         self.show_setup_wizard = false;
                     }
                 });
@@ -6189,10 +7424,12 @@ fn draw_sparkline(painter: &egui::Painter, rect: Rect, data: &[f32], stroke_colo
 fn pick_folder_dialog() -> Option<String> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         use std::process::Command;
         let script = "[System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms') | Out-Null; $f = New-Object Windows.Forms.FolderBrowserDialog; $f.Description = 'Select Aion Classic root directory'; if ($f.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }";
         let output = Command::new("powershell")
             .args(&["-NoProfile", "-NonInteractive", "-Command", script])
+            .creation_flags(0x08000000)
             .output()
             .ok()?;
         if output.status.success() {
@@ -6276,7 +7513,77 @@ fn clean_json_body(raw: &str) -> String {
     trimmed.to_string()
 }
 
-fn ureq_get_simple(url: &str) -> std::io::Result<String> {
+fn url_encode_param(val: &str) -> String {
+    let mut out = String::with_capacity(val.len());
+    for b in val.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn http_fetch_frame(url: &str) -> Option<(Vec<u8>, u64)> {
+    let stripped = url.strip_prefix("http://")?;
+    let (host_port, path) = stripped.split_once('/').unwrap_or((stripped, ""));
+    let req_path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{}", path)
+    };
+    let stream = if let Ok(addr) = host_port.parse::<std::net::SocketAddr>() {
+        std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?
+    } else {
+        std::net::TcpStream::connect(host_port).ok()?
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(2500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+
+    use std::io::{Read, Write};
+    let mut s = stream;
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept: image/jpeg,image/png,*/*\r\n\r\n",
+        req_path, host_port
+    );
+    s.write_all(req.as_bytes()).ok()?;
+
+    let mut raw = Vec::with_capacity(65536);
+    s.read_to_end(&mut raw).ok()?;
+    let hdr_end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let hdr_str = String::from_utf8_lossy(&raw[..hdr_end]);
+    let status_line = hdr_str.lines().next().unwrap_or("");
+    if !status_line.contains(" 200 ") {
+        return None;
+    }
+
+    let mut frame_seq: u64 = 0;
+    let mut content_len: Option<usize> = None;
+    for line in hdr_str.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            if kl == "x-frame-seq" {
+                frame_seq = v.trim().parse::<u64>().unwrap_or(0);
+            } else if kl == "content-length" {
+                content_len = v.trim().parse::<usize>().ok();
+            }
+        }
+    }
+
+    let body = &raw[hdr_end + 4..];
+    if body.is_empty() {
+        return None;
+    }
+    let slice = match content_len {
+        Some(len) if len <= body.len() => &body[..len],
+        _ => body,
+    };
+    Some((slice.to_vec(), frame_seq))
+}
+
+fn ureq_get_with_token(url: &str, token: &str) -> std::io::Result<String> {
     if let Some(stripped) = url.strip_prefix("http://") {
         let (host_port, path) = stripped.split_once('/').unwrap_or((stripped, ""));
         let req_path = if path.starts_with('/') {
@@ -6294,9 +7601,14 @@ fn ureq_get_simple(url: &str) -> std::io::Result<String> {
 
         use std::io::{Read, Write};
         let mut s = stream;
+        let token_hdr = if token.trim().is_empty() {
+            String::new()
+        } else {
+            format!("X-Aion-Admin-Token: {}\r\n", token.trim())
+        };
         let req = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept: application/json\r\n\r\n",
-            req_path, host_port
+            "GET {} HTTP/1.1\r\nHost: {}\r\n{}Connection: close\r\nAccept: application/json\r\n\r\n",
+            req_path, host_port, token_hdr
         );
         s.write_all(req.as_bytes())?;
         let mut resp = String::new();
@@ -6312,11 +7624,11 @@ fn ureq_get_simple(url: &str) -> std::io::Result<String> {
     ))
 }
 
-fn ureq_post_simple(url: &str, body: &str) -> std::io::Result<String> {
-    ureq_post_simple_timeout(url, body, Duration::from_millis(15000))
+fn ureq_get_simple(url: &str) -> std::io::Result<String> {
+    ureq_get_with_token(url, "")
 }
 
-fn ureq_post_simple_timeout(url: &str, body: &str, timeout: Duration) -> std::io::Result<String> {
+fn ureq_post_with_token(url: &str, body: &str, token: &str, timeout: Duration) -> std::io::Result<String> {
     if let Some(stripped) = url.strip_prefix("http://") {
         let (host_port, path) = stripped.split_once('/').unwrap_or((stripped, ""));
         let req_path = if path.starts_with('/') {
@@ -6334,10 +7646,16 @@ fn ureq_post_simple_timeout(url: &str, body: &str, timeout: Duration) -> std::io
 
         use std::io::{Read, Write};
         let mut s = stream;
+        let token_hdr = if token.trim().is_empty() {
+            String::new()
+        } else {
+            format!("X-Aion-Admin-Token: {}\r\n", token.trim())
+        };
         let req = format!(
-            "POST {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            "POST {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: application/json\r\n{}Content-Length: {}\r\n\r\n{}",
             req_path,
             host_port,
+            token_hdr,
             body.len(),
             body
         );
@@ -6614,5 +7932,37 @@ mod tests {
         assert!((3000..=3050).contains(&port_num), "Port must be in valid auto-hunt range 3000-3050");
 
         let _ = std::fs::remove_file(&env_path);
+    }
+
+    #[test]
+    fn test_env_config_default_updater_repository() {
+        let missing_env = std::env::temp_dir().join("aion_nonexistent_defaults_test.env");
+        let _ = std::fs::remove_file(&missing_env);
+        let cfg = EnvConfig::load(&missing_env);
+        assert_eq!(cfg.vars.get("UPDATE_GITHUB_OWNER").map(|s| s.as_str()), Some("kamidaki"));
+        assert_eq!(cfg.vars.get("UPDATE_GITHUB_REPOSITORY").map(|s| s.as_str()), Some("AION-WEB-ENGINE"));
+        assert_eq!(cfg.vars.get("AUTO_UPDATE_ENABLED").map(|s| s.as_str()), Some("true"));
+    }
+
+    #[test]
+    fn test_clear_exited_child_if_dead() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/c", "exit", "0"]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x08000000);
+            }
+            c
+        } else {
+            Command::new("true")
+        };
+        let mut child = cmd.spawn().expect("spawn short-lived process");
+        let _ = child.wait();
+        let slot = Arc::new(Mutex::new(Some(child)));
+        let alive = clear_exited_child_if_dead(&slot);
+        assert!(!alive, "Exited child must not be treated as still running");
+        assert!(slot.lock().unwrap().is_none(), "Dead child handle must be cleared");
     }
 }

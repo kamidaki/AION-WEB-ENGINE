@@ -11,6 +11,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { SessionManager } from './SessionManager.js';
 import { SceneServer } from './SceneServer.js';
+import { AionWsTcpProxy } from './AionWsTcpProxy.js';
 import { AionHostEngine } from './AionHostEngine.js';
 import { GeoIPService, geoIPService } from './GeoIPService.js';
 import { SecurityShield, securityShield } from './SecurityShield.js';
@@ -27,7 +28,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.dirname(__dirname);
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
-const ENV_PATH = path.join(ROOT_DIR, '.env');
+const ENV_PATH = process.env.AION_ENV_PATH
+  ? path.resolve(process.env.AION_ENV_PATH)
+  : path.join(ROOT_DIR, '.env');
 
 // Safely load .env file if available
 function loadEnv() {
@@ -45,6 +48,9 @@ let PORT = parseInt(process.env.PORT || '3000', 10);
 
 export const sessionManager = new SessionManager();
 export const aionHostEngine = new AionHostEngine();
+sessionManager.onSessionRemoved = (sessionId) => {
+  aionHostEngine.stopSessionWorker(sessionId);
+};
 
 // State Machine (Requirement 2.2)
 export const ServerState = {
@@ -98,6 +104,65 @@ export function getProcessCpuPercent() {
   return Math.min(100.0, Math.max(0.0, parseFloat(cpuPercent.toFixed(2))));
 }
 
+// Real Socket RX/TX Throughput Telemetry (HTTP + WebSocket bytesRead / bytesWritten)
+let netRxBytesTotal = 0;
+let netTxBytesTotal = 0;
+let netLastSampleTime = Date.now();
+let netLastSampleRxTotal = 0;
+let netLastSampleTxTotal = 0;
+let netRxKbps = 0;
+let netTxKbps = 0;
+const activeNetSockets = new Set();
+
+function collectLiveSocketBytes() {
+  for (const sock of activeNetSockets) {
+    const curRx = Number(sock.bytesRead || 0);
+    const curTx = Number(sock.bytesWritten || 0);
+    const prevRx = sock._aionPrevRx || 0;
+    const prevTx = sock._aionPrevTx || 0;
+    if (curRx > prevRx) netRxBytesTotal += (curRx - prevRx);
+    if (curTx > prevTx) netTxBytesTotal += (curTx - prevTx);
+    sock._aionPrevRx = curRx;
+    sock._aionPrevTx = curTx;
+  }
+}
+
+export function getNetworkTelemetry() {
+  collectLiveSocketBytes();
+  const now = Date.now();
+  const elapsedSec = (now - netLastSampleTime) / 1000;
+  if (elapsedSec >= 0.5) {
+    const dRx = Math.max(0, netRxBytesTotal - netLastSampleRxTotal);
+    const dTx = Math.max(0, netTxBytesTotal - netLastSampleTxTotal);
+    netRxKbps = Number(((dRx / 1024) / elapsedSec).toFixed(2));
+    netTxKbps = Number(((dTx / 1024) / elapsedSec).toFixed(2));
+    netLastSampleTime = now;
+    netLastSampleRxTotal = netRxBytesTotal;
+    netLastSampleTxTotal = netTxBytesTotal;
+  } else {
+    const dRx = Math.max(0, netRxBytesTotal - netLastSampleRxTotal);
+    const dTx = Math.max(0, netTxBytesTotal - netLastSampleTxTotal);
+    const minWindow = Math.max(elapsedSec, 0.25);
+    if (netRxKbps === 0 && dRx > 0) netRxKbps = Number(((dRx / 1024) / minWindow).toFixed(2));
+    if (netTxKbps === 0 && dTx > 0) netTxKbps = Number(((dTx / 1024) / minWindow).toFixed(2));
+  }
+  const netTotalKbps = Number((netRxKbps + netTxKbps).toFixed(2));
+  return {
+    networkRxKbps: netRxKbps,
+    networkTxKbps: netTxKbps,
+    networkTotalKbps: netTotalKbps,
+    networkRxBytesTotal: netRxBytesTotal,
+    networkTxBytesTotal: netTxBytesTotal
+  };
+}
+
+const netTelemetryTimer = setInterval(() => {
+  if (activeNetSockets.size > 0) {
+    getNetworkTelemetry();
+  }
+}, 1000);
+if (netTelemetryTimer.unref) netTelemetryTimer.unref();
+
 // Hot Reload System for .env (Requirement 15)
 if (fs.existsSync(ENV_PATH)) {
   try {
@@ -105,9 +170,13 @@ if (fs.existsSync(ENV_PATH)) {
       if (eventType === 'change' || eventType === 'rename') {
         try {
           loadEnv();
+          configManager.reload();
           geoIPService.reload();
           securityShield.reload();
           sessionManager.reloadConfig();
+          if (typeof aionHostEngine.reloadConfig === 'function') {
+            aionHostEngine.reloadConfig();
+          }
           logger.logEvent('CONFIG_RELOADED', { file: '.env', status: 'HOT_RELOAD_SUCCESS' });
         } catch (err) {
           logger.logEvent('ERROR', { component: 'HOT_RELOAD', message: err.message });
@@ -124,10 +193,14 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.dds': 'application/octet-stream',
+  '.pak': 'application/octet-stream',
+  '.cgf': 'application/octet-stream',
   '.bin': 'application/octet-stream',
   '.ico': 'image/x-icon',
   '.svg': 'image/svg+xml'
@@ -261,6 +334,13 @@ const server = http.createServer(async (req, res) => {
   }
 
   // --- API ROUTES ---
+  const isLocalAdmin = geoResult.isLan || effectiveIp === '127.0.0.1' || effectiveIp === '::1';
+  const adminSecretToken = process.env.AION_ADMIN_SECRET || configManager.get('AION_ADMIN_SECRET', '') || configManager.get('ADMIN_TOKEN', '') || '';
+  const hasAdminSecretToken = adminSecretToken ? (
+    req.headers['authorization'] === `Bearer ${adminSecretToken}` ||
+    req.headers['x-aion-admin-token'] === adminSecretToken
+  ) : false;
+  const isAuthorizedAdmin = isLocalAdmin || hasAdminSecretToken;
 
   // 1. Authentication / Session Acquisition (Strict Single-Session + Waiting Queue + Device Limiting)
   if (req.method === 'POST' && pathname === '/api/auth/login') {
@@ -549,6 +629,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/update/check' && req.method === 'POST') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
     try {
       const result = await gitHubUpdater.checkForUpdates();
       sendJson(res, 200, result);
@@ -558,9 +643,72 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (pathname === '/api/update/download' && req.method === 'POST') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
+    try {
+      let releaseInfo = gitHubUpdater.lastReleaseInfo;
+      if (!releaseInfo) {
+        const checkRes = await gitHubUpdater.checkForUpdates();
+        if (!checkRes.ok) {
+          sendJson(res, 502, checkRes);
+          return;
+        }
+        releaseInfo = checkRes.release || gitHubUpdater.lastReleaseInfo;
+      }
+      if (!releaseInfo) {
+        sendJson(res, 404, { ok: false, reason: 'NO_RELEASE_AVAILABLE', message: 'Nenhuma versao disponivel para download.' });
+        return;
+      }
+      const stageRes = await gitHubUpdater.downloadAndStage(releaseInfo);
+      sendJson(res, stageRes.ok ? 200 : 409, stageRes);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
   if (pathname === '/api/update/apply' && req.method === 'POST') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
     try {
       const activePlayers = sessionManager.getActiveSessionsCount();
+      if (activePlayers > 0) {
+        sendJson(res, 409, {
+          ok: false,
+          reason: 'ACTIVE_PLAYERS_CONNECTED',
+          activePlayers,
+          message: `Existem ${activePlayers} jogadores conectados. Aguardando desconexao segura antes de atualizar.`
+        });
+        return;
+      }
+      if (!gitHubUpdater.hasStagedUpdate()) {
+        if (!gitHubUpdater.getConfig().enabled) {
+          sendJson(res, 409, { ok: false, reason: 'AUTO_UPDATE_DISABLED' });
+          return;
+        }
+        if (!gitHubUpdater.lastReleaseInfo) {
+          const checkRes = await gitHubUpdater.checkForUpdates();
+          if (checkRes && checkRes.ok === false) {
+            sendJson(res, 409, checkRes);
+            return;
+          }
+        }
+        if (gitHubUpdater.lastReleaseInfo &&
+            gitHubUpdater.constructor.compareVersions(gitHubUpdater.lastReleaseInfo.version, gitHubUpdater.currentVersion) > 0) {
+          const dlRes = await gitHubUpdater.downloadAndStage(gitHubUpdater.lastReleaseInfo);
+          if (!dlRes.ok) {
+            sendJson(res, 409, dlRes);
+            return;
+          }
+        }
+      }
       const result = await gitHubUpdater.applyUpdate(activePlayers);
       sendJson(res, result.ok ? 200 : 409, result);
     } catch (err) {
@@ -574,9 +722,31 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 200, {
       ok: true,
       enabled: configManager.get('AFK_IDLE_ENABLED') !== 'false',
+      disconnectEnabled: configManager.get('AFK_DISCONNECT_ENABLED') === 'true',
       timeoutSeconds: parseInt(configManager.get('AFK_IDLE_TIMEOUT', '30'), 10),
       overlayOpacity: parseFloat(configManager.get('AFK_IDLE_OVERLAY_OPACITY', '0.80')),
       resumeTransition: configManager.get('AFK_IDLE_RESUME_TRANSITION', 'fade')
+    });
+    return;
+  }
+
+  // 4f. Client Graphics & Reconnect Defaults
+  if (pathname === '/api/config/graphics' && req.method === 'GET') {
+    const rawPreset = String(configManager.get('GRAPHICS_QUALITY_PRESET', '')).trim().toUpperCase();
+    const mappedPreset = rawPreset === 'ULTRA'
+      ? 'HIGH'
+      : (['LOW', 'MEDIUM', 'HIGH'].includes(rawPreset) ? rawPreset : '');
+    const defaultQuality = String(configManager.get('AION_DEFAULT_QUALITY', mappedPreset || 'HIGH')).trim().toUpperCase() || 'HIGH';
+    const rawRenderScale = parseFloat(configManager.get('RENDER_SCALE', '1.0'));
+    const renderScale = Number.isFinite(rawRenderScale) ? Math.max(0.25, Math.min(2.0, rawRenderScale)) : 1.0;
+    sendJson(res, 200, {
+      ok: true,
+      defaultBackend: configManager.get('AION_DEFAULT_BACKEND', 'AUTO'),
+      defaultQuality,
+      graphicsPreset: rawPreset ? rawPreset.toLowerCase() : defaultQuality.toLowerCase(),
+      renderScale,
+      targetFps: parseInt(configManager.get('AION_TARGET_FPS', configManager.get('STREAM_MAX_FPS', '120')), 10) || 120,
+      reconnectGraceMs: parseInt(configManager.get('AION_RECONNECT_GRACE_MS', '30000'), 10) || 30000
     });
     return;
   }
@@ -633,10 +803,247 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 7b. Read-Only BYOC Client Asset Catalog & Static PAK Serving for Browser WASM CryEngine
+  const resolveByocAllowlist = () => {
+    const clientRoot = String(
+      configManager.get('AION_CLIENT_PATH', '') ||
+      process.env.AION_CLIENT_PATH ||
+      ''
+    ).trim();
+    const allowlist = {
+      login_level: {
+        key: 'login_level',
+        filename: 'Level.pak',
+        relPath: path.join('Levels', 'login', 'Level.pak'),
+        label: 'Levels/login/Level.pak (Terrain H32)'
+      },
+      lf_texture: {
+        key: 'lf_texture',
+        filename: 'Texture_Textures_001.pak',
+        relPath: path.join('Objects', 'pc', 'lf', 'texture', 'Texture_Textures_001.pak'),
+        label: 'Objects/pc/lf/texture/Texture_Textures_001.pak (Elyos Head Textures)'
+      },
+      lf_tex_001: {
+        key: 'lf_tex_001',
+        filename: 'Mesh_Textures_001.pak',
+        relPath: path.join('Objects', 'pc', 'lf', 'mesh', 'Mesh_Textures_001.pak'),
+        label: 'Objects/pc/lf/mesh/Mesh_Textures_001.pak (Elyos Armor PBR Textures)'
+      },
+      lf_mesh: {
+        key: 'lf_mesh',
+        filename: 'Mesh_Meshes_000.pak',
+        relPath: path.join('Objects', 'pc', 'lf', 'mesh', 'Mesh_Meshes_000.pak'),
+        label: 'Objects/pc/lf/mesh/Mesh_Meshes_000.pak (Elyos CGF Meshes & Skeleton)'
+      },
+      anim_003: {
+        key: 'anim_003',
+        filename: 'Animation_Animations_003.pak',
+        relPath: path.join('Objects', 'pc', 'lf', 'Animation', 'Animation_Animations_003.pak'),
+        label: 'Objects/pc/lf/Animation/Animation_Animations_003.pak (Idle Animations)'
+      },
+      anim_000: {
+        key: 'anim_000',
+        filename: 'Animation_Animations_000.pak',
+        relPath: path.join('Objects', 'pc', 'lf', 'Animation', 'Animation_Animations_000.pak'),
+        label: 'Objects/pc/lf/Animation/Animation_Animations_000.pak (Combat/Aerial Animations)'
+      },
+      anim_004: {
+        key: 'anim_004',
+        filename: 'Animation_Animations_004.pak',
+        relPath: path.join('Objects', 'pc', 'lf', 'Animation', 'Animation_Animations_004.pak'),
+        label: 'Objects/pc/lf/Animation/Animation_Animations_004.pak (Walk/Run Animations)'
+      },
+      common_mesh_065: {
+        key: 'common_mesh_065',
+        filename: 'Mesh_Meshes_065.pak',
+        relPath: path.join('Levels', 'common', 'Mesh_Meshes_065.pak'),
+        label: 'Levels/common/Mesh_Meshes_065.pak (Common Props)'
+      },
+      common_mesh_209: {
+        key: 'common_mesh_209',
+        filename: 'Mesh_Meshes_209.pak',
+        relPath: path.join('Levels', 'common', 'Mesh_Meshes_209.pak'),
+        label: 'Levels/common/Mesh_Meshes_209.pak (Rune Platform Props)'
+      },
+      common_mesh_255: {
+        key: 'common_mesh_255',
+        filename: 'Mesh_Meshes_255.pak',
+        relPath: path.join('Levels', 'common', 'Mesh_Meshes_255.pak'),
+        label: 'Levels/common/Mesh_Meshes_255.pak (Login Select Pedestal)'
+      },
+      common_tex_036: {
+        key: 'common_tex_036',
+        filename: 'Mesh_Textures_036.pak',
+        relPath: path.join('Levels', 'common', 'Mesh_Textures_036.pak'),
+        label: 'Levels/common/Mesh_Textures_036.pak (Testbox Diffuse)'
+      },
+      common_tex_064: {
+        key: 'common_tex_064',
+        filename: 'Mesh_Textures_064.pak',
+        relPath: path.join('Levels', 'common', 'Mesh_Textures_064.pak'),
+        label: 'Levels/common/Mesh_Textures_064.pak (Testbox Normal)'
+      },
+      common_tex_076: {
+        key: 'common_tex_076',
+        filename: 'Mesh_Textures_076.pak',
+        relPath: path.join('Levels', 'common', 'Mesh_Textures_076.pak'),
+        label: 'Levels/common/Mesh_Textures_076.pak (Rune Platform Textures)'
+      },
+      common_tex_106: {
+        key: 'common_tex_106',
+        filename: 'Mesh_Textures_106.pak',
+        relPath: path.join('Levels', 'common', 'Mesh_Textures_106.pak'),
+        label: 'Levels/common/Mesh_Textures_106.pak (Login Select Textures)'
+      },
+      objects_meshes: {
+        key: 'objects_meshes',
+        filename: 'objects_Meshes.pak',
+        relPath: path.join('Objects', 'objects_Meshes.pak'),
+        label: 'Objects/objects_Meshes.pak (World Props & Architecture)'
+      },
+      data_fonts: {
+        key: 'data_fonts',
+        filename: 'fonts.pak',
+        relPath: path.join('data', 'fonts', 'fonts.pak'),
+        label: 'data/fonts/fonts.pak (AIONAtreia TrueType Fonts)'
+      },
+      sounds_core: {
+        key: 'sounds_core',
+        filename: 'Sounds.pak',
+        relPath: path.join('Sounds', 'Sounds.pak'),
+        label: 'Sounds/Sounds.pak (Ambient Ogg Audio)'
+      },
+      sounds_ui: {
+        key: 'sounds_ui',
+        filename: 'UI_Sounds.pak',
+        relPath: path.join('Sounds', 'UI', 'UI.pak'),
+        label: 'Sounds/UI/UI.pak (UI SFX Ogg Audio)'
+      },
+      sounds_music_001: {
+        key: 'sounds_music_001',
+        filename: 'Music_Pak_001.pak',
+        relPath: path.join('Sounds', 'music', 'Pak_001.pak'),
+        label: 'Sounds/music/Pak_001.pak (Login BGM Ogg Vorbis)'
+      },
+      data_ui: {
+        key: 'data_ui',
+        filename: 'UI.pak',
+        relPath: path.join('Data', 'ui', 'ui.pak'),
+        label: 'Data/ui/ui.pak (AION 0x80 Binary XML UI Layouts)'
+      },
+      data_material: {
+        key: 'data_material',
+        filename: 'material.pak',
+        relPath: path.join('Data', 'material', 'material.pak'),
+        label: 'Data/material/material.pak (Material XML Definitions)'
+      },
+      data_strings: {
+        key: 'data_strings',
+        filename: 'Strings.pak',
+        relPath: path.join('Data', 'Strings', 'Strings.pak'),
+        label: 'Data/Strings/Strings.pak (0x80 Localization Tables)'
+      }
+    };
+    const items = [];
+    if (clientRoot && fs.existsSync(clientRoot)) {
+      for (const item of Object.values(allowlist)) {
+        const abs = path.resolve(clientRoot, item.relPath);
+        if (abs.startsWith(path.resolve(clientRoot)) && fs.existsSync(abs)) {
+          try {
+            const st = fs.statSync(abs);
+            if (st.isFile()) {
+              items.push({ ...item, absPath: abs, sizeBytes: st.size });
+            }
+          } catch {}
+        }
+      }
+    }
+    return { clientRoot, items };
+  };
+
+  if (req.method === 'GET' && pathname === '/api/byoc/paks') {
+    const { items } = resolveByocAllowlist();
+    sendJson(res, 200, {
+      ok: true,
+      available: items.length > 0,
+      supportsRange: true,
+      paks: items.map(({ key, filename, relPath, label, sizeBytes }) => ({
+        key,
+        filename,
+        relPath,
+        label,
+        sizeBytes
+      }))
+    });
+    return;
+  }
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/byoc/pak') {
+    const key = String(parsedUrl.searchParams.get('key') || '').trim();
+    const { items } = resolveByocAllowlist();
+    const match = items.find(i => i.key === key);
+    if (!match) {
+      sendJson(res, 404, { ok: false, error: 'BYOC PAK key not available.' });
+      return;
+    }
+    try {
+      const total = match.sizeBytes;
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
+        const parts = rangeHeader.trim().replace(/^bytes=/i, '').split('-');
+        let start = parts[0] === '' ? 0 : parseInt(parts[0], 10);
+        let end = parts[1] === '' ? (total - 1) : parseInt(parts[1], 10);
+        if (parts[0] === '' && parts[1] !== '') {
+          const suffixLen = parseInt(parts[1], 10);
+          start = Math.max(0, total - suffixLen);
+          end = total - 1;
+        }
+        end = Math.min(end, total - 1);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+          res.end();
+          return;
+        }
+        const chunkSize = (end - start) + 1;
+        res.writeHead(206, {
+          'Content-Type': 'application/octet-stream',
+          'Accept-Ranges': 'bytes',
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Content-Length': chunkSize,
+          'Cache-Control': 'public, max-age=3600',
+          'X-Aion-Byoc-Key': match.key
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
+        fs.createReadStream(match.absPath, { start, end }).pipe(res);
+        return;
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Accept-Ranges': 'bytes',
+        'Content-Length': total,
+        'Cache-Control': 'public, max-age=3600',
+        'X-Aion-Byoc-Key': match.key
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      fs.createReadStream(match.absPath).pipe(res);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+    }
+    return;
+  }
+
   // 8. Aion Host Game Process & Lifecycle Management
   if (req.method === 'GET' && (pathname === '/api/game/status' || pathname === '/api/status')) {
     try {
-      const status = await aionHostEngine.getStatus();
+      const sessionId = parsedUrl.searchParams.get('sessionId') || parsedUrl.searchParams.get('session') || req.headers['x-aion-session-id'] || null;
+      const status = await aionHostEngine.getStatus(sessionId);
       sendJson(res, 200, status);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
@@ -652,7 +1059,11 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'POST' && (pathname === '/api/game/launch' || pathname === '/api/launch')) {
     try {
-      const launchResult = await aionHostEngine.launchGame();
+      const body = await parseJsonBody(req).catch(() => ({}));
+      const sessionId = body.sessionId || parsedUrl.searchParams.get('sessionId') || req.headers['x-aion-session-id'] || null;
+      const accountId = body.accountId || body.username || null;
+      const headless = body.headless !== undefined ? !!body.headless : true;
+      const launchResult = await aionHostEngine.launchGame(headless, sessionId, { accountId });
       sendJson(res, 200, launchResult);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
@@ -662,8 +1073,20 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'POST' && (pathname === '/api/game/stop' || pathname === '/api/stop')) {
     try {
-      aionHostEngine.stop();
-      sendJson(res, 200, { ok: true, stopped: true });
+      const body = await parseJsonBody(req).catch(() => ({}));
+      const sessionId = body.sessionId || parsedUrl.searchParams.get('sessionId') || req.headers['x-aion-session-id'] || null;
+      if (sessionId) {
+        const stopped = aionHostEngine.stopSessionWorker(sessionId);
+        sendJson(res, 200, { ok: true, stopped, sessionId });
+      } else {
+        if (!isAuthorizedAdmin) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+          return;
+        }
+        await aionHostEngine.stop();
+        sendJson(res, 200, { ok: true, stopped: true });
+      }
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
     }
@@ -672,7 +1095,14 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'POST' && pathname === '/api/game/restart') {
     try {
-      const restartResult = await aionHostEngine.restartGame();
+      const body = await parseJsonBody(req).catch(() => ({}));
+      const sessionId = body.sessionId || parsedUrl.searchParams.get('sessionId') || req.headers['x-aion-session-id'] || null;
+      if (!sessionId && !isAuthorizedAdmin) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+        return;
+      }
+      const restartResult = await aionHostEngine.restartGame(sessionId);
       sendJson(res, 200, restartResult);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
@@ -683,18 +1113,21 @@ const server = http.createServer(async (req, res) => {
   // 9. Live Window Frame Streaming
   if (req.method === 'GET' && pathname === '/api/game/frame') {
     try {
-      const sessionId = parsedUrl.searchParams.get('sessionId') || parsedUrl.searchParams.get('session');
+      const sessionId = parsedUrl.searchParams.get('sessionId') || parsedUrl.searchParams.get('session') || req.headers['x-aion-session-id'] || null;
       const sinceRaw = parsedUrl.searchParams.get('since');
       const frameBuffer = (sinceRaw !== null && typeof aionHostEngine.waitForFrame === 'function')
         ? await aionHostEngine.waitForFrame(parseInt(sinceRaw, 10) || 0, 250, sessionId)
         : await aionHostEngine.captureFrame(sessionId);
       if (frameBuffer && frameBuffer.length > 0) {
         const isJpeg = frameBuffer[0] === 0xff && frameBuffer[1] === 0xd8;
+        const seq = typeof aionHostEngine.getFrameSeq === 'function'
+          ? aionHostEngine.getFrameSeq(sessionId)
+          : (aionHostEngine.frameSeq || 0);
         res.writeHead(200, {
           'Content-Type': isJpeg ? 'image/jpeg' : 'image/png',
           'Content-Length': frameBuffer.length,
           'Cache-Control': 'no-store, no-cache, must-revalidate',
-          'X-Frame-Seq': String(aionHostEngine.frameSeq || 0)
+          'X-Frame-Seq': String(seq)
         });
         res.end(frameBuffer);
       } else {
@@ -712,6 +1145,10 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && pathname === '/api/game/input') {
     try {
       const body = await parseJsonBody(req);
+      if (!body.sessionId && !body.session) {
+        const hdrSid = req.headers['x-aion-session-id'] || parsedUrl.searchParams.get('sessionId');
+        if (hdrSid) body.sessionId = hdrSid;
+      }
       const dispatched = aionHostEngine.dispatchInput(body);
       sendJson(res, 200, { ok: true, dispatched });
     } catch (err) {
@@ -726,11 +1163,12 @@ const server = http.createServer(async (req, res) => {
       const body = await parseJsonBody(req);
       const username = body.username;
       const password = body.password;
+      const sessionId = body.sessionId || req.headers['x-aion-session-id'] || parsedUrl.searchParams.get('sessionId') || null;
       if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
         sendJson(res, 400, { ok: false, error: 'Username and password credentials are required.' });
         return;
       }
-      const result = await aionHostEngine.performLogin(username, password);
+      const result = await aionHostEngine.performLogin(username, password, sessionId);
       sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
@@ -739,13 +1177,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 12. Administrative Telemetry & Dashboard Monitoring (Requirement 7 & 9)
-  const isLocalAdmin = geoResult.isLan || effectiveIp === '127.0.0.1' || effectiveIp === '::1';
-  const adminSecretToken = process.env.AION_ADMIN_SECRET || '';
-  const hasAdminSecretToken = adminSecretToken ? (
-    req.headers['authorization'] === `Bearer ${adminSecretToken}` ||
-    req.headers['x-aion-admin-token'] === adminSecretToken
-  ) : false;
-  const isAuthorizedAdmin = isLocalAdmin || hasAdminSecretToken;
+  // (isAuthorizedAdmin evaluated before API routes)
 
   // 12a. Admin Safe Disconnect Endpoint (Phase 5.3)
   if (req.method === 'POST' && pathname === '/api/admin/players/disconnect') {
@@ -842,9 +1274,22 @@ const server = http.createServer(async (req, res) => {
       const memUsage = process.memoryUsage();
       const realCpuPercent = getProcessCpuPercent();
       const uptimeSec = Math.round(process.uptime());
+      const lanIp = getLanIpAddress();
+      const lanDomain = process.env.LAN_CUSTOM_DOMAIN || 'lostacademygroup.com';
+      const cfDomain = process.env.CLOUDFLARE_CUSTOM_DOMAIN || 'lostacademygroup-ext.com';
+      const netTelemetry = getNetworkTelemetry();
+      const workers = typeof aionHostEngine.getWorkersSummary === 'function'
+        ? aionHostEngine.getWorkersSummary()
+        : [];
+      const gamePids = workers.map((w) => w.pid).filter(Boolean);
+      const allPids = (hostStatus?.process?.pids && hostStatus.process.pids.length > 0)
+        ? hostStatus.process.pids
+        : gamePids;
 
       sendJson(res, 200, {
         ok: true,
+        serverState: currentServerState,
+        admissionsLocked,
         company: 'Lost Academy Group',
         product: 'Aion Classic 5.0',
         activeSessions,
@@ -858,16 +1303,26 @@ const server = http.createServer(async (req, res) => {
         activePort: PORT,
         configuredPort: parseInt(process.env.PORT || '3000', 10),
         isAutoHunted: PORT !== parseInt(process.env.PORT || '3000', 10),
-        lanHostname: 'lostacademygroup.com',
-        lanAddress: 'http://lostacademygroup.com',
-        cloudflareHostname: 'lostacademygroup-ext.com',
-        cloudflareAddress: 'https://lostacademygroup-ext.com',
+        lanIp,
+        lanUrl: `http://${lanIp}:${PORT}`,
+        lanHostname: lanDomain,
+        lanAddress: `http://${lanDomain}`,
+        cloudflareHostname: cfDomain,
+        cloudflareAddress: `https://${cfDomain}`,
+        networkRxKbps: netTelemetry.networkRxKbps,
+        networkTxKbps: netTelemetry.networkTxKbps,
+        networkTotalKbps: netTelemetry.networkTotalKbps,
+        networkRxBytesTotal: netTelemetry.networkRxBytesTotal,
+        networkTxBytesTotal: netTelemetry.networkTxBytesTotal,
         uptimeSeconds: uptimeSec,
         memory: memUsage,
         processTree: {
           nodePid: process.pid,
           cpuPercent: realCpuPercent,
-          ramBytes: memUsage.rss
+          ramBytes: memUsage.rss,
+          gamePid: allPids[0] || null,
+          gamePids: allPids,
+          workers
         },
         timestamp: Date.now()
       });
@@ -879,24 +1334,68 @@ const server = http.createServer(async (req, res) => {
 
   // 13. Admin Logs Endpoint (Requirement 6)
   if (req.method === 'GET' && pathname === '/api/admin/logs') {
+    if (!isAuthorizedAdmin && securityShield.adminAccessLanOnly) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
     sendJson(res, 200, logger.getRecentLogs(100));
     return;
   }
 
   // 14. Admin Settings Query & Hot Reload Mutation (Requirement 15)
   if (pathname === '/api/admin/settings') {
+    if (!isAuthorizedAdmin && securityShield.adminAccessLanOnly) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
+
     if (req.method === 'GET') {
       sendJson(res, 200, {
         ok: true,
         settings: {
           MAX_PLAYERS: sessionManager.maxPlayers,
           MAX_SESSIONS_PER_DEVICE: sessionManager.maxSessionsPerDevice,
+          AION_SESSION_LEASE_MS: sessionManager.leaseDurationMs,
           GEOIP_ENABLED: String(geoIPService.enabled),
           GEOIP_ALLOWED_COUNTRIES: Array.from(geoIPService.allowedCountries).join(','),
+          GEOIP_BLOCKED_COUNTRIES: Array.from(geoIPService.blockedCountries).join(','),
+          GEOIP_ALLOW_UNKNOWN_COUNTRY: String(geoIPService.allowUnknownCountry),
           EXTERNAL_ACCESS_ENABLED: String(geoIPService.externalAccessEnabled),
+          TRUSTED_PROXY_COUNT: geoIPService.trustedProxyCidrs.length,
+          IP_WHITELIST_COUNT: geoIPService.ipAllowlist.length,
+          IP_BLACKLIST_COUNT: geoIPService.ipBlacklist.length,
+          SECURITY_ENABLED: String(securityShield.securityEnabled),
+          BRUTE_FORCE_ENABLED: String(securityShield.bruteForceEnabled),
+          FLOOD_PROTECTION_ENABLED: String(securityShield.floodProtectionEnabled),
+          ADMIN_ACCESS_LAN_ONLY: String(securityShield.adminAccessLanOnly),
           MAX_REQUESTS_PER_MINUTE: securityShield.maxRequestsPerMinute,
+          WEBSOCKET_RATE_LIMIT: securityShield.wsRateLimit,
+          MAX_CONNECTIONS_PER_IP: securityShield.maxConnectionsPerIp,
           BLOCK_DURATION: Math.round(securityShield.blockDurationMs / 1000),
-          PORT: PORT
+          PORT: PORT,
+          AION_CLIENT_PATH: configManager.get('AION_CLIENT_PATH', ''),
+          AION_SERVER_IP: configManager.get('AION_SERVER_IP', '127.0.0.1'),
+          AION_LOGIN_PORT: configManager.get('AION_LOGIN_PORT', '2106'),
+          AION_GAME_PORT: configManager.get('AION_GAME_PORT', '7778'),
+          LAN_CUSTOM_DOMAIN: configManager.get('LAN_CUSTOM_DOMAIN', 'lostacademygroup.com'),
+          CLOUDFLARE_CUSTOM_DOMAIN: configManager.get('CLOUDFLARE_CUSTOM_DOMAIN', 'lostacademygroup-ext.com'),
+          ALLOWED_HOSTS: configManager.get('ALLOWED_HOSTS', ''),
+          ADMIN_TOKEN: configManager.get('ADMIN_TOKEN', ''),
+          STREAM_MAX_FPS: configManager.get('STREAM_MAX_FPS', configManager.get('AION_TARGET_FPS', '120')),
+          AION_TARGET_FPS: configManager.get('AION_TARGET_FPS', configManager.get('STREAM_MAX_FPS', '120')),
+          AION_DEFAULT_BACKEND: configManager.get('AION_DEFAULT_BACKEND', 'AUTO'),
+          AION_DEFAULT_QUALITY: configManager.get('AION_DEFAULT_QUALITY', 'HIGH'),
+          AION_RECONNECT_GRACE_MS: configManager.get('AION_RECONNECT_GRACE_MS', '30000'),
+          FRAME_CAPTURE_QUALITY: configManager.get('FRAME_CAPTURE_QUALITY', '85'),
+          RENDER_SCALE: configManager.get('RENDER_SCALE', '1.0'),
+          GRAPHICS_QUALITY_PRESET: configManager.get('GRAPHICS_QUALITY_PRESET', 'high'),
+          SYSTEM_MEMORY_LIMIT_GB: configManager.get('SYSTEM_MEMORY_LIMIT_GB', '10'),
+          AFK_IDLE_ENABLED: configManager.get('AFK_IDLE_ENABLED', 'true'),
+          AFK_DISCONNECT_ENABLED: configManager.get('AFK_DISCONNECT_ENABLED', 'false'),
+          AFK_IDLE_TIMEOUT: configManager.get('AFK_IDLE_TIMEOUT', '30'),
+          AFK_IDLE_OVERLAY_OPACITY: configManager.get('AFK_IDLE_OVERLAY_OPACITY', '0.80')
         }
       });
       return;
@@ -910,21 +1409,29 @@ const server = http.createServer(async (req, res) => {
         if (fs.existsSync(ENV_PATH)) {
           envContent = fs.readFileSync(ENV_PATH, 'utf-8');
         }
-        for (const [k, v] of Object.entries(body)) {
+        for (const [rawKey, rawVal] of Object.entries(body)) {
+          const k = String(rawKey || '').trim();
+          if (!/^[A-Z0-9_]+$/i.test(k)) continue;
+          const v = String(rawVal ?? '').replace(/[\r\n]/g, '');
           const regex = new RegExp(`^${k}=.*$`, 'm');
           if (regex.test(envContent)) {
-            envContent = envContent.replace(regex, `${k}=${v}`);
+            envContent = envContent.replace(regex, () => `${k}=${v}`);
           } else {
             envContent += `\n${k}=${v}`;
           }
-          process.env[k] = String(v);
+          process.env[k] = v;
         }
         fs.writeFileSync(ENV_PATH, envContent.trim() + '\n', 'utf-8');
 
-        // Apply Hot Reload immediately
+        // Apply Hot Reload immediately across all modules
+        loadEnv();
+        configManager.reload();
         geoIPService.reload();
         securityShield.reload();
         sessionManager.reloadConfig();
+        if (typeof aionHostEngine.reloadConfig === 'function') {
+          aionHostEngine.reloadConfig();
+        }
 
         sendJson(res, 200, { ok: true, message: 'Settings successfully saved and Hot Reload applied.' });
       } catch (err) {
@@ -936,13 +1443,26 @@ const server = http.createServer(async (req, res) => {
 
   // 15. Admin Server Start / Stop / Zero-Downtime Restart (Requirement 11)
   if (req.method === 'POST' && pathname === '/api/admin/start') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
     setServerState(ServerState.STARTING_WEB_SERVER, 'Admin Trigger');
     setServerState(ServerState.VALIDATING_NETWORK, 'Validating ports and firewall');
     setServerState(ServerState.PRELOADING_GAME, 'Preloading authentic client pipeline');
     try {
-      await aionHostEngine.launchGame();
+      const launchRes = await aionHostEngine.launchGame();
+      if (launchRes && launchRes.success === false && !launchRes.alreadyRunning) {
+        if (launchRes.error === 'AION_CLIENT_PATH_MISSING') {
+          setServerState(ServerState.READY, 'Web server ready (awaiting client path)');
+          sendJson(res, 200, { ok: true, state: ServerState.READY, warning: launchRes.message, launchRes });
+          return;
+        }
+        throw new Error(launchRes.message || launchRes.error || 'Failed to launch Aion host engine');
+      }
       setServerState(ServerState.READY, 'Initialization complete');
-      sendJson(res, 200, { ok: true, state: ServerState.READY });
+      sendJson(res, 200, { ok: true, state: ServerState.READY, launchRes });
     } catch (err) {
       setServerState(ServerState.ERROR, err.message);
       sendJson(res, 500, { ok: false, error: err.message, state: ServerState.ERROR });
@@ -951,17 +1471,35 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && pathname === '/api/admin/stop') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
     setServerState(ServerState.STOPPING, 'Admin Trigger');
-    aionHostEngine.stop();
+    await aionHostEngine.stop();
     setServerState(ServerState.STOPPED, 'Server and auxiliary processes stopped');
     sendJson(res, 200, { ok: true, state: ServerState.STOPPED });
     return;
   }
 
   if (req.method === 'POST' && pathname === '/api/admin/restart') {
+    if (!isAuthorizedAdmin) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Acesso restrito à administração autorizada.' }));
+      return;
+    }
     // Zero-Downtime Hot Restart (Requirement 11)
     setServerState(ServerState.RESTARTING, 'Safe Hot Restart');
     try {
+      loadEnv();
+      configManager.reload();
+      geoIPService.reload();
+      securityShield.reload();
+      sessionManager.reloadConfig();
+      if (typeof aionHostEngine.reloadConfig === 'function') {
+        aionHostEngine.reloadConfig();
+      }
       // Validate dependencies & health before switching
       const status = await aionHostEngine.getStatus();
       if (!status || !status.ok) {
@@ -1020,7 +1558,9 @@ const server = http.createServer(async (req, res) => {
 
     const headers = {
       'Content-Type': contentType,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+      'Cache-Control': ['.html', '.js', '.css', '.wasm', '.wgsl', '.json'].includes(ext)
+        ? 'no-cache'
+        : 'public, max-age=3600',
       'ETag': `"${stats.size.toString(16)}-${stats.mtimeMs.toString(16)}"`,
       'Last-Modified': stats.mtime.toUTCString()
     };
@@ -1068,19 +1608,36 @@ server.timeout = securityShield.connectionTimeoutMs || 30000;
 server.keepAliveTimeout = 5000;
 
 server.on('connection', (socket) => {
+  activeNetSockets.add(socket);
+  socket._aionPrevRx = Number(socket.bytesRead || 0);
+  socket._aionPrevTx = Number(socket.bytesWritten || 0);
+
   let remoteIp = socket.remoteAddress || '127.0.0.1';
   if (remoteIp.startsWith('::ffff:')) remoteIp = remoteIp.substring(7);
   if (remoteIp === '::1') remoteIp = '127.0.0.1';
 
+  let trackedShield = false;
   if (!securityShield.isLoopbackOrLan(remoteIp)) {
     if (!securityShield.trackConnectionOpen(remoteIp)) {
+      activeNetSockets.delete(socket);
       socket.destroy();
       return;
     }
-    socket.on('close', () => {
-      securityShield.trackConnectionClose(remoteIp);
-    });
+    trackedShield = true;
   }
+
+  socket.on('close', () => {
+    const curRx = Number(socket.bytesRead || 0);
+    const curTx = Number(socket.bytesWritten || 0);
+    if (curRx > socket._aionPrevRx) netRxBytesTotal += (curRx - socket._aionPrevRx);
+    if (curTx > socket._aionPrevTx) netTxBytesTotal += (curTx - socket._aionPrevTx);
+    socket._aionPrevRx = curRx;
+    socket._aionPrevTx = curTx;
+    activeNetSockets.delete(socket);
+    if (trackedShield) {
+      securityShield.trackConnectionClose(remoteIp);
+    }
+  });
 });
 
 process.on('uncaughtException', (err) => {
@@ -1095,6 +1652,9 @@ const gracefulShutdown = () => {
   try {
     sessionManager.dispose();
     securityShield.dispose();
+    if (aionTcpProxy) {
+      aionTcpProxy.closeAll();
+    }
     if (sceneServer && sceneServer.dispose) {
       sceneServer.dispose();
     }
@@ -1108,7 +1668,27 @@ process.on('SIGINT', gracefulShutdown);
 process.on('SIGTERM', gracefulShutdown);
 
 // Attach Model A WebSocket Scene Server
-export const sceneServer = new SceneServer(server, sessionManager, aionHostEngine);
+export const sceneServer = new SceneServer(server, sessionManager, aionHostEngine, { noServer: true });
+export const aionTcpProxy = new AionWsTcpProxy();
+server.on('upgrade', (request, socket, head) => {
+  try {
+    const pathname = new URL(request.url || '/', 'http://localhost').pathname;
+    if (pathname === '/ws/scene') {
+      sceneServer.wss.handleUpgrade(request, socket, head, (ws) => {
+        sceneServer.wss.emit('connection', ws, request);
+      });
+      return;
+    }
+    if (pathname === '/ws/aion') {
+      aionTcpProxy.wss.handleUpgrade(request, socket, head, (ws) => {
+        aionTcpProxy.wss.emit('connection', ws, request);
+      });
+      return;
+    }
+  } catch {}
+  socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+  socket.destroy();
+});
 aionHostEngine.onSessionIsolatedExit = (sessionId, reason) => sceneServer.isolateSessionExit(sessionId, reason);
 
 export function getLanIpAddress() {
@@ -1125,6 +1705,9 @@ export function getLanIpAddress() {
 
 export function startMdnsResponder(httpPort) {
   const lanIp = getLanIpAddress();
+  const rawLanDomain = (configManager.get('LAN_CUSTOM_DOMAIN', 'lostacademygroup.com') || 'lostacademygroup.com').trim().toLowerCase();
+  const baseLabel = rawLanDomain.split('.')[0] || 'lostacademygroup';
+  const candidates = Array.from(new Set(['lostacademygroup', baseLabel].filter(Boolean)));
   try {
     const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
     socket.on('error', () => {
@@ -1133,7 +1716,8 @@ export function startMdnsResponder(httpPort) {
     socket.on('message', (msg, rinfo) => {
       try {
         const queryStr = msg.toString('latin1').toLowerCase();
-        if (queryStr.includes('lostacademygroup')) {
+        const matchedLabel = candidates.find(lbl => queryStr.includes(lbl));
+        if (matchedLabel) {
           const txId = msg.subarray(0, 2);
           const flags = Buffer.from([0x84, 0x00]);
           const qdCount = Buffer.from([0x00, 0x00]);
@@ -1141,7 +1725,7 @@ export function startMdnsResponder(httpPort) {
           const nsCount = Buffer.from([0x00, 0x00]);
           const arCount = Buffer.from([0x00, 0x00]);
 
-          const labels = ['lostacademygroup', 'local'];
+          const labels = [matchedLabel, 'local'];
           const nameBuf = [];
           for (const l of labels) {
             nameBuf.push(l.length);
@@ -1174,7 +1758,7 @@ export function startMdnsResponder(httpPort) {
         const mdnsGroup = ['224', '0', '0', '251'].join('.');
         socket.addMembership(mdnsGroup);
       } catch {}
-      console.log(`[mDNS] Responder active for lostacademygroup.local -> ${lanIp}`);
+      console.log(`[mDNS] Responder active for ${baseLabel}.local -> ${lanIp}`);
     });
     if (socket.unref) socket.unref();
     return socket;
@@ -1207,11 +1791,14 @@ export async function startServerWithAutoPort(startPort = 3000, maxAttempts = 50
       if (isAutoHunted) {
         console.log(`[PORT_AUTO_HUNT] Configured port ${startPort} in use. Automatically bound to available port ${PORT}.`);
       }
+      const lanHost = configManager.get('LAN_CUSTOM_DOMAIN', 'lostacademygroup.com');
+      const cfHost = configManager.get('CLOUDFLARE_CUSTOM_DOMAIN', 'lostacademygroup-ext.com');
       console.log(`[AION WEB RUNTIME] Server listening on http://localhost:${PORT}`);
-      console.log(`[AION WEB RUNTIME] LAN Hostname: http://lostacademygroup.com`);
-      console.log(`[AION WEB RUNTIME] Cloudflare External: https://lostacademygroup-ext.com`);
+      console.log(`[AION WEB RUNTIME] LAN Hostname: http://${lanHost}`);
+      console.log(`[AION WEB RUNTIME] Cloudflare External: https://${cfHost}`);
       console.log(`[AION WEB RUNTIME] Strict Single-Session Policy ACTIVE.`);
       console.log(`[AION WEB RUNTIME] Scene Delta WebSocket at ws://localhost:${PORT}/ws/scene`);
+      console.log(`[AION WEB RUNTIME] AION Protocol Binary Proxy at ws://localhost:${PORT}/ws/aion`);
       startMdnsResponder(candidatePort);
       return candidatePort;
     } catch (err) {

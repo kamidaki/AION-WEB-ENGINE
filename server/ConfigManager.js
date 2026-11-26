@@ -56,6 +56,9 @@ export class ConfigManager {
   }
 
   _locateEnvFile() {
+    if (process.env.AION_ENV_PATH) {
+      return path.resolve(process.env.AION_ENV_PATH);
+    }
     // 1. Root project directory
     const rootEnv = path.join(this.rootDir, '.env');
     if (fs.existsSync(rootEnv)) {
@@ -106,6 +109,28 @@ export class ConfigManager {
 
     // Validate required fields (Requirement 2.4 - No Silent Fallbacks)
     this._validateConfiguration();
+  }
+
+  reload(forceOverwrite = true) {
+    if (forceOverwrite && fs.existsSync(this.envPath)) {
+      try {
+        const content = fs.readFileSync(this.envPath, 'utf-8');
+        for (const line of content.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith('#')) continue;
+          const eqIdx = trimmed.indexOf('=');
+          if (eqIdx !== -1) {
+            const k = trimmed.slice(0, eqIdx).trim();
+            const v = trimmed.slice(eqIdx + 1).trim();
+            process.env[k] = v;
+          }
+        }
+      } catch (err) {
+        console.warn('[ConfigManager] Error reloading .env:', err.message);
+      }
+    }
+    this.bootstrap();
+    return this.rawConfig;
   }
 
   _validateConfiguration() {

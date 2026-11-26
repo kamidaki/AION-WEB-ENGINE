@@ -69,6 +69,7 @@ nuget.exe
 # 3. INTERMEDIATE BUILD ARTIFACTS & COMPILER CACHES
 # ------------------------------------------------------------------------------
 launcher/target/
+engine-wasm/build-wasm/
 build/
 dist/
 **/Release/

@@ -18,16 +18,16 @@ Este documento orienta sobre a arquitetura de borda utilizada pelo AION WEB ENGI
 │  - Rate Limiting de Borda (Janela Deslizante)          │
 │  - Inspeção WAF (Anti-SQLi, Anti-XSS, Path Traversal)  │
 │  - Bloqueio de Scanners / Bad Bots Automatizados       │
-│  - Gateway de Upgrade WebSocket (/ws/scene)            │
+│  - Gateway de Upgrade WebSocket (/ws/aion e /ws/scene)  │
 └────────────────────────────────────────────────────────┘
             │  Túnel Criptografado Argo (QUIC / HTTP2)
             ▼
 ┌────────────────────────────────────────────────────────┐
 │             Ambiente Hospedeiro (Host)                 │
 │  - cloudflared (Ingress Daemon)                        │
-│  - Aion Web Port.exe (Launcher & Host Controller)      │
-│  - Servidor Node.js (Aion Web Engine :3000)            │
-│  - Processo Hospedeiro (bin64\Aion.bin -webPort)       │
+│  - Servidor Node.js (AION CryEngine WASM :3000)        │
+│  - Relay Binário WS->TCP (/ws/aion -> :2106 e :7777)   │
+│  - Catálogo BYOC HTTP Range 206 (/api/byoc/*)          │
 │  - Políticas Estritas .htaccess em Pastas Sensíveis    │
 └────────────────────────────────────────────────────────┘
 ```
@@ -77,9 +77,9 @@ originRequest:
   disableChunkedEncoding: false
 
 ingress:
-  # 1. Delta de Cena WebSocket e Entrada do Jogador
+  # 1. Proxy Binário AION Protocol (/ws/aion) e Cena (/ws/scene)
   - hostname: game.exemplo.com
-    path: ^/ws/scene
+    path: ^/ws/(aion|scene)
     service: http://127.0.0.1:3000
     originRequest:
       noTLSVerify: true

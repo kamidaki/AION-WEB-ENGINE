@@ -15,7 +15,10 @@
   <img src="../../assets/svg/divider.svg" alt="Divider" width="100%" />
 </p>
 
-## Project Evolution Timeline
+## Project Evolution Timeline (Historical — Superseded by Reorientation in `docs/architecture.md`)
+
+> [!WARNING]
+> **Historical Accuracy Notice:** Entries below referencing `12 C++17 Subsystems -> aion_engine.wasm`, `Aion Game Cloud.exe`, `aioncloud.properties`, and `LIVE_GAME` frame streaming are **`OBSOLETO`** or unverified historical drafts. See the authoritative evidence-based status in [`docs/validation-matrix.md`](../validation-matrix.md) and [`docs/architecture-decisions.md`](../architecture-decisions.md).
 
 ```mermaid
 %%{init: {'theme': 'dark', 'themeVariables': { 'primaryColor': '#0f172a', 'primaryTextColor': '#f8fafc', 'primaryBorderColor': '#38bdf8', 'lineColor': '#38bdf8'}}}%%

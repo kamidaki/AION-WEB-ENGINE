@@ -60,7 +60,7 @@ extern "C" int wic_encode_bgra_to_jpeg(
 );
 
 // ── VERSION AND CONSTANTS ───────────────────────────────────────────────────
-static const char* BRIDGE_VERSION = "1.2.2";
+static const char* BRIDGE_VERSION = "1.2.4";
 
 #define JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 0x00002000
 #define SWP_NOSENDCHANGING 0x0400
@@ -95,7 +95,7 @@ struct AionWebPortInputState {
 #pragma pack(pop)
 static_assert(sizeof(AionWebPortInputState) == 1024, "AionWebPortInputState must be exactly 1024 bytes");
 
-static AionWebPortInputState* GetSharedInputState();
+static AionWebPortInputState* GetSharedInputState(DWORD targetPid = 0, bool createIfMissing = true);
 
 struct WebPortSessionInfo {
     std::string sessionId;
@@ -112,7 +112,7 @@ public:
         return s_mgr;
     }
 
-    bool Register(const std::string& sessionId, int32_t w = 1920, int32_t h = 1080) {
+    bool Register(const std::string& sessionId, int32_t w = 1920, int32_t h = 1080, DWORD targetPid = 0) {
         if (sessionId.empty()) return false;
         std::lock_guard<std::mutex> lock(m_mutex);
         WebPortSessionInfo info;
@@ -123,7 +123,7 @@ public:
         info.height = h;
         m_sessions[sessionId] = info;
 
-        AionWebPortInputState* pState = GetSharedInputState();
+        AionWebPortInputState* pState = GetSharedInputState(targetPid);
         if (pState) {
             pState->active_session_count = (uint32_t)m_sessions.size();
             size_t len = min(sessionId.size(), (size_t)63);
@@ -133,10 +133,10 @@ public:
         return true;
     }
 
-    bool Unregister(const std::string& sessionId) {
+    bool Unregister(const std::string& sessionId, DWORD targetPid = 0) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(sessionId);
-        AionWebPortInputState* pState = GetSharedInputState();
+        AionWebPortInputState* pState = GetSharedInputState(targetPid);
         if (pState) {
             pState->active_session_count = (uint32_t)m_sessions.size();
         }
@@ -158,23 +158,42 @@ private:
     std::unordered_map<std::string, WebPortSessionInfo> m_sessions;
 };
 
-static HANDLE g_hSharedInputMap = NULL;
-static AionWebPortInputState* g_pSharedInputState = NULL;
+struct SharedInputMapping {
+    HANDLE hMap = NULL;
+    AionWebPortInputState* pState = nullptr;
+};
 
-static AionWebPortInputState* GetSharedInputState() {
-    if (g_pSharedInputState) return g_pSharedInputState;
+static std::mutex g_sharedInputMutex;
+static std::unordered_map<DWORD, SharedInputMapping> g_sharedInputByPid;
 
-    g_hSharedInputMap = CreateFileMappingA(
-        INVALID_HANDLE_VALUE,
-        NULL,
-        PAGE_READWRITE,
-        0,
-        sizeof(AionWebPortInputState),
-        "Local\\AionWebPortInputState"
-    );
+static AionWebPortInputState* GetSharedInputState(DWORD targetPid, bool createIfMissing) {
+    std::lock_guard<std::mutex> lock(g_sharedInputMutex);
+    auto it = g_sharedInputByPid.find(targetPid);
+    if (it != g_sharedInputByPid.end() && it->second.pState) {
+        return it->second.pState;
+    }
 
-    if (g_hSharedInputMap) {
-        void* pView = MapViewOfFile(g_hSharedInputMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(AionWebPortInputState));
+    char mapName[128] = { 0 };
+    if (targetPid != 0) {
+        sprintf_s(mapName, "Local\\AionWebPortInputState_%lu", targetPid);
+    } else {
+        strcpy_s(mapName, "Local\\AionWebPortInputState");
+    }
+
+    HANDLE hMap = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, mapName);
+    if (!hMap && createIfMissing) {
+        hMap = CreateFileMappingA(
+            INVALID_HANDLE_VALUE,
+            NULL,
+            PAGE_READWRITE,
+            0,
+            sizeof(AionWebPortInputState),
+            mapName
+        );
+    }
+
+    if (hMap) {
+        void* pView = MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(AionWebPortInputState));
         if (pView) {
             auto* pState = reinterpret_cast<AionWebPortInputState*>(pView);
             if (pState->magic != 0x41494E50) {
@@ -189,18 +208,17 @@ static AionWebPortInputState* GetSharedInputState() {
                 pState->cursor_shape_id = 1;
                 pState->focus_isolated = 1;
             }
-            g_pSharedInputState = pState;
-            return g_pSharedInputState;
+            g_sharedInputByPid[targetPid] = SharedInputMapping{ hMap, pState };
+            return pState;
         }
-        CloseHandle(g_hSharedInputMap);
-        g_hSharedInputMap = NULL;
+        CloseHandle(hMap);
     }
     return NULL;
 }
 
 // ── DESKTOP & WINDOW DISCOVERY ───────────────────────────────────────────────
-static HWND g_cachedHwnd = NULL;
-static HWND g_lastFocusedHwnd = NULL;
+static std::unordered_map<DWORD, HWND> g_cachedHwndByPid;
+static std::unordered_map<DWORD, HWND> g_lastFocusedHwndByPid;
 
 static std::wstring ToWide(const std::string& str) {
     if (str.empty()) return L"";
@@ -238,6 +256,16 @@ static std::string GetProcessNameForHwnd(HWND hwnd) {
     return GetProcessNameForPid(pid);
 }
 
+static bool IsProcessAliveByPid(DWORD pid) {
+    if (pid == 0) return true;
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return false;
+    DWORD exitCode = 0;
+    BOOL ok = GetExitCodeProcess(hProc, &exitCode);
+    CloseHandle(hProc);
+    return (ok && exitCode == STILL_ACTIVE);
+}
+
 static bool IsAionBinaryName(const std::string& procName) {
     if (procName.empty()) return false;
     std::string base = procName;
@@ -273,22 +301,33 @@ static bool IsAionGameWindow(HWND hwnd) {
     return IsAionBinaryName(procName);
 }
 
+struct FindPidContext {
+    DWORD targetPid;
+    HWND matched;
+};
+
 static BOOL CALLBACK EnumWndCallback(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<FindPidContext*>(lParam);
+    if (!ctx) return TRUE;
+    if (ctx->targetPid != 0) {
+        DWORD wndPid = 0;
+        GetWindowThreadProcessId(hwnd, &wndPid);
+        if (wndPid != ctx->targetPid) return TRUE;
+    }
     if (IsAionGameWindow(hwnd)) {
-        *reinterpret_cast<HWND*>(lParam) = hwnd;
+        ctx->matched = hwnd;
         return FALSE; // stop enumeration
     }
     return TRUE;
 }
 
 static BOOL CALLBACK EnumDesktopCallback(LPWSTR deskName, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<FindPidContext*>(lParam);
     HDESK hDesk = OpenDesktopW(deskName, 0, FALSE, 0x01FF);
     if (!hDesk) return TRUE;
-    HWND matched = NULL;
-    EnumDesktopWindows(hDesk, EnumWndCallback, reinterpret_cast<LPARAM>(&matched));
-    if (matched) {
+    EnumDesktopWindows(hDesk, EnumWndCallback, lParam);
+    if (ctx && ctx->matched) {
         SetThreadDesktop(hDesk);
-        *reinterpret_cast<HWND*>(lParam) = matched;
         return FALSE;
     }
     CloseDesktop(hDesk);
@@ -316,8 +355,10 @@ static BOOL CALLBACK SuppressWindowCallback(HWND hwnd, LPARAM lParam) {
     GetWindowThreadProcessId(hwnd, &wndPid);
     if (wndPid == 0) return TRUE;
 
-    bool match = (ctx->targetPid != 0 && wndPid == ctx->targetPid);
-    if (!match) {
+    bool match = false;
+    if (ctx->targetPid != 0) {
+        match = (wndPid == ctx->targetPid);
+    } else {
         std::string procName = GetProcessNameForHwnd(hwnd);
         if (IsAionBinaryName(procName)) match = true;
     }
@@ -368,45 +409,61 @@ static void SuppressAionSplashAndPopups(DWORD targetPid) {
 }
 
 
-static HWND FindAionWindow() {
+static HWND FindAionWindow(DWORD targetPid = 0) {
     EnsureInteractiveDesktop();
 
-    if (g_cachedHwnd && IsAionGameWindow(g_cachedHwnd)) {
-        return g_cachedHwnd;
+    auto it = g_cachedHwndByPid.find(targetPid);
+    if (it != g_cachedHwndByPid.end() && it->second && IsAionGameWindow(it->second)) {
+        if (targetPid == 0) return it->second;
+        DWORD cachedPid = 0;
+        GetWindowThreadProcessId(it->second, &cachedPid);
+        if (cachedPid == targetPid) return it->second;
     }
 
-    // 1. Direct class search
+    // 1. Direct class search (enumerate all matching windows when targetPid is set)
     const wchar_t* classes[] = {
         L"AIONClientWndClass1.0", L"AION Client", L"CryENGINE", L"AIONClientWndClass1"
     };
     for (const wchar_t* cls : classes) {
-        HWND h = FindWindowW(cls, NULL);
-        if (h && IsAionGameWindow(h)) {
-            g_cachedHwnd = h;
-            return h;
+        HWND h = NULL;
+        while ((h = FindWindowExW(NULL, h, cls, NULL)) != NULL) {
+            if (targetPid != 0) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(h, &pid);
+                if (pid != targetPid) continue;
+            }
+            if (IsAionGameWindow(h)) {
+                g_cachedHwndByPid[targetPid] = h;
+                return h;
+            }
         }
     }
 
     // 2. Desktop enumeration across WinSta0
-    HWND matched = NULL;
-    HWINSTA hWinSta = OpenWindowStationW(L"WinSta0", FALSE, 0x037F);
-    if (hWinSta) {
-        EnumDesktopsW(hWinSta, EnumDesktopCallback, reinterpret_cast<LPARAM>(&matched));
-        CloseWindowStation(hWinSta);
+    FindPidContext ctx{ targetPid, NULL };
+    EnumWindows(EnumWndCallback, reinterpret_cast<LPARAM>(&ctx));
+    if (!ctx.matched) {
+        HWINSTA hWinSta = OpenWindowStationW(L"WinSta0", FALSE, 0x037F);
+        if (hWinSta) {
+            EnumDesktopsW(hWinSta, EnumDesktopCallback, reinterpret_cast<LPARAM>(&ctx));
+            CloseWindowStation(hWinSta);
+        }
     }
 
-    if (matched) {
-        g_cachedHwnd = matched;
-        return matched;
+    if (ctx.matched) {
+        g_cachedHwndByPid[targetPid] = ctx.matched;
+        return ctx.matched;
     }
 
     return NULL;
 }
 
 // ── CRYENGINE CVAR RFULLSCREEN MEMORY CLEARING ──────────────────────────────
-static DWORD g_cachedRFullscreenPid = 0;
-static uintptr_t g_cachedRFullscreenValPtr = 0;
-static uint32_t g_cachedRFullscreenCheckCounter = 0;
+struct RFullscreenCacheEntry {
+    uintptr_t valPtr = 0;
+    uint32_t checkCounter = 0;
+};
+static std::unordered_map<DWORD, RFullscreenCacheEntry> g_rFullscreenByPid;
 
 static uintptr_t ReadProcU64(HANDLE hProc, uintptr_t addr) {
     if (addr <= 0x10000) return 0;
@@ -424,27 +481,28 @@ static void DisableRFullscreenCvar(HWND hwnd) {
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == 0) return;
 
-    if (g_cachedRFullscreenPid == pid && g_cachedRFullscreenValPtr > 0x10000) {
-        g_cachedRFullscreenCheckCounter++;
-        if ((g_cachedRFullscreenCheckCounter & 0xFF) != 0) return;
+    auto& entry = g_rFullscreenByPid[pid];
+    if (entry.valPtr > 0x10000) {
+        entry.checkCounter++;
+        if ((entry.checkCounter & 0xFF) != 0) return;
     }
 
     HANDLE hProc = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, pid);
     if (!hProc) return;
 
-    if (g_cachedRFullscreenPid == pid && g_cachedRFullscreenValPtr > 0x10000) {
+    if (entry.valPtr > 0x10000) {
         int curVal = 0;
         SIZE_T readBytes = 0;
-        if (ReadProcessMemory(hProc, (LPCVOID)g_cachedRFullscreenValPtr, &curVal, 4, &readBytes) && readBytes == 4) {
+        if (ReadProcessMemory(hProc, (LPCVOID)entry.valPtr, &curVal, 4, &readBytes) && readBytes == 4) {
             if (curVal != 0) {
                 int zero = 0;
                 SIZE_T written = 0;
-                WriteProcessMemory(hProc, (LPVOID)g_cachedRFullscreenValPtr, &zero, 4, &written);
+                WriteProcessMemory(hProc, (LPVOID)entry.valPtr, &zero, 4, &written);
             }
             CloseHandle(hProc);
             return;
         }
-        g_cachedRFullscreenValPtr = 0;
+        entry.valPtr = 0;
     }
 
     HMODULE hMod = NULL;
@@ -514,8 +572,7 @@ static void DisableRFullscreenCvar(HWND hwnd) {
                     int zero = 0;
                     SIZE_T written = 0;
                     WriteProcessMemory(hProc, (LPVOID)valPtr, &zero, 4, &written);
-                    g_cachedRFullscreenPid = pid;
-                    g_cachedRFullscreenValPtr = valPtr;
+                    entry.valPtr = valPtr;
                     break;
                 }
             }
@@ -529,13 +586,18 @@ static void DisableRFullscreenCvar(HWND hwnd) {
 }
 
 // ── KERNEL-SPACE CURSOR ALIGNMENT FOR OFFSCREEN WINDOWS ──────────────────────
-static void AlignHiddenWindowToCursor(HWND hwnd, int clientX, int clientY) {
-    static int s_lastTargetWinX = -999999;
-    static int s_lastTargetWinY = -999999;
-    static HWND s_lastHwnd = NULL;
-    static uint32_t s_cvarCounter = 0;
+struct AlignWinCache {
+    int lastX = -999999;
+    int lastY = -999999;
+    uint32_t cvarCounter = 0;
+};
+static std::unordered_map<uintptr_t, AlignWinCache> g_alignWinCache;
 
-    if (++s_cvarCounter % 32 == 0) {
+static void AlignHiddenWindowToCursor(HWND hwnd, int clientX, int clientY) {
+    if (!hwnd) return;
+    auto& wc = g_alignWinCache[(uintptr_t)hwnd];
+
+    if (++wc.cvarCounter % 32 == 0) {
         DisableRFullscreenCvar(hwnd);
     }
 
@@ -555,7 +617,7 @@ static void AlignHiddenWindowToCursor(HWND hwnd, int clientX, int clientY) {
     int targetWinX = curPt.x - clientX - borderX;
     int targetWinY = curPt.y - clientY - borderY;
 
-    if (s_lastHwnd != hwnd || abs(s_lastTargetWinX - targetWinX) > 1 || abs(s_lastTargetWinY - targetWinY) > 1) {
+    if (abs(wc.lastX - targetWinX) > 1 || abs(wc.lastY - targetWinY) > 1) {
         SetWindowPos(
             hwnd,
             HWND_BOTTOM,
@@ -565,9 +627,8 @@ static void AlignHiddenWindowToCursor(HWND hwnd, int clientX, int clientY) {
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOSENDCHANGING
         );
-        s_lastTargetWinX = targetWinX;
-        s_lastTargetWinY = targetWinY;
-        s_lastHwnd = hwnd;
+        wc.lastX = targetWinX;
+        wc.lastY = targetWinY;
     }
 }
 
@@ -707,11 +768,11 @@ static uint32_t ResolveKeyCode(const JsonValue& ev) {
 }
 
 // ── CORE AUDIO WASAPI SESSION MUTE ──────────────────────────────────────────
-static bool SetAionAudioMute(bool mute) {
-    HWND hwnd = FindAionWindow();
-    DWORD targetPid = 0;
+static bool SetAionAudioMute(bool mute, DWORD targetPid = 0) {
+    HWND hwnd = FindAionWindow(targetPid);
+    DWORD resolvedPid = targetPid;
     if (hwnd) {
-        GetWindowThreadProcessId(hwnd, &targetPid);
+        if (resolvedPid == 0) GetWindowThreadProcessId(hwnd, &resolvedPid);
         if (!mute) FocusAionWindow(hwnd, false);
     }
 
@@ -737,8 +798,14 @@ static bool SetAionAudioMute(bool mute) {
                                 if (SUCCEEDED(pCtrl->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&pCtrl2)) && pCtrl2) {
                                     DWORD sessPid = 0;
                                     if (SUCCEEDED(pCtrl2->GetProcessId(&sessPid)) && sessPid != 0) {
-                                        std::string procName = GetProcessNameForPid(sessPid);
-                                        if ((targetPid != 0 && sessPid == targetPid) || IsAionBinaryName(procName)) {
+                                        bool isMatch = false;
+                                        if (targetPid != 0) {
+                                            isMatch = (sessPid == targetPid);
+                                        } else {
+                                            std::string procName = GetProcessNameForPid(sessPid);
+                                            isMatch = ((resolvedPid != 0 && sessPid == resolvedPid) || IsAionBinaryName(procName));
+                                        }
+                                        if (isMatch) {
                                             ISimpleAudioVolume* pVol = NULL;
                                             if (SUCCEEDED(pCtrl->QueryInterface(__uuidof(ISimpleAudioVolume), (void**)&pVol)) && pVol) {
                                                 if (SUCCEEDED(pVol->SetMute(mute ? TRUE : FALSE, NULL))) {
@@ -766,10 +833,16 @@ static bool SetAionAudioMute(bool mute) {
 }
 
 // ── SHARED STATUS REPORTING ─────────────────────────────────────────────────
-static void PrintSharedStatus(bool ackExit) {
-    AionWebPortInputState* pState = GetSharedInputState();
+static void PrintSharedStatus(bool ackExit, DWORD targetPid = 0) {
+    DWORD resolvedPid = targetPid;
+    if (resolvedPid == 0) {
+        HWND hwnd = FindAionWindow(0);
+        if (hwnd) GetWindowThreadProcessId(hwnd, &resolvedPid);
+    }
+
+    AionWebPortInputState* pState = GetSharedInputState(resolvedPid, targetPid == 0);
     if (!pState) {
-        printf("{\"active\":false}\n");
+        printf("{\"active\":false,\"pid\":%lu}\n", resolvedPid);
         fflush(stdout);
         return;
     }
@@ -785,7 +858,13 @@ static void PrintSharedStatus(bool ackExit) {
 
     if (ackExit) {
         pState->return_to_login_requested = 0;
-        HANDLE hEv = OpenEventA(EVENT_MODIFY_STATE, FALSE, "Local\\AionWebPortReturnToLoginEvent");
+        char evName[128] = { 0 };
+        if (resolvedPid != 0) {
+            sprintf_s(evName, "Local\\AionWebPortReturnToLoginEvent_%lu", resolvedPid);
+        } else {
+            strcpy_s(evName, "Local\\AionWebPortReturnToLoginEvent");
+        }
+        HANDLE hEv = OpenEventA(EVENT_MODIFY_STATE, FALSE, evName);
         if (hEv) {
             ResetEvent(hEv);
             CloseHandle(hEv);
@@ -797,7 +876,8 @@ static void PrintSharedStatus(bool ackExit) {
     sessStr[64] = '\0';
 
     printf(
-        "{\"active\":true,\"cursorShapeId\":%u,\"activeHCursor\":%llu,\"interceptedExitCount\":%u,\"lastExitReason\":%u,\"returnToLoginRequested\":%s,\"focusIsolated\":%s,\"virtualX\":%d,\"virtualY\":%d,\"activeSessionId\":\"%s\"}\n",
+        "{\"active\":true,\"pid\":%lu,\"cursorShapeId\":%u,\"activeHCursor\":%llu,\"interceptedExitCount\":%u,\"lastExitReason\":%u,\"returnToLoginRequested\":%s,\"focusIsolated\":%s,\"virtualX\":%d,\"virtualY\":%d,\"activeSessionId\":\"%s\"}\n",
+        resolvedPid,
         cursorShapeId,
         (unsigned long long)activeHcursor,
         interceptedExitCount,
@@ -812,31 +892,38 @@ static void PrintSharedStatus(bool ackExit) {
 }
 
 // ── INPUT DISPATCHER ─────────────────────────────────────────────────────────
-static bool DispatchEvent(const JsonValue& ev) {
+static bool DispatchEvent(const JsonValue& ev, DWORD defaultPid = 0) {
     std::string evType = ev.getString("type");
     if (evType.empty()) return false;
 
+    DWORD targetPid = (DWORD)ev.getInt("pid", (int64_t)defaultPid);
+
     if (evType == "status") {
         bool ack = ev.getBool("ackExit", false);
-        PrintSharedStatus(ack);
+        PrintSharedStatus(ack, targetPid);
         return true;
     }
 
     if (evType == "audio_mute") {
         bool muted = ev.getBool("muted", false);
-        return SetAionAudioMute(muted);
+        return SetAionAudioMute(muted, targetPid);
     }
 
-    AionWebPortInputState* pState = GetSharedInputState();
+    HWND hwnd = FindAionWindow(targetPid);
+    if (!hwnd) return false;
+
+    DWORD resolvedPid = targetPid;
+    if (resolvedPid == 0) {
+        GetWindowThreadProcessId(hwnd, &resolvedPid);
+    }
+
+    AionWebPortInputState* pState = GetSharedInputState(resolvedPid);
     if (pState && ev.hasKey("sessionId")) {
         std::string sessId = ev.getString("sessionId");
         size_t len = min(sessId.size(), (size_t)63);
         memset(pState->active_session_id, 0, 64);
         memcpy(pState->active_session_id, sessId.c_str(), len);
     }
-
-    HWND hwnd = FindAionWindow();
-    if (!hwnd) return false;
 
     if (evType == "blur" || evType == "release_all") {
         int vx = 960, vy = 540;
@@ -874,7 +961,7 @@ static bool DispatchEvent(const JsonValue& ev) {
         if (pState) pState->focus_isolated = 1;
         bool isVis = (IsWindowVisible(hwnd) != 0);
         FocusAionWindow(hwnd, isVis);
-        g_lastFocusedHwnd = hwnd;
+        g_lastFocusedHwndByPid[resolvedPid] = hwnd;
         return true;
     }
 
@@ -1008,9 +1095,9 @@ static bool DispatchEvent(const JsonValue& ev) {
         if (!chStr.empty()) {
             std::wstring w = ToWide(chStr);
             if (!w.empty()) {
-                if (g_lastFocusedHwnd != hwnd) {
+                if (g_lastFocusedHwndByPid[resolvedPid] != hwnd) {
                     FocusAionWindow(hwnd, false);
-                    g_lastFocusedHwnd = hwnd;
+                    g_lastFocusedHwndByPid[resolvedPid] = hwnd;
                 }
                 PostMessageW(hwnd, WM_CHAR, (WPARAM)w[0], 1);
                 return true;
@@ -1027,9 +1114,9 @@ static bool DispatchEvent(const JsonValue& ev) {
             memset(pState->key_states, 0, 256);
         }
         UINT escScan = MapVirtualKeyW(0x1B, 0);
-        if (g_lastFocusedHwnd != hwnd) {
+        if (g_lastFocusedHwndByPid[resolvedPid] != hwnd) {
             FocusAionWindow(hwnd, false);
-            g_lastFocusedHwnd = hwnd;
+            g_lastFocusedHwndByPid[resolvedPid] = hwnd;
         }
         PostMessageW(hwnd, WM_KEYDOWN, 0x1B, (LPARAM)((escScan << 16) | 1));
         PostMessageW(hwnd, WM_KEYUP, 0x1B, (LPARAM)(0xC0000000u | (escScan << 16) | 1));
@@ -1071,9 +1158,9 @@ static bool DispatchEvent(const JsonValue& ev) {
     }
 
     if (evType == "mousemove") {
-        if (g_lastFocusedHwnd != hwnd) {
+        if (g_lastFocusedHwndByPid[resolvedPid] != hwnd) {
             FocusAionWindow(hwnd, isVis);
-            g_lastFocusedHwnd = hwnd;
+            g_lastFocusedHwndByPid[resolvedPid] = hwnd;
         } else {
             AlignHiddenWindowToCursor(hwnd, x, y);
         }
@@ -1088,9 +1175,9 @@ static bool DispatchEvent(const JsonValue& ev) {
     }
 
     if (evType == "mousedown") {
-        if (g_lastFocusedHwnd != hwnd) {
+        if (g_lastFocusedHwndByPid[resolvedPid] != hwnd) {
             FocusAionWindow(hwnd, isVis);
-            g_lastFocusedHwnd = hwnd;
+            g_lastFocusedHwndByPid[resolvedPid] = hwnd;
         } else {
             AlignHiddenWindowToCursor(hwnd, x, y);
         }
@@ -1129,9 +1216,9 @@ static bool DispatchEvent(const JsonValue& ev) {
     }
 
     if (evType == "world_click") {
-        if (g_lastFocusedHwnd != hwnd) {
+        if (g_lastFocusedHwndByPid[resolvedPid] != hwnd) {
             FocusAionWindow(hwnd, isVis);
-            g_lastFocusedHwnd = hwnd;
+            g_lastFocusedHwndByPid[resolvedPid] = hwnd;
         } else {
             AlignHiddenWindowToCursor(hwnd, x, y);
         }
@@ -1158,9 +1245,9 @@ static bool DispatchEvent(const JsonValue& ev) {
     }
 
     if (evType == "keydown" || evType == "keyup") {
-        if (g_lastFocusedHwnd != hwnd) {
+        if (g_lastFocusedHwndByPid[resolvedPid] != hwnd) {
             FocusAionWindow(hwnd, isVis);
-            g_lastFocusedHwnd = hwnd;
+            g_lastFocusedHwndByPid[resolvedPid] = hwnd;
         }
         bool ctrl = ev.getBool("ctrlKey", false);
         bool alt = ev.getBool("altKey", false);
@@ -1205,12 +1292,29 @@ static bool DispatchEvent(const JsonValue& ev) {
 }
 
 // ── FRAME CAPTURE & PRESENTATION ─────────────────────────────────────────────
-static uint32_t g_lastCapturedFrameSeq = 0;
-static std::vector<uint8_t> g_lastEncodedJpeg;
+struct CapturePidCache {
+    uint32_t lastFrameSeq = 0;
+    std::vector<uint8_t> lastEncodedJpeg;
+};
+static std::unordered_map<DWORD, CapturePidCache> g_captureCacheByPid;
 static bool g_lastFrameIsNew = true;
 
-static bool CaptureFromSharedMemory(std::vector<uint8_t>& outJpeg) {
-    HANDLE hMap = OpenFileMappingA(FILE_MAP_READ, FALSE, "Local\\AionFrameBuffer");
+static bool CaptureFromSharedMemory(DWORD targetPid, std::vector<uint8_t>& outJpeg, float quality = 0.80f) {
+    DWORD resolvedPid = targetPid;
+    if (resolvedPid == 0) {
+        HWND hwnd = FindAionWindow(0);
+        if (hwnd) GetWindowThreadProcessId(hwnd, &resolvedPid);
+    }
+
+    HANDLE hMap = NULL;
+    if (resolvedPid != 0) {
+        char mapName[128] = { 0 };
+        sprintf_s(mapName, "Local\\AionFrameBuffer_%lu", resolvedPid);
+        hMap = OpenFileMappingA(FILE_MAP_READ, FALSE, mapName);
+    }
+    if (!hMap && targetPid == 0) {
+        hMap = OpenFileMappingA(FILE_MAP_READ, FALSE, "Local\\AionFrameBuffer");
+    }
     if (!hMap) return false;
 
     void* pHdr = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 36);
@@ -1232,9 +1336,10 @@ static bool CaptureFromSharedMemory(std::vector<uint8_t>& outJpeg) {
         return false;
     }
 
-    if (frameSeq != 0 && frameSeq == g_lastCapturedFrameSeq && !g_lastEncodedJpeg.empty()) {
+    auto& cache = g_captureCacheByPid[resolvedPid];
+    if (frameSeq != 0 && frameSeq == cache.lastFrameSeq && !cache.lastEncodedJpeg.empty()) {
         g_lastFrameIsNew = false;
-        outJpeg = g_lastEncodedJpeg;
+        outJpeg = cache.lastEncodedJpeg;
         UnmapViewOfFile(pHdr);
         CloseHandle(hMap);
         return true;
@@ -1254,6 +1359,7 @@ static bool CaptureFromSharedMemory(std::vector<uint8_t>& outJpeg) {
 
     size_t cap = max((size_t)(width * height), (size_t)(2 * 1024 * 1024));
     std::vector<uint8_t> jpegBuf(cap);
+    float clampedQuality = max(0.10f, min(1.0f, quality));
 
     int written = wic_encode_bgra_to_jpeg(
         pixelPtr,
@@ -1262,7 +1368,7 @@ static bool CaptureFromSharedMemory(std::vector<uint8_t>& outJpeg) {
         stride,
         jpegBuf.data(),
         (uint32_t)jpegBuf.size(),
-        0.80f
+        clampedQuality
     );
 
     UnmapViewOfFile(pFull);
@@ -1271,15 +1377,15 @@ static bool CaptureFromSharedMemory(std::vector<uint8_t>& outJpeg) {
     if (written <= 0) return false;
 
     jpegBuf.resize(written);
-    g_lastCapturedFrameSeq = frameSeq;
+    cache.lastFrameSeq = frameSeq;
     g_lastFrameIsNew = true;
-    g_lastEncodedJpeg = jpegBuf;
+    cache.lastEncodedJpeg = jpegBuf;
     outJpeg = std::move(jpegBuf);
     return true;
 }
 
-static bool CaptureWindowGdi(std::vector<uint8_t>& outJpeg) {
-    HWND hwnd = FindAionWindow();
+static bool CaptureWindowGdi(DWORD targetPid, std::vector<uint8_t>& outJpeg, float quality = 0.80f) {
+    HWND hwnd = FindAionWindow(targetPid);
     if (!hwnd) return false;
 
     RECT rect = {0};
@@ -1316,6 +1422,7 @@ static bool CaptureWindowGdi(std::vector<uint8_t>& outJpeg) {
     uint32_t stride = width * 4;
     size_t cap = max((size_t)(width * height), (size_t)(2 * 1024 * 1024));
     std::vector<uint8_t> jpegBuf(cap);
+    float clampedQuality = max(0.10f, min(1.0f, quality));
 
     int written = wic_encode_bgra_to_jpeg(
         buffer.data(),
@@ -1324,7 +1431,7 @@ static bool CaptureWindowGdi(std::vector<uint8_t>& outJpeg) {
         stride,
         jpegBuf.data(),
         (uint32_t)jpegBuf.size(),
-        0.80f
+        clampedQuality
     );
 
     if (written <= 0) return false;
@@ -1335,13 +1442,13 @@ static bool CaptureWindowGdi(std::vector<uint8_t>& outJpeg) {
     return true;
 }
 
-static bool CaptureFrame(std::vector<uint8_t>& outJpeg) {
-    if (CaptureFromSharedMemory(outJpeg)) return true;
+static bool CaptureFrame(DWORD targetPid, std::vector<uint8_t>& outJpeg, float quality = 0.80f) {
+    if (CaptureFromSharedMemory(targetPid, outJpeg, quality)) return true;
     g_lastFrameIsNew = true;
-    return CaptureWindowGdi(outJpeg);
+    return CaptureWindowGdi(targetPid, outJpeg, quality);
 }
 
-static void StreamFrames(uint32_t fps) {
+static void StreamFrames(uint32_t fps, DWORD targetPid = 0, float quality = 0.80f) {
     uint32_t targetFps = (fps < 1) ? 1 : ((fps > 240) ? 240 : fps);
     auto interval = std::chrono::duration<double>(1.0 / (double)targetFps);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -1349,13 +1456,16 @@ static void StreamFrames(uint32_t fps) {
     std::vector<uint8_t> frameData;
     uint32_t loopTick = 0;
     while (true) {
+        if (targetPid != 0 && (loopTick % 15 == 0) && !IsProcessAliveByPid(targetPid)) {
+            break;
+        }
         if (++loopTick % 60 == 0) {
-            SuppressAionSplashAndPopups(0);
+            SuppressAionSplashAndPopups(targetPid);
         }
         auto start = std::chrono::steady_clock::now();
         bool wrote = false;
 
-        if (CaptureFrame(frameData)) {
+        if (CaptureFrame(targetPid, frameData, quality)) {
             if (!frameData.empty() && g_lastFrameIsNew) {
                 uint32_t len = (uint32_t)frameData.size();
                 uint8_t lenBe[4] = {
@@ -1428,7 +1538,9 @@ static DWORD LaunchGame(const std::string& clientPathInput, bool headless) {
     if (GetFileAttributesA((rootDir + "\\LostAcademy\\LostAcademy.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
         binPath = rootDir + "\\LostAcademy\\LostAcademy.bin";
     } else if (GetFileAttributesA(binPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        if (GetFileAttributesA((rootDir + "\\Aion.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (GetFileAttributesA((rootDir + "\\bin32\\Aion.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            binPath = rootDir + "\\bin32\\Aion.bin";
+        } else if (GetFileAttributesA((rootDir + "\\Aion.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
             binPath = rootDir + "\\Aion.bin";
         }
     }
@@ -1503,9 +1615,25 @@ static DWORD LaunchGame(const std::string& clientPathInput, bool headless) {
             cmdStr += " -webPort";
         }
     } else {
-        cmdStr = "\"" + binPath + "\" -ip:127.0.0.1 -port:2106 -lang:BRA -cc:2 -dss -dce -probability -multithread";
+        auto getEnvOr = [](const char* name, const char* defVal) -> std::string {
+            char buf[256] = {0};
+            DWORD n = GetEnvironmentVariableA(name, buf, sizeof(buf));
+            if (n > 0 && n < sizeof(buf) && buf[0] != '\0') return std::string(buf);
+            return std::string(defVal);
+        };
+        std::string ip = getEnvOr("AION_SERVER_IP", "127.0.0.1");
+        std::string port = getEnvOr("AION_LOGIN_PORT", "2106");
+        std::string lang = getEnvOr("AION_LANG_PARAM", "BRA");
+        std::string cc = getEnvOr("AION_CC_PARAM", "2");
+        if (binPath.find("LostAcademy") != std::string::npos) {
+            cmdStr = "\"" + binPath + "\" -ip:" + ip + " -port:" + port + " -cc:" + cc + " -lang:" + lang + " -noweb -noauthgg -charnname -f2p -ingameshop -multithread -unlimited";
+        } else {
+            cmdStr = "\"" + binPath + "\" -ip:" + ip + " -port:" + port + " -lang:" + lang + " -cc:" + cc + " -dss -dce -probability -multithread";
+        }
         if (headless) cmdStr += " -webPort";
     }
+
+    SetEnvironmentVariableA("DXVK_LOG_PATH", "none");
 
     STARTUPINFOW si = {0};
     si.cb = sizeof(si);
@@ -1515,13 +1643,10 @@ static DWORD LaunchGame(const std::string& clientPathInput, bool headless) {
     PROCESS_INFORMATION pi = {0};
     std::wstring cmdW = ToWide(cmdStr);
     std::wstring workW = ToWide(workingDir);
+    std::wstring targetBinW = ToWide(targetBin);
 
-    HANDLE hJob = CreateJobObjectW(NULL, NULL);
-    if (hJob) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli = {0};
-        jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
-    }
+    DWORD creationFlags = CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED;
+    if (headless) creationFlags |= CREATE_NO_WINDOW;
 
     BOOL ok = CreateProcessW(
         NULL,
@@ -1529,7 +1654,7 @@ static DWORD LaunchGame(const std::string& clientPathInput, bool headless) {
         NULL,
         NULL,
         FALSE,
-        CREATE_NEW_PROCESS_GROUP | (hJob ? CREATE_SUSPENDED : 0),
+        creationFlags,
         NULL,
         workW.c_str(),
         &si,
@@ -1537,14 +1662,13 @@ static DWORD LaunchGame(const std::string& clientPathInput, bool headless) {
     );
 
     if (!ok && GetFileAttributesA(targetBin.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        std::wstring targetBinW = ToWide(targetBin);
         ok = CreateProcessW(
             targetBinW.c_str(),
             &cmdW[0],
             NULL,
             NULL,
             FALSE,
-            CREATE_NEW_PROCESS_GROUP | (hJob ? CREATE_SUSPENDED : 0),
+            creationFlags,
             NULL,
             workW.c_str(),
             &si,
@@ -1556,14 +1680,53 @@ static DWORD LaunchGame(const std::string& clientPathInput, bool headless) {
         DWORD err = GetLastError();
         printf("FAILED:%u\n", err);
         fflush(stdout);
-        if (hJob) CloseHandle(hJob);
         return 0;
     }
 
-    if (hJob) {
-        AssignProcessToJobObject(hJob, pi.hProcess);
-        ResumeThread(pi.hThread);
+    // Preload companion version.dll before WinMain so -webPort mutex, window,
+    // and per-PID SHMEM hooks activate prior to AionUnloadMutex checks.
+    bool isTarget64Bit = false;
+    {
+        HANDLE hPe = CreateFileW(targetBinW.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hPe != INVALID_HANDLE_VALUE) {
+            uint8_t peBuf[1024] = {0};
+            DWORD bytesRead = 0;
+            if (ReadFile(hPe, peBuf, sizeof(peBuf), &bytesRead, NULL) && bytesRead >= sizeof(IMAGE_DOS_HEADER)) {
+                auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(peBuf);
+                if (dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew >= 0 && (DWORD)dos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) <= bytesRead) {
+                    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(peBuf + dos->e_lfanew);
+                    if (nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64) {
+                        isTarget64Bit = true;
+                    }
+                }
+            }
+            CloseHandle(hPe);
+        }
     }
+
+    if (isTarget64Bit) {
+        size_t slashPos = targetBinW.find_last_of(L"\\/");
+        if (slashPos != std::wstring::npos) {
+            std::wstring verDllW = targetBinW.substr(0, slashPos) + L"\\version.dll";
+            if (GetFileAttributesW(verDllW.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                SIZE_T bytes = (verDllW.size() + 1) * sizeof(wchar_t);
+                void* remotePath = VirtualAllocEx(pi.hProcess, NULL, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                if (remotePath) {
+                    if (WriteProcessMemory(pi.hProcess, remotePath, verDllW.c_str(), bytes, NULL)) {
+                        HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+                        if (hK32) {
+                            FARPROC pLoadLibW = GetProcAddress(hK32, "LoadLibraryW");
+                            if (pLoadLibW) {
+                                QueueUserAPC(reinterpret_cast<PAPCFUNC>(pLoadLibW), pi.hThread, reinterpret_cast<ULONG_PTR>(remotePath));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ResumeThread(pi.hThread);
 
     DWORD pid = pi.dwProcessId;
     CloseHandle(pi.hProcess);
@@ -1592,6 +1755,15 @@ static DWORD LaunchGame(const std::string& clientPathInput, bool headless) {
     return pid;
 }
 
+static DWORD ParsePidFlag(int argc, char* argv[], int startIdx = 2) {
+    for (int i = startIdx; i < argc; ++i) {
+        if (strncmp(argv[i], "--pid=", 6) == 0) {
+            return (DWORD)strtoul(argv[i] + 6, nullptr, 10);
+        }
+    }
+    return 0;
+}
+
 // ── MAIN ENTRY POINT ─────────────────────────────────────────────────────────
 int main(int argc, char* argv[]) {
     EnsureInteractiveDesktop();
@@ -1615,6 +1787,7 @@ int main(int argc, char* argv[]) {
         if (seconds <= 0) seconds = 45;
         auto start = std::chrono::steady_clock::now();
         while (true) {
+            if (targetPid != 0 && !IsProcessAliveByPid(targetPid)) break;
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
             if (elapsed >= seconds) break;
             SuppressAionSplashAndPopups(targetPid);
@@ -1625,13 +1798,14 @@ int main(int argc, char* argv[]) {
 
     if (subcmd == "session") {
         std::string action = (argc >= 3) ? argv[2] : "list";
-        std::string sid = (argc >= 4) ? argv[3] : "";
+        std::string sid = (argc >= 4 && argv[3][0] != '-') ? argv[3] : "";
+        DWORD targetPid = ParsePidFlag(argc, argv, 2);
         if (action == "register") {
-            WebPortSessionManager::Get().Register(sid);
+            WebPortSessionManager::Get().Register(sid, 1920, 1080, targetPid);
             printf("SESSION_REGISTERED:%s\n", sid.c_str());
             return 0;
         } else if (action == "unregister") {
-            WebPortSessionManager::Get().Unregister(sid);
+            WebPortSessionManager::Get().Unregister(sid, targetPid);
             printf("SESSION_UNREGISTERED:%s\n", sid.c_str());
             return 0;
         } else if (action == "count") {
@@ -1644,10 +1818,14 @@ int main(int argc, char* argv[]) {
     }
 
     if (subcmd == "launch") {
-        std::string clientPath = (argc >= 3) ? argv[2] : "";
+        std::string clientPath;
         bool headless = true;
         for (int i = 2; i < argc; ++i) {
-            if (strcmp(argv[i], "--desktop") == 0) headless = false;
+            if (strcmp(argv[i], "--desktop") == 0) {
+                headless = false;
+            } else if (strncmp(argv[i], "--", 2) != 0 && clientPath.empty()) {
+                clientPath = argv[i];
+            }
         }
         DWORD pid = LaunchGame(clientPath, headless);
         return (pid != 0) ? 0 : 1;
@@ -1655,17 +1833,24 @@ int main(int argc, char* argv[]) {
 
     if (subcmd == "status") {
         bool ack = false;
+        DWORD targetPid = ParsePidFlag(argc, argv, 2);
         for (int i = 2; i < argc; ++i) {
             if (strcmp(argv[i], "--ack-exit") == 0) ack = true;
         }
-        PrintSharedStatus(ack);
+        PrintSharedStatus(ack, targetPid);
         return 0;
     }
 
     if (subcmd == "input") {
         bool isDaemon = false;
+        DWORD targetPid = ParsePidFlag(argc, argv, 2);
+        std::string inlinePayload;
         for (int i = 2; i < argc; ++i) {
-            if (strcmp(argv[i], "--daemon") == 0) isDaemon = true;
+            if (strcmp(argv[i], "--daemon") == 0) {
+                isDaemon = true;
+            } else if (strncmp(argv[i], "--", 2) != 0 && inlinePayload.empty()) {
+                inlinePayload = argv[i];
+            }
         }
 
         if (isDaemon) {
@@ -1676,29 +1861,29 @@ int main(int argc, char* argv[]) {
                 size_t p1 = s.find_first_not_of(" \t\r\n");
                 if (p1 != std::string::npos) {
                     std::string payload = s.substr(p1);
-                    // Conflate continuous mousemove / orbit commands if queue has backlog
-                    if (payload.find("\"type\":\"mousemove\"") != std::string::npos ||
-                        payload.find("\"type\": \"mousemove\"") != std::string::npos) {
+                    // Only coalesce mousemoves when daemon is bound to a single dedicated PID
+                    // so sibling players' moves are never dropped when multiplexed.
+                    if (targetPid != 0 &&
+                        (payload.find("\"type\":\"mousemove\"") != std::string::npos ||
+                         payload.find("\"type\": \"mousemove\"") != std::string::npos)) {
                         DWORD bytesAvail = 0;
                         if (PeekNamedPipe(hIn, NULL, 0, NULL, &bytesAvail, NULL) && bytesAvail > 0) {
-                            continue; // Discard superseded intermediate position
+                            continue;
                         }
                     }
                     JsonValue jv{ payload };
-                    DispatchEvent(jv);
+                    DispatchEvent(jv, targetPid);
                 }
             }
             return 0;
         } else {
-            std::string payload;
-            if (argc >= 3) {
-                payload = argv[2];
-            } else {
+            std::string payload = inlinePayload;
+            if (payload.empty()) {
                 char buf[8192];
                 while (fgets(buf, sizeof(buf), stdin)) payload += buf;
             }
             JsonValue jv{ payload };
-            DispatchEvent(jv);
+            DispatchEvent(jv, targetPid);
             return 0;
         }
     }
@@ -1706,6 +1891,8 @@ int main(int argc, char* argv[]) {
     if (subcmd == "capture") {
         bool isDaemon = false;
         uint32_t fps = 120;
+        float quality = 0.80f;
+        DWORD targetPid = ParsePidFlag(argc, argv, 2);
         for (int i = 2; i < argc; ++i) {
             if (strcmp(argv[i], "--daemon") == 0 || strcmp(argv[i], "--stream") == 0) {
                 isDaemon = true;
@@ -1713,14 +1900,20 @@ int main(int argc, char* argv[]) {
             if (strncmp(argv[i], "--fps=", 6) == 0) {
                 fps = (uint32_t)atoi(argv[i] + 6);
             }
+            if (strncmp(argv[i], "--quality=", 10) == 0) {
+                int qPct = atoi(argv[i] + 10);
+                if (qPct >= 10 && qPct <= 100) {
+                    quality = (float)qPct / 100.0f;
+                }
+            }
         }
 
         if (isDaemon) {
-            StreamFrames(fps);
+            StreamFrames(fps, targetPid, quality);
             return 0;
         } else {
             std::vector<uint8_t> jpeg;
-            if (CaptureFrame(jpeg)) {
+            if (CaptureFrame(targetPid, jpeg, quality)) {
                 _setmode(_fileno(stdout), _O_BINARY);
                 fwrite(jpeg.data(), 1, jpeg.size(), stdout);
                 fflush(stdout);
@@ -1731,8 +1924,12 @@ int main(int argc, char* argv[]) {
     }
 
     if (subcmd == "audio-mute") {
-        bool mute = (argc >= 3) && (strcmp(argv[2], "true") == 0 || strcmp(argv[2], "1") == 0);
-        SetAionAudioMute(mute);
+        bool mute = false;
+        DWORD targetPid = ParsePidFlag(argc, argv, 2);
+        for (int i = 2; i < argc; ++i) {
+            if (strcmp(argv[i], "true") == 0 || strcmp(argv[i], "1") == 0) mute = true;
+        }
+        SetAionAudioMute(mute, targetPid);
         return 0;
     }
 

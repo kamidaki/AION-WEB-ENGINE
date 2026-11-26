@@ -7,11 +7,13 @@
 #![cfg(windows)]
 #![allow(unused_imports, dead_code, non_upper_case_globals, non_snake_case)]
 
+use std::collections::HashMap;
 use std::env;
 use std::ffi::c_void;
 use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use std::ptr::null_mut;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use serde_json::Value;
@@ -230,6 +232,7 @@ extern "system" {
     fn UnmapViewOfFile(lp_base_address: *const c_void) -> BOOL;
 
     fn FindWindowW(lp_class_name: LPCWSTR, lp_window_name: LPCWSTR) -> HWND;
+    fn EnumWindows(lpfn: extern "system" fn(HWND, LPARAM) -> BOOL, l_param: LPARAM) -> BOOL;
     fn EnumDesktopWindows(h_desktop: HANDLE, lpfn: extern "system" fn(HWND, LPARAM) -> BOOL, l_param: LPARAM) -> BOOL;
     fn OpenDesktopW(lpsz_desktop: LPCWSTR, dw_flags: DWORD, f_inherit: BOOL, dw_desired_access: DWORD) -> HANDLE;
     fn CloseDesktop(h_desktop: HANDLE) -> BOOL;
@@ -260,6 +263,7 @@ extern "system" {
     fn GetForegroundWindow() -> HWND;
     fn GetWindowThreadProcessId(h_wnd: HWND, lpdw_process_id: *mut DWORD) -> DWORD;
     fn OpenProcess(dw_desired_access: DWORD, b_inherit_handle: BOOL, dw_process_id: DWORD) -> HANDLE;
+    fn GetExitCodeProcess(h_process: HANDLE, lp_exit_code: *mut DWORD) -> BOOL;
     fn QueryFullProcessImageNameW(h_process: HANDLE, dw_flags: DWORD, lp_exe_name: LPWSTR, lpdw_size: *mut DWORD) -> BOOL;
     fn ReadProcessMemory(
         h_process: HANDLE,
@@ -423,40 +427,88 @@ fn ensure_interactive_desktop() {
     }
 }
 
-fn find_aion_window() -> HWND {
+#[repr(C)]
+struct FindPidCtx {
+    target_pid: u32,
+    matched: HWND,
+}
+
+extern "system" fn enum_wnd_pid_callback(hwnd: HWND, l_param: LPARAM) -> BOOL {
+    unsafe {
+        let ctx = &mut *(l_param as *mut FindPidCtx);
+        if ctx.target_pid != 0 {
+            let mut wnd_pid: DWORD = 0;
+            GetWindowThreadProcessId(hwnd, &mut wnd_pid);
+            if wnd_pid != ctx.target_pid {
+                return 1;
+            }
+        }
+        if is_aion_game_window(hwnd) {
+            ctx.matched = hwnd;
+            return 0;
+        }
+        1
+    }
+}
+
+extern "system" fn enum_desktop_pid_callback(desk_name: LPCWSTR, l_param: LPARAM) -> BOOL {
+    unsafe {
+        let h_desk = OpenDesktopW(desk_name, 0, 0, 0x01FF);
+        if h_desk.is_null() {
+            return 1;
+        }
+        let ctx = &mut *(l_param as *mut FindPidCtx);
+        EnumDesktopWindows(h_desk, enum_wnd_pid_callback, l_param);
+        if !ctx.matched.is_null() {
+            SetThreadDesktop(h_desk);
+            return 0;
+        }
+        CloseDesktop(h_desk);
+        1
+    }
+}
+
+fn find_aion_window_for_pid(target_pid: u32) -> HWND {
     unsafe {
         ensure_interactive_desktop();
 
-        if !CACHED_HWND.is_null() && is_aion_game_window(CACHED_HWND) {
+        if target_pid == 0 && !CACHED_HWND.is_null() && is_aion_game_window(CACHED_HWND) {
             return CACHED_HWND;
         }
 
-        // 1. Direct class search (matches both visible and hidden -webPort windows)
-        for cls in &["AIONClientWndClass1.0", "AION Client", "CryENGINE", "AIONClientWndClass1"] {
-            let wide_cls = to_wide(cls);
-            let h = FindWindowW(wide_cls.as_ptr(), null_mut());
-            if !h.is_null() && is_aion_game_window(h) {
-                CACHED_HWND = h;
-                return h;
+        let mut ctx = FindPidCtx {
+            target_pid,
+            matched: null_mut(),
+        };
+
+        EnumWindows(enum_wnd_pid_callback, &mut ctx as *mut FindPidCtx as LPARAM);
+        if !ctx.matched.is_null() {
+            if target_pid == 0 {
+                CACHED_HWND = ctx.matched;
             }
+            return ctx.matched;
         }
 
-        // 2. Desktop enumeration across WinSta0
-        let mut matched: HWND = null_mut();
         let wide_winsta = to_wide("WinSta0");
         let h_winsta = OpenWindowStationW(wide_winsta.as_ptr(), 0, 0x037F);
         if !h_winsta.is_null() {
-            EnumDesktopsW(h_winsta, enum_desktop_callback, &mut matched as *mut HWND as LPARAM);
+            EnumDesktopsW(h_winsta, enum_desktop_pid_callback, &mut ctx as *mut FindPidCtx as LPARAM);
             CloseWindowStation(h_winsta);
         }
 
-        if !matched.is_null() {
-            CACHED_HWND = matched;
-            return matched;
+        if !ctx.matched.is_null() {
+            if target_pid == 0 {
+                CACHED_HWND = ctx.matched;
+            }
+            return ctx.matched;
         }
 
         null_mut()
     }
+}
+
+fn find_aion_window() -> HWND {
+    find_aion_window_for_pid(0)
 }
 
 fn make_lparam(x: i32, y: i32) -> LPARAM {
@@ -540,22 +592,51 @@ struct AionWebPortInputState {
     reserved: [u8; 632],
 }
 
-static mut SHARED_INPUT_MAP_HANDLE: HANDLE = null_mut();
-static mut SHARED_INPUT_STATE_PTR: *mut AionWebPortInputState = null_mut();
-
-unsafe fn get_shared_input_state() -> *mut AionWebPortInputState {
-    if !SHARED_INPUT_STATE_PTR.is_null() {
-        return SHARED_INPUT_STATE_PTR;
+fn is_process_alive(pid: DWORD) -> bool {
+    if pid == 0 {
+        return true;
     }
-    let map_name = b"Local\\AionWebPortInputState\0";
-    let h_map = CreateFileMappingA(
-        usize::MAX as HANDLE,
-        null_mut(),
-        PAGE_READWRITE,
-        0,
-        std::mem::size_of::<AionWebPortInputState>() as DWORD,
-        map_name.as_ptr() as *const i8,
-    );
+    unsafe {
+        let h_proc = OpenProcess(0x1000, 0, pid);
+        if h_proc.is_null() {
+            return false;
+        }
+        let mut exit_code: DWORD = 0;
+        let ok = GetExitCodeProcess(h_proc, &mut exit_code);
+        CloseHandle(h_proc);
+        ok != 0 && exit_code == 259
+    }
+}
+
+static SHARED_INPUT_BY_PID: OnceLock<Mutex<HashMap<DWORD, usize>>> = OnceLock::new();
+
+unsafe fn get_shared_input_state_for_pid(target_pid: DWORD, create_if_missing: bool) -> *mut AionWebPortInputState {
+    let map_mutex = SHARED_INPUT_BY_PID.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = match map_mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(&addr) = map.get(&target_pid) {
+        if addr != 0 {
+            return addr as *mut AionWebPortInputState;
+        }
+    }
+    let map_name = if target_pid != 0 {
+        format!("Local\\AionWebPortInputState_{}\0", target_pid)
+    } else {
+        "Local\\AionWebPortInputState\0".to_string()
+    };
+    let mut h_map = OpenFileMappingA(FILE_MAP_ALL_ACCESS, 0, map_name.as_ptr() as *const i8);
+    if h_map.is_null() && create_if_missing {
+        h_map = CreateFileMappingA(
+            usize::MAX as HANDLE,
+            null_mut(),
+            PAGE_READWRITE,
+            0,
+            std::mem::size_of::<AionWebPortInputState>() as DWORD,
+            map_name.as_ptr() as *const i8,
+        );
+    }
     if !h_map.is_null() {
         let p_view = MapViewOfFile(
             h_map,
@@ -577,13 +658,16 @@ unsafe fn get_shared_input_state() -> *mut AionWebPortInputState {
                 (*p_view).cursor_shape_id = 1;
                 (*p_view).focus_isolated = 1;
             }
-            SHARED_INPUT_MAP_HANDLE = h_map;
-            SHARED_INPUT_STATE_PTR = p_view;
-            return SHARED_INPUT_STATE_PTR;
+            map.insert(target_pid, p_view as usize);
+            return p_view;
         }
         CloseHandle(h_map);
     }
     null_mut()
+}
+
+unsafe fn get_shared_input_state() -> *mut AionWebPortInputState {
+    get_shared_input_state_for_pid(0, true)
 }
 
 static mut CACHED_RFULLSCREEN_PID: DWORD = 0;
@@ -992,12 +1076,14 @@ unsafe fn com_query_interface(unk: *mut c_void, riid: *const GUID, ppv: *mut *mu
 
 /// Mutes or unmutes the Aion host process audio session in Windows Core Audio (WASAPI)
 /// without altering its master volume scalar or causing duplicate playback on resume.
-fn set_aion_audio_mute(mute: bool) -> bool {
-    let hwnd = find_aion_window();
-    let mut target_pid: DWORD = 0;
+fn set_aion_audio_mute_for_pid(mute: bool, target_pid_opt: DWORD) -> bool {
+    let hwnd = find_aion_window_for_pid(target_pid_opt);
+    let mut target_pid: DWORD = target_pid_opt;
     unsafe {
         if !hwnd.is_null() {
-            GetWindowThreadProcessId(hwnd, &mut target_pid);
+            if target_pid == 0 {
+                GetWindowThreadProcessId(hwnd, &mut target_pid);
+            }
             if !mute {
                 focus_aion_window(hwnd, false);
             }
@@ -1060,9 +1146,12 @@ fn set_aion_audio_mute(mute: bool) -> bool {
                                     let mut sess_pid: DWORD = 0;
                                     if get_pid(p_ctrl2, &mut sess_pid) >= 0 && sess_pid != 0 {
                                         let proc_name = get_process_name_for_pid(sess_pid);
-                                        if (target_pid != 0 && sess_pid == target_pid)
-                                            || is_aion_binary_name(&proc_name)
-                                        {
+                                        let matches = if target_pid_opt != 0 {
+                                            sess_pid == target_pid_opt
+                                        } else {
+                                            (target_pid != 0 && sess_pid == target_pid) || is_aion_binary_name(&proc_name)
+                                        };
+                                        if matches {
                                             let mut p_vol: *mut c_void = null_mut();
                                             if com_query_interface(p_ctrl, &IID_ISimpleAudioVolume, &mut p_vol) >= 0
                                                 && !p_vol.is_null()
@@ -1095,15 +1184,26 @@ fn set_aion_audio_mute(mute: bool) -> bool {
     }
 }
 
+fn set_aion_audio_mute(mute: bool) -> bool {
+    set_aion_audio_mute_for_pid(mute, 0)
+}
+
 // ── INPUT DISPATCHER ─────────────────────────────────────────────────────────
 
 static mut LAST_FOCUSED_HWND: HWND = null_mut();
 
-fn print_shared_status(ack_exit: bool) {
+fn print_shared_status_for_pid(ack_exit: bool, target_pid: DWORD) {
     unsafe {
-        let p_state = get_shared_input_state();
+        let mut resolved_pid = target_pid;
+        if resolved_pid == 0 {
+            let hwnd = find_aion_window_for_pid(0);
+            if !hwnd.is_null() {
+                GetWindowThreadProcessId(hwnd, &mut resolved_pid);
+            }
+        }
+        let p_state = get_shared_input_state_for_pid(resolved_pid, target_pid == 0);
         if p_state.is_null() {
-            println!("{{\"active\":false}}");
+            println!("{{\"active\":false,\"pid\":{}}}", resolved_pid);
             return;
         }
         let cursor_shape_id = (*p_state).cursor_shape_id;
@@ -1124,7 +1224,8 @@ fn print_shared_status(ack_exit: bool) {
         }
         let sess_str = String::from_utf8_lossy(&sess_arr[..sess_len]);
         println!(
-            "{{\"active\":true,\"cursorShapeId\":{},\"activeHCursor\":{},\"interceptedExitCount\":{},\"lastExitReason\":{},\"returnToLoginRequested\":{},\"focusIsolated\":{},\"virtualX\":{},\"virtualY\":{},\"activeSessionId\":\"{}\"}}",
+            "{{\"active\":true,\"pid\":{},\"cursorShapeId\":{},\"activeHCursor\":{},\"interceptedExitCount\":{},\"lastExitReason\":{},\"returnToLoginRequested\":{},\"focusIsolated\":{},\"virtualX\":{},\"virtualY\":{},\"activeSessionId\":\"{}\"}}",
+            resolved_pid,
             cursor_shape_id,
             active_hcursor,
             intercepted_exit_count,
@@ -1138,25 +1239,37 @@ fn print_shared_status(ack_exit: bool) {
     }
 }
 
-fn dispatch_event(event: &Value) -> bool {
+fn dispatch_event_for_pid(event: &Value, default_pid: DWORD) -> bool {
     let ev_type = match event.get("type").and_then(|v| v.as_str()) {
         Some(t) => t,
         None => return false,
     };
 
+    let target_pid = event.get("pid").and_then(|v| v.as_u64()).map(|v| v as DWORD).unwrap_or(default_pid);
+
     if ev_type == "status" {
         let ack = event.get("ackExit").and_then(|v| v.as_bool()).unwrap_or(false);
-        print_shared_status(ack);
+        print_shared_status_for_pid(ack, target_pid);
         return true;
     }
 
     if ev_type == "audio_mute" {
         let muted = event.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
-        return set_aion_audio_mute(muted);
+        return set_aion_audio_mute_for_pid(muted, target_pid);
+    }
+
+    let hwnd = find_aion_window_for_pid(target_pid);
+    if hwnd.is_null() {
+        return false;
+    }
+
+    let mut resolved_pid: DWORD = target_pid;
+    if resolved_pid == 0 {
+        unsafe { GetWindowThreadProcessId(hwnd, &mut resolved_pid) };
     }
 
     unsafe {
-        let p_state = get_shared_input_state();
+        let p_state = get_shared_input_state_for_pid(resolved_pid, true);
         if !p_state.is_null() {
             if let Some(sess_id) = event.get("sessionId").and_then(|v| v.as_str()) {
                 let bytes = sess_id.as_bytes();
@@ -1168,14 +1281,9 @@ fn dispatch_event(event: &Value) -> bool {
         }
     }
 
-    let hwnd = find_aion_window();
-    if hwnd.is_null() {
-        return false;
-    }
-
     if ev_type == "blur" || ev_type == "release_all" {
         unsafe {
-            let p_state = get_shared_input_state();
+            let p_state = get_shared_input_state_for_pid(resolved_pid, true);
             let mut vx = 960;
             let mut vy = 540;
             if !p_state.is_null() {
@@ -1209,7 +1317,7 @@ fn dispatch_event(event: &Value) -> bool {
 
     if ev_type == "focus" {
         unsafe {
-            let p_state = get_shared_input_state();
+            let p_state = get_shared_input_state_for_pid(resolved_pid, true);
             if !p_state.is_null() {
                 (*p_state).focus_isolated = 1;
             }
@@ -1252,7 +1360,7 @@ fn dispatch_event(event: &Value) -> bool {
 
     if ev_type == "logout_player" {
         unsafe {
-            let p_state = get_shared_input_state();
+            let p_state = get_shared_input_state_for_pid(resolved_pid, true);
             if !p_state.is_null() {
                 (*p_state).return_to_login_requested = 1;
                 (*p_state).mouse_buttons = 0;
@@ -1292,7 +1400,7 @@ fn dispatch_event(event: &Value) -> bool {
     let lp = make_lparam(x, y);
 
     unsafe {
-        let p_state = get_shared_input_state();
+        let p_state = get_shared_input_state_for_pid(resolved_pid, true);
         if !p_state.is_null() {
             (*p_state).focus_isolated = 1;
             (*p_state).client_width = game_w;
@@ -1321,7 +1429,7 @@ fn dispatch_event(event: &Value) -> bool {
                 align_hidden_window_to_cursor(hwnd, x, y);
             }
             let buttons = event.get("buttons").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-            let p_state = get_shared_input_state();
+            let p_state = get_shared_input_state_for_pid(resolved_pid, true);
             if !p_state.is_null() {
                 (*p_state).mouse_buttons = buttons & 0x07;
             }
@@ -1339,7 +1447,7 @@ fn dispatch_event(event: &Value) -> bool {
                 align_hidden_window_to_cursor(hwnd, x, y);
             }
             let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
-            let p_state = get_shared_input_state();
+            let p_state = get_shared_input_state_for_pid(resolved_pid, true);
             let mut cur_btns: u32 = if !p_state.is_null() { (*p_state).mouse_buttons } else { 0 };
             if btn == 2 {
                 cur_btns |= 2;
@@ -1367,7 +1475,7 @@ fn dispatch_event(event: &Value) -> bool {
         "mouseup" => unsafe {
             align_hidden_window_to_cursor(hwnd, x, y);
             let btn = event.get("button").and_then(|v| v.as_i64()).unwrap_or(0);
-            let p_state = get_shared_input_state();
+            let p_state = get_shared_input_state_for_pid(resolved_pid, true);
             let mut cur_btns: u32 = if !p_state.is_null() { (*p_state).mouse_buttons } else { 0 };
             if btn == 2 {
                 cur_btns &= !2;
@@ -1390,7 +1498,7 @@ fn dispatch_event(event: &Value) -> bool {
             } else {
                 align_hidden_window_to_cursor(hwnd, x, y);
             }
-            let p_state = get_shared_input_state();
+            let p_state = get_shared_input_state_for_pid(resolved_pid, true);
             if !p_state.is_null() {
                 (*p_state).virtual_x = x;
                 (*p_state).virtual_y = y;
@@ -1420,7 +1528,7 @@ fn dispatch_event(event: &Value) -> bool {
             let alt = event.get("altKey").and_then(|v| v.as_bool()).unwrap_or(false);
 
             let key_code = resolve_key_code(event);
-            let p_state = get_shared_input_state();
+            let p_state = get_shared_input_state_for_pid(resolved_pid, true);
             if !p_state.is_null() && key_code > 0 && key_code < 256 {
                 (*p_state).key_states[key_code as usize] = if ev_type == "keydown" { 0x80 } else { 0x00 };
             }
@@ -1726,10 +1834,25 @@ static mut LAST_ENCODED_JPEG: Option<Vec<u8>> = None;
 // True when the last capture produced a frame the engine had not presented before.
 static mut LAST_FRAME_IS_NEW: bool = true;
 
-fn capture_from_shared_memory() -> Option<Vec<u8>> {
-    let map_name = b"Local\\AionFrameBuffer\0";
+fn capture_from_shared_memory(target_pid: u32) -> Option<Vec<u8>> {
     unsafe {
-        let h_map = OpenFileMappingA(FILE_MAP_READ, 0, map_name.as_ptr() as *const i8);
+        let mut resolved_pid = target_pid;
+        if resolved_pid == 0 {
+            let hwnd = find_aion_window_for_pid(0);
+            if !hwnd.is_null() {
+                GetWindowThreadProcessId(hwnd, &mut resolved_pid);
+            }
+        }
+
+        let mut h_map: HANDLE = null_mut();
+        if resolved_pid != 0 {
+            let pid_name = format!("Local\\AionFrameBuffer_{}\0", resolved_pid);
+            h_map = OpenFileMappingA(FILE_MAP_READ, 0, pid_name.as_ptr() as *const i8);
+        }
+        if h_map.is_null() && target_pid == 0 {
+            let map_name = b"Local\\AionFrameBuffer\0";
+            h_map = OpenFileMappingA(FILE_MAP_READ, 0, map_name.as_ptr() as *const i8);
+        }
         if h_map.is_null() {
             return None;
         }
@@ -1802,8 +1925,8 @@ fn capture_from_shared_memory() -> Option<Vec<u8>> {
     }
 }
 
-fn capture_window_gdi() -> Option<Vec<u8>> {
-    let hwnd = find_aion_window();
+fn capture_window_gdi(target_pid: u32) -> Option<Vec<u8>> {
+    let hwnd = find_aion_window_for_pid(target_pid);
     if hwnd.is_null() {
         return None;
     }
@@ -1884,25 +2007,28 @@ fn capture_window_gdi() -> Option<Vec<u8>> {
     }
 }
 
-fn capture_frame() -> Option<Vec<u8>> {
-    if let Some(frame) = capture_from_shared_memory() {
+fn capture_frame(target_pid: u32) -> Option<Vec<u8>> {
+    if let Some(frame) = capture_from_shared_memory(target_pid) {
         return Some(frame);
     }
     unsafe { LAST_FRAME_IS_NEW = true; }
-    capture_window_gdi()
+    capture_window_gdi(target_pid)
 }
 
-fn stream_frames(fps: u32) {
+fn stream_frames(fps: u32, target_pid: u32) {
     let target_fps = fps.clamp(1, 240);
     let interval = Duration::from_secs_f64(1.0 / target_fps as f64);
     let mut stdout = io::stdout().lock();
+    let mut tick: u32 = 0;
 
     loop {
+        if target_pid != 0 && (tick % 15 == 0) && !is_process_alive(target_pid) {
+            break;
+        }
+        tick = tick.wrapping_add(1);
         let start = Instant::now();
         let mut wrote = false;
-        if let Some(data) = capture_frame() {
-            // Only emit frames the engine actually presented; duplicates only add pipe,
-            // decode and upload work downstream and delay the next real frame.
+        if let Some(data) = capture_frame(target_pid) {
             if !data.is_empty() && unsafe { LAST_FRAME_IS_NEW } {
                 let len_be = (data.len() as u32).to_be_bytes();
                 if stdout.write_all(&len_be).is_err() || stdout.write_all(&data).is_err() || stdout.flush().is_err() {
@@ -1917,10 +2043,20 @@ fn stream_frames(fps: u32) {
                 thread::sleep(interval - elapsed);
             }
         } else {
-            // Poll the shared frame header at ~1 ms so a new frame is picked up immediately.
             thread::sleep(Duration::from_millis(1));
         }
     }
+}
+
+fn parse_pid_flag(args: &[String]) -> u32 {
+    for arg in args.iter().skip(2) {
+        if let Some(pid_str) = arg.strip_prefix("--pid=") {
+            if let Ok(pid) = pid_str.parse::<u32>() {
+                return pid;
+            }
+        }
+    }
+    0
 }
 
 // ── MAIN ENTRY POINT ─────────────────────────────────────────────────────────
@@ -1939,9 +2075,11 @@ fn main() {
         std::process::exit(0);
     }
 
+    let target_pid = parse_pid_flag(&args);
+
     match args[1].as_str() {
         "launch" => {
-            let client_path = args.get(2).map(|s| s.as_str());
+            let client_path = args.iter().skip(2).find(|a| !a.starts_with("--")).map(|s| s.as_str());
             let headless = !args.iter().any(|a| a == "--desktop");
             let pid = launch_game(client_path, headless);
             if pid == 0 {
@@ -1950,7 +2088,7 @@ fn main() {
         }
         "status" => {
             let ack = args.iter().any(|a| a == "--ack-exit");
-            print_shared_status(ack);
+            print_shared_status_for_pid(ack, target_pid);
         }
         "input" => {
             if args.iter().any(|a| a == "--daemon") {
@@ -1960,19 +2098,19 @@ fn main() {
                         let trimmed = l.trim();
                         if !trimmed.is_empty() {
                             if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-                                dispatch_event(&val);
+                                dispatch_event_for_pid(&val, target_pid);
                             }
                         }
                     }
                 }
             } else {
-                let payload = args.get(2).cloned().unwrap_or_else(|| {
+                let payload = args.iter().skip(2).find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| {
                     let mut s = String::new();
                     let _ = io::stdin().read_to_string(&mut s);
                     s
                 });
                 if let Ok(val) = serde_json::from_str::<Value>(&payload) {
-                    dispatch_event(&val);
+                    dispatch_event_for_pid(&val, target_pid);
                 }
             }
         }
@@ -1987,8 +2125,8 @@ fn main() {
                 }
             }
             if is_daemon {
-                stream_frames(target_fps);
-            } else if let Some(jpeg) = capture_frame() {
+                stream_frames(target_fps, target_pid);
+            } else if let Some(jpeg) = capture_frame(target_pid) {
                 let mut stdout = io::stdout().lock();
                 let _ = stdout.write_all(&jpeg);
                 let _ = stdout.flush();
@@ -1997,8 +2135,8 @@ fn main() {
             }
         }
         "audio-mute" => {
-            let mute = args.get(2).map(|s| s == "true" || s == "1").unwrap_or(false);
-            set_aion_audio_mute(mute);
+            let mute = args.iter().skip(2).any(|s| s == "true" || s == "1");
+            set_aion_audio_mute_for_pid(mute, target_pid);
         }
         _ => {
             eprintln!("Unknown subcommand: {}", args[1]);
@@ -2006,3 +2144,35 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_shared_input_struct_size() {
+        assert_eq!(std::mem::size_of::<AionWebPortInputState>(), 1024);
+    }
+
+    #[test]
+    fn test_parse_pid_flag() {
+        let args = vec![
+            "aion_bridge".to_string(),
+            "capture".to_string(),
+            "--daemon".to_string(),
+            "--pid=4242".to_string(),
+        ];
+        assert_eq!(parse_pid_flag(&args), 4242);
+        let no_pid = vec!["aion_bridge".to_string(), "capture".to_string()];
+        assert_eq!(parse_pid_flag(&no_pid), 0);
+    }
+
+    #[test]
+    fn test_shared_input_state_nonexistent_pid_returns_null() {
+        unsafe {
+            let ptr = get_shared_input_state_for_pid(999_991, false);
+            assert!(ptr.is_null());
+        }
+    }
+}
+

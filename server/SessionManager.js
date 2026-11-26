@@ -29,9 +29,12 @@ export class SessionManager {
     this.queueTickets = new Map();
     // Map of ticketId -> QueueTicket (Active reservations holding a slot)
     this.promotedTickets = new Map();
+    // Map of ticketId -> { session, expiresAt } for adminManualConnect handoff to waiting browsers
+    this.adminApprovedSessions = new Map();
 
     // Demand-driven reaper interval (0% CPU idle: only runs when sessions or queue exist)
     this.reaperInterval = null;
+    this.onSessionRemoved = typeof options.onSessionRemoved === 'function' ? options.onSessionRemoved : null;
   }
 
   _ensureReaper() {
@@ -365,6 +368,21 @@ export class SessionManager {
   }
 
   pollQueue(ticketId) {
+    const approved = this.adminApprovedSessions.get(ticketId);
+    if (approved) {
+      if (Date.now() <= approved.expiresAt) {
+        return {
+          ok: true,
+          status: 'PROMOTED',
+          position: 0,
+          reservationExpiresInMs: Math.max(0, approved.expiresAt - Date.now()),
+          canClaim: true,
+          adminAuthorized: true
+        };
+      }
+      this.adminApprovedSessions.delete(ticketId);
+    }
+
     const ticket = this.queueTickets.get(ticketId);
     if (!ticket) {
       return { ok: false, code: 'ERR_TICKET_NOT_FOUND', message: 'Queue ticket invalid or expired.' };
@@ -398,6 +416,18 @@ export class SessionManager {
   }
 
   claimPromotedSlot(ticketId) {
+    const approved = this.adminApprovedSessions.get(ticketId);
+    if (approved) {
+      this.adminApprovedSessions.delete(ticketId);
+      if (Date.now() <= approved.expiresAt && this.sessionToAccount.has(approved.session.sessionId)) {
+        const live = this.activeSessions.get(approved.session.accountId);
+        if (live) {
+          live.lastHeartbeat = Date.now();
+          return { ok: true, reconnected: false, adminAuthorized: true, session: this._sanitizeSession(live) };
+        }
+      }
+    }
+
     const ticket = this.queueTickets.get(ticketId);
     if (!ticket || ticket.status !== 'PROMOTED') {
       return { ok: false, code: 'ERR_TICKET_NOT_PROMOTED', message: 'Ticket is not promoted for slot claim.' };
@@ -539,6 +569,13 @@ export class SessionManager {
       this.activeSessions.delete(accountId);
       this.sessionToAccount.delete(sessionId);
       this._ensureReaper();
+      if (typeof this.onSessionRemoved === 'function') {
+        try {
+          this.onSessionRemoved(sessionId, accountId, session);
+        } catch (err) {
+          console.warn('[SessionManager] onSessionRemoved callback error:', err?.message || err);
+        }
+      }
     }
   }
 
@@ -781,6 +818,10 @@ export class SessionManager {
       if (qIdx !== -1) this.waitingQueue.splice(qIdx, 1);
       this.queueTickets.delete(ticketId);
       this.promotedTickets.delete(ticketId);
+      this.adminApprovedSessions.set(ticketId, {
+        session: acquireRes.session,
+        expiresAt: Date.now() + Math.max(this.reservationTimeoutMs, 60000)
+      });
 
       logger.logEvent('ADMIN_MANUAL_CONNECT_SUCCESS', {
         admin: adminUser,
