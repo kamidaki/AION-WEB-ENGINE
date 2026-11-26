@@ -1,12 +1,15 @@
 # AION WEB ENGINE — Documentação do Sistema de Webhooks Discord
 
-Este documento descreve a arquitetura, configuração, catálogo de eventos, segurança e procedimentos operacionais do serviço de notificações via Webhook Discord do AION WEB ENGINE (desenvolvido pelo Lost Academy Group).
+Este documento descreve a arquitetura, configuração, catálogo de eventos, segurança e procedimentos operacionais do serviço de notificações via Webhook Discord integrado ao Launcher Desktop (`launcher/src/discord_webhook.rs`).
+
+> [!NOTE]
+> As citações abaixo a processos legados `Aion.bin` / `LostAcademy.bin` referem-se exclusivamente ao monitoramento opcional do modo `?mode=legacy` (`OBSOLETO`). Na arquitetura padrão em navegador (`WASM_CRYENGINE` / WebGPU + `/ws/aion`), os alertas acompanham o servidor Node.js, fila de espera, WAF GeoIP e eventos operacionais configurados em [architecture.md](./architecture.md).
 
 ---
 
 ## 1. Visão Geral da Arquitetura
 
-O subsistema de webhooks do AION WEB ENGINE é construído com arquitetura resiliente, de modo a garantir que notificações críticas sejam transmitidas sem jamais bloquear o loop de renderização da interface gráfica ou atrasar os ciclos de streaming do motor de jogo.
+O subsistema de webhooks do AION WEB ENGINE é construído com arquitetura resiliente, de modo a garantir que notificações críticas sejam transmitidas sem jamais bloquear o loop de renderização da interface gráfica do Launcher ou o servidor HTTP/WebSocket.
 
 ### Componentes Principais
 
@@ -77,8 +80,8 @@ Todas as mensagens enviadas ao Discord utilizam embeds formatados com a identida
 - **Gatilho**: Transição de inicialização sequencial para o estado ONLINE.
 - **Campos**:
   - `Aplicação`: AION WEB ENGINE
-  - `Versão`: 1.0.3
-  - `Cliente Aion Detectado`: Classic ou Aion 4.8 (Lost Academy)
+  - `Versão`: 1.2.4
+  - `Cliente Aion Detectado`: Classic 5.0 (BYOC)
   - `Status`: ONLINE
   - `Horário`: Horário do host
 
@@ -87,7 +90,7 @@ Todas as mensagens enviadas ao Discord utilizam embeds formatados com a identida
 - **Gatilho**: Execução de reinicialização quente (hot-restart) ou reinício a frio via painel.
 - **Campos**:
   - `Aplicação`: AION WEB ENGINE
-  - `Versão`: 1.0.3
+  - `Versão`: 1.2.4
   - `Cliente Ativo`: Classic ou Aion 4.8
   - `Status`: REINICIANDO
 

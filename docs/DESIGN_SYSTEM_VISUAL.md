@@ -5,7 +5,7 @@
 ---
 
 > [!IMPORTANT]
-> **AUTORIDADE VISUAL PERMANENTE**: Este documento define a autoridade visual estrita para o Aion Classic Web Port Launcher. A referência visual absoluta é a especificação aprovada em `media_1793897022358_ee2dc6a6.png`, capturada no screenshot oficial em `docs/assets/screenshots/launcher_gui.png`. Qualquer modificação visual, nova tela, janela auxiliar ou contribuição futura de desenvolvedores ou agentes de inteligência artificial DEVE seguir integralmente e compulsoriamente os padrões e restrições aqui fixados. É expressamente proibido desviar deste padrão.
+> **AUTORIDADE VISUAL PERMANENTE (LAUNCHER DESKTOP):** Este documento define o padrão visual do **Aion Web Port Launcher** (`launcher/src/main.rs` -> `Aion Web Port.exe`), interface administrativa desktop opcional (referência de layout em `docs/assets/screenshots/launcher_gui.png`). Para a arquitetura principal do motor de jogo rodando em navegador (CryEngine WASM + WebGPU/WebGL2), consulte [architecture.md](./architecture.md). Qualquer modificação visual no Launcher Desktop deve seguir integralmente os padrões aqui fixados.
 
 ---
 
