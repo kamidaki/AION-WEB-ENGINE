@@ -358,6 +358,31 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
   };
   const AionMaterialDescriptor* fallbackVisualMtl = findFirstVisualMtl();
 
+  // AION 5.0 exporters write CryFace::MatID as a GLOBAL index into the file's ordered list of
+  // non-multi (leaf) material chunks, not as a local index into the node's MTL_MULTI children.
+  // Example (na_l_yaupon_03c.cgf): leaf order [3 NoDraw, 6 Leaf, 10 Bark, 11 Bark], MULTI 9 -> [10, 11],
+  // trunk faces carry MatID 2/3. Indexing childChunkIds[2/3] overflowed and fell back to the
+  // texture-less MULTI descriptor, rendering those submeshes white.
+  std::vector<int32_t> leafMtlOrder;
+  leafMtlOrder.reserve(mtlChunkOrder.size());
+  for (int32_t cid : mtlChunkOrder) {
+    auto it = mtlByChunkId.find(cid);
+    if (it != mtlByChunkId.end() && it->second.mtlType != 2) leafMtlOrder.push_back(cid);
+  }
+  auto resolveMultiChild = [&](const AionMaterialDescriptor& multi, int matId) -> int32_t {
+    const auto& kids = multi.childChunkIds;
+    if (kids.empty() || matId < 0) return -1;
+    // 1) Global leaf index, accepted only when it is actually one of this MULTI's children.
+    if (static_cast<size_t>(matId) < leafMtlOrder.size()) {
+      const int32_t globalCid = leafMtlOrder[static_cast<size_t>(matId)];
+      if (std::find(kids.begin(), kids.end(), globalCid) != kids.end()) return globalCid;
+    }
+    // 2) Classic CryEngine local child index.
+    if (static_cast<size_t>(matId) < kids.size()) return kids[static_cast<size_t>(matId)];
+    // 3) Max-style sub-material wrap-around.
+    return kids[static_cast<size_t>(matId) % kids.size()];
+  };
+
   auto emitGeom = [&](CGeom* geom, const Matrix44* transformMat, int32_t nodeMatId) {
     if (!geom || !geom->m_pVertices || !geom->m_pFaces || geom->m_Chunk.nVerts <= 0 || geom->m_Chunk.nFaces <= 0) {
       return;
@@ -380,8 +405,9 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
       int32_t resolvedCid = nodeMatId;
       const AionMaterialDescriptor* resolvedMtl = nodeMtl;
       if (nodeMtl && nodeMtl->mtlType == 2 && !nodeMtl->childChunkIds.empty()) {
-        if (face.MatID >= 0 && static_cast<size_t>(face.MatID) < nodeMtl->childChunkIds.size()) {
-          resolvedCid = nodeMtl->childChunkIds[static_cast<size_t>(face.MatID)];
+        const int32_t childCid = resolveMultiChild(*nodeMtl, face.MatID);
+        if (childCid >= 0) {
+          resolvedCid = childCid;
           auto itSub = mtlByChunkId.find(resolvedCid);
           resolvedMtl = (itSub != mtlByChunkId.end()) ? &itSub->second : nullptr;
         }
@@ -389,6 +415,9 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
       if (!resolvedMtl) {
         resolvedMtl = fallbackVisualMtl;
         resolvedCid = resolvedMtl ? resolvedMtl->chunkId : 0;
+        // File declares materials but every one is NoDraw/collision (col_*, weather volumes):
+        // nothing visual to draw, so do not emit untextured white triangles.
+        if (!resolvedMtl && !mtlByChunkId.empty()) continue;
       }
       if (resolvedMtl && IsMaterialCollisionOnly(*resolvedMtl)) {
         continue; // Exclude collision/NoDraw triangles from visual geometry

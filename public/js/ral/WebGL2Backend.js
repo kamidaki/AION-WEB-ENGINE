@@ -91,6 +91,7 @@ uniform float uShaderMode;
 uniform int uPointLightCount;
 uniform vec4 uPointLightPos[4];
 uniform vec4 uPointLightColor[4];
+uniform vec4 uTerrainDetail; // x: scaleU, y: scaleV, z: projAxis (0=Z,1=X,2=Y), w: enabled
 
 out vec4 fragColor;
 
@@ -119,6 +120,20 @@ void main() {
   vec4 texColor = vec4(0.78, 0.75, 0.68, 1.0);
   if (uHasTexture > 0) {
     texColor = texture(uSampler, sampleUv);
+  }
+
+  // Terrain detail layer (AION SurfaceType): detail texture bound on the emissive unit, tiled in world space
+  // along its projection axis, modulating the low-res cover map and fading out with distance.
+  if (uTerrainDetail.w > 0.5) {
+    vec2 detUV = vec2(vWorldPos.x * uTerrainDetail.x, -vWorldPos.z * uTerrainDetail.y);
+    if (uTerrainDetail.z > 1.5) {
+      detUV = vec2(vWorldPos.x * uTerrainDetail.x, -vWorldPos.y * uTerrainDetail.y);
+    } else if (uTerrainDetail.z > 0.5) {
+      detUV = vec2(-vWorldPos.z * uTerrainDetail.x, -vWorldPos.y * uTerrainDetail.y);
+    }
+    vec3 det = texture(uEmissiveMap, detUV).rgb;
+    float detFade = 1.0 - smoothstep(35.0, 140.0, length(vWorldPos - uCameraPos));
+    texColor.rgb *= mix(vec3(1.0), det * 2.0, detFade);
   }
 
   float outAlpha = clamp(texColor.a * uOpacity, 0.0, 1.0);
@@ -363,7 +378,8 @@ export class WebGL2Backend extends IRenderBackend {
       'uNormalStrength', 'uEmissiveStrength', 'uUnlitMode', 'uAlphaTest', 'uOpacity', 'uIgnoreFog',
       'uTime', 'uShaderMode', 'uPointLightCount',
       'uPointLightPos[0]', 'uPointLightPos[1]', 'uPointLightPos[2]', 'uPointLightPos[3]',
-      'uPointLightColor[0]', 'uPointLightColor[1]', 'uPointLightColor[2]', 'uPointLightColor[3]'
+      'uPointLightColor[0]', 'uPointLightColor[1]', 'uPointLightColor[2]', 'uPointLightColor[3]',
+      'uTerrainDetail'
     ];
     const map = {};
     for (const n of names) map[n] = gl.getUniformLocation(prog, n);
@@ -507,12 +523,18 @@ export class WebGL2Backend extends IRenderBackend {
     const isMatBundle = Boolean(
       texture &&
       typeof texture === 'object' &&
-      ('diffuse' in texture || 'normal' in texture || 'specular' in texture || 'emissive' in texture)
+      ('diffuse' in texture || 'normal' in texture || 'specular' in texture || 'emissive' in texture || 'detail' in texture)
     );
+    // Terrain detail bundle: { diffuse: cover, detail: tex, detailParams: [scaleU, scaleV, projAxis] }
+    const detailTex = isMatBundle ? (texture.detail || null) : null;
+    const dp = detailTex ? (texture.detailParams || [0.15, 0.15, 0]) : null;
+    if (uLocs.uTerrainDetail) {
+      gl.uniform4f(uLocs.uTerrainDetail, dp ? dp[0] : 0, dp ? (dp[1] || dp[0]) : 0, dp ? (dp[2] || 0) : 0, dp ? 1 : 0);
+    }
     const diffuseTex = isMatBundle ? (texture.diffuse || null) : texture;
     const normalTex = isMatBundle ? (texture.normal || null) : null;
     const specularTex = isMatBundle ? (texture.specular || null) : null;
-    const emissiveTex = isMatBundle ? (texture.emissive || null) : null;
+    const emissiveTex = detailTex || (isMatBundle ? (texture.emissive || null) : null);
 
     gl.activeTexture(gl.TEXTURE0);
     if (diffuseTex) {
@@ -541,7 +563,7 @@ export class WebGL2Backend extends IRenderBackend {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, emissiveTex || this.dummyBlackTexture || this.dummyTexture);
       gl.uniform1i(uLocs.uEmissiveMap, 3);
-      gl.uniform1i(uLocs.uHasEmissiveMap, emissiveTex ? 1 : 0);
+      gl.uniform1i(uLocs.uHasEmissiveMap, (emissiveTex && !detailTex) ? 1 : 0);
       gl.uniform1f(uLocs.uEmissiveStrength, (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.85);
     }
 
@@ -549,7 +571,7 @@ export class WebGL2Backend extends IRenderBackend {
       shaderName: lighting.shaderName || texture?.shaderName || 'Illum',
       hasNormalMap: Boolean(normalTex),
       hasSpecularMap: Boolean(specularTex),
-      hasEmissiveMap: Boolean(emissiveTex),
+      hasEmissiveMap: Boolean(emissiveTex && !detailTex),
       unlitMode: Number(lighting.unlitMode || 0.0),
       alphaTest: Number(lighting.alphaTest || 0.0),
       transparent: lighting.depthWrite === false || Boolean(lighting.additive)
