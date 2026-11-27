@@ -143,6 +143,7 @@ test('Phase 5 Real Login Scene Rendering Pipeline', async (t) => {
         assert.equal(uploadedMeshes.length, 5 + 1 + loginScene.worldProps.length);
         assert.equal(uploadedMeshes[0].lighting.unlitMode, 2.0);
         assert.equal(uploadedMeshes[0].lighting.depthWrite, false);
+        assert.ok(loginScene.cameraPreset.maxHalfTanX > 0.2 && loginScene.cameraPreset.maxHalfTanY > 0.2);
         scene.destroy();
       } finally {
         globalThis.requestAnimationFrame = prevRaf;

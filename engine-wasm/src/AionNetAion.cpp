@@ -633,10 +633,19 @@ static void RebuildWorldEntitiesJson() {
 }
 
 static uint32_t WrapLoginTx(const std::vector<uint8_t>& plainPayload) {
-  const size_t paddedLen = ((plainPayload.size() + 4 + 7) / 8) * 8;
+  const size_t paddedLen = ((plainPayload.size() + 8 + 7) / 8) * 8;
   std::vector<uint8_t> enc(paddedLen, 0);
   if (!plainPayload.empty()) std::memcpy(enc.data(), plainPayload.data(), plainPayload.size());
-  LoginAppendChecksum(enc.data(), paddedLen);
+  if (paddedLen >= 8) {
+    uint32_t compXor = 0;
+    for (size_t i = 0; i + 8 < paddedLen; i += 4) {
+      compXor ^= AionBlowfish::ReadLE32(enc.data() + i);
+    }
+    AionBlowfish::WriteLE32(enc.data() + paddedLen - 8, compXor);
+    AionBlowfish::WriteLE32(enc.data() + paddedLen - 4, 0u);
+  } else {
+    LoginAppendChecksum(enc.data(), paddedLen);
+  }
   g_loginBf.Cipher(enc.data(), paddedLen);
 
   const uint16_t totalLen = static_cast<uint16_t>(paddedLen + 2);
@@ -647,8 +656,7 @@ static uint32_t WrapLoginTx(const std::vector<uint8_t>& plainPayload) {
   return static_cast<uint32_t>(g_txFrame.size());
 }
 
-static uint32_t WrapGameTx(uint16_t op, const std::vector<uint8_t>& payload) {
-  const uint16_t wireOp = EncodeClientOp(op);
+static uint32_t WrapGameWireTx(uint16_t wireOp, const std::vector<uint8_t>& payload) {
   const uint16_t invOp = static_cast<uint16_t>(~wireOp);
   const size_t bodySize = 5 + payload.size();
   std::vector<uint8_t> buf(bodySize);
@@ -675,6 +683,10 @@ static uint32_t WrapGameTx(uint16_t op, const std::vector<uint8_t>& payload) {
   g_txFrame[1] = static_cast<uint8_t>((totalLen >> 8) & 0xFF);
   std::memcpy(g_txFrame.data() + 2, buf.data(), bodySize);
   return static_cast<uint32_t>(g_txFrame.size());
+}
+
+static uint32_t WrapGameTx(uint16_t op, const std::vector<uint8_t>& payload) {
+  return WrapGameWireTx(EncodeClientOp(op), payload);
 }
 
 } // namespace
@@ -938,9 +950,32 @@ bool NetGameDecryptServerPacket(const uint8_t* bodyData, size_t bodyLen) {
     std::snprintf(msg, sizeof(msg), "{\"type\":\"SM_VERSION_CHECK\",\"ok\":%s,\"serverId\":%u}", okCode == 0 ? "true" : "false", gsId);
     g_lastEventJson = msg;
     g_statusSummary = okCode == 0 ? "GS_VERSION_OK" : "GS_VERSION_FAIL";
+  } else if (op == 1 && r.Remaining() >= 104) { // SM_STATS_INFO
+    uint32_t objId = r.ReadU32();
+    r.Skip(28); // gameTime + 12*u16 base stats/resists
+    uint16_t level = r.ReadU16();
+    r.Skip(34); // 3*u16 + expNeed + expRec + expShown + u32
+    uint32_t maxHp = r.ReadU32();
+    uint32_t hp = r.ReadU32();
+    uint32_t maxMp = r.ReadU32();
+    uint32_t mp = r.ReadU32();
+    uint16_t maxDp = r.ReadU16();
+    uint16_t dp = r.ReadU16();
+    uint32_t maxSp = r.ReadU32();
+    uint32_t sp = r.ReadU32();
+    uint32_t maxFp = r.ReadU32();
+    uint32_t fp = r.ReadU32();
+    char msg[256];
+    std::snprintf(
+      msg, sizeof(msg),
+      "{\"type\":\"SM_STATS_INFO\",\"objectId\":%u,\"level\":%u,\"hp\":%u,\"maxHp\":%u,\"mp\":%u,\"maxMp\":%u,\"dp\":%u,\"maxDp\":%u,\"sp\":%u,\"maxSp\":%u,\"fp\":%u,\"maxFp\":%u}",
+      objId, level, hp, maxHp, mp, maxMp, dp, maxDp, sp, maxSp, fp, maxFp
+    );
+    g_lastEventJson = msg;
   } else if (op == 198) { // SM_L2AUTH_LOGIN_CHECK (0xC6)
     uint32_t res = r.ReadU32();
-    if (r.Remaining() >= 579) r.Skip(579);
+    if (r.Remaining() >= 1283) r.Skip(1283);
+    else if (r.Remaining() >= 579) r.Skip(579);
     std::string acc = r.ReadWStr();
     std::string out = "{\"type\":\"SM_L2AUTH_LOGIN_CHECK\",\"ok\":";
     out += (res == 0 ? "true" : "false");
@@ -992,6 +1027,39 @@ bool NetGameDecryptServerPacket(const uint8_t* bodyData, size_t bodyLen) {
     g_statusSummary = "CHAR_LIST";
   } else if (op == 176) { // SM_CHARACTER_SELECT (S_2ND_PASSWORD)
     g_lastEventJson = "{\"type\":\"SM_CHARACTER_SELECT\"}";
+  } else if (op == 200) { // SM_CREATE_CHARACTER (0xC8)
+    uint32_t code = r.ReadU32();
+    std::string out = "{\"type\":\"SM_CREATE_CHARACTER\",\"code\":" + std::to_string(code);
+    if (code == 0 && r.Remaining() >= 170) {
+      uint32_t charId = r.ReadU32();
+      std::string charName = r.ReadFixedWStr(25);
+      uint32_t gender = r.ReadU32();
+      uint32_t race = r.ReadU32();
+      uint32_t classId = r.ReadU32();
+      r.Skip(80);
+      uint32_t mapId = r.ReadU32();
+      float cx = r.ReadF32(), cy = r.ReadF32(), cz = r.ReadF32();
+      r.Skip(4);
+      uint32_t level = r.ReadU32();
+      char row[256];
+      std::snprintf(
+        row, sizeof(row),
+        ",\"character\":{\"objectId\":%u,\"gender\":%u,\"race\":%u,\"classId\":%u,\"mapId\":%u,\"level\":%u,\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"name\":",
+        charId, gender, race, classId, mapId, level, cx, cy, cz
+      );
+      out += row;
+      AppendJsonStr(out, charName);
+      out.push_back('}');
+    }
+    out.push_back('}');
+    g_lastEventJson = std::move(out);
+  } else if (op == 201) { // SM_DELETE_CHARACTER (0xC9)
+    uint32_t code = r.ReadU32();
+    uint32_t objId = r.ReadU32();
+    uint32_t delTime = r.ReadU32();
+    char msg[128];
+    std::snprintf(msg, sizeof(msg), "{\"type\":\"SM_DELETE_CHARACTER\",\"code\":%u,\"objectId\":%u,\"deletionTime\":%u}", code, objId, delTime);
+    g_lastEventJson = msg;
   } else if (op == 15) { // SM_PLAYER_SPAWN (S_WORLD 0x0F)
     g_selectedWorldId = r.ReadU32();
     r.Skip(4 + 5);
@@ -1138,7 +1206,7 @@ uint32_t NetGameBuildVersionCheck() {
   w.WriteU32(0);      // windowsEncoding
   w.WriteU32(10);     // windowsVersion
   w.WriteU32(19045);  // windowsSubVersion
-  return WrapGameTx(0, w.buf);
+  return WrapGameWireTx(242, w.buf); // CM_VERSION_CHECK (0x00F2)
 }
 
 uint32_t NetGameBuildL2AuthCheck() {
@@ -1149,23 +1217,77 @@ uint32_t NetGameBuildL2AuthCheck() {
   w.WriteU32(g_loginOk);
   w.WriteU32(0);
   w.WriteU32(0);
-  return WrapGameTx(149, w.buf);
+  return WrapGameWireTx(287, w.buf); // CM_L2AUTH_LOGIN_CHECK (0x011F)
 }
 
 uint32_t NetGameBuildCharacterList() {
   ByteWriter w;
   w.WriteU32(g_playOk2);
-  return WrapGameTx(150, w.buf);
+  return WrapGameWireTx(284, w.buf); // CM_CHARACTER_LIST (0x011C)
 }
 
 uint32_t NetGameBuildEnterWorld(uint32_t objectId) {
   ByteWriter w;
   w.WriteU32(objectId);
-  return WrapGameTx(8, w.buf);
+  return WrapGameWireTx(234, w.buf); // CM_ENTER_WORLD (0x00EA)
 }
 
 uint32_t NetGameBuildLevelReady() {
-  return WrapGameTx(9, {});
+  return WrapGameWireTx(235, {}); // CM_LEVEL_READY (0x00EB)
+}
+
+uint32_t NetGameBuildCreateCharacter(
+    const char* accountName,
+    const char* charName,
+    uint8_t gender,
+    uint8_t race,
+    uint8_t classId,
+    uint32_t heightPercent) {
+  ByteWriter w;
+  w.WriteU32(g_accountId);
+  w.WriteWStr(accountName ? accountName : "");
+  // CHARNAME_MAX_LENGTH = 25 -> 26 UTF-16LE units (52 bytes) matching AbstractCharacterEditPacket.readS(25)
+  std::vector<uint16_t> fixedName(26, 0);
+  if (charName) {
+    ByteWriter nw;
+    nw.WriteWStr(charName);
+    const size_t nUnits = std::min<size_t>(25, nw.buf.size() / 2);
+    for (size_t i = 0; i < nUnits; ++i) {
+      fixedName[i] = static_cast<uint16_t>(nw.buf[i * 2]) | (static_cast<uint16_t>(nw.buf[i * 2 + 1]) << 8);
+    }
+    fixedName[nUnits] = 0;
+  }
+  for (uint16_t ch : fixedName) w.WriteU16(ch);
+  w.WriteU32(gender);
+  w.WriteU32(race);
+  w.WriteU32(classId);
+  // Appearance matching AbstractCharacterEditPacket.readAppearance()
+  w.WriteU32(0); // voice
+  w.WriteU32(0xFFDFC4B4u); // skinRGB
+  w.WriteU32(0xFF3A2820u); // hairRGB
+  w.WriteU32(0xFF446688u); // eyeRGB
+  w.WriteU32(0xFFB56969u); // lipRGB
+  w.WriteU8(1); // face
+  w.WriteU16(1); // hair
+  w.WriteZeros(50); // sliders
+  const float hScale = static_cast<float>(std::max<uint32_t>(85, std::min<uint32_t>(115, heightPercent ? heightPercent : 100))) * 0.01f;
+  w.WriteF32(hScale);
+  w.WriteU8(0); // type=0 (create now)
+  return WrapGameWireTx(285, w.buf); // CM_CREATE_CHARACTER (0x011D)
+}
+
+uint32_t NetGameBuildDeleteCharacter(uint32_t objectId) {
+  ByteWriter w;
+  w.WriteU32(g_playOk2);
+  w.WriteU32(objectId);
+  return WrapGameWireTx(282, w.buf); // CM_DELETE_CHARACTER (0x011A)
+}
+
+uint32_t NetGameBuildRestoreCharacter(uint32_t objectId) {
+  ByteWriter w;
+  w.WriteU32(g_playOk2);
+  w.WriteU32(objectId);
+  return WrapGameWireTx(283, w.buf); // CM_RESTORE_CHARACTER (0x011B)
 }
 
 uint32_t NetGameBuildMove(float x, float y, float z, uint8_t heading, uint8_t mask, float x2, float y2, float z2) {
@@ -1186,18 +1308,18 @@ uint32_t NetGameBuildMove(float x, float y, float z, uint8_t heading, uint8_t ma
       w.WriteF32(z2 - z);
     }
   }
-  return WrapGameTx(48, w.buf);
+  return WrapGameWireTx(194, w.buf); // CM_MOVE (0x00C2)
 }
 
 uint32_t NetGameBuildChat(uint8_t chatType, const char* utf8Message) {
   ByteWriter w;
   w.WriteU8(chatType);
   w.WriteWStr(utf8Message ? utf8Message : "");
-  return WrapGameTx(27, w.buf);
+  return WrapGameWireTx(233, w.buf); // CM_CHAT_MESSAGE_PUBLIC (0x00E9)
 }
 
 uint32_t NetGameBuildPing() {
-  return WrapGameTx(44, {});
+  return WrapGameWireTx(198, {}); // CM_PING (0x00C6)
 }
 
 void NetSetSessionKeys(uint32_t accountId, uint32_t loginOk, uint32_t playOk1, uint32_t playOk2, uint8_t serverId) {

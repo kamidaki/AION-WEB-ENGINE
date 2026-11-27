@@ -28,6 +28,16 @@ uint32_t NetGameBuildL2AuthCheck();
 uint32_t NetGameBuildCharacterList();
 uint32_t NetGameBuildEnterWorld(uint32_t objectId);
 uint32_t NetGameBuildLevelReady();
+uint32_t NetGameBuildCreateCharacter(
+  const char* accountName,
+  const char* charName,
+  uint8_t gender,
+  uint8_t race,
+  uint8_t classId,
+  uint32_t heightPercent
+);
+uint32_t NetGameBuildDeleteCharacter(uint32_t objectId);
+uint32_t NetGameBuildRestoreCharacter(uint32_t objectId);
 uint32_t NetGameBuildMove(float x, float y, float z, uint8_t heading, uint8_t mask, float x2, float y2, float z2);
 uint32_t NetGameBuildChat(uint8_t chatType, const char* utf8Message);
 uint32_t NetGameBuildPing();

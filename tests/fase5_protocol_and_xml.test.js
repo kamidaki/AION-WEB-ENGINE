@@ -231,7 +231,7 @@ class MockGameCrypt {
     assert.equal(plain[2], 0x6F, 'Client static byte must be 0x6F');
     assert.equal(wireOp, (~plain.readUInt16LE(3)) & 0xFFFF, 'Client invOp check');
     const op = ((wireOp ^ 0x36) - 0xC4) & 0xFFFF;
-    return { op, payload: plain.subarray(5) };
+    return { op, wireOp, payload: plain.subarray(5) };
   }
 }
 
@@ -637,14 +637,14 @@ test('Fase 5: AION 0x80 Binary XML, materials.xml, Login/Game Crypto e E2E WS-TC
           if (rx.length < len) break;
           const body = Buffer.from(rx.subarray(2, len));
           rx = rx.subarray(len);
-          const { op, payload } = gc.decodeClientPacket(body);
-          if (op === 0) {
+          const { op, wireOp, payload } = gc.decodeClientPacket(body);
+          if (wireOp === 242 || op === 0) {
             sock.write(gc.encodeServerPacket(0, Buffer.from([0, 1])));
-          } else if (op === 149) {
+          } else if (wireOp === 287 || wireOp === 149) {
             const b = Buffer.alloc(4 + 579 + 14, 0);
             Buffer.from('browser\0', 'utf16le').copy(b, 4 + 579);
             sock.write(gc.encodeServerPacket(198, b));
-          } else if (op === 150) {
+          } else if (wireOp === 284 || op === 150) {
             // SM_CHARACTER_LIST (11 + 766)
             const cl = Buffer.alloc(11 + 766, 0);
             cl[0] = 0x02;
@@ -657,14 +657,14 @@ test('Fase 5: AION 0x80 Binary XML, materials.xml, Login/Game Crypto e E2E WS-TC
             cl.writeFloatLE(118.0, 11 + 156);
             cl.writeUInt32LE(50, 11 + 164);
             sock.write(gc.encodeServerPacket(199, cl));
-          } else if (op === 8) {
+          } else if (wireOp === 234 || op === 8) {
             const sp = Buffer.alloc(26, 0);
             sp.writeUInt32LE(210010000, 0);
             sp.writeFloatLE(803.0, 13);
             sp.writeFloatLE(2553.0, 17);
             sp.writeFloatLE(118.0, 21);
             sock.write(gc.encodeServerPacket(15, sp));
-          } else if (op === 9) {
+          } else if (wireOp === 235 || op === 9) {
             // Send SM_PLAYER_INFO (op=32) for remote friend "Pernati"
             const parts = [];
             const f32 = (v) => { const x = Buffer.alloc(4); x.writeFloatLE(v, 0); parts.push(x); };
@@ -677,7 +677,7 @@ test('Fase 5: AION 0x80 Binary XML, materials.xml, Login/Game Crypto e E2E WS-TC
             parts.push(Buffer.from([30])); // heading
             parts.push(Buffer.from('Pernati\0', 'utf16le'));
             sock.write(gc.encodeServerPacket(32, Buffer.concat(parts)));
-          } else if (op === 27) {
+          } else if (wireOp === 233 || op === 27) {
             const ct = payload[0];
             const txt = payload.subarray(1).toString('utf16le').split('\0')[0];
             receivedChat.push(txt);

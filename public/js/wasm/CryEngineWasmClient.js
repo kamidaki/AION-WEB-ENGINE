@@ -551,17 +551,130 @@ export class CryEngineWasmClient {
     return this.buildTerrainH32FromPak(virtualPath, gridRes, worldSize, heightScale);
   }
 
+  buildTerrainRegionFromH32FromPak(
+    virtualPath,
+    gridRes = 192,
+    mapWorldSize = 3072.0,
+    heightScale = 0.03125,
+    centerCryX = 0.0,
+    centerCryY = 0.0,
+    regionSpan = 1024.0
+  ) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const ok = this._withCStr(virtualPath, (p) => {
+      return this.module._aion_build_h32_region_from_pak(
+        p,
+        gridRes,
+        mapWorldSize,
+        heightScale,
+        centerCryX,
+        centerCryY,
+        regionSpan
+      );
+    });
+    if (!ok) return null;
+
+    const m = this.module;
+    const sourceDim = m._aion_terrain_get_source_dim();
+    const vertexCount = m._aion_terrain_get_vertex_count();
+    const indexCount = m._aion_terrain_get_index_count();
+    const vtxPtr = m._aion_terrain_get_vertices_ptr();
+    const idxPtr = m._aion_terrain_get_indices_ptr();
+    if (!vtxPtr || !idxPtr || vertexCount === 0 || indexCount === 0) {
+      return null;
+    }
+
+    return {
+      name: virtualPath,
+      sourceDim,
+      mapWorldSize,
+      centerCryX,
+      centerCryY,
+      regionSpan,
+      vertexCount,
+      indexCount,
+      vertices: new Float32Array(m.HEAPF32.buffer, vtxPtr, vertexCount * 8).slice(),
+      indices: new Uint32Array(m.HEAPU32.buffer, idxPtr, indexCount).slice()
+    };
+  }
+
+  async buildTerrainRegionFromH32FromPakAsync(
+    virtualPath,
+    gridRes = 192,
+    mapWorldSize = 3072.0,
+    heightScale = 0.03125,
+    centerCryX = 0.0,
+    centerCryY = 0.0,
+    regionSpan = 1024.0
+  ) {
+    const ready = await this.ensureEntryAvailable(virtualPath);
+    if (!ready) return null;
+    return this.buildTerrainRegionFromH32FromPak(
+      virtualPath,
+      gridRes,
+      mapWorldSize,
+      heightScale,
+      centerCryX,
+      centerCryY,
+      regionSpan
+    );
+  }
+
+  async parseLevelDataXml(levelName = 'lf1') {
+    const clean = String(levelName || '').trim().toLowerCase();
+    if (!clean) return null;
+    const relPath = `levels/${clean}/leveldata.xml`;
+    await this.locateAndMountMissingPaks?.([relPath]);
+    const bytes = await this.readEntryBytesAsync(relPath);
+    if (!bytes || bytes.byteLength === 0) return null;
+    const text = new TextDecoder('utf-8').decode(bytes);
+    const m = text.match(/<LevelInfo\s+([^>]+?)\/?>/i);
+    if (!m) return null;
+    const attrs = this._parseXmlAttrMap(m[1]);
+    const unitSize = Number(attrs.HeightmapUnitSize) || 2;
+    const xSize = Number(attrs.HeightmapXSize) || 1536;
+    const ySize = Number(attrs.HeightmapYSize) || xSize;
+    return {
+      name: attrs.Name || clean,
+      unitSize,
+      xSize,
+      ySize,
+      mapWorldSize: xSize * unitSize,
+      waterLevel: Number(attrs.WaterLevel) || 0
+    };
+  }
+
   /**
    * Resolves diffuse + companion AION maps (_ddn normal, _sp specular, _illum emissive)
    * from CGF 0x0747 material descriptors and mounted PAK entries.
    */
   async loadMaterialBundleForMesh(cgfMesh, diffuseOverride = null, ddsEntries = null) {
+    const expandTexCandidates = (rawTex) => {
+      const clean = String(rawTex || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (!clean) return [];
+      const list = [clean];
+      if (clean.includes('/mesh/')) list.push(clean.replace('/mesh/', '/texture/'));
+      return list;
+    };
+    const mtlRaw = cgfMesh?.material || {};
+    const locateMissing = [];
+    for (const ref of [diffuseOverride, mtlRaw.diffuseTex, mtlRaw.normalTex, mtlRaw.specularTex, mtlRaw.emissiveTex]) {
+      for (const cand of expandTexCandidates(ref)) locateMissing.push(cand);
+    }
+    if (locateMissing.length > 0) {
+      await this.locateAndMountMissingPaks?.(locateMissing);
+    }
     const allDds = ddsEntries || this.listEntries('.dds');
     const findMatch = (candidate) => {
       if (!candidate) return null;
       const cleanFull = String(candidate).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
       const exactFull = allDds.find((e) => e.toLowerCase() === cleanFull);
       if (exactFull) return exactFull;
+      const texAlt = cleanFull.includes('/mesh/') ? cleanFull.replace('/mesh/', '/texture/') : null;
+      if (texAlt) {
+        const altMatch = allDds.find((e) => e.toLowerCase() === texAlt);
+        if (altMatch) return altMatch;
+      }
       const base = cleanFull.split('/').pop();
       return allDds.find((e) => e.replace(/\\/g, '/').split('/').pop().toLowerCase() === base) || null;
     };
@@ -864,8 +977,10 @@ export class CryEngineWasmClient {
     const maxX = verts[(gridDim - 1) * 8];
     const minZ = verts[2];
     const maxZ = verts[((gridDim - 1) * gridDim) * 8 + 2];
-    const u = Math.max(0, Math.min(1, (wx - minX) / Math.max(1e-4, maxX - minX))) * (gridDim - 1);
-    const v = Math.max(0, Math.min(1, (wz - minZ) / Math.max(1e-4, maxZ - minZ))) * (gridDim - 1);
+    const spanX = maxX - minX;
+    const spanZ = maxZ - minZ;
+    const u = Math.max(0, Math.min(1, (wx - minX) / (Math.abs(spanX) < 1e-4 ? 1e-4 : spanX))) * (gridDim - 1);
+    const v = Math.max(0, Math.min(1, (wz - minZ) / (Math.abs(spanZ) < 1e-4 ? 1e-4 : spanZ))) * (gridDim - 1);
     const ix = Math.min(gridDim - 2, Math.floor(u));
     const iz = Math.min(gridDim - 2, Math.floor(v));
     const fx = u - ix;
@@ -1305,6 +1420,227 @@ export class CryEngineWasmClient {
     return this._copyTxFrame(this.module._aion_net_game_build_ping());
   }
 
+  gameBuildCreateCharacter({ accountName = '', charName = '', gender = 1, race = 0, classId = 1, heightPercent = 100 } = {}) {
+    if (!this.initialized) return new Uint8Array(0);
+    const m = this.module;
+    return this._withCStr(accountName, (ap) =>
+      this._withCStr(charName, (cp) =>
+        this._copyTxFrame(m._aion_net_game_build_create_char(ap, cp, gender >>> 0, race >>> 0, classId >>> 0, heightPercent >>> 0))
+      )
+    );
+  }
+
+  gameBuildDeleteCharacter(objectId) {
+    if (!this.initialized) return new Uint8Array(0);
+    return this._copyTxFrame(this.module._aion_net_game_build_delete_char(objectId >>> 0));
+  }
+
+  gameBuildRestoreCharacter(objectId) {
+    if (!this.initialized) return new Uint8Array(0);
+    return this._copyTxFrame(this.module._aion_net_game_build_restore_char(objectId >>> 0));
+  }
+
+  async resolveWorldLevelName(worldId) {
+    const idStr = String(worldId || '').trim();
+    if (!idStr) return '';
+    if (!this._worldIdMapPromise) {
+      this._worldIdMapPromise = (async () => {
+        const map = new Map();
+        await this.locateAndMountMissingPaks?.(['world/worldid.xml', 'worldid.xml']);
+        const wid = await this.decodeXmlFromPakAsync('world/worldid.xml');
+        for (const node of (wid?.tree?.children || [])) {
+          const widVal = String(node?.attrs?.id || '').trim();
+          const nm = String(node?.text || node?.attrs?.name || '').trim().toLowerCase();
+          if (widVal && nm) map.set(widVal, nm);
+        }
+        this._worldIdMap = map;
+        return map;
+      })();
+    }
+    const map = await this._worldIdMapPromise;
+    return map.get(idStr) || '';
+  }
+
+  async resolveWorldDisplayName(worldId) {
+    const code = await this.resolveWorldLevelName(worldId);
+    if (!code) return String(worldId || '');
+    const levelStringsPath = this.listEntries('.xml').find((e) => /(?:^|\/)strings\/client_strings_level\.xml$/i.test(e));
+    if (levelStringsPath && !this._levelStringsLoaded) {
+      await this.loadStringsFromPakAsync(levelStringsPath);
+      this._levelStringsLoaded = true;
+    }
+    const key = `STR_ZONE_NAME_${code.toUpperCase()}`;
+    const localized = this.lookupString(key);
+    if (localized && localized !== key) return localized;
+    return code.toUpperCase();
+  }
+
+  async ensureClientCatalogsAsync() {
+    if (!this._catalogsPromise) {
+      this._catalogsPromise = (async () => {
+        await this.locateAndMountMissingPaks?.([
+          'strings/client_strings_ui.xml',
+          'strings/client_strings_level.xml',
+          'data/pc/client_character_class_info.xml',
+          'data/pc/client_pcrace.xml',
+          'data/npcs/client_npcs.xml'
+        ]);
+        const xmls = this.listEntries('.xml');
+        const levelStr = xmls.find((e) => /(?:^|\/)strings\/client_strings_level\.xml$/i.test(e));
+        if (levelStr && !this._levelStringsLoaded) {
+          await this.loadStringsFromPakAsync(levelStr);
+          this._levelStringsLoaded = true;
+        }
+        const uiStr = xmls.find((e) => /(?:^|\/)strings\/client_strings_ui\.xml$/i.test(e));
+        if (uiStr && !this._uiStringsLoaded) {
+          await this.loadStringsFromPakAsync(uiStr);
+          this._uiStringsLoaded = true;
+        }
+
+        if (!this._classInfoMap) {
+          this._classInfoMap = new Map();
+          const clsXml = await this.decodeXmlFromPakAsync('data/pc/client_character_class_info.xml');
+          for (const node of (clsXml?.tree?.children || [])) {
+            const getTag = (t) => node.children?.find((c) => c.tag === t)?.text?.trim() || '';
+            const idNum = Number(getTag('id'));
+            const className = getTag('class_name');
+            const descKey = getTag('desc');
+            if (Number.isFinite(idNum) && className) {
+              const strKey = `STR_CLASS_NAME_${className.toUpperCase()}`;
+              const loc = this.lookupString(strKey);
+              this._classInfoMap.set(idNum, {
+                id: idNum,
+                className,
+                descKey,
+                displayName: (loc && loc !== strKey) ? loc : className
+              });
+            }
+          }
+        }
+
+        if (!this._npcCatalogMap) {
+          this._npcCatalogMap = new Map();
+          const npcXml = await this.decodeXmlFromPakAsync('data/npcs/client_npcs.xml');
+          for (const node of (npcXml?.tree?.children || [])) {
+            let id = null, dir = '', mesh = '', scale = 100;
+            for (const c of (node.children || [])) {
+              if (!c.text) continue;
+              if (c.tag === 'id') id = Number(c.text);
+              else if (c.tag === 'dir') dir = c.text.trim();
+              else if (c.tag === 'mesh') mesh = c.text.trim();
+              else if (c.tag === 'scale') scale = Number(c.text) || 100;
+            }
+            if (Number.isFinite(id) && dir && mesh) {
+              this._npcCatalogMap.set(id, { id, dir, mesh, scale });
+            }
+          }
+        }
+      })();
+    }
+    return this._catalogsPromise;
+  }
+
+  resolveClassDisplayNameSync(classId) {
+    const id = Number(classId);
+    // Standard AION protocol class enum -> client string key suffix
+    const protocolKeyById = [
+      'WARRIOR', 'FIGHTER', 'KNIGHT', 'SCOUT', 'ASSASSIN', 'RANGER',
+      'MAGE', 'WIZARD', 'ELEMENTALIST', 'PRIEST', 'CLERIC', 'CHANTER',
+      'ENGINEER', 'MONK', 'GUNNER', 'ARTIST', 'BARD', 'THUNDERER'
+    ];
+    const suffix = protocolKeyById[id];
+    if (suffix) {
+      const k = `STR_CLASS_NAME_${suffix}`;
+      const loc = this.lookupString(k);
+      if (loc && loc !== k) return loc;
+      const rss = this.lookupString(`STR_RSS_CLASS_STATE_CLASS_${id}`);
+      if (rss && !rss.startsWith('STR_')) return rss;
+    }
+    if (this._classInfoMap?.has(id)) {
+      return this._classInfoMap.get(id).displayName;
+    }
+    return Number.isFinite(id) ? String(id) : '';
+  }
+
+  async resolveClassDisplayName(classId) {
+    await this.ensureClientCatalogsAsync();
+    return this.resolveClassDisplayNameSync(classId);
+  }
+
+  async resolveEntityMeshAsync(ent) {
+    if (!ent) return null;
+    await this.ensureClientCatalogsAsync();
+    if (!this._entityMeshCache) this._entityMeshCache = new Map();
+
+    const isNpc = Boolean(ent.isNpc);
+    const cacheKey = isNpc
+      ? `npc_${ent.templateId || 0}`
+      : `pc_${ent.race || 0}_${ent.gender || 0}`;
+    if (this._entityMeshCache.has(cacheKey)) {
+      return this._entityMeshCache.get(cacheKey);
+    }
+
+    const parts = [];
+
+    if (isNpc && ent.templateId && this._npcCatalogMap?.has(Number(ent.templateId))) {
+      const npc = this._npcCatalogMap.get(Number(ent.templateId));
+      const cleanDir = npc.dir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+      const meshLower = npc.mesh.toLowerCase();
+      const leafDir = cleanDir.split('/').pop();
+      const candidates = [
+        `objects/${cleanDir}/${meshLower}.cgf`,
+        `objects/${cleanDir}/mesh/${meshLower}.cgf`,
+        `objects/npc/${leafDir}/${meshLower}.cgf`
+      ];
+      const modelScale = 0.01 * ((Number(npc.scale) || 100) / 100.0);
+      await this.locateAndMountMissingPaks?.(candidates);
+      for (const cgfPath of candidates) {
+        const m = await this.loadCgfFromPakAsync(cgfPath, modelScale);
+        if (m && m.vertices && m.indices && m.vertexCount > 0) {
+          const materialBundle = await this.loadMaterialBundleForMesh(m, null, null);
+          parts.push({ mesh: m, materialBundle, path: cgfPath });
+          break;
+        }
+      }
+    } else if (!isNpc) {
+      const racePrefix = Number(ent.race) === 1 ? 'd' : 'l';
+      const genderChar = Number(ent.gender) === 0 ? 'm' : 'f';
+      const code = `${racePrefix}${genderChar}`;
+      const pcPartPaths = [
+        `objects/pc/${code}/mesh/${code}ch_a001_body.cgf`,
+        `objects/pc/${code}/mesh/${code}ch_a001a_leg.cgf`,
+        `objects/pc/${code}/mesh/${code}ch_a001_foot.cgf`,
+        `objects/pc/${code}/mesh/${code}ch_a001a_hand.cgf`,
+        `objects/pc/${code}/mesh/${code}ch_a001a_shoulder.cgf`,
+        `objects/pc/${code}/mesh/${code}001_head.cgf`,
+        `objects/pc/${code}/mesh/${code}001_hair.cgf`
+      ];
+      await this.locateAndMountMissingPaks?.(pcPartPaths);
+      for (const cgfPath of pcPartPaths) {
+        const m = await this.loadCgfFromPakAsync(cgfPath, 0.01);
+        if (m && m.vertices && m.indices && m.vertexCount > 0) {
+          const materialBundle = await this.loadMaterialBundleForMesh(m, null, null);
+          parts.push({ mesh: m, materialBundle, path: cgfPath });
+        }
+      }
+    }
+
+    if (parts.length === 0) {
+      this._entityMeshCache.set(cacheKey, null);
+      return null;
+    }
+
+    const result = {
+      parts,
+      mesh: parts[0].mesh,
+      materialBundle: parts[0].materialBundle,
+      path: parts[0].path,
+      cacheKey
+    };
+    this._entityMeshCache.set(cacheKey, result);
+    return result;
+  }
+
   setNetSessionKeys(accountId, loginOk, playOk1, playOk2, serverId = 1) {
     if (!this.initialized) return;
     this.module._aion_net_set_session_keys(accountId >>> 0, loginOk >>> 0, playOk1 >>> 0, playOk2 >>> 0, serverId >>> 0);
@@ -1415,6 +1751,7 @@ export class CryEngineWasmClient {
     onProgress?.('CARREGANDO TABELAS DE STRINGS L10N...');
     const stringTargets = [
       'strings/client_strings_ui.xml',
+      'strings/client_strings_level.xml',
       'strings/stringtable_dialog.xml',
       'strings/client_strings_msg.xml',
       'strings/error/clienterrormsgs.xml'
@@ -1425,6 +1762,8 @@ export class CryEngineWasmClient {
         await this.loadStringsFromPakAsync(matched);
       }
     }
+    this._uiStringsLoaded = true;
+    this._levelStringsLoaded = xmlEntries.some((e) => e.toLowerCase() === 'strings/client_strings_level.xml');
 
     let fontSystem = null;
     const preferredFont =
@@ -1466,7 +1805,17 @@ export class CryEngineWasmClient {
       { key: 'login', pattern: /(?:^|\/)ui_login\.xml$/i },
       { key: 'serverSelect', pattern: /(?:^|\/)ui_serverselect\.xml$/i },
       { key: 'charSelect', pattern: /(?:^|\/)ui_select\.xml$/i },
-      { key: 'gameHud', pattern: /(?:^|\/)ui_game\.xml$/i }
+      { key: 'charCreate', pattern: /(?:^|\/)ui_create\.xml$/i },
+      { key: 'gameHud', pattern: /(?:^|\/)ui_game\.xml$/i },
+      { key: 'gameHudS1', pattern: /(?:^|\/)ui_gamehud_s1\.xml$/i },
+      { key: 'hudSkinsS1', pattern: /(?:^|\/)preload\/hud_s1\.xml$/i },
+      { key: 'basicStatus', pattern: /(?:^|\/)game_hud_s1\/basic_status_dialog\.xml$/i },
+      { key: 'expBar', pattern: /(?:^|\/)game_hud_s1\/exp_bar_dialog\.xml$/i },
+      { key: 'subzoneName', pattern: /(?:^|\/)game_hud_s1\/subzone_name_dialog\.xml$/i },
+      { key: 'radarDialog', pattern: /(?:^|\/)game_hud_s1\/radar_dialog\.xml$/i },
+      { key: 'quickbarDialog', pattern: /(?:^|\/)game_hud_s1\/quickbar_dialog\.xml$/i },
+      { key: 'startDialog', pattern: /(?:^|\/)game_hud_s1\/start_dialog\.xml$/i },
+      { key: 'chatDialog', pattern: /(?:^|\/)game\/chat_dialog\.xml$/i }
     ];
     for (const target of uiScreenTargets) {
       const entry = xmlEntries.find((e) => target.pattern.test(e));
@@ -1484,6 +1833,7 @@ export class CryEngineWasmClient {
       }
     }
 
+    this.uiScreens = uiScreens;
     const xmlUiSummary = {
       decodedFiles: this.module._aion_xml_get_decoded_count(),
       materialCount: this.module._aion_xml_get_material_count(),
@@ -1526,12 +1876,17 @@ export class CryEngineWasmClient {
   async locateAndMountMissingPaks(virtualPaths = [], onProgress = null) {
     await this.init();
     const m = this.module;
+    const exactEntries = new Set((this.listEntries('') || []).map((e) => String(e || '').toLowerCase()));
     const cleanWanted = [];
     for (const raw of (Array.isArray(virtualPaths) ? virtualPaths : [])) {
       const clean = String(raw || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
       if (!clean) continue;
-      const exists = this._withCStr(clean, (p) => m._aion_pak_get_entry_meta(p, 0));
-      if (!exists) cleanWanted.push(clean);
+      // Exact full-path check prevents C++ basename fallback (e.g. levels/login/mission_mission0.xml)
+      // from shadowing another level's PAK (e.g. levels/lf1/mission_mission0.xml).
+      const existsExact = clean.includes('/')
+        ? exactEntries.has(clean)
+        : Boolean(this._withCStr(clean, (p) => m._aion_pak_get_entry_meta(p, 0)));
+      if (!existsExact) cleanWanted.push(clean);
     }
     if (cleanWanted.length === 0) return { mounted: 0, matches: {} };
 
@@ -1639,8 +1994,9 @@ export class CryEngineWasmClient {
     return faces;
   }
 
-  async loadLevelSceneAssets(levelName = 'login', onProgress = () => {}) {
+  async loadLevelSceneAssets(levelName = 'login', onProgress = () => {}, options = {}) {
     await this.init();
+    const isLoginScene = /^login$/i.test(levelName);
     const levelPrefix = `levels/${String(levelName || 'login').toLowerCase()}`;
     const availablePaks = this.mountedPaks.length > 0 ? await (async () => {
       try {
@@ -1661,9 +2017,12 @@ export class CryEngineWasmClient {
     for (const m of missionXmlText.matchAll(/<TimeEnvOption\s+([^>]+?)\/?>/gi)) {
       timeEnvs.push(this._parseXmlAttrMap(m[1]));
     }
+    const wantTimeEnv = options?.timeEnvName ? String(options.timeEnvName).toLowerCase() : '';
     const activeTimeEnv =
-      timeEnvs.find((t) => /^login_07$/i.test(t.name || '')) ||
-      timeEnvs.find((t) => /^login/i.test(t.name || '')) ||
+      (wantTimeEnv ? timeEnvs.find((t) => (t.name || '').toLowerCase() === wantTimeEnv) : null) ||
+      (isLoginScene ? timeEnvs.find((t) => /^login_07$/i.test(t.name || '')) : null) ||
+      (isLoginScene ? timeEnvs.find((t) => /^login/i.test(t.name || '')) : null) ||
+      timeEnvs.find((t) => /^daylight$/i.test(t.name || '')) ||
       timeEnvs.find((t) => /^default$/i.test(t.name || '')) ||
       timeEnvs[0] ||
       {};
@@ -1672,10 +2031,10 @@ export class CryEngineWasmClient {
     for (const m of missionXmlText.matchAll(/<Entity\s+([^>]*EntityClass="CameraSource"[^>]*?)\/?>/gi)) {
       cameraSources.push(this._parseXmlAttrMap(m[1]));
     }
+    const wantCamName = options?.cameraName ? String(options.cameraName).toLowerCase() : '';
     const activeCamRaw =
-      cameraSources.find((c) => /^camera_login_07$/i.test(c.Name || '')) ||
-      cameraSources.find((c) => /^camera_login/i.test(c.Name || '')) ||
-      cameraSources[0] ||
+      (wantCamName ? cameraSources.find((c) => (c.Name || '').toLowerCase() === wantCamName) : null) ||
+      (isLoginScene ? (cameraSources.find((c) => /^camera_login_07$/i.test(c.Name || '')) || cameraSources.find((c) => /^camera_login/i.test(c.Name || '')) || cameraSources[0]) : null) ||
       null;
 
     let cameraPreset = null;
@@ -1685,9 +2044,10 @@ export class CryEngineWasmClient {
       if (p.length >= 3 && p.every(Number.isFinite)) {
         const pitchRad = (Number(a[0]) || 0) * (Math.PI / 180.0);
         const yawRad = (Number(a[2]) || 0) * (Math.PI / 180.0);
+        // CryEngine CameraSource looks along -Y_cry at Angles=(0,0,0), turning +X at Yaw=+90
         const fxCry = Math.sin(yawRad) * Math.cos(pitchRad);
-        const fyCry = Math.cos(yawRad) * Math.cos(pitchRad);
-        const fzCry = Math.sin(pitchRad);
+        const fyCry = -Math.cos(yawRad) * Math.cos(pitchRad);
+        const fzCry = -Math.sin(pitchRad);
         const fovRad = Number(activeCamRaw.FOV);
         cameraPreset = {
           name: activeCamRaw.Name || 'Camera_Login_07',
@@ -1697,7 +2057,8 @@ export class CryEngineWasmClient {
           fovIsHorizontal: true,
           near: 0.5,
           far: Math.max(4000, Number(activeTimeEnv.view_dist) * 2.5 || 5000),
-          allowOrbit: false
+          allowOrbit: !isLoginScene,
+          disableHoverParallax: isLoginScene
         };
       }
     }
@@ -1773,27 +2134,33 @@ export class CryEngineWasmClient {
       }
     }
 
-    // 3. Dynamically resolve brush.lst instances near active camera
+    // 3. Dynamically resolve brush.lst instances near focus point / active camera
     const worldProps = [];
     const brushScene = await this.loadBrushScene(`${levelPrefix}/brush.lst`, 1.0);
     if (brushScene && brushScene.instances.length > 0) {
-      const camPos = cameraPreset?.pos || [1177.31, 545.08, -251.31];
-      const maxBrushDist = 750.0;
+      const focusPos = Array.isArray(options?.focusPos) && options.focusPos.length >= 3
+        ? options.focusPos
+        : (cameraPreset?.pos || [0, 0, 0]);
+      const isSelectCam = isLoginScene && /^camera_select/i.test(cameraPreset?.name || '');
+      const hasV5SelectRoom = isSelectCam && brushScene.geoms.some((g) => /login_c50_select/i.test(g || ''));
+      const maxBrushDist = isSelectCam ? 16.0 : (isLoginScene ? 750.0 : 300.0);
       const nearby = [];
       for (let i = 0; i < brushScene.instances.length; i++) {
         const inst = brushScene.instances[i];
         const geomPath = String(brushScene.geoms[inst.geomIndex] || '').replace(/\\/g, '/').toLowerCase();
         if (!geomPath) continue;
-        const dx = inst.modelMatrix[12] - camPos[0];
-        const dy = inst.modelMatrix[13] - camPos[1];
-        const dz = inst.modelMatrix[14] - camPos[2];
+        if (!isLoginScene && /collision_wall|walk_obstacle|occluder/i.test(geomPath)) continue;
+        if (hasV5SelectRoom && /login_c27_select_/i.test(geomPath)) continue;
+        const dx = inst.modelMatrix[12] - focusPos[0];
+        const dy = inst.modelMatrix[13] - focusPos[1];
+        const dz = inst.modelMatrix[14] - focusPos[2];
         const dist = Math.hypot(dx, dy, dz);
         if (dist <= maxBrushDist) {
           nearby.push({ inst, geomPath, dist });
         }
       }
-      // Also support scene where brush cluster sits elsewhere if none within 750m
-      const activeInstances = nearby.slice(0, 48);
+      nearby.sort((a, b) => a.dist - b.dist);
+      const activeInstances = nearby.slice(0, isLoginScene ? 48 : 160);
       if (activeInstances.length > 0) {
         onProgress?.(`RESOLVENDO ${activeInstances.length} OBJETOS DE ${levelName.toUpperCase()}...`);
         const uniqueGeoms = [...new Set(activeInstances.map((x) => x.geomPath))];
@@ -1829,6 +2196,7 @@ export class CryEngineWasmClient {
           const mb = matBundles.get(geomPath) || {};
           const shader = String(mb.shaderName || mesh.material?.shaderName || '');
           const opacity = mb.opacity ?? mesh.material?.opacity ?? 1.0;
+          const isUnlitBg = /nolight|sky|aion_bg_/i.test(shader);
           const isTransparent =
             opacity < 0.999 ||
             (mb.diffuse && mb.diffuse.bcFormat === 4) ||
@@ -1840,12 +2208,70 @@ export class CryEngineWasmClient {
             mesh,
             materialBundle: mb,
             modelMatrix: inst.modelMatrix,
-            unlit: /nolight|sky|aion_bg_/i.test(shader),
+            unlit: isUnlitBg,
+            ignoreFog: isUnlitBg ? 1.0 : 0.0,
             isTransparent,
             depthWrite: !isTransparent,
             alphaTest: mesh.material?.alphaTest || 0.0,
             opacity
           });
+        }
+      }
+    }
+
+    // Dynamically compute Login viewport framing bounds from actual Billboard_01a geometry & decoded DDS content
+    if (isLoginScene && cameraPreset && /^camera_login/i.test(cameraPreset.name || '')) {
+      const bbProp = worldProps.find((p) => /billboard_01a/i.test(p.name) && p.mesh?.vertices?.length >= 8);
+      if (bbProp) {
+        const fwd = cameraPreset.dir;
+        const fwdLen = Math.hypot(fwd[0], fwd[1], fwd[2]) || 1;
+        const fx = fwd[0] / fwdLen, fy = fwd[1] / fwdLen, fz = fwd[2] / fwdLen;
+        let rx = fz, ry = 0, rz = -fx;
+        const rLen = Math.hypot(rx, ry, rz) || 1;
+        rx /= rLen; rz /= rLen;
+        const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+        const m = bbProp.modelMatrix;
+        const verts = bbProp.mesh.vertices;
+        let maxTanX = 0, maxTanY = 0;
+        for (let vi = 0; vi < verts.length; vi += 8) {
+          const lx = verts[vi], ly = verts[vi + 1], lz = verts[vi + 2];
+          const wx = m[0] * lx + m[4] * ly + m[8] * lz + m[12];
+          const wy = m[1] * lx + m[5] * ly + m[9] * lz + m[13];
+          const wz = m[2] * lx + m[6] * ly + m[10] * lz + m[14];
+          const dx = wx - cameraPreset.pos[0];
+          const dy = wy - cameraPreset.pos[1];
+          const dz = wz - cameraPreset.pos[2];
+          const depth = dx * fx + dy * fy + dz * fz;
+          if (depth > 0.1) {
+            maxTanX = Math.max(maxTanX, Math.abs(dx * rx + dy * ry + dz * rz) / depth);
+            maxTanY = Math.max(maxTanY, Math.abs(dx * ux + dy * uy + dz * uz) / depth);
+          }
+        }
+        let uFraction = 1.0, vFraction = 1.0;
+        const diffTex = bbProp.materialBundle?.diffuse;
+        if (diffTex?.rgbaData && diffTex.width > 0 && diffTex.height > 0) {
+          const w = diffTex.width, h = diffTex.height, data = diffTex.rgbaData;
+          let minC = w, maxC = -1, minR = h, maxR = -1;
+          const step = 4;
+          for (let y = 0; y < h; y += step) {
+            for (let x = 0; x < w; x += step) {
+              const idx4 = (y * w + x) * 4;
+              if (data[idx4] + data[idx4 + 1] + data[idx4 + 2] > 18) {
+                if (x < minC) minC = x;
+                if (x > maxC) maxC = x;
+                if (y < minR) minR = y;
+                if (y > maxR) maxR = y;
+              }
+            }
+          }
+          if (maxC > minC && maxR > minR) {
+            uFraction = Math.min(1.0, Math.max(0.55, (maxC - minC) / w));
+            vFraction = Math.min(1.0, Math.max(0.55, (maxR - minR) / h));
+          }
+        }
+        if (maxTanX > 0.1 && maxTanY > 0.1) {
+          cameraPreset.maxHalfTanX = maxTanX * uFraction;
+          cameraPreset.maxHalfTanY = maxTanY * vFraction;
         }
       }
     }
@@ -1859,9 +2285,26 @@ export class CryEngineWasmClient {
       oggs.find((e) => /login_bgm-light\.ogg$/i.test(e)) ||
       null;
 
+    const charSelectAnchors = {};
+    if (isLoginScene && missionXmlText) {
+      for (const m of missionXmlText.matchAll(/<Entity\s+([^>]*Name="Character_Position_(?:LSelect|DSelect)"[^>]*?)\/?>/gi)) {
+        const ea = this._parseXmlAttrMap(m[1]);
+        const p = (ea.Pos || '').split(',').map(Number);
+        const a = (ea.Angles || '0,0,180').split(',').map(Number);
+        if (p.length >= 3 && p.every(Number.isFinite)) {
+          const key = /LSelect/i.test(ea.Name || '') ? 'light' : 'dark';
+          charSelectAnchors[key] = {
+            pos: [p[0], p[2], -p[1]],
+            yawRad: ((Number(a[2]) || 0) * Math.PI) / 180.0
+          };
+        }
+      }
+    }
+
     return {
       levelName,
       cameraPreset,
+      charSelectAnchors,
       environmentLighting,
       skyboxFaces,
       skydome,

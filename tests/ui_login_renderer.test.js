@@ -46,15 +46,21 @@ test('Phase 6 Authentic UI_Login.xml Renderer & Auth Flow', async (t) => {
       const accountBox = layout.find((w) => w.name === 'account');
       const passwordBox = layout.find((w) => w.name === 'password');
       const okBtn = layout.find((w) => w.name === 'ok');
+      const regBtn = layout.find((w) => w.name === 'login_new');
+      const pwdBtn = layout.find((w) => w.name === 'login_password');
       const optionBtn = layout.find((w) => w.name === 'lobby_option');
+      const creditBtn = layout.find((w) => w.name === 'lobby_credit');
       const quitBtn = layout.find((w) => w.name === 'login_exit');
 
       assert.equal(accountBox?.kind, 'editbox');
       assert.equal(passwordBox?.kind, 'editbox');
       assert.ok(passwordBox?.flags.includes('password'));
       assert.equal(okBtn?.text, 'OK');
-      assert.equal(optionBtn?.text, 'Opções');
-      assert.equal(quitBtn?.text, 'Sair');
+      assert.equal(regBtn, undefined);
+      assert.equal(pwdBtn, undefined);
+      assert.equal(optionBtn, undefined);
+      assert.equal(creditBtn, undefined);
+      assert.equal(quitBtn, undefined);
       assert.ok(okBtn.x > 0 && okBtn.x < 1280 && okBtn.y > 0 && okBtn.y < 720);
       assert.equal(ui.tr('STR_LOGIN_ERROR_CONNECTION_FAIL'), 'Não é possível conectar-se ao servidor de login.');
     } finally {
@@ -68,7 +74,10 @@ test('Phase 6 Authentic UI_Login.xml Renderer & Auth Flow', async (t) => {
   await t.test('2. Handles offline LoginServer error gracefully via CryEngine Modal without uncaught rejection', async () => {
     const mockWasm = {
       initialized: true,
-      clientConfig: { serverAddr: { host: '127.0.0.1', port: 29999 } },
+      clientConfig: {
+        serverAddr: { host: '127.0.0.1', port: 29999 },
+        network: { loginHost: '127.0.0.1', loginPort: 29999 }
+      },
       init: async () => {},
       resetNetSystem: () => {},
       lookupString: (k) => k === 'STR_LOGIN_ERROR_CONNECTION_FAIL'

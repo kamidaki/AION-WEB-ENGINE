@@ -70,7 +70,7 @@ Cada release publicada no GitHub deve conter um arquivo `release_manifest.json` 
   },
   "compatibility": {
     "minNodeVersion": "18.0.0",
-    "targetClient": "Aion Classic 5.0"
+    "targetClient": "AION Multi-Version (Base inicial: Classic 5.0)"
   }
 }
 ```
@@ -86,7 +86,7 @@ Cada nova release deve conter o seguinte template no corpo (*Body*) da release n
 
 **Data de Publicação:** YYYY-MM-DD  
 **Canal:** Estável (Produção)  
-**Compatibilidade:** Aion Classic 5.0 (BYOC)  
+**Compatibilidade:** AION Multi-Version BYOC (Base inicial: Classic 5.0)  
 
 ## 1. Resumo Executivo
 [Resumo conciso das alterações principais introduzidas nesta versão]

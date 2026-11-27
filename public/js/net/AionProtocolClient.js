@@ -33,11 +33,16 @@ export class AionProtocolClient {
     this.onStatus = options.onStatus || (() => {});
     this.onServers = options.onServers || (() => {});
     this.onCharacters = options.onCharacters || (() => {});
+    this.onCharacterCreated = options.onCharacterCreated || (() => {});
+    this.onCharacterDeleted = options.onCharacterDeleted || (() => {});
     this.onPlayerSpawn = options.onPlayerSpawn || (() => {});
+    this.onPlayerStats = options.onPlayerStats || (() => {});
     this.onWorldEntities = options.onWorldEntities || (() => {});
     this.onChatMessage = options.onChatMessage || (() => {});
     this.onQunaBalance = options.onQunaBalance || (() => {});
     this.onError = options.onError || (() => {});
+    this._pendingCharacters = [];
+    this.playerStats = null;
   }
 
   _buildWsUrl(target, host, port) {
@@ -275,12 +280,36 @@ export class AionProtocolClient {
         this.onError('GameServer falhou autenticação L2Auth');
       }
     } else if (ev.type === 'SM_CHARACTER_LIST') {
-      this.characters = Array.isArray(ev.characters) ? ev.characters : [];
+      const page = Array.isArray(ev.characters) ? ev.characters : [];
+      if (ev.listType === 0) {
+        this._pendingCharacters = [...page];
+        // Live GameServer-GameForge always sends page listType=0 followed by final listType=2
+        if (page.length === 0) return;
+      } else {
+        this._pendingCharacters = [...(this._pendingCharacters || []), ...page];
+      }
+      if (ev.listType === 1) return;
+      this.characters = this._pendingCharacters || [];
       this._setPhase('CHAR_SELECT', `${this.characters.length} personagem(ns)`);
       this.onCharacters(this.characters);
       if (this.autoEnterFirstChar && this.characters.length > 0) {
         this.enterWorld(this.characters[0].objectId);
       }
+    } else if (ev.type === 'SM_CREATE_CHARACTER') {
+      if (ev.code === 0 && ev.character) {
+        this.characters = [...(this.characters || []), ev.character];
+        this.onCharacters(this.characters);
+      }
+      this.onCharacterCreated(ev);
+    } else if (ev.type === 'SM_DELETE_CHARACTER') {
+      if (ev.objectId) {
+        this.characters = (this.characters || []).filter((c) => c.objectId !== ev.objectId);
+        this.onCharacters(this.characters);
+      }
+      this.onCharacterDeleted(ev);
+    } else if (ev.type === 'SM_STATS_INFO') {
+      this.playerStats = ev;
+      this.onPlayerStats(ev);
     } else if (ev.type === 'SM_PLAYER_SPAWN') {
       this._setPhase('IN_WORLD', `Em jogo (Mapa ${ev.worldId})`);
       this._sendFrame(this.wasm.gameBuildLevelReady());
@@ -319,6 +348,25 @@ export class AionProtocolClient {
     if (!this.wasm?.initialized) return false;
     this.selectedChar = this.characters.find((c) => c.objectId === objectId) || { objectId };
     return this._sendFrame(this.wasm.gameBuildEnterWorld(objectId));
+  }
+
+  createCharacter({ charName, gender = 1, race = 0, classId = 1, heightPercent = 100 } = {}) {
+    if (!this.wasm?.initialized) return false;
+    return this._sendFrame(
+      this.wasm.gameBuildCreateCharacter({
+        accountName: this.credentials?.username || '',
+        charName,
+        gender,
+        race,
+        classId,
+        heightPercent
+      })
+    );
+  }
+
+  deleteCharacter(objectId) {
+    if (!this.wasm?.initialized) return false;
+    return this._sendFrame(this.wasm.gameBuildDeleteCharacter(objectId));
   }
 
   sendMove(x, y, z, heading = 0, mask = 0xE0) {

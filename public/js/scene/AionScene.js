@@ -430,9 +430,10 @@ export class AionScene {
       const dy = cp.dir[1];
       const dz = cp.dir[2];
 
-      // Subtle atmospheric camera drift on fixed CryEngine Login CameraSource
-      const driftAz = this._wasmParallaxX || 0;
-      const driftEl = this._wasmParallaxY || 0;
+      // Subtle atmospheric camera drift only when not explicitly disabled (official fixed Login camera has no hover parallax)
+      const allowParallax = !(cp.disableHoverParallax || cp.allowOrbit === false);
+      const driftAz = allowParallax ? (this._wasmParallaxX || 0) : 0;
+      const driftEl = allowParallax ? (this._wasmParallaxY || 0) : 0;
       const lookX = eyeX + (dx * Math.cos(driftAz) - dz * Math.sin(driftAz)) * 100.0;
       const lookY = eyeY + (dy + driftEl) * 100.0;
       const lookZ = eyeZ + (dx * Math.sin(driftAz) + dz * Math.cos(driftAz)) * 100.0;
@@ -445,9 +446,23 @@ export class AionScene {
       }
 
       const rawFov = cp.fovRad || (60.0 * Math.PI / 180.0);
-      const vFov = cp.fovIsHorizontal
-        ? Math.max(0.45, Math.min(1.65, 2.0 * Math.atan(Math.tan(rawFov * 0.5) / Math.max(0.5, aspect))))
-        : rawFov;
+      const safeAspect = Math.max(0.5, aspect);
+      let vFov;
+      if (cp.fovIsHorizontal) {
+        const halfTanX = Math.tan(rawFov * 0.5);
+        let halfTanY = halfTanX / safeAspect;
+        if (cp.maxHalfTanY > 0) halfTanY = Math.min(halfTanY, cp.maxHalfTanY);
+        if (cp.maxHalfTanX > 0) halfTanY = Math.min(halfTanY, cp.maxHalfTanX / safeAspect);
+        vFov = Math.max(0.35, Math.min(1.65, 2.0 * Math.atan(halfTanY)));
+      } else {
+        vFov = rawFov;
+        if (cp.maxHalfTanY > 0 || cp.maxHalfTanX > 0) {
+          let halfTanY = Math.tan(vFov * 0.5);
+          if (cp.maxHalfTanY > 0) halfTanY = Math.min(halfTanY, cp.maxHalfTanY);
+          if (cp.maxHalfTanX > 0) halfTanY = Math.min(halfTanY, cp.maxHalfTanX / safeAspect);
+          vFov = Math.max(0.35, Math.min(1.65, 2.0 * Math.atan(halfTanY)));
+        }
+      }
       Mat4.perspective(this.projMatrix, vFov, aspect, cp.near || 0.5, cp.far || 6000.0);
       Mat4.lookAt(this.viewMatrix, [eyeX, eyeY, eyeZ], this.target, [0, 1, 0]);
       Mat4.multiply(this.viewProjMatrix, this.projMatrix, this.viewMatrix);
@@ -475,7 +490,7 @@ export class AionScene {
       }
     }
 
-    Mat4.perspective(this.projMatrix, 55.0 * (Math.PI / 180.0), aspect, 0.5, 600.0);
+    Mat4.perspective(this.projMatrix, 55.0 * (Math.PI / 180.0), aspect, 0.5, 8000.0);
     Mat4.lookAt(this.viewMatrix, [eyeX, eyeY, eyeZ], this.target, [0, 1, 0]);
     Mat4.multiply(this.viewProjMatrix, this.projMatrix, this.viewMatrix);
   }
@@ -746,7 +761,7 @@ export class AionScene {
 
     // Immediate, unthrottled MouseDown handler
     this.canvas.addEventListener('mousedown', (e) => {
-      if (!this.hasInputFocus()) return;
+      if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
       if (this.isEventOverUIElement(e)) return;
 
       this.isDragging = true;
@@ -772,7 +787,7 @@ export class AionScene {
 
     // Immediate, ZERO-THROTTLE MouseMove handler (Requirement 1 & 2 & 6)
     window.addEventListener('mousemove', (e) => {
-      if (!this.hasInputFocus()) return;
+      if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
 
       const rect = this.canvas.getBoundingClientRect();
       const width = Math.max(1, rect.width);
@@ -823,7 +838,7 @@ export class AionScene {
 
     // Immediate MouseUp & 3D World Ground Click-to-Move handler (Requirement 2)
     window.addEventListener('mouseup', (e) => {
-      if (!this.hasInputFocus()) return;
+      if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
 
       const wasDragging = this.isDragging;
       const wasRightDrag = (this.isDragging && this.dragButton === 2) || e.button === 2;
@@ -866,7 +881,7 @@ export class AionScene {
     });
 
     this.canvas.addEventListener('wheel', (e) => {
-      if (!this.hasInputFocus()) return;
+      if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
       e.preventDefault();
       this.distance = Math.max(3.0, Math.min(80.0, this.distance + e.deltaY * 0.025));
       this._recordInputLatency(e);
@@ -1061,76 +1076,30 @@ export class AionScene {
     }
   }
 
-  _buildRemoteUnitGeometry(halfW = 0.36, height = 1.85) {
-    // Stylized CryEngine humanoid capsule-box prism (pos3 + norm3 + uv2)
-    const hw = halfW;
-    const h = height;
-    const verts = new Float32Array([
-      // Front (+Z)
-      -hw, 0, hw,   0, 0, 1,  0, 1,
-       hw, 0, hw,   0, 0, 1,  1, 1,
-       hw, h, hw,   0, 0, 1,  1, 0,
-      -hw, h, hw,   0, 0, 1,  0, 0,
-      // Back (-Z)
-       hw, 0, -hw,  0, 0, -1, 0, 1,
-      -hw, 0, -hw,  0, 0, -1, 1, 1,
-      -hw, h, -hw,  0, 0, -1, 1, 0,
-       hw, h, -hw,  0, 0, -1, 0, 0,
-      // Left (-X)
-      -hw, 0, -hw, -1, 0, 0,  0, 1,
-      -hw, 0,  hw, -1, 0, 0,  1, 1,
-      -hw, h,  hw, -1, 0, 0,  1, 0,
-      -hw, h, -hw, -1, 0, 0,  0, 0,
-      // Right (+X)
-       hw, 0,  hw,  1, 0, 0,  0, 1,
-       hw, 0, -hw,  1, 0, 0,  1, 1,
-       hw, h, -hw,  1, 0, 0,  1, 0,
-       hw, h,  hw,  1, 0, 0,  0, 0,
-      // Top (+Y)
-      -hw, h,  hw,  0, 1, 0,  0, 1,
-       hw, h,  hw,  0, 1, 0,  1, 1,
-       hw, h, -hw,  0, 1, 0,  1, 0,
-      -hw, h, -hw,  0, 1, 0,  0, 0
-    ]);
-    const indices = new Uint32Array([
-      0, 1, 2, 0, 2, 3,
-      4, 5, 6, 4, 6, 7,
-      8, 9, 10, 8, 10, 11,
-      12, 13, 14, 12, 14, 15,
-      16, 17, 18, 16, 18, 19
-    ]);
-    return { vertices: verts, indices };
-  }
-
-  setWasmWorldOrigin(spawnEvent) {
-    if (!spawnEvent) return;
-    this.wasmWorldOrigin = {
-      worldId: spawnEvent.worldId || 0,
-      x: Number(spawnEvent.x) || 0,
-      y: Number(spawnEvent.y) || 0,
-      z: Number(spawnEvent.z) || 0
-    };
-  }
-
   setWasmRemoteEntities(entities) {
     if (!this.backend) return;
-    if (!this._remoteUnitGeom) {
-      this._remoteUnitGeom = this._buildRemoteUnitGeometry();
-    }
     if (!this._remotePlateCache) {
       this._remotePlateCache = new Map();
     }
+    if (!this._remoteModelGpuCache) {
+      this._remoteModelGpuCache = new Map();
+    }
+    if (!this._remoteModelPending) {
+      this._remoteModelPending = new Set();
+    }
     const list = Array.isArray(entities) ? entities : [];
-    const origin = this.wasmWorldOrigin || (list.length > 0 ? { x: list[0].x || 0, y: list[0].y || 0, z: list[0].z || 0 } : { x: 0, y: 0, z: 0 });
+    this._lastRemoteEntities = list;
     const nextItems = [];
 
     for (let i = 0; i < list.length; i++) {
       const ent = list[i];
-      const relX = Math.max(-48, Math.min(48, (Number(ent.x) || 0) - origin.x));
-      const relZ = Math.max(-48, Math.min(48, (Number(ent.y) || 0) - origin.y));
-      const gY = (this.wasmClient && this.wasmTerrainMesh)
-        ? this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, relX, relZ)
-        : (this.wasmCharHomeGroundY || 0);
+      const wx = Number(ent.x) || 0;
+      const wz = -(Number(ent.y) || 0);
+      let gY = Number.isFinite(Number(ent.z)) ? Number(ent.z) : (this.wasmCharHomeGroundY || 0);
+      if (this.wasmClient && this.wasmTerrainMesh) {
+        const sampled = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, wx, wz);
+        if (Number.isFinite(sampled) && sampled !== 0) gY = sampled;
+      }
       const yawRad = ((Number(ent.heading) || 0) * (Math.PI * 2.0)) / 120.0;
       const c = Math.cos(yawRad);
       const s = Math.sin(yawRad);
@@ -1138,55 +1107,99 @@ export class AionScene {
         c, 0, -s, 0,
         0, 1,  0, 0,
         s, 0,  c, 0,
-        relX, gY, relZ, 1
+        wx, gY, wz, 1
       ]);
 
       const physEntityId = 2000 + (Number(ent.localEntityId) || (i + 1));
       if (!this._registeredRemotePhysIds) this._registeredRemotePhysIds = new Set();
       this._registeredRemotePhysIds.add(physEntityId);
       if (this.wasmClient?.updatePhysicsEntityBox) {
-        const minB = [relX - 0.45, gY, relZ - 0.45];
-        const maxB = [relX + 0.45, gY + 1.85, relZ + 0.45];
+        const minB = [wx - 0.45, gY, wz - 0.45];
+        const maxB = [wx + 0.45, gY + 1.85, wz + 0.45];
         if (!this.wasmClient.updatePhysicsEntityBox(physEntityId, minB, maxB)) {
           this.wasmClient.registerPhysicsEntityBox?.(ent.name || `Entity #${ent.objectId}`, minB, maxB, physEntityId);
         }
       }
 
-      if (!this._sharedRemoteGpuMesh) {
-        this._sharedRemoteGpuMesh = {
-          vertexCount: Math.floor(this._remoteUnitGeom.vertices.length / 8),
-          indexCount: this._remoteUnitGeom.indices.length,
-          indexType: 32,
-          gpuVertexBuffer: this.backend.createBuffer('vertex', this._remoteUnitGeom.vertices, 'static'),
-          gpuIndexBuffer: this.backend.createBuffer('index', this._remoteUnitGeom.indices, 'static')
-        };
+      const modelKey = ent.isNpc ? `npc_${ent.templateId || 0}` : `pc_${ent.race || 0}_${ent.gender || 0}`;
+      const cachedModel = this._remoteModelGpuCache.get(modelKey);
+      if (Array.isArray(cachedModel) && cachedModel.length > 0) {
+        for (let pi = 0; pi < cachedModel.length; pi++) {
+          const part = cachedModel[pi];
+          if (!part?.gpuMesh) continue;
+          nextItems.push({
+            id: `remote_ent_${ent.objectId}_${pi}`,
+            physEntityId,
+            name: ent.name || `Entity #${ent.objectId}`,
+            gpuMesh: part.gpuMesh,
+            gpuTexture: part.gpuTexture,
+            gpuMaterial: part.gpuMaterial,
+            specLevel: part.specLevel ?? 0.32,
+            specShininess: part.specShininess ?? 36.0,
+            selfIllum: part.selfIllum ?? 0.0,
+            alphaTest: part.alphaTest ?? 0.0,
+            modelMatrix,
+            isRemoteEntity: pi === 0,
+            isTerrain: false
+          });
+        }
+      } else if (this.wasmClient?.resolveEntityMeshAsync && !this._remoteModelGpuCache.has(modelKey) && !this._remoteModelPending.has(modelKey)) {
+        this._remoteModelPending.add(modelKey);
+        this.wasmClient.resolveEntityMeshAsync(ent).then((resolved) => {
+          this._remoteModelPending.delete(modelKey);
+          const rawParts = Array.isArray(resolved?.parts)
+            ? resolved.parts
+            : (resolved?.mesh ? [resolved] : []);
+          if (rawParts.length > 0 && this.backend) {
+            const uploadedParts = [];
+            for (const rp of rawParts) {
+              if (!rp?.mesh?.vertices || !rp?.mesh?.indices) continue;
+              const gpuVertexBuffer = this.backend.createBuffer('vertex', rp.mesh.vertices, 'static');
+              const gpuIndexBuffer = this.backend.createBuffer('index', rp.mesh.indices, 'static');
+              const gpuMesh = {
+                vertexCount: Math.floor(rp.mesh.vertices.length / 8),
+                indexCount: rp.mesh.indices.length,
+                indexType: 32,
+                gpuVertexBuffer,
+                gpuIndexBuffer
+              };
+              const md = rp.materialBundle || {};
+              const upTex = (d) => (d && typeof this.backend.createRawTexture === 'function') ? this.backend.createRawTexture(d) : null;
+              const diffuse = upTex(md.diffuse);
+              const normal = upTex(md.normal);
+              const specular = upTex(md.specular);
+              const emissive = upTex(md.emissive);
+              const gpuMaterial = (diffuse || normal || specular || emissive)
+                ? {
+                    diffuse: diffuse || emissive,
+                    normal,
+                    specular,
+                    emissive,
+                    specularLevel: md.specLevel ?? 0.32,
+                    shininess: md.specShininess ?? 36.0,
+                    emissiveStrength: md.selfIllum ?? 0.0
+                  }
+                : null;
+              uploadedParts.push({
+                gpuMesh,
+                gpuTexture: diffuse,
+                gpuMaterial,
+                specLevel: md.specLevel ?? 0.32,
+                specShininess: md.specShininess ?? 36.0,
+                selfIllum: md.selfIllum ?? 0.0,
+                alphaTest: md.alphaTest ?? 0.0
+              });
+            }
+            this._remoteModelGpuCache.set(modelKey, uploadedParts.length > 0 ? uploadedParts : null);
+            if (uploadedParts.length > 0 && this._lastRemoteEntities) this.setWasmRemoteEntities(this._lastRemoteEntities);
+          } else {
+            this._remoteModelGpuCache.set(modelKey, null);
+          }
+        }).catch(() => {
+          this._remoteModelPending.delete(modelKey);
+          this._remoteModelGpuCache.set(modelKey, null);
+        });
       }
-
-      const tintRgba = ent.isNpc
-        ? new Uint8Array([235, 168, 72, 255])
-        : new Uint8Array([84, 198, 255, 255]);
-      if (!this._remoteTintCache) this._remoteTintCache = new Map();
-      const tintKey = ent.isNpc ? 'npc' : 'pc';
-      let tintTex = this._remoteTintCache.get(tintKey) || null;
-      if (!tintTex && typeof this.backend.createRawTexture === 'function') {
-        tintTex = this.backend.createRawTexture({ width: 1, height: 1, rgbaData: tintRgba });
-        if (tintTex) this._remoteTintCache.set(tintKey, tintTex);
-      }
-
-      nextItems.push({
-        id: `remote_ent_${ent.objectId}`,
-        physEntityId,
-        name: ent.name || `Entity #${ent.objectId}`,
-        gpuMesh: this._sharedRemoteGpuMesh,
-        gpuTexture: tintTex,
-        gpuMaterial: tintTex ? { diffuse: tintTex, emissive: tintTex, emissiveStrength: 0.25 } : null,
-        specLevel: 0.45,
-        specShininess: 32.0,
-        selfIllum: 0.25,
-        modelMatrix,
-        isRemoteEntity: true,
-        isTerrain: false
-      });
 
       const labelText = ent.name || `#${ent.objectId}`;
       const cacheKey = `${ent.isNpc ? 'n' : 'p'}:${labelText}`;
@@ -1222,7 +1235,7 @@ export class AionScene {
       if (plateEntry) {
         const pm = new Float32Array(16);
         Mat4.identity(pm);
-        pm[12] = relX; pm[13] = gY + 2.15; pm[14] = relZ;
+        pm[12] = wx; pm[13] = gY + 2.15; pm[14] = wz;
         nextItems.push({
           id: `remote_plate_${ent.objectId}`,
           name: `${labelText} Nameplate`,
@@ -1234,7 +1247,7 @@ export class AionScene {
           selfIllum: 1.35,
           modelMatrix: pm,
           isBillboard: true,
-          billboardAnchor: [relX, gY + 2.15, relZ],
+          billboardAnchor: [wx, gY + 2.15, wz],
           isTerrain: false
         });
       }
@@ -1251,6 +1264,42 @@ export class AionScene {
     }
 
     this.wasmRemoteItems = nextItems;
+  }
+
+  _isWasmCameraLocked() {
+    return Boolean(
+      this.engineMode === 'WASM_CRYENGINE' &&
+      this.wasmCameraPreset &&
+      this.wasmCameraPreset.allowOrbit === false
+    );
+  }
+
+  /**
+   * Releases fixed lobby camera lock and switches to orbital in-world gameplay view.
+   */
+  setWasmWorldOrigin(spawnEv) {
+    if (!spawnEv) return;
+    this.wasmCameraPreset = null;
+    this._wasmParallaxX = 0;
+    this._wasmParallaxY = 0;
+    this.wasmAutoRotate = false;
+    const wx = Number(spawnEv.x || 0);
+    const wz = -(Number(spawnEv.y || 0));
+    let groundY = Number.isFinite(this.wasmCharHomeGroundY) ? this.wasmCharHomeGroundY : (Number(spawnEv.z) || 0);
+    if (this.wasmClient && this.wasmTerrainMesh) {
+      const sampled = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, wx, wz);
+      if (Number.isFinite(sampled) && sampled !== 0) groundY = sampled;
+    }
+    this.charPos = [wx, groundY, wz];
+    this.distance = 8.5;
+    this.elevation = 20.0;
+    this.wasmWorldOrigin = {
+      worldId: spawnEv.worldId || 0,
+      x: Number(spawnEv.x || 0),
+      y: Number(spawnEv.y || 0),
+      z: Number(spawnEv.z || 0),
+      heading: Number(spawnEv.heading || 0)
+    };
   }
 
   /**
@@ -1279,6 +1328,8 @@ export class AionScene {
     this.wasmTerrainMesh = terrain || this.wasmTerrainMesh;
     this.wasmAudioCatalog = audioCatalog || this.wasmAudioCatalog;
     this.wasmCameraPreset = cameraPreset || null;
+    this._wasmParallaxX = 0;
+    this._wasmParallaxY = 0;
 
     if (environmentLighting) {
       this.lighting = {
@@ -1358,6 +1409,7 @@ export class AionScene {
     if (Array.isArray(worldProps)) {
       for (const prop of worldProps) {
         if (!prop?.mesh?.vertices || !prop?.mesh?.indices) continue;
+        const propMatrix = prop.modelMatrix ? new Float32Array(prop.modelMatrix) : Mat4.create();
         this.wasmSceneItems.push({
           id: prop.id || `wasm_prop_${this.wasmSceneItems.length}`,
           physEntityId: prop.physEntityId ?? -1,
@@ -1368,8 +1420,9 @@ export class AionScene {
           specLevel: prop.materialBundle?.specLevel ?? prop.mesh.material?.specLevel ?? 0.30,
           specShininess: prop.materialBundle?.specShininess ?? prop.mesh.material?.specShininess ?? 32.0,
           selfIllum: prop.materialBundle?.selfIllum ?? prop.mesh.material?.selfIllum ?? 0.0,
-          modelMatrix: prop.modelMatrix || Mat4.create(),
+          modelMatrix: new Float32Array(propMatrix),
           unlit: Boolean(prop.unlit),
+          ignoreFog: Number.isFinite(prop.ignoreFog) ? prop.ignoreFog : (prop.unlit ? 1.0 : 0.0),
           isTransparent: Boolean(prop.isTransparent),
           depthWrite: prop.depthWrite !== undefined ? prop.depthWrite : !prop.isTransparent,
           alphaTest: Number(prop.alphaTest || 0.0),
@@ -1526,7 +1579,7 @@ export class AionScene {
     let movedPx = 0;
 
     this.canvas.addEventListener('mousedown', (e) => {
-      if (this.engineMode !== 'WASM_CRYENGINE') return;
+      if (this.engineMode !== 'WASM_CRYENGINE' || this._isWasmCameraLocked()) return;
       dragging = true;
       lastX = downX = e.clientX;
       lastY = downY = e.clientY;
@@ -1536,6 +1589,11 @@ export class AionScene {
     });
     window.addEventListener('mousemove', (e) => {
       if (this.engineMode === 'WASM_CRYENGINE' && this.wasmCameraPreset) {
+        if (this.wasmCameraPreset.disableHoverParallax || this.wasmCameraPreset.allowOrbit === false) {
+          this._wasmParallaxX = 0;
+          this._wasmParallaxY = 0;
+          return;
+        }
         const r = this.canvas?.getBoundingClientRect ? this.canvas.getBoundingClientRect() : null;
         if (r && r.width > 0 && r.height > 0) {
           const nx = ((e.clientX - r.left) / r.width) * 2.0 - 1.0;
@@ -1569,12 +1627,12 @@ export class AionScene {
       const wasDragging = dragging;
       dragging = false;
       this.wasmClient?.feedMouseButton?.(e.button, false, 0);
-      if (wasDragging && this.engineMode === 'WASM_CRYENGINE' && movedPx < 6 && !this.isEventOverUIElement(e)) {
+      if (wasDragging && this.engineMode === 'WASM_CRYENGINE' && !this._isWasmCameraLocked() && movedPx < 6 && !this.isEventOverUIElement(e)) {
         this.pickWasmWorldAtClientXY(e.clientX, e.clientY);
       }
     });
     this.canvas.addEventListener('wheel', (e) => {
-      if (this.engineMode !== 'WASM_CRYENGINE') return;
+      if (this.engineMode !== 'WASM_CRYENGINE' || this._isWasmCameraLocked()) return;
       e.preventDefault();
       this.wasmClient?.feedMouseWheel?.(e.deltaY);
       this.distance = Math.max(2.0, Math.min(90.0, this.distance + e.deltaY * 0.01));
@@ -1585,6 +1643,7 @@ export class AionScene {
     if (!this.backend) return;
     let totalVerts = 0;
     const texGpuCache = new WeakMap();
+    const meshGpuCache = new WeakMap();
     const uploadTex = (desc) => {
       if (!desc || typeof this.backend.createRawTexture !== 'function') return null;
       if (texGpuCache.has(desc)) return texGpuCache.get(desc);
@@ -1597,15 +1656,21 @@ export class AionScene {
     for (const itemList of allLists) {
       for (const item of itemList) {
         try {
-          const gpuVertexBuffer = this.backend.createBuffer('vertex', item.vertices, item.bufferUsage || 'static');
-          const gpuIndexBuffer = this.backend.createBuffer('index', item.indices, 'static');
-          item.gpuMesh = {
-            vertexCount: Math.floor(item.vertices.length / 8),
-            indexCount: item.indices.length,
-            indexType: 32,
-            gpuVertexBuffer,
-            gpuIndexBuffer
-          };
+          if (item.vertices && meshGpuCache.has(item.vertices)) {
+            item.gpuMesh = meshGpuCache.get(item.vertices);
+          } else {
+            const gpuVertexBuffer = this.backend.createBuffer('vertex', item.vertices, item.bufferUsage || 'static');
+            const gpuIndexBuffer = this.backend.createBuffer('index', item.indices, 'static');
+            item.gpuMesh = {
+              vertexCount: Math.floor(item.vertices.length / 8),
+              indexCount: item.indices.length,
+              indexType: 32,
+              gpuVertexBuffer,
+              gpuIndexBuffer
+            };
+            if (item.vertices) meshGpuCache.set(item.vertices, item.gpuMesh);
+            totalVerts += item.gpuMesh.vertexCount;
+          }
           const md = item.materialDescs || {};
           const diffuse = uploadTex(md.diffuse || item.textureDesc);
           const normal = uploadTex(md.normal);
@@ -1622,7 +1687,6 @@ export class AionScene {
                 emissiveStrength: item.selfIllum > 0 ? item.selfIllum : 0.75
               }
             : null;
-          totalVerts += item.gpuMesh.vertexCount;
         } catch (err) {
           console.warn(`[AionScene] WASM GPU upload error for ${item.name}:`, err?.message || err);
         }
@@ -1997,8 +2061,10 @@ export class AionScene {
               specularStrength: item.specLevel ?? wasmLighting.specularStrength ?? 0.32,
               shininess: item.specShininess ?? wasmLighting.shininess ?? 36.0,
               emissiveStrength: item.selfIllum ?? 0.75,
+              ignoreFog: Number.isFinite(item.ignoreFog) ? item.ignoreFog : (item.unlit ? 1.0 : 0.0),
               unlitMode: item.unlit ? 2.0 : 0.0,
               depthWrite: item.depthWrite !== false,
+              additive: Boolean(item.additive),
               alphaTest: Number(item.alphaTest || 0.0),
               opacity: Number.isFinite(item.opacity) ? item.opacity : 1.0,
               hasTexture: item.gpuTexture ? 1.0 : 0.0

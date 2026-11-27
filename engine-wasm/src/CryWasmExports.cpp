@@ -245,6 +245,23 @@ AION_EXPORT int aion_build_h32_from_pak(const char* virtualPath, uint32_t gridRe
   return aion_wasm::BuildTerrainFromH32(h32Bytes.data(), h32Bytes.size(), gridRes, worldSize, heightScale, g_lastTerrain) ? 1 : 0;
 }
 
+AION_EXPORT int aion_build_h32_region_from_pak(
+  const char* virtualPath,
+  uint32_t gridRes,
+  float mapWorldSize,
+  float heightScale,
+  float centerCryX,
+  float centerCryY,
+  float regionSpan) {
+  std::vector<uint8_t> h32Bytes;
+  if (!aion_wasm::GetWebCrySystem()->GetWebPak()->ReadEntryBytes(virtualPath, h32Bytes)) {
+    return 0;
+  }
+  g_lastTerrain = aion_wasm::TerrainMeshBuffer{};
+  return aion_wasm::BuildTerrainRegionFromH32(
+    h32Bytes.data(), h32Bytes.size(), gridRes, mapWorldSize, heightScale, centerCryX, centerCryY, regionSpan, g_lastTerrain) ? 1 : 0;
+}
+
 AION_EXPORT uint32_t aion_terrain_get_vertex_count() { return g_lastTerrain.vertexCount; }
 AION_EXPORT uint32_t aion_terrain_get_index_count() { return g_lastTerrain.indexCount; }
 AION_EXPORT uint32_t aion_terrain_get_source_dim() { return g_lastTerrain.sourceWidth; }
@@ -637,6 +654,23 @@ AION_EXPORT uint32_t aion_net_game_build_enter_world(uint32_t objectId) {
   return aion_wasm::NetGameBuildEnterWorld(objectId);
 }
 AION_EXPORT uint32_t aion_net_game_build_level_ready() { return aion_wasm::NetGameBuildLevelReady(); }
+AION_EXPORT uint32_t aion_net_game_build_create_char(
+    const char* accountName, const char* charName, uint32_t gender, uint32_t race, uint32_t classId, uint32_t heightPct) {
+  return aion_wasm::NetGameBuildCreateCharacter(
+    accountName,
+    charName,
+    static_cast<uint8_t>(gender),
+    static_cast<uint8_t>(race),
+    static_cast<uint8_t>(classId),
+    heightPct
+  );
+}
+AION_EXPORT uint32_t aion_net_game_build_delete_char(uint32_t objectId) {
+  return aion_wasm::NetGameBuildDeleteCharacter(objectId);
+}
+AION_EXPORT uint32_t aion_net_game_build_restore_char(uint32_t objectId) {
+  return aion_wasm::NetGameBuildRestoreCharacter(objectId);
+}
 AION_EXPORT uint32_t aion_net_game_build_move(float x, float y, float z, uint32_t heading, uint32_t mask, float x2, float y2, float z2) {
   return aion_wasm::NetGameBuildMove(x, y, z, static_cast<uint8_t>(heading), static_cast<uint8_t>(mask), x2, y2, z2);
 }

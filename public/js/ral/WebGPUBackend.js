@@ -366,6 +366,24 @@ export class WebGPUBackend extends IRenderBackend {
         format: 'depth24plus'
       }
     });
+    this.additivePipeline = this.device.createRenderPipeline({
+      ...baseDesc,
+      fragment: {
+        ...baseDesc.fragment,
+        targets: baseDesc.fragment.targets.map((t) => ({
+          ...t,
+          blend: {
+            color: { srcFactor: 'src-alpha', dstFactor: 'one', operation: 'add' },
+            alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }
+          }
+        }))
+      },
+      depthStencil: {
+        depthWriteEnabled: false,
+        depthCompare: 'less-equal',
+        format: 'depth24plus'
+      }
+    });
   }
 
   _createDummyTexture() {
@@ -516,9 +534,11 @@ export class WebGPUBackend extends IRenderBackend {
   drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture) {
     if (this.disposed || !this.currentPass) return;
 
-    const targetPipeline = (lighting.depthWrite === false && this.transparentPipeline)
-      ? this.transparentPipeline
-      : this.pipeline;
+    const targetPipeline = (lighting.additive && this.additivePipeline)
+      ? this.additivePipeline
+      : ((lighting.depthWrite === false && this.transparentPipeline)
+        ? this.transparentPipeline
+        : this.pipeline);
     if (targetPipeline && targetPipeline !== this._activePipeline) {
       this.currentPass.setPipeline(targetPipeline);
       this._activePipeline = targetPipeline;

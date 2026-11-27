@@ -831,7 +831,14 @@ const server = http.createServer(async (req, res) => {
     const cfg = clientVfsService.readClientConfiguration(clientRoot);
     const detected = clientRoot ? ClientProfileDetector.detect(clientRoot) : null;
     const engineProfile = detected?.engineProfile || ClientProfileDetector.resolveProfileAdapter('aion-classic-5.0');
-    sendJson(res, 200, { ok: true, ...cfg, profileId: engineProfile.id, engineProfile });
+    const defaultHost = String(configManager.get('AION_SERVER_IP', '127.0.0.1') || '127.0.0.1').trim();
+    const network = {
+      loginHost: String(configManager.get('AION_LOGIN_HOST', defaultHost) || defaultHost).trim(),
+      loginPort: parseInt(configManager.get('AION_LOGIN_PORT', '2106'), 10) || 2106,
+      gameHost: String(configManager.get('AION_GAME_HOST', defaultHost) || defaultHost).trim(),
+      gamePort: parseInt(configManager.get('AION_GAME_PORT', '7777'), 10) || 7777
+    };
+    sendJson(res, 200, { ok: true, ...cfg, network, profileId: engineProfile.id, engineProfile });
     return;
   }
 

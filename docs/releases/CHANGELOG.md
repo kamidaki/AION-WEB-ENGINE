@@ -1,19 +1,20 @@
 # HISTÓRICO DE MUDANÇAS (CHANGELOG)
-## Aion Classic 5.0 — Browser-Native WebAssembly / WebGPU & Histórico de Evolução
+## AION WEB PORT / AION WEB ENGINE — Browser-Native WebAssembly / WebGPU (Arquitetura Multi-Versão; Base inicial: Classic 5.0)
 
 ## [1.2.4] — Novembro de 2026
 
-### Reorientação Arquitetural Completa (Fases 0 a 5: CryEngine WASM + WebGPU/WebGL2 + Protocolo 5.0)
+### Reorientação Arquitetural Completa (Fases 0 a 11: CryEngine WASM + WebGPU/WebGL2 + Fluxo Vivo + Terreno H32)
 
-- **Compilação Nativa CryEngine C/C++ para WebAssembly (`engine-wasm/` + `scripts/build_wasm.bat`):**
-  - Pipeline `emcmake` + Ninja + Emscripten `7.0.1` gerando `public/wasm/aion_cryengine.wasm` (`1.554.228` B) e `aion_cryengine.js` (`80.355` B) sem alterar os fontes originais em `Códigos bin64`.
-  - Subsistemas reais compilados e validados: `CrySystem/zlib` (VFS streaming `Range 206` / OPFS sobre `22` `.pak` / `2.744` entradas), `Cry3DEngine` (`.cgf` `0x0750`, materiais `0x0747`, `.dds` BC1-BC3/RGBA8, terreno `.h32`, `brush.lst`), `CryAnimation` (`105` ossos + `.caf` `0x0829` + `CrySkinFull`), `CryPhysics` (`33` `.cpp` com heightfield + `RayWorldIntersection`), `CryEntitySystem` (`CIDGenerator`), `CryFont` (`FreeType 2` + `AIONAtreia.ttf`), `CryInput` (`CWebInput`), `CrySoundSystem` (`OggS`/Vorbis -> `WebAudioSoundBridge.js`) e `CryScriptSystem` (`Lua 4.1 alpha`).
-- **Fase 5 — XML Binário `0x80`, Materiais Externos, `CryNet` 5.0 e Proxy `/ws/aion`:**
-  - `AionXmlAion.cpp`: decodificação de **52/52 XMLs** `0x80` em `Data/ui/ui.pak`, `<MaterialsLibrary>` (`Level.pak/materials.xml`), `Data/material/material.pak`, `Strings.pak` e `XmlFixupText`.
-  - `AionNetAion.cpp` + `AionProtocolClient.js` + `AionWsTcpProxy.js`: criptografia AION Classic 5.0 no navegador (`BlowfishCipher` PI, `XORPass`, RSA-1024 `'WEBP'` `0x57454250`, `SM_KEY`, rolling XOR `EncryptionKeyPair`, opcodes Classic 5.0), relay binário allowlisted `/ws/aion` (`:2106`/`:7777`), UI overlay (`AionGameUiOverlay.js`) e replicação 3D (`SM_PLAYER_INFO`/`SM_NPC_INFO`/`SM_MOVE`/`SM_DELETE`) com placas FreeType 2 no `AionScene.js`.
-- **Renderização WebGPU & WebGL2, Documentação & Empacotamento v1.2.4:**
-  - Execução ao vivo validada em Chromium nos backends `WebGPU` e `WebGL 2` com `0` erros no console e `0` streaming de frames (`/api/game/frame`), e suíte completa com **156/156** casos aprovados em **6** suítes (`node --test --test-concurrency=1 tests`).
-  - Documentação consolidada em `docs/` (`DESIGN_SYSTEM_VISUAL.md` e `webhook.md` movidos da raiz) e pacote `webport-v1.2.4` compilado (`Aion.Web.Port.exe` e `aion_bridge.exe`).
+- **Substituição Integral de Frame Streaming e Mocks pela AION WEB ENGINE Nativa em WebAssembly (`engine-wasm/` + `scripts/build_wasm.bat`):**
+  - Pipeline `emcmake` + Ninja + Emscripten `7.0.1` gerando `public/wasm/aion_cryengine.wasm` (`1.564.130` B) e `aion_cryengine.js` (`80.957` B) sem alterar os fontes originais em `Códigos bin64`.
+  - Subsistemas reais compilados e validados: `CrySystem/zlib` (VFS streaming `Range 206` / OPFS sobre `.pak` reais do cliente), `Cry3DEngine` (`.cgf` `0x0750`, materiais `0x0747`, `.dds` BC1-BC3/RGBA8, terreno `.h32` via `aion_build_h32_region_from_pak` com layout column-major e fator `0.03125f`, `brush.lst`), `CryAnimation` (`CrySkinFull` + `.caf` `0x0829`), `CryPhysics` (`33` `.cpp` com heightfield + `RayWorldIntersection`), `CryEntitySystem` (`CIDGenerator`), `CryFont` (`FreeType 2` + `AIONAtreia.ttf`), `CryInput` (`CWebInput`), `CrySoundSystem` (`OggS`/Vorbis -> `WebAudioSoundBridge.js`) e `CryScriptSystem` (`Lua 4.1 alpha`).
+- **Protocolo Nativo `/ws/aion`, Adaptadores Multi-Versão e UI XML Genuína (`Fases 5 a 11`):**
+  - `AionNetAion.cpp` + `AionProtocolClient.js` + `WebCompatibilityAdapter.js` + `EngineProfileRegistry.js` + `AionWsTcpProxy.js`: criptografia AION no navegador (`BlowfishCipher`, `XORPass`, RSA-1024 `'WEBP'` `0x57454250`, `SM_KEY`, rolling XOR, multi-server/Quna/opcodes), relay TCP/WS `:2106`/`:7777` e perfis independentes de versão.
+  - `CryUiRenderer.js` + `AionScene.js`: `UI_Login.xml` em viewport cheia (`alwaysFitToScreen`), câmera animada em `Levels/login/`, botão de tela cheia funcional (`#btn-fullscreen-toggle`) e remoção dos botões desktop inferiores inúteis na web; fluxo completo autenticado ao vivo com `data/ui/ui_serverselect.xml`, `data/ui/ui_select.xml` (`login_c50_select_01a.cgf`, `Camera_Select_Light`), `data/ui/ui_create.xml`, `UI_GameHUD_s1.xml` e `ui/game/chat_dialog.xml`.
+  - Mundo in-game `Poeta` (`lf1`) carregado de `land_map.h32` + edificações `.cgf` locais + catálogos `worldid.xml` / `Strings` do cliente (eliminando geometrias, partículas e tabelas sintéticas) e profundidade de câmera corrigida (`near = 0.5`, `far = 6000.0`/`8000.0`).
+- **Verificação WebGPU & WebGL2, Documentação & Empacotamento v1.2.4:**
+  - Execução ao vivo validada em Chromium nos backends `WebGPU` e `WebGL 2` com `0` streaming de frames (`/api/game/frame`), suíte completa aprovada (**167/167** casos Node em `node --test --test-concurrency=1 tests` e **14/14** em `cargo test --manifest-path launcher/Cargo.toml`).
+  - Documentação consolidada em `docs/` e release `webport-v1.2.4` gerada (`Aion Web Port.exe`, `Aion.Web.Port.exe`, `AION-WEB-ENGINE-v1.2.4-windows-x64.zip` e `release_manifest.json`).
 
 ### Infraestrutura Multi-Sessão, Telemetria RX/TX & Segurança v1.2.4 (Compatibilidade `?mode=legacy`)
 

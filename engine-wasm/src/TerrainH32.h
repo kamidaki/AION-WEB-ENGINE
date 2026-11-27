@@ -23,4 +23,15 @@ bool BuildTerrainFromH32(
   float heightScale,
   TerrainMeshBuffer& out);
 
+bool BuildTerrainRegionFromH32(
+  const uint8_t* h32Bytes,
+  size_t len,
+  uint32_t gridRes,
+  float mapWorldSize,
+  float heightScale,
+  float centerCryX,
+  float centerCryY,
+  float regionSpan,
+  TerrainMeshBuffer& out);
+
 } // namespace aion_wasm

@@ -428,6 +428,9 @@ export class WebGL2Backend extends IRenderBackend {
     if (typeof gl.depthMask === 'function') {
       gl.depthMask(lighting.depthWrite !== false);
     }
+    if (typeof gl.blendFunc === 'function') {
+      gl.blendFunc(gl.SRC_ALPHA, lighting.additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+    }
     gl.uniformMatrix4fv(this.uniforms.uModel, false, modelMatrix);
     gl.uniformMatrix4fv(this.uniforms.uViewProj, false, viewProjMatrix);
     gl.uniform3fv(this.uniforms.uSunDir, lighting.sunDir);
@@ -509,6 +512,9 @@ export class WebGL2Backend extends IRenderBackend {
   endFrame() {
     if (this.gl && typeof this.gl.depthMask === 'function') {
       this.gl.depthMask(true);
+    }
+    if (this.gl && typeof this.gl.blendFunc === 'function') {
+      this.gl.blendFunc(this.gl.SRC_ALPHA, this.gl.ONE_MINUS_SRC_ALPHA);
     }
   }
 
