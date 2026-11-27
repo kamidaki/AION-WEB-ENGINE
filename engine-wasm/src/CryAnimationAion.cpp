@@ -2,6 +2,7 @@
 #include "CryAnimationAion.h"
 #include "WebSystemPal.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -367,8 +368,100 @@ bool CryAnimationRuntime::LoadSkinnedMeshSlotFromPak(int slot, const char* virtu
   return LoadSkinnedMeshSlotBytes(slot, virtualPath, bytes.data(), bytes.size(), scale, rootOffsetY);
 }
 
+static std::string LowerAscii(std::string s) {
+  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+// CryLink boneIds index the part file's OWN bone list (BoneNameList 0xcccc0005 + BoneInitialPos 0xcccc0012),
+// not the character skeleton. Body/head parts carry the full 105-bone list in skeleton order, but hair
+// files carry a single "Hair_Root" bone, so boneId 0 was resolved to Bip01 (hips) and hair floated at the
+// waist. Remap every link by bone name; bones missing from the skeleton are re-expressed in the space of
+// "Bip01 Head" using both bind poses (offset * partInit * inv(headInit)).
+static void RemapSlotLinksToSkeleton(
+  const std::vector<SkeletonBoneDesc>& skelBones,
+  const uint8_t* data,
+  const std::vector<ChunkEntry>& chunks,
+  std::vector<RawVertexLinks>& perVertLinks,
+  const char* debugName) {
+  const ChunkEntry* namesCh = nullptr;
+  const ChunkEntry* initCh = nullptr;
+  for (const auto& c : chunks) {
+    if (c.type == 0xcccc0005 && !namesCh) namesCh = &c;
+    else if (c.type == 0xcccc0012 && !initCh) initCh = &c;
+  }
+  if (!namesCh || namesCh->pos + 4 > namesCh->endPos) return;
+
+  const int32_t nPartBones = ReadI32(data + namesCh->pos);
+  if (nPartBones <= 0 || nPartBones > 512) return;
+  std::vector<std::string> partNames;
+  partNames.reserve(static_cast<size_t>(nPartBones));
+  uint32_t np = namesCh->pos + 4;
+  for (int32_t i = 0; i < nPartBones && np < namesCh->endPos; ++i) {
+    uint32_t end = np;
+    while (end < namesCh->endPos && data[end] != 0) ++end;
+    partNames.emplace_back(reinterpret_cast<const char*>(data + np), end - np);
+    np = end + 1;
+  }
+
+  std::unordered_map<std::string, int32_t> skelByName;
+  int32_t headIdx = -1;
+  for (size_t i = 0; i < skelBones.size(); ++i) {
+    const std::string low = LowerAscii(skelBones[i].name);
+    skelByName.emplace(low, static_cast<int32_t>(i));
+    if (low == "bip01 head") headIdx = static_cast<int32_t>(i);
+  }
+
+  const bool hasPartInit = initCh &&
+    initCh->pos + 8 + static_cast<size_t>(partNames.size()) * 48 <= initCh->endPos;
+
+  struct BoneMap { int32_t target = -1; bool rebase = false; float conv[12]; };
+  std::vector<BoneMap> map(partNames.size());
+  bool identity = partNames.size() <= skelBones.size();
+  for (size_t i = 0; i < partNames.size(); ++i) {
+    auto it = skelByName.find(LowerAscii(partNames[i]));
+    if (it != skelByName.end()) {
+      map[i].target = it->second;
+      if (it->second != static_cast<int32_t>(i)) identity = false;
+      continue;
+    }
+    identity = false;
+    if (headIdx < 0 || !hasPartInit) continue;
+    float partInit[12], headInv[12];
+    const uint8_t* mp = data + initCh->pos + 8 + i * 48;
+    for (int k = 0; k < 12; ++k) partInit[k] = ReadF32(mp + k * 4);
+    InvertRigid43(skelBones[static_cast<size_t>(headIdx)].initPose43, headInv);
+    MulMat43(partInit, headInv, map[i].conv);
+    map[i].target = headIdx;
+    map[i].rebase = true;
+  }
+  if (identity) return; // part uses the skeleton's own bone order (body, head, armor)
+
+  size_t rebased = 0;
+  for (auto& vl : perVertLinks) {
+    for (auto& l : vl.links) {
+      if (l.boneId < 0 || static_cast<size_t>(l.boneId) >= map.size()) continue;
+      const BoneMap& bm = map[static_cast<size_t>(l.boneId)];
+      if (bm.target < 0) continue;
+      if (bm.rebase) {
+        const float* c = bm.conv;
+        const float x = l.ox, y = l.oy, z = l.oz;
+        l.ox = x * c[0] + y * c[3] + z * c[6] + c[9];
+        l.oy = x * c[1] + y * c[4] + z * c[7] + c[10];
+        l.oz = x * c[2] + y * c[5] + z * c[8] + c[11];
+        ++rebased;
+      }
+      l.boneId = bm.target;
+    }
+  }
+  GetWebCrySystem()->GetWebLog()->Log(
+    "Remapped %zu part bones to skeleton for %s (%zu links attached to Bip01 Head)",
+    partNames.size(), debugName ? debugName : "cgf", rebased
+  );
+}
+
 bool CryAnimationRuntime::LoadSkinnedMeshSlotBytes(int slot, const char* debugName, const uint8_t* data, size_t len, float scale, float rootOffsetY) {
-  if (slot < 0 || slot >= 6 || m_bones.empty() || m_initPoseFlat.empty()) return false;
+  if (slot < 0 || slot >= kMaxSlots || m_bones.empty() || m_initPoseFlat.empty()) return false;
 
   SkinnedCharacterSlot outSlot;
   outSlot.scale = (scale > 0.0f) ? scale : 0.01f;
@@ -438,6 +531,8 @@ bool CryAnimationRuntime::LoadSkinnedMeshSlotBytes(int slot, const char* debugNa
       lp += 20;
     }
   }
+
+  RemapSlotLinksToSkeleton(m_bones, data, chunks, perVertLinks, debugName);
 
   outSlot.numGeomVerts = static_cast<uint32_t>(nVerts);
   outSlot.skinPosXYZ.resize(static_cast<size_t>(nVerts) * 3);
@@ -548,7 +643,7 @@ const char* CryAnimationRuntime::GetBoneName(uint32_t idx) const {
 }
 
 const SkinnedCharacterSlot* CryAnimationRuntime::GetSlot(int slot) const {
-  if (slot < 0 || slot >= 6 || !m_slots[slot].skinHandle) return nullptr;
+  if (slot < 0 || slot >= kMaxSlots || !m_slots[slot].skinHandle) return nullptr;
   return &m_slots[slot];
 }
 

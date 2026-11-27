@@ -19,7 +19,10 @@ struct Uniforms {
   materialFlags: vec4<f32>,   // x: hasNormalMap, y: hasSpecularMap, z: hasEmissiveMap, w: diffuseGain
   fxParams: vec4<f32>,        // x: timeSec, y: shaderMode, z: pointLightCount, w: reserved
   pointLightPos: array<vec4<f32>, 4>,
-  pointLightColor: array<vec4<f32>, 4>
+  pointLightColor: array<vec4<f32>, 4>,
+  tintSkin: vec4<f32>,        // rgb: skin color, w: enabled (mask R)
+  tintHair: vec4<f32>,        // rgb: hair color, w: enabled (mask G)
+  tintDye: vec4<f32>          // rgb: item dye color, w: enabled (mask B)
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -28,6 +31,7 @@ struct Uniforms {
 @group(1) @binding(2) var t_normal: texture_2d<f32>;
 @group(1) @binding(3) var t_specular: texture_2d<f32>;
 @group(1) @binding(4) var t_emissive: texture_2d<f32>;
+@group(1) @binding(5) var t_tintmask: texture_2d<f32>;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
@@ -124,7 +128,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let detSample = textureSample(t_emissive, s_sampler, detUV).rgb;
   let detFade = 1.0 - smoothstep(35.0, 140.0, length(in.worldPos - u.cameraPos.xyz));
   let detMod = mix(vec3<f32>(1.0), detSample * 2.0, detFade);
-  let texColor = select(rawColor, vec4<f32>(rawColor.rgb * detMod, rawColor.a), terrainEnc > 0.0);
+  let detColor = select(rawColor, vec4<f32>(rawColor.rgb * detMod, rawColor.a), terrainEnc > 0.0);
+
+  // AION character tint: greyscale skin/hair/armor texels are colored by the appearance (skin, hair)
+  // and item dye colors where the _mask.dds channel marks them (R skin, G hair, B dye).
+  let tintMaskS = textureSample(t_tintmask, s_sampler, sampleUv).rgb;
+  var tinted = detColor.rgb;
+  tinted = mix(tinted, tinted * u.tintSkin.rgb * 2.0, tintMaskS.r * u.tintSkin.w);
+  tinted = mix(tinted, tinted * u.tintHair.rgb * 2.0, tintMaskS.g * u.tintHair.w);
+  tinted = mix(tinted, tinted * u.tintDye.rgb * 2.0, tintMaskS.b * u.tintDye.w);
+  let texColor = vec4<f32>(tinted, detColor.a);
 
   let outAlpha = clamp(texColor.a * u.sunColor.w, 0.0, 1.0);
   if (u.ambientColor.w > 0.0 && outAlpha < u.ambientColor.w) {
@@ -440,7 +453,8 @@ export class WebGPUBackend extends IRenderBackend {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } }
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } }
       ]
     });
     this.pipelineLayout = this.device.createPipelineLayout({
@@ -490,6 +504,8 @@ export class WebGPUBackend extends IRenderBackend {
       });
 
     this.pipeline = buildPipeline({ entryPoint: 'vs_main', buffers: [vertexLayout], blend: alphaBlend, depthWrite: true });
+    // Single-sided opaque materials (lighting.twoSided === false), same convention as WebGL2 (CCW front, cull back)
+    this.cullBackPipeline = buildPipeline({ entryPoint: 'vs_main', buffers: [vertexLayout], blend: alphaBlend, depthWrite: true, cullMode: 'back' });
     this.transparentPipeline = buildPipeline({ entryPoint: 'vs_main', buffers: [vertexLayout], blend: alphaBlend, depthWrite: false });
     this.additivePipeline = buildPipeline({ entryPoint: 'vs_main', buffers: [vertexLayout], blend: additiveBlend, depthWrite: false });
 
@@ -764,11 +780,24 @@ export class WebGPUBackend extends IRenderBackend {
       }
     }
 
+    // Character tint colors (indices 100..111): rgb + enabled flag
+    const tintMaskTex = isMatBundle ? (texture.tintMask || null) : null;
+    const writeTint = (base, rgb) => {
+      const on = Boolean(tintMaskTex && Array.isArray(rgb));
+      uData[base] = on ? rgb[0] : 0.5;
+      uData[base + 1] = on ? rgb[1] : 0.5;
+      uData[base + 2] = on ? rgb[2] : 0.5;
+      uData[base + 3] = on ? 1.0 : 0.0;
+    };
+    writeTint(100, isMatBundle ? texture.tintSkin : null);
+    writeTint(104, isMatBundle ? texture.tintHair : null);
+    writeTint(108, isMatBundle ? texture.tintDye : null);
+
     this.device.queue.writeBuffer(this.uniformBuffer, byteOffset, uData);
-    return { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex };
+    return { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex, tintMaskTex };
   }
 
-  _getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex) {
+  _getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex, tintMaskTex = null) {
     const viewOf = (tex, fallbackView) => tex
       ? (tex._cachedView || (tex._cachedView = tex.createView()))
       : fallbackView;
@@ -785,10 +814,11 @@ export class WebGPUBackend extends IRenderBackend {
     const normView = viewOf(normalTex, this.dummyNormalView || this.dummyTextureView);
     const specView = viewOf(specularTex, this.dummyTextureView);
     const illumView = viewOf(emissiveTex, this.dummyBlackView || this.dummyTextureView);
+    const maskView = viewOf(tintMaskTex, this.dummyBlackView || this.dummyTextureView);
     const useClamp = Boolean(diffuseTex && diffuseTex._clampUv && this.clampSampler);
     const activeSampler = useClamp ? this.clampSampler : this.defaultSampler;
 
-    const key = `${useClamp ? 1 : 0}:${idOf(texView)}:${idOf(normView)}:${idOf(specView)}:${idOf(illumView)}`;
+    const key = `${useClamp ? 1 : 0}:${idOf(texView)}:${idOf(normView)}:${idOf(specView)}:${idOf(illumView)}:${idOf(maskView)}`;
     let bg = this.materialBindGroupCache.get(key);
     if (!bg) {
       bg = this.device.createBindGroup({
@@ -798,7 +828,8 @@ export class WebGPUBackend extends IRenderBackend {
           { binding: 1, resource: texView },
           { binding: 2, resource: normView },
           { binding: 3, resource: specView },
-          { binding: 4, resource: illumView }
+          { binding: 4, resource: illumView },
+          { binding: 5, resource: maskView }
         ]
       });
       if (this.materialBindGroupCache.size > 4096) this.materialBindGroupCache.clear();
@@ -812,15 +843,17 @@ export class WebGPUBackend extends IRenderBackend {
 
     const targetPipeline = lighting.additive
       ? this.additivePipeline
-      : (lighting.depthWrite === false ? this.transparentPipeline : this.pipeline);
+      : (lighting.depthWrite === false
+          ? this.transparentPipeline
+          : (lighting.twoSided === false && this.cullBackPipeline ? this.cullBackPipeline : this.pipeline));
     if (targetPipeline && targetPipeline !== this._activePipeline) {
       this.currentPass.setPipeline(targetPipeline);
       this._activePipeline = targetPipeline;
     }
 
-    const { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex } =
+    const { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex, tintMaskTex } =
       this._writeCommonUniforms(modelMatrix, viewProjMatrix, lighting, texture);
-    const matBg = this._getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex);
+    const matBg = this._getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex, tintMaskTex);
 
     this.currentPass.setBindGroup(0, this.uniformBindGroup, [byteOffset]);
     if (matBg !== this._lastMaterialBindGroup) {
@@ -849,9 +882,9 @@ export class WebGPUBackend extends IRenderBackend {
       this._activePipeline = targetPipeline;
     }
 
-    const { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex } =
+    const { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex, tintMaskTex } =
       this._writeCommonUniforms(null, viewProjMatrix, lighting, texture);
-    const matBg = this._getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex);
+    const matBg = this._getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex, tintMaskTex);
 
     const neededFloats = count * 16;
     const srcSlice = instanceMatrices.length === neededFloats

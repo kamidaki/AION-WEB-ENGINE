@@ -1260,7 +1260,8 @@ class AionApp {
           classId: selChar.classId ?? 1,
           visibleItems: selChar.visibleItems || [],
           animState: animMode,
-          scale: 0.01
+          scale: 0.01,
+          appearance: selChar.appearance || null
         });
         if (skinned?.ok && skinned.slots?.length > 0) {
           return { skinned };
@@ -1376,7 +1377,8 @@ class AionApp {
             classId: selChar.classId ?? 1,
             visibleItems: selChar.visibleItems || [],
             animState: AnimState.IDLE,
-            scale: 0.01
+            scale: 0.01,
+            appearance: selChar.appearance || null
           });
           if (skinned?.ok && skinned.slots?.length > 0) {
             return { skinned };

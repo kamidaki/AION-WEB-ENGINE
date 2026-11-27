@@ -92,6 +92,10 @@ uniform int uPointLightCount;
 uniform vec4 uPointLightPos[4];
 uniform vec4 uPointLightColor[4];
 uniform vec4 uTerrainDetail; // x: scaleU, y: scaleV, z: projAxis (0=Z,1=X,2=Y), w: enabled
+uniform sampler2D uTintMask;
+uniform vec4 uTintSkin;
+uniform vec4 uTintHair;
+uniform vec4 uTintDye;
 
 out vec4 fragColor;
 
@@ -134,6 +138,14 @@ void main() {
     vec3 det = texture(uEmissiveMap, detUV).rgb;
     float detFade = 1.0 - smoothstep(35.0, 140.0, length(vWorldPos - uCameraPos));
     texColor.rgb *= mix(vec3(1.0), det * 2.0, detFade);
+  }
+
+  // AION character tint: _mask.dds R = skin, G = hair, B = item dye
+  if (uTintSkin.w + uTintHair.w + uTintDye.w > 0.5) {
+    vec3 tm = texture(uTintMask, sampleUv).rgb;
+    texColor.rgb = mix(texColor.rgb, texColor.rgb * uTintSkin.rgb * 2.0, tm.r * uTintSkin.w);
+    texColor.rgb = mix(texColor.rgb, texColor.rgb * uTintHair.rgb * 2.0, tm.g * uTintHair.w);
+    texColor.rgb = mix(texColor.rgb, texColor.rgb * uTintDye.rgb * 2.0, tm.b * uTintDye.w);
   }
 
   float outAlpha = clamp(texColor.a * uOpacity, 0.0, 1.0);
@@ -379,7 +391,7 @@ export class WebGL2Backend extends IRenderBackend {
       'uTime', 'uShaderMode', 'uPointLightCount',
       'uPointLightPos[0]', 'uPointLightPos[1]', 'uPointLightPos[2]', 'uPointLightPos[3]',
       'uPointLightColor[0]', 'uPointLightColor[1]', 'uPointLightColor[2]', 'uPointLightColor[3]',
-      'uTerrainDetail'
+      'uTerrainDetail', 'uTintMask', 'uTintSkin', 'uTintHair', 'uTintDye'
     ];
     const map = {};
     for (const n of names) map[n] = gl.getUniformLocation(prog, n);
@@ -565,6 +577,20 @@ export class WebGL2Backend extends IRenderBackend {
       gl.uniform1i(uLocs.uEmissiveMap, 3);
       gl.uniform1i(uLocs.uHasEmissiveMap, (emissiveTex && !detailTex) ? 1 : 0);
       gl.uniform1f(uLocs.uEmissiveStrength, (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.85);
+    }
+    const tintMaskTex = isMatBundle ? (texture.tintMask || null) : null;
+    if (uLocs.uTintMask) {
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, tintMaskTex || this.dummyBlackTexture || this.dummyTexture);
+      gl.uniform1i(uLocs.uTintMask, 4);
+      const setTint = (loc, rgb) => {
+        if (!loc) return;
+        const on = Boolean(tintMaskTex && Array.isArray(rgb));
+        gl.uniform4f(loc, on ? rgb[0] : 0.5, on ? rgb[1] : 0.5, on ? rgb[2] : 0.5, on ? 1 : 0);
+      };
+      setTint(uLocs.uTintSkin, isMatBundle ? texture.tintSkin : null);
+      setTint(uLocs.uTintHair, isMatBundle ? texture.tintHair : null);
+      setTint(uLocs.uTintDye, isMatBundle ? texture.tintDye : null);
     }
 
     const variant = this.shaderVariantManager.getOrCreateVariant({
