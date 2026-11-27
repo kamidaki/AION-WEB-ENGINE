@@ -551,6 +551,7 @@ export class CryEngineWasmClient {
   clearPaks() {
     if (!this.module) return;
     this.module._aion_pak_clear();
+    this._cafResolveCache = null;
     this.mountedPaks = [];
     this.streamSources.clear();
   }
@@ -1019,11 +1020,15 @@ export class CryEngineWasmClient {
       (stemBase ? allDds.find((e) => e.toLowerCase().startsWith(stemBase) && e.toLowerCase().endsWith('_illum.dds')) : null) ||
       null;
 
-    const [diffuse, normal, specular, emissive] = await Promise.all([
+    // AION character tint mask (<diffuse>_mask.dds): R = skin, G = hair, B = dye area.
+    const maskPath = (diffBase && findMatch(diffBase + '_mask.dds')) || null;
+
+    const [diffuse, normal, specular, emissive, tintMask] = await Promise.all([
       diffPath ? this.loadDdsFromPakAsync(diffPath) : Promise.resolve(null),
       normPath ? this.loadDdsFromPakAsync(normPath) : Promise.resolve(null),
       specPath ? this.loadDdsFromPakAsync(specPath) : Promise.resolve(null),
-      illumPath ? this.loadDdsFromPakAsync(illumPath) : Promise.resolve(null)
+      illumPath ? this.loadDdsFromPakAsync(illumPath) : Promise.resolve(null),
+      maskPath ? this.loadDdsFromPakAsync(maskPath) : Promise.resolve(null)
     ]);
 
     return {
@@ -1031,6 +1036,7 @@ export class CryEngineWasmClient {
       normal,
       specular,
       emissive,
+      tintMask,
       shaderName: mtl.shaderName || '',
       opacity: mtl.opacity ?? 1.0,
       alphaTest: mtl.alphaTest ?? 0.0,
@@ -1153,6 +1159,9 @@ export class CryEngineWasmClient {
         s.diffuseOverride || null,
         resolvedSlotDds
       );
+      // 0x0747 mtlFlags bit 1: double-sided material. Single-sided cloth must be back-face culled or its
+      // inner faces z-fight with the outer ones (flickering armor).
+      materialBundle.twoSided = m._aion_anim_slot_get_mtl_param(s.slot, 3) > 0.5;
 
       loadedSlots.push({
         slot: s.slot,
@@ -1206,29 +1215,45 @@ export class CryEngineWasmClient {
     };
   }
 
-  async switchAnimationClipAsync(cafCandidates) {
+  /**
+   * Picks the first existing .caf among the candidates. The answer is cached per candidate list:
+   * locating paks (HTTP) and listing every mounted entry cost ~55ms, which made every idle/run switch lag.
+   * With { fetch: true } the clip bytes are also pulled into the PAK cache (used for prewarming).
+   */
+  async resolveAnimationClipAsync(cafCandidates, { fetch = false } = {}) {
     await this.init();
     const list = (Array.isArray(cafCandidates) ? cafCandidates : [cafCandidates])
       .map((s) => String(s || '').trim().replace(/\\/g, '/').toLowerCase())
       .filter(Boolean);
-    if (list.length === 0) return { ok: false };
+    if (list.length === 0) return null;
+    if (!this._cafResolveCache) this._cafResolveCache = new Map();
+    const key = list.join('|');
 
-    await this.locateAndMountMissingPaks?.(list);
-    const allCafs = this.listEntries('.caf') || [];
-    const byLower = new Map();
-    const byBase = new Map();
-    for (const c of allCafs) {
-      const low = String(c).toLowerCase();
-      byLower.set(low, c);
-      const base = low.split('/').pop();
-      if (base && !byBase.has(base)) byBase.set(base, c);
+    let chosen = this._cafResolveCache.get(key);
+    if (chosen === undefined) {
+      await this.locateAndMountMissingPaks?.(list);
+      const allCafs = this.listEntries('.caf') || [];
+      const byLower = new Map();
+      const byBase = new Map();
+      for (const c of allCafs) {
+        const low = String(c).toLowerCase();
+        byLower.set(low, c);
+        const base = low.split('/').pop();
+        if (base && !byBase.has(base)) byBase.set(base, c);
+      }
+      chosen = null;
+      for (const cand of list) {
+        chosen = byLower.get(cand) || byBase.get(cand.split('/').pop()) || null;
+        if (chosen) break;
+      }
+      this._cafResolveCache.set(key, chosen);
     }
+    if (chosen && fetch) await this.ensureEntryAvailable(chosen);
+    return chosen;
+  }
 
-    let chosen = null;
-    for (const cand of list) {
-      chosen = byLower.get(cand) || byBase.get(cand.split('/').pop());
-      if (chosen) break;
-    }
+  async switchAnimationClipAsync(cafCandidates) {
+    const chosen = await this.resolveAnimationClipAsync(cafCandidates);
     if (!chosen) return { ok: false };
     return this.loadCafAnimation(chosen);
   }
@@ -1239,7 +1264,8 @@ export class CryEngineWasmClient {
     classId = 1,
     visibleItems = [],
     animState = AnimState.IDLE,
-    scale = 0.01
+    scale = 0.01,
+    appearance = null
   } = {}) {
     await this.init();
     await this.ensureClientCatalogsAsync?.();
@@ -1247,15 +1273,31 @@ export class CryEngineWasmClient {
     const meshDir = `objects/pc/${code}/mesh`;
     const skeletonPath = `${meshDir}/${code}.cgf`;
 
+    // Fixed skinned slot per body part (C++ CryAnimationRuntime holds 10). Hair has its own slot so
+    // a full armor set (torso/leg/glove/foot/shoulder) no longer pushes it out.
+    const SLOT = { body: 0, head: 1, leg: 2, hand: 3, foot: 4, shoulder: 5, hair: 6, waist: 7 };
+    const skinTint = CryEngineWasmClient.aionColorToRgb(appearance?.skinRGB);
+    const hairTint = CryEngineWasmClient.aionColorToRgb(appearance?.hairRGB);
+    const pad3 = (n) => String(Math.max(1, Number(n) || 1)).padStart(3, '0');
+
     const slotSpecs = [];
     const visList = Array.isArray(visibleItems) ? visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
-    const addResolvedPart = (pathCandidate, slotIdx, diffuseOverride = null) => {
+    const addResolvedPart = (pathCandidate, slotIdx, dyeColor = 0) => {
       if (!pathCandidate) return;
-      slotSpecs.push({ slot: slotIdx, path: pathCandidate, scale, rootOffsetY: 0.0, diffuseOverride });
+      slotSpecs.push({
+        slot: slotIdx,
+        path: pathCandidate,
+        scale,
+        rootOffsetY: 0.0,
+        diffuseOverride: null,
+        tint: { skin: skinTint, hair: hairTint, dye: CryEngineWasmClient.aionColorToRgb(dyeColor) }
+      });
     };
 
-    addResolvedPart(`${meshDir}/${code}001_head.cgf`, 1);
-    let equipSlotIdx = 2;
+    addResolvedPart(`${meshDir}/${code}${pad3(appearance?.face)}_head.cgf`, SLOT.head);
+    addResolvedPart(`${meshDir}/${code}001_head.cgf`, SLOT.head);
+    addResolvedPart(`${meshDir}/${code}${pad3(appearance?.hair)}_hair.cgf`, SLOT.hair);
+    addResolvedPart(`${meshDir}/${code}001_hair.cgf`, SLOT.hair);
     for (const vis of visList) {
       const itemDef = this.lookupItemById?.(vis.itemId);
       const eqSlot = String(itemDef?.equipmentSlots || '').toLowerCase();
@@ -1267,16 +1309,20 @@ export class CryEngineWasmClient {
       const fullPath = cleanM.includes('/')
         ? `${cleanM}.cgf`
         : `${meshDir}/${cleanM.startsWith(code) ? cleanM : code + cleanM}.cgf`;
-      const targetSlot = /torso|body/.test(eqSlot) ? 0 : (equipSlotIdx < 5 ? equipSlotIdx++ : 5);
-      addResolvedPart(fullPath, targetSlot);
+      const targetSlot = /torso|body/.test(eqSlot) ? SLOT.body
+        : /leg/.test(eqSlot) ? SLOT.leg
+        : /glove/.test(eqSlot) ? SLOT.hand
+        : /foot/.test(eqSlot) ? SLOT.foot
+        : /shoulder/.test(eqSlot) ? SLOT.shoulder
+        : SLOT.waist;
+      addResolvedPart(fullPath, targetSlot, vis.color);
     }
 
     const fallbackStarter = [
-      { slot: 0, paths: [`${meshDir}/${code}ch_a001_body.cgf`] },
-      { slot: 2, paths: [`${meshDir}/${code}ch_a001a_leg.cgf`, `${meshDir}/${code}ch_a001_leg.cgf`] },
-      { slot: 3, paths: [`${meshDir}/${code}ch_a001a_hand.cgf`, `${meshDir}/${code}ch_a001_hand.cgf`] },
-      { slot: 4, paths: [`${meshDir}/${code}ch_a001_foot.cgf`] },
-      { slot: 5, paths: [`${meshDir}/${code}001_hair.cgf`] }
+      { slot: SLOT.body, paths: [`${meshDir}/${code}ch_a001_body.cgf`] },
+      { slot: SLOT.leg, paths: [`${meshDir}/${code}ch_a001a_leg.cgf`, `${meshDir}/${code}ch_a001_leg.cgf`] },
+      { slot: SLOT.hand, paths: [`${meshDir}/${code}ch_a001a_hand.cgf`, `${meshDir}/${code}ch_a001_hand.cgf`] },
+      { slot: SLOT.foot, paths: [`${meshDir}/${code}ch_a001_foot.cgf`] }
     ];
     for (const fb of fallbackStarter) {
       if (!slotSpecs.some((s) => s.slot === fb.slot)) {
@@ -1318,6 +1364,13 @@ export class CryEngineWasmClient {
     });
     if (!animRes || !animRes.slots?.length) {
       return { ok: false, code, slots: [] };
+    }
+    for (const sl of animRes.slots) {
+      const spec = dedupSlots.find((s) => s.slot === sl.slot);
+      if (!sl.materialBundle) continue;
+      sl.materialBundle.tint = spec?.tint || null;
+      // Character DXT1 textures use 1-bit alpha for cut-outs (hair strands, fringes); opaque texels are 255.
+      sl.materialBundle.alphaTest = Math.max(Number(sl.materialBundle.alphaTest) || 0, 0.5);
     }
     return {
       ok: true,
@@ -1459,6 +1512,17 @@ export class CryEngineWasmClient {
       hitNormal: [m._aion_phys_get_hit_vec(3), m._aion_phys_get_hit_vec(4), m._aion_phys_get_hit_vec(5)],
       label: m.UTF8ToString(m._aion_phys_get_hit_label())
     };
+  }
+
+  /**
+   * AION appearance / dye colors are 0x00RRGGBB ints (skinRGB, hairRGB, item color); the emulator builds
+   * dyes with Integer.parseInt("1f87f5", 16) for "Dye: Blue". 0 means "no color".
+   * Returns [r, g, b] in 0..1 or null.
+   */
+  static aionColorToRgb(value) {
+    const v = Number(value) >>> 0;
+    if (!v || (v & 0xFFFFFF) === 0) return null;
+    return [((v >>> 16) & 0xFF) / 255, ((v >>> 8) & 0xFF) / 255, (v & 0xFF) / 255];
   }
 
   static sampleHeightFromTerrainMesh(terrain, wx, wz) {

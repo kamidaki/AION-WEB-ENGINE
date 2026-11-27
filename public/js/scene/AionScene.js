@@ -1575,6 +1575,8 @@ export class AionScene {
           vertices: sl.vertices,
           indices: sl.indices,
           materialDescs: sl.materialBundle || null,
+          alphaTest: sl.materialBundle?.alphaTest ?? 0.0,
+          twoSided: sl.materialBundle?.twoSided !== false,
           specLevel: sl.materialBundle?.specLevel ?? 0.38,
           specShininess: sl.materialBundle?.specShininess ?? 42.0,
           selfIllum: sl.materialBundle?.selfIllum ?? 0.0,
@@ -1604,6 +1606,10 @@ export class AionScene {
         activeCafPath: animationSystem.activeCaf || '',
         durationSec: animationSystem.duration || 5.0
       });
+      if (!this._wasmLockedStatePose) {
+        // Fetch idle/run/combat clips now so the first movement does not wait on the network.
+        this.animationController?.prewarm?.();
+      }
     }
 
     if (!this.vfxSystem) {
@@ -1786,10 +1792,15 @@ export class AionScene {
     let totalVerts = 0;
     const texGpuCache = new WeakMap();
     const meshGpuCache = new WeakMap();
-    const uploadTex = (desc) => {
+    // withMips: the WASM DDS decoder only hands over mip 0, so fine detail sparkles/flickers as a model
+    // animates or the camera moves. For characters, upload the RGBA8 copy with a full mip chain instead.
+    const uploadTex = (desc, withMips = false) => {
       if (!desc || typeof this.backend.createRawTexture !== 'function') return null;
       if (texGpuCache.has(desc)) return texGpuCache.get(desc);
-      const gpuTex = this.backend.createRawTexture(desc);
+      const useMips = withMips && desc.rgbaData && desc.width > 4 && desc.height > 4;
+      const gpuTex = this.backend.createRawTexture(useMips
+        ? { width: desc.width, height: desc.height, rgbaData: desc.rgbaData, clamp: desc.clamp, generateMips: true }
+        : desc);
       texGpuCache.set(desc, gpuTex);
       return gpuTex;
     };
@@ -1814,10 +1825,14 @@ export class AionScene {
             totalVerts += item.gpuMesh.vertexCount;
           }
           const md = item.materialDescs || {};
-          const diffuse = uploadTex(md.diffuse || item.textureDesc);
-          const normal = uploadTex(md.normal);
-          const specular = uploadTex(md.specular);
-          const emissive = uploadTex(md.emissive);
+          const mips = Boolean(item.isSkinned);
+          const diffuse = uploadTex(md.diffuse || item.textureDesc, mips);
+          const normal = uploadTex(md.normal, mips);
+          const specular = uploadTex(md.specular, mips);
+          const emissive = uploadTex(md.emissive, mips);
+          // Character tint: <diffuse>_mask.dds (R skin, G hair, B dye) + appearance/dye colors
+          const tint = md.tint || null;
+          const tintMask = (tint && (tint.skin || tint.hair || tint.dye)) ? uploadTex(md.tintMask, mips) : null;
           item.gpuTexture = diffuse;
           item.gpuMaterial = (diffuse || normal || specular || emissive)
             ? {
@@ -1825,6 +1840,10 @@ export class AionScene {
                 normal,
                 specular,
                 emissive,
+                tintMask,
+                tintSkin: tintMask ? tint.skin : null,
+                tintHair: tintMask ? tint.hair : null,
+                tintDye: tintMask ? tint.dye : null,
                 normalStrength: item.isTerrain ? 0.5 : 0.9,
                 emissiveStrength: item.selfIllum > 0 ? item.selfIllum : 0.75
               }
@@ -2348,6 +2367,8 @@ export class AionScene {
               additive: Boolean(item.additive),
               alphaTest: Number(item.alphaTest || 0.0),
               opacity: Number.isFinite(item.opacity) ? item.opacity : 1.0,
+              // only skinned character parts carry a reliable flag; everything else stays double-sided
+              twoSided: item.isSkinned ? item.twoSided !== false : true,
               shaderName: item.materialDescs?.shaderName || item.shaderName || 'Illum',
               hasTexture: item.gpuTexture ? 1.0 : 0.0
             },

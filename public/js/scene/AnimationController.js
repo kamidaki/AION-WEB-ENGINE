@@ -46,35 +46,49 @@ export function resolvePcCode(race = 0, gender = 1) {
   return `${racePrefix}${genderChar}`;
 }
 
+// Peaceful idle clips only exist for four archetypes (<code>_nidle_<archetype>_001_loop.caf); newer classes
+// borrow the closest one. Elyos (lf/lm) also ship a generic <code>_nidle_001_loop.caf, Asmodians (df/dm) do not.
+const IDLE_ARCHETYPE = {
+  warrior: 'warrior', scout: 'scout', mage: 'mage', cleric: 'cleric',
+  monk: 'warrior', striker: 'warrior', gunner: 'scout', bard: 'mage', lumines: 'cleric'
+};
+
 export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, classId = 1) {
   const c = String(code || 'lf').toLowerCase();
   const st = String(animState || AnimState.IDLE).toUpperCase();
   const clsGroup = CLASS_CREATE_ANIM_GROUP[Number(classId)] || 'warrior';
+  const idleGroup = IDLE_ARCHETYPE[clsGroup] || 'warrior';
   const baseDir = `objects/pc/${c}/animation`;
+  const peacefulIdle = [
+    `${baseDir}/${c}_nidle_${idleGroup}_001_loop.caf`,
+    `${baseDir}/${c}_nidle_001_loop.caf`,
+    `${baseDir}/${c}_nidle_warrior_001_loop.caf`
+  ];
 
   if (st === AnimState.CREATE_IDLE || st === AnimState.LOBBY_IDLE) {
     return [
       `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`,
       `${baseDir}/${c}_nidle_${clsGroup}_lobby_001_loop.caf`,
+      `${baseDir}/${c}_nidle_${idleGroup}_lobby_001_loop.caf`,
       `${baseDir}/${c}_nidle_warrior_create_001_loop.caf`,
-      `${baseDir}/${c}_nidle_001_loop.caf`,
-      `${baseDir}/${c}_cidle_1hand_001_loop.caf`
+      ...peacefulIdle
     ];
   }
   if (st === AnimState.RUN || st === AnimState.WALK) {
+    // _nrun_001 is the normal out-of-combat run; _nrun_fast is the sprint variant.
     return [
+      `${baseDir}/${c}_nrun_001_loop.caf`,
       `${baseDir}/${c}_nrun_fast_001_loop.caf`,
       `${baseDir}/${c}_crun_1hand_001_loop.caf`,
-      `${baseDir}/${c}_crun_2hand_001_loop.caf`,
       `${baseDir}/${c}_crun_hth_001_loop.caf`,
-      `${baseDir}/${c}_nidle_001_loop.caf`
+      ...peacefulIdle
     ];
   }
   if (st === AnimState.COMBAT_IDLE) {
     return [
       `${baseDir}/${c}_cidle_1hand_001_loop.caf`,
       `${baseDir}/${c}_cidle_2hand_001_loop.caf`,
-      `${baseDir}/${c}_nidle_001_loop.caf`
+      ...peacefulIdle
     ];
   }
   if (st === AnimState.ATTACK) {
@@ -92,7 +106,7 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
     ];
   }
   return [
-    `${baseDir}/${c}_nidle_001_loop.caf`,
+    ...peacefulIdle,
     `${baseDir}/${c}_cidle_1hand_001_loop.caf`,
     `${baseDir}/${c}_nidle_warrior_create_001_loop.caf`
   ];
@@ -166,6 +180,19 @@ export class AnimationController {
       if (token === this._switchToken) {
         this.switching = false;
       }
+    }
+  }
+
+  /**
+   * Resolves and downloads the clips of the given states ahead of time so later setState() calls only
+   * parse an already-cached .caf (a few ms) instead of locating/listing/fetching it on the first switch.
+   */
+  async prewarm(states = [AnimState.IDLE, AnimState.RUN, AnimState.COMBAT_IDLE]) {
+    if (!this.wasmClient || typeof this.wasmClient.resolveAnimationClipAsync !== 'function') return;
+    for (const st of states) {
+      try {
+        await this.wasmClient.resolveAnimationClipAsync(resolvePcCafCandidates(this.code, st, this.classId), { fetch: true });
+      } catch {}
     }
   }
 

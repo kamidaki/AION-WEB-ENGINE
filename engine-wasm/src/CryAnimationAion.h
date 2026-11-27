@@ -88,7 +88,8 @@ private:
   std::vector<float> m_initPoseFlat;     // 12 * N
   std::vector<float> m_globalBones44;    // 16 * N (row-major Matrix44 matching CrySkinFull::skin)
   LoadedCafAnimation m_activeCaf;
-  SkinnedCharacterSlot m_slots[6];
+  static constexpr int kMaxSlots = 10; // body, head, leg, hand, foot, shoulder, hair + spare
+  SkinnedCharacterSlot m_slots[kMaxSlots];
 };
 
 CryAnimationRuntime& GetGlobalAnimationRuntime();

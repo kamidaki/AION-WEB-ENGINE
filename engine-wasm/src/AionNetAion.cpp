@@ -1053,7 +1053,17 @@ bool NetGameDecryptServerPacket(const uint8_t* bodyData, size_t bodyLen) {
       uint32_t gender = r.ReadU32();
       uint32_t race = r.ReadU32();
       uint32_t classId = r.ReadU32();
-      r.Skip(76); // appearance
+      // PlayerAppearance (76B, AbstractPlayerInfoPacket.writePlayerInfo): voice, skin/hair/eye/lip RGB,
+      // face (C), hair (H), 49 face/body sliders (C), height (F)
+      r.Skip(4); // voice
+      const uint32_t skinRGB = r.ReadU32();
+      const uint32_t hairRGB = r.ReadU32();
+      const uint32_t eyeRGB = r.ReadU32();
+      const uint32_t lipRGB = r.ReadU32();
+      const uint32_t face = r.ReadU8();
+      const uint32_t hair = r.ReadU16();
+      r.Skip(49);
+      const float height = r.ReadF32();
       r.Skip(4);  // raceSex
       uint32_t mapId = r.ReadU32();
       float cx = r.ReadF32(), cy = r.ReadF32(), cz = r.ReadF32();
@@ -1091,6 +1101,13 @@ bool NetGameDecryptServerPacket(const uint8_t* bodyData, size_t bodyLen) {
       );
       out += row;
       AppendJsonStr(out, charName);
+      char app[200];
+      std::snprintf(
+        app, sizeof(app),
+        ",\"appearance\":{\"skinRGB\":%u,\"hairRGB\":%u,\"eyeRGB\":%u,\"lipRGB\":%u,\"face\":%u,\"hair\":%u,\"height\":%.4f}",
+        skinRGB, hairRGB, eyeRGB, lipRGB, face, hair, height
+      );
+      out += app;
       AppendVisibleItemsJson(out, visItems);
       out.push_back('}');
     }
