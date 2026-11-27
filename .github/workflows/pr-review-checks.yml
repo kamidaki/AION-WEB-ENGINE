@@ -63,7 +63,7 @@ jobs:
 
       - name: Enviar Relatorio de Analise (Artefato)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pr-review-report
           path: ${{ runner.temp }}/pr-review-report.json
