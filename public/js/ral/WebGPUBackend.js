@@ -1,6 +1,6 @@
 // public/js/ral/WebGPUBackend.js
-// Native WebGPU Backend with High-Fidelity CryEngine Lighting, Anisotropic Filtering,
-// ACES Filmic Tone Mapping, sRGB Gamma Correction, and Zero-Allocation Draw Loop
+// Native WebGPU Backend with High-Fidelity CryEngine Lighting, Hardware GPU Instancing,
+// Dynamic Uniform Ring-Buffer, Material BindGroup Caching, ACES Filmic Tone Mapping & sRGB Gamma.
 
 import { IRenderBackend, BackendType } from './RAL.js';
 
@@ -19,16 +19,23 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-@group(0) @binding(1) var s_sampler: sampler;
-@group(0) @binding(2) var t_diffuse: texture_2d<f32>;
-@group(0) @binding(3) var t_normal: texture_2d<f32>;
-@group(0) @binding(4) var t_specular: texture_2d<f32>;
-@group(0) @binding(5) var t_emissive: texture_2d<f32>;
+@group(1) @binding(0) var s_sampler: sampler;
+@group(1) @binding(1) var t_diffuse: texture_2d<f32>;
+@group(1) @binding(2) var t_normal: texture_2d<f32>;
+@group(1) @binding(3) var t_specular: texture_2d<f32>;
+@group(1) @binding(4) var t_emissive: texture_2d<f32>;
 
 struct VertexInput {
   @location(0) position: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) uv: vec2<f32>
+};
+
+struct InstanceInput {
+  @location(3) instCol0: vec4<f32>,
+  @location(4) instCol1: vec4<f32>,
+  @location(5) instCol2: vec4<f32>,
+  @location(6) instCol3: vec4<f32>
 };
 
 struct VertexOutput {
@@ -58,9 +65,20 @@ fn vs_main(in: VertexInput) -> VertexOutput {
   return out;
 }
 
+@vertex
+fn vs_instanced(in: VertexInput, inst: InstanceInput) -> VertexOutput {
+  var out: VertexOutput;
+  let instModel = mat4x4<f32>(inst.instCol0, inst.instCol1, inst.instCol2, inst.instCol3);
+  let worldPos4 = instModel * vec4<f32>(in.position, 1.0);
+  out.clipPosition = u.viewProjMatrix * worldPos4;
+  out.worldPos = worldPos4.xyz;
+  out.worldNormal = normalize((instModel * vec4<f32>(in.normal, 0.0)).xyz);
+  out.uv = in.uv;
+  return out;
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-  // Micro-surface normal detail + optional tangent-space _ddn.dds normal mapping via screen-space cotangent frame
   let dPdx = dpdx(in.worldPos);
   let dPdy = dpdy(in.worldPos);
   let dUVdx = dpdx(in.uv);
@@ -78,10 +96,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let specSample = textureSample(t_specular, s_sampler, in.uv).rgb;
   let illumSample = textureSample(t_emissive, s_sampler, in.uv).rgb;
 
-  if (u.params.y > 1.5) {
-    return vec4<f32>(texColor.rgb, 1.0);
-  }
-
   let outAlpha = clamp(texColor.a * u.sunColor.w, 0.0, 1.0);
   if (u.ambientColor.w > 0.0 && outAlpha < u.ambientColor.w) {
     discard;
@@ -92,7 +106,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let fogFactor = mix(1.0, clamp(exp(-dist * u.params.x), 0.0, 1.0), fogMixWeight);
   let fogLinear = pow(max(u.fogColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
 
-  // Unlit CryEngine NoLight / SkyBox / SkyDome / Billboard mode
   if (u.materialParams.w > 0.5) {
     let baseUnlitLinear = pow(max(texColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)) * max(u.materialFlags.w, 1.0);
     let glowBoost = 1.0 + max(u.materialParams.z, 0.0) * 0.25;
@@ -121,23 +134,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let V = normalize(u.cameraPos.xyz - in.worldPos);
   let H = normalize(L + V);
 
-  // Convert sRGB texture sample to linear space for physically consistent lighting
   let baseLinear = pow(max(texColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)) * max(u.materialFlags.w, 1.0);
 
-  // CryEngine 1 Outdoor Half-Lambert Wrap Diffuse + Self-Shadowing Slope Attenuation
   let rawNdotL = dot(N, L);
   let wrapNdotL = max(0.18, rawNdotL * 0.78 + 0.22);
   let shadowFactor = smoothstep(-0.15, 0.25, rawNdotL) * 0.75 + 0.25;
   let diffuse = u.sunColor.rgb * wrapNdotL * shadowFactor;
 
-  // Hemisphere Sky/Ground Ambient Occlusion
   let hemiFactor = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
   let groundBounce = u.ambientColor.rgb * 0.55;
   let skyAmbient = u.ambientColor.rgb * 1.15;
   let aoFactor = clamp(0.72 + 0.28 * N.y, 0.45, 1.0);
   let ambient = mix(groundBounce, skyAmbient, hemiFactor) * aoFactor;
 
-  // Blinn-Phong Specular Reflection + optional _sp.dds Specular Map Modulation
   var specStrength = max(u.params.z, 0.22);
   if (u.materialFlags.y > 0.5) {
     let specLuma = dot(specSample, vec3<f32>(0.299, 0.587, 0.114));
@@ -153,11 +162,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   }
 
   var litLinear = (ambient + diffuse) * baseLinear + specular * 0.35 + emissive;
-
-  // CryEngine Atmospheric Distance & Height Fog
   litLinear = mix(fogLinear, litLinear, fogFactor);
 
-  // ACES Filmic Tone Mapping + Gamma Correction back to sRGB
   let mapped = acesToneMap(litLinear * 1.15);
   let invGamma = 1.0 / max(u.cameraPos.w, 2.2);
   let finalSrgb = pow(mapped, vec3<f32>(invGamma));
@@ -166,8 +172,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 `;
 
-const MAX_DRAWS_PER_FRAME = 256;
 const UNIFORM_STRIDE = 256;
+const INITIAL_DRAW_CAPACITY = 2048;
+const INITIAL_INSTANCE_MATRICES = 16384;
 
 export class WebGPUBackend extends IRenderBackend {
   constructor(canvas) {
@@ -177,14 +184,33 @@ export class WebGPUBackend extends IRenderBackend {
     this.device = null;
     this.adapter = null;
     this.pipeline = null;
+    this.transparentPipeline = null;
+    this.additivePipeline = null;
+    this.instancedPipeline = null;
+    this.instancedTransparentPipeline = null;
+    this.instancedAdditivePipeline = null;
+    this.uniformBgl = null;
+    this.materialBgl = null;
+    this.pipelineLayout = null;
     this.depthTexture = null;
     this.depthView = null;
     this.defaultSampler = null;
+    this.clampSampler = null;
     this.dummyTexture = null;
     this.dummyTextureView = null;
     this.uniformBuffer = null;
+    this.uniformBindGroup = null;
+    this.maxDrawsCapacity = INITIAL_DRAW_CAPACITY;
+    this._growUniformsNextFrame = false;
     this.uniformStaging = new Float32Array(64);
-    this.bindGroupCache = new WeakMap();
+    this.instanceBuffer = null;
+    this.instanceCapacityMatrices = INITIAL_INSTANCE_MATRICES;
+    this.instanceOffsetFloats = 0;
+    this._growInstancesNextFrame = false;
+    this._transientBuffers = [];
+    this.materialBindGroupCache = new Map();
+    this._nextTexViewId = 1;
+    this._texViewIds = new WeakMap();
     this.drawSlotIndex = 0;
     this.currentPass = null;
     this.commandEncoder = null;
@@ -280,10 +306,37 @@ export class WebGPUBackend extends IRenderBackend {
       maxAnisotropy: 16
     });
 
-    // Ring buffer of 256-byte aligned uniform slots so multiple draws in one frame never overwrite each other
+    this._allocateUniformRingBuffer(this.maxDrawsCapacity);
+    this._allocateInstanceBuffer(this.instanceCapacityMatrices);
+  }
+
+  _allocateUniformRingBuffer(capacity) {
+    if (this.uniformBuffer) {
+      try { this.uniformBuffer.destroy(); } catch {}
+    }
+    this.maxDrawsCapacity = capacity;
     this.uniformBuffer = this.device.createBuffer({
-      size: UNIFORM_STRIDE * MAX_DRAWS_PER_FRAME,
+      size: UNIFORM_STRIDE * this.maxDrawsCapacity,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    });
+    if (this.uniformBgl) {
+      this.uniformBindGroup = this.device.createBindGroup({
+        layout: this.uniformBgl,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniformBuffer, offset: 0, size: UNIFORM_STRIDE } }
+        ]
+      });
+    }
+  }
+
+  _allocateInstanceBuffer(matrixCount) {
+    if (this.instanceBuffer) {
+      try { this.instanceBuffer.destroy(); } catch {}
+    }
+    this.instanceCapacityMatrices = matrixCount;
+    this.instanceBuffer = this.device.createBuffer({
+      size: matrixCount * 64,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
     });
   }
 
@@ -308,82 +361,76 @@ export class WebGPUBackend extends IRenderBackend {
 
   _createPipeline() {
     const shaderModule = this.device.createShaderModule({ code: WGSL_SHADER });
-    const baseDesc = {
-      layout: 'auto',
-      vertex: {
-        module: shaderModule,
-        entryPoint: 'vs_main',
-        buffers: [
-          {
-            arrayStride: 32,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'float32x3' },
-              { shaderLocation: 1, offset: 12, format: 'float32x3' },
-              { shaderLocation: 2, offset: 24, format: 'float32x2' }
-            ]
-          }
-        ]
-      },
-      fragment: {
-        module: shaderModule,
-        entryPoint: 'fs_main',
-        targets: [{
-          format: this.format,
-          blend: {
-            color: {
-              srcFactor: 'src-alpha',
-              dstFactor: 'one-minus-src-alpha',
-              operation: 'add'
-            },
-            alpha: {
-              srcFactor: 'one',
-              dstFactor: 'one-minus-src-alpha',
-              operation: 'add'
-            }
-          }
-        }]
-      },
-      primitive: {
-        topology: 'triangle-list',
-        cullMode: 'none'
-      }
+
+    this.uniformBgl = this.device.createBindGroupLayout({
+      entries: [{
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: UNIFORM_STRIDE }
+      }]
+    });
+    this.materialBgl = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } }
+      ]
+    });
+    this.pipelineLayout = this.device.createPipelineLayout({
+      bindGroupLayouts: [this.uniformBgl, this.materialBgl]
+    });
+
+    const vertexLayout = {
+      arrayStride: 32,
+      stepMode: 'vertex',
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: 'float32x3' },
+        { shaderLocation: 1, offset: 12, format: 'float32x3' },
+        { shaderLocation: 2, offset: 24, format: 'float32x2' }
+      ]
+    };
+    const instanceLayout = {
+      arrayStride: 64,
+      stepMode: 'instance',
+      attributes: [
+        { shaderLocation: 3, offset: 0, format: 'float32x4' },
+        { shaderLocation: 4, offset: 16, format: 'float32x4' },
+        { shaderLocation: 5, offset: 32, format: 'float32x4' },
+        { shaderLocation: 6, offset: 48, format: 'float32x4' }
+      ]
     };
 
-    this.pipeline = this.device.createRenderPipeline({
-      ...baseDesc,
-      depthStencil: {
-        depthWriteEnabled: true,
-        depthCompare: 'less-equal',
-        format: 'depth24plus'
-      }
-    });
+    const alphaBlend = {
+      color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+      alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
+    };
+    const additiveBlend = {
+      color: { srcFactor: 'src-alpha', dstFactor: 'one', operation: 'add' },
+      alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }
+    };
 
-    this.transparentPipeline = this.device.createRenderPipeline({
-      ...baseDesc,
-      depthStencil: {
-        depthWriteEnabled: false,
-        depthCompare: 'less-equal',
-        format: 'depth24plus'
-      }
-    });
-    this.additivePipeline = this.device.createRenderPipeline({
-      ...baseDesc,
-      fragment: {
-        ...baseDesc.fragment,
-        targets: baseDesc.fragment.targets.map((t) => ({
-          ...t,
-          blend: {
-            color: { srcFactor: 'src-alpha', dstFactor: 'one', operation: 'add' },
-            alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }
-          }
-        }))
-      },
-      depthStencil: {
-        depthWriteEnabled: false,
-        depthCompare: 'less-equal',
-        format: 'depth24plus'
-      }
-    });
+    const buildPipeline = ({ entryPoint, buffers, blend, depthWrite, cullMode = 'none' }) =>
+      this.device.createRenderPipeline({
+        layout: this.pipelineLayout,
+        vertex: { module: shaderModule, entryPoint, buffers },
+        fragment: {
+          module: shaderModule,
+          entryPoint: 'fs_main',
+          targets: [{ format: this.format, blend }]
+        },
+        primitive: { topology: 'triangle-list', cullMode },
+        depthStencil: { depthWriteEnabled: depthWrite, depthCompare: 'less-equal', format: 'depth24plus' }
+      });
+
+    this.pipeline = buildPipeline({ entryPoint: 'vs_main', buffers: [vertexLayout], blend: alphaBlend, depthWrite: true });
+    this.transparentPipeline = buildPipeline({ entryPoint: 'vs_main', buffers: [vertexLayout], blend: alphaBlend, depthWrite: false });
+    this.additivePipeline = buildPipeline({ entryPoint: 'vs_main', buffers: [vertexLayout], blend: additiveBlend, depthWrite: false });
+
+    this.instancedPipeline = buildPipeline({ entryPoint: 'vs_instanced', buffers: [vertexLayout, instanceLayout], blend: alphaBlend, depthWrite: true });
+    this.instancedTransparentPipeline = buildPipeline({ entryPoint: 'vs_instanced', buffers: [vertexLayout, instanceLayout], blend: alphaBlend, depthWrite: false });
+    this.instancedAdditivePipeline = buildPipeline({ entryPoint: 'vs_instanced', buffers: [vertexLayout, instanceLayout], blend: additiveBlend, depthWrite: false });
   }
 
   _createDummyTexture() {
@@ -409,7 +456,7 @@ export class WebGPUBackend extends IRenderBackend {
     this.dummyBlackView = this.dummyBlackTexture.createView();
   }
 
-  createBuffer(type, data, usage) {
+  createBuffer(type, data, _usage) {
     let gpuUsage = GPUBufferUsage.COPY_DST;
     if (type === 'vertex') gpuUsage |= GPUBufferUsage.VERTEX;
     if (type === 'index') gpuUsage |= GPUBufferUsage.INDEX;
@@ -436,6 +483,21 @@ export class WebGPUBackend extends IRenderBackend {
     this.device.queue.writeBuffer(buffer, offsetBytes, data);
   }
 
+  deleteBuffer(bufOrMesh) {
+    if (!bufOrMesh) return;
+    const destroyOne = (b) => {
+      if (b && typeof b.destroy === 'function') {
+        try { b.destroy(); } catch {}
+      }
+    };
+    if (typeof bufOrMesh.destroy === 'function') {
+      destroyOne(bufOrMesh);
+    } else {
+      destroyOne(bufOrMesh.gpuVertexBuffer);
+      destroyOne(bufOrMesh.gpuIndexBuffer);
+    }
+  }
+
   createTexture(image) {
     const texture = this.device.createTexture({
       size: [image.width, image.height, 1],
@@ -445,41 +507,15 @@ export class WebGPUBackend extends IRenderBackend {
 
     this.device.queue.copyExternalImageToTexture(
       { source: image },
-      { texture: texture },
+      { texture },
       [image.width, image.height]
     );
 
     return texture;
   }
 
-  updateLiveTexture(image) {
-    const w = image.width;
-    const h = image.height;
-    if (!this.liveTexture || this.liveTextureWidth !== w || this.liveTextureHeight !== h) {
-      if (this.liveTexture) {
-        try { this.liveTexture.destroy(); } catch {}
-      }
-      this.liveTexture = this.device.createTexture({
-        size: [w, h, 1],
-        format: 'rgba8unorm',
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
-      });
-      this.liveTexture._isLiveStream = true;
-      this.liveTextureWidth = w;
-      this.liveTextureHeight = h;
-    }
-
-    this.device.queue.copyExternalImageToTexture(
-      { source: image },
-      { texture: this.liveTexture },
-      [w, h]
-    );
-
-    return this.liveTexture;
-  }
-
   deleteTexture(texture) {
-    if (texture && texture !== this.liveTexture) {
+    if (texture) {
       try { texture.destroy(); } catch {}
     }
   }
@@ -494,7 +530,26 @@ export class WebGPUBackend extends IRenderBackend {
 
   beginFrame(clearColor = [0.05, 0.07, 0.12, 1.0]) {
     if (this.disposed || !this.device || !this.context) return;
+
+    for (const tb of this._transientBuffers) {
+      try { tb.destroy(); } catch {}
+    }
+    this._transientBuffers.length = 0;
+
+    if (this._growUniformsNextFrame) {
+      this._growUniformsNextFrame = false;
+      this._allocateUniformRingBuffer(Math.min(32768, this.maxDrawsCapacity * 2));
+    }
+    if (this._growInstancesNextFrame) {
+      this._growInstancesNextFrame = false;
+      this._allocateInstanceBuffer(Math.min(131072, this.instanceCapacityMatrices * 2));
+    }
+
     this.drawSlotIndex = 0;
+    this.instanceOffsetFloats = 0;
+    this._activePipeline = null;
+    this._lastMaterialBindGroup = null;
+
     const canvasW = Math.max(1, this.canvas.width);
     const canvasH = Math.max(1, this.canvas.height);
     if (!this.depthTexture || this.depthTexture.width !== canvasW || this.depthTexture.height !== canvasH) {
@@ -531,46 +586,35 @@ export class WebGPUBackend extends IRenderBackend {
     }
   }
 
-  drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture) {
-    if (this.disposed || !this.currentPass) return;
-
-    const targetPipeline = (lighting.additive && this.additivePipeline)
-      ? this.additivePipeline
-      : ((lighting.depthWrite === false && this.transparentPipeline)
-        ? this.transparentPipeline
-        : this.pipeline);
-    if (targetPipeline && targetPipeline !== this._activePipeline) {
-      this.currentPass.setPipeline(targetPipeline);
-      this._activePipeline = targetPipeline;
+  _writeCommonUniforms(modelMatrix, viewProjMatrix, lighting, texture) {
+    const slot = this.drawSlotIndex;
+    if (slot < this.maxDrawsCapacity) {
+      this.drawSlotIndex++;
+    } else {
+      this._growUniformsNextFrame = true;
     }
+    const clampedSlot = Math.min(slot, this.maxDrawsCapacity - 1);
+    const byteOffset = clampedSlot * UNIFORM_STRIDE;
 
-    const slot = this.drawSlotIndex < MAX_DRAWS_PER_FRAME ? this.drawSlotIndex++ : (MAX_DRAWS_PER_FRAME - 1);
-    const byteOffset = slot * UNIFORM_STRIDE;
-
-    // Reuse pre-allocated Float32Array(64) staging buffer (zero GC allocations per draw)
     const uData = this.uniformStaging;
-    uData.set(viewProjMatrix, 0); // 0..15
-    uData.set(modelMatrix, 16);   // 16..31
+    uData.set(viewProjMatrix, 0);
+    if (modelMatrix) uData.set(modelMatrix, 16);
 
-    // sunDir (w: ignoreFog)
     uData[32] = lighting.sunDir[0];
     uData[33] = lighting.sunDir[1];
     uData[34] = lighting.sunDir[2];
     uData[35] = Number(lighting.ignoreFog || 0.0);
 
-    // sunColor (w: opacity)
     uData[36] = lighting.sunColor[0];
     uData[37] = lighting.sunColor[1];
     uData[38] = lighting.sunColor[2];
     uData[39] = Number.isFinite(lighting.opacity) ? lighting.opacity : 1.0;
 
-    // ambientColor (w: alphaTest)
     uData[40] = lighting.ambientColor[0];
     uData[41] = lighting.ambientColor[1];
     uData[42] = lighting.ambientColor[2];
     uData[43] = Number(lighting.alphaTest || 0.0);
 
-    // fogColor
     uData[44] = lighting.fogColor[0];
     uData[45] = lighting.fogColor[1];
     uData[46] = lighting.fogColor[2];
@@ -586,59 +630,153 @@ export class WebGPUBackend extends IRenderBackend {
     const specularTex = isMatBundle ? (texture.specular || null) : null;
     const emissiveTex = isMatBundle ? (texture.emissive || null) : null;
 
-    // params (x: fogDensity, y: hasTexture [1=3D texture, 2=live stream], z: specularStrength, w: shininess)
     uData[48] = lighting.fogDensity;
-    uData[49] = diffuseTex ? (diffuseTex._isLiveStream ? 2.0 : 1.0) : 0.0;
+    uData[49] = diffuseTex ? 1.0 : 0.0;
     uData[50] = lighting.specularStrength ?? 0.28;
     uData[51] = lighting.shininess ?? 36.0;
 
-    // cameraPos (xyz: cameraPos, w: gamma)
     const camPos = lighting.cameraPos || [0.0, 25.0, 45.0];
     uData[52] = camPos[0];
     uData[53] = camPos[1];
     uData[54] = camPos[2];
     uData[55] = lighting.gamma ?? 2.2;
 
-    // materialParams (x: normalStrength, y: specularMapGain, z: emissiveStrength, w: unlitMode)
     uData[56] = (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85;
     uData[57] = (isMatBundle && Number.isFinite(texture.specularGain)) ? texture.specularGain : 1.8;
     uData[58] = (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : (lighting.emissiveStrength ?? 0.85);
     uData[59] = Number(lighting.unlitMode || 0.0);
 
-    // materialFlags (x: hasNormal, y: hasSpecular, z: hasEmissive, w: diffuseGain)
     uData[60] = normalTex ? 1.0 : 0.0;
     uData[61] = specularTex ? 1.0 : 0.0;
     uData[62] = emissiveTex ? 1.0 : 0.0;
     uData[63] = Number.isFinite(lighting.diffuseGain) ? lighting.diffuseGain : 1.0;
 
     this.device.queue.writeBuffer(this.uniformBuffer, byteOffset, uData);
+    return { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex };
+  }
 
+  _getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex) {
     const viewOf = (tex, fallbackView) => tex
       ? (tex._cachedView || (tex._cachedView = tex.createView()))
       : fallbackView;
+    const idOf = (v) => {
+      let id = this._texViewIds.get(v);
+      if (!id) {
+        id = this._nextTexViewId++;
+        this._texViewIds.set(v, id);
+      }
+      return id;
+    };
 
     const texView = viewOf(diffuseTex, this.dummyTextureView || this.dummyTexture.createView());
-    const normView = viewOf(normalTex, this.dummyNormalView || this.dummyTextureView || this.dummyTexture.createView());
-    const specView = viewOf(specularTex, this.dummyTextureView || this.dummyTexture.createView());
-    const illumView = viewOf(emissiveTex, this.dummyBlackView || this.dummyTextureView || this.dummyTexture.createView());
-    const activeSampler = (diffuseTex && diffuseTex._clampUv && this.clampSampler) ? this.clampSampler : this.defaultSampler;
+    const normView = viewOf(normalTex, this.dummyNormalView || this.dummyTextureView);
+    const specView = viewOf(specularTex, this.dummyTextureView);
+    const illumView = viewOf(emissiveTex, this.dummyBlackView || this.dummyTextureView);
+    const useClamp = Boolean(diffuseTex && diffuseTex._clampUv && this.clampSampler);
+    const activeSampler = useClamp ? this.clampSampler : this.defaultSampler;
 
-    const bindGroup = this.device.createBindGroup({
-      layout: (targetPipeline || this.pipeline).getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.uniformBuffer, offset: byteOffset, size: UNIFORM_STRIDE } },
-        { binding: 1, resource: activeSampler },
-        { binding: 2, resource: texView },
-        { binding: 3, resource: normView },
-        { binding: 4, resource: specView },
-        { binding: 5, resource: illumView }
-      ]
-    });
+    const key = `${useClamp ? 1 : 0}:${idOf(texView)}:${idOf(normView)}:${idOf(specView)}:${idOf(illumView)}`;
+    let bg = this.materialBindGroupCache.get(key);
+    if (!bg) {
+      bg = this.device.createBindGroup({
+        layout: this.materialBgl,
+        entries: [
+          { binding: 0, resource: activeSampler },
+          { binding: 1, resource: texView },
+          { binding: 2, resource: normView },
+          { binding: 3, resource: specView },
+          { binding: 4, resource: illumView }
+        ]
+      });
+      if (this.materialBindGroupCache.size > 4096) this.materialBindGroupCache.clear();
+      this.materialBindGroupCache.set(key, bg);
+    }
+    return bg;
+  }
 
-    this.currentPass.setBindGroup(0, bindGroup);
+  drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture, submeshRange = null) {
+    if (this.disposed || !this.currentPass || !mesh?.gpuVertexBuffer || !mesh?.gpuIndexBuffer) return;
+
+    const targetPipeline = lighting.additive
+      ? this.additivePipeline
+      : (lighting.depthWrite === false ? this.transparentPipeline : this.pipeline);
+    if (targetPipeline && targetPipeline !== this._activePipeline) {
+      this.currentPass.setPipeline(targetPipeline);
+      this._activePipeline = targetPipeline;
+    }
+
+    const { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex } =
+      this._writeCommonUniforms(modelMatrix, viewProjMatrix, lighting, texture);
+    const matBg = this._getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex);
+
+    this.currentPass.setBindGroup(0, this.uniformBindGroup, [byteOffset]);
+    if (matBg !== this._lastMaterialBindGroup) {
+      this.currentPass.setBindGroup(1, matBg);
+      this._lastMaterialBindGroup = matBg;
+    }
     this.currentPass.setVertexBuffer(0, mesh.gpuVertexBuffer);
     this.currentPass.setIndexBuffer(mesh.gpuIndexBuffer, mesh.indexType === 32 ? 'uint32' : 'uint16');
-    this.currentPass.drawIndexed(mesh.indexCount);
+
+    const firstIndex = submeshRange ? (submeshRange.firstIndex >>> 0) : 0;
+    const count = submeshRange ? (submeshRange.indexCount >>> 0) : (mesh.indexCount >>> 0);
+    if (count > 0) {
+      this.currentPass.drawIndexed(count, 1, firstIndex, 0, 0);
+    }
+  }
+
+  drawMeshInstanced(mesh, instanceMatrices, instanceCount, viewProjMatrix, lighting, texture, submeshRange = null) {
+    const count = Math.max(0, instanceCount | 0);
+    if (this.disposed || !this.currentPass || count === 0 || !mesh?.gpuVertexBuffer || !mesh?.gpuIndexBuffer) return;
+
+    const targetPipeline = lighting.additive
+      ? this.instancedAdditivePipeline
+      : (lighting.depthWrite === false ? this.instancedTransparentPipeline : this.instancedPipeline);
+    if (targetPipeline && targetPipeline !== this._activePipeline) {
+      this.currentPass.setPipeline(targetPipeline);
+      this._activePipeline = targetPipeline;
+    }
+
+    const { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex } =
+      this._writeCommonUniforms(null, viewProjMatrix, lighting, texture);
+    const matBg = this._getMaterialBindGroup(diffuseTex, normalTex, specularTex, emissiveTex);
+
+    const neededFloats = count * 16;
+    const srcSlice = instanceMatrices.length === neededFloats
+      ? instanceMatrices
+      : instanceMatrices.subarray(0, neededFloats);
+
+    let instBuf = this.instanceBuffer;
+    let instByteOffset = 0;
+    const capFloats = this.instanceCapacityMatrices * 16;
+    if (this.instanceOffsetFloats + neededFloats <= capFloats) {
+      instByteOffset = this.instanceOffsetFloats * 4;
+      this.device.queue.writeBuffer(this.instanceBuffer, instByteOffset, srcSlice);
+      this.instanceOffsetFloats += neededFloats;
+    } else {
+      this._growInstancesNextFrame = true;
+      instBuf = this.device.createBuffer({
+        size: Math.max(64, neededFloats * 4),
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+      });
+      this.device.queue.writeBuffer(instBuf, 0, srcSlice);
+      this._transientBuffers.push(instBuf);
+      instByteOffset = 0;
+    }
+
+    this.currentPass.setBindGroup(0, this.uniformBindGroup, [byteOffset]);
+    if (matBg !== this._lastMaterialBindGroup) {
+      this.currentPass.setBindGroup(1, matBg);
+      this._lastMaterialBindGroup = matBg;
+    }
+    this.currentPass.setVertexBuffer(0, mesh.gpuVertexBuffer);
+    this.currentPass.setVertexBuffer(1, instBuf, instByteOffset);
+    this.currentPass.setIndexBuffer(mesh.gpuIndexBuffer, mesh.indexType === 32 ? 'uint32' : 'uint16');
+
+    const firstIndex = submeshRange ? (submeshRange.firstIndex >>> 0) : 0;
+    const indexCount = submeshRange ? (submeshRange.indexCount >>> 0) : (mesh.indexCount >>> 0);
+    if (indexCount > 0) {
+      this.currentPass.drawIndexed(indexCount, count, firstIndex, 0, 0);
+    }
   }
 
   endFrame() {
@@ -656,25 +794,17 @@ export class WebGPUBackend extends IRenderBackend {
 
   dispose() {
     super.dispose();
-    if (this.liveTexture) {
-      try { this.liveTexture.destroy(); } catch {}
-      this.liveTexture = null;
+    this.materialBindGroupCache.clear();
+    for (const tb of this._transientBuffers) {
+      try { tb.destroy(); } catch {}
     }
-    if (this.depthTexture) {
-      this.depthTexture.destroy();
-      this.depthTexture = null;
-    }
-    if (this.uniformBuffer) {
-      this.uniformBuffer.destroy();
-      this.uniformBuffer = null;
-    }
-    if (this.dummyTexture) {
-      this.dummyTexture.destroy();
-      this.dummyTexture = null;
-    }
-    if (this.device) {
-      this.device.destroy();
-      this.device = null;
-    }
+    this._transientBuffers.length = 0;
+    if (this.depthTexture) { this.depthTexture.destroy(); this.depthTexture = null; }
+    if (this.uniformBuffer) { this.uniformBuffer.destroy(); this.uniformBuffer = null; }
+    if (this.instanceBuffer) { this.instanceBuffer.destroy(); this.instanceBuffer = null; }
+    if (this.dummyTexture) { this.dummyTexture.destroy(); this.dummyTexture = null; }
+    if (this.dummyNormalTexture) { this.dummyNormalTexture.destroy(); this.dummyNormalTexture = null; }
+    if (this.dummyBlackTexture) { this.dummyBlackTexture.destroy(); this.dummyBlackTexture = null; }
+    if (this.device) { this.device.destroy(); this.device = null; }
   }
 }

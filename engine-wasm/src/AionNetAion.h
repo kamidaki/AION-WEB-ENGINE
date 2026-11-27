@@ -39,6 +39,7 @@ uint32_t NetGameBuildCreateCharacter(
 uint32_t NetGameBuildDeleteCharacter(uint32_t objectId);
 uint32_t NetGameBuildRestoreCharacter(uint32_t objectId);
 uint32_t NetGameBuildMove(float x, float y, float z, uint8_t heading, uint8_t mask, float x2, float y2, float z2);
+uint32_t NetGameBuildTargetSelect(uint32_t targetObjectId, uint8_t selectTargetOfTarget);
 uint32_t NetGameBuildChat(uint8_t chatType, const char* utf8Message);
 uint32_t NetGameBuildPing();
 

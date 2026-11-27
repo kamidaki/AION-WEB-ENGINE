@@ -451,6 +451,35 @@ export class ClientVfsService {
 
     const wantedSet = new Set(wantedList);
     const matches = {};
+
+    // 1. Loose file override check (L10N directory first, then client root / Data) BEFORE PAKs so edited XML/cfg reflect immediately.
+    const langLower = String(activeLanguage || 'BRA').toLowerCase();
+    for (const w of wantedList) {
+      const looseCandidates = [`l10n/${langLower}/${w}`];
+      if (!w.startsWith('data/') && !w.startsWith('levels/') && !w.startsWith('l10n/')) {
+        looseCandidates.push(`l10n/${langLower}/data/${w}`);
+      }
+      looseCandidates.push(w);
+      if (!w.startsWith('data/') && !w.startsWith('levels/') && !w.startsWith('l10n/')) {
+        looseCandidates.push(`data/${w}`);
+      }
+      for (const cand of looseCandidates) {
+        const lf = this.resolveLooseFile(resolvedRoot, cand);
+        if (lf) {
+          matches[w] = {
+            loose: true,
+            key: w,
+            filename: path.posix.basename(lf.relPath),
+            relPath: lf.relPath,
+            bindRoot: '',
+            priority: 100,
+            sizeBytes: lf.sizeBytes
+          };
+          break;
+        }
+      }
+    }
+
     const prefixes = new Set();
     for (const w of wantedList) {
       const segs = w.split('/');

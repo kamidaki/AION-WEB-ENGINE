@@ -1,7 +1,7 @@
 // public/js/ui/CryUiRenderer.js
-// AION WEB ENGINE — Authentic CryEngine Binary XML (UI_Login.xml / ui_serverselect.xml)
-// Skin Atlas Decoder (preloaded <Skin>/<Preset> 1-slice & 9-slice tiled DDS sprites),
-// AIONAtreia.ttf FontFace loader, L10N String Resolver, and Interactive Auth/Dialog Controller.
+// AION WEB ENGINE — Authentic CryEngine Binary XML Interpreter & Skin/Preset Renderer
+// Single Source of Truth: UI_Preload.xml, ui_colortable.xml, UI_Login.xml, ui_serverselect.xml,
+// UI_Select.xml, UI_Create.xml, and game_hud_s2 / game_hud_s1 HUD Dialog XMLs.
 
 import { resolveEngineProfile } from '../profiles/EngineProfileRegistry.js';
 
@@ -12,14 +12,25 @@ function parseRect(str, fallback = [0, 0, 0, 0]) {
   return [parts[0], parts[1], parts[2], parts[3]];
 }
 
-function parseColorRgba(str, fallback = 'rgba(235, 242, 232, 0.96)') {
-  if (!str) return fallback;
-  const parts = String(str).split(',').map((n) => Number(n.trim()));
+function parseColorRgba(str, fallback = 'rgba(235, 242, 232, 0.96)', colorTable = null, forceByteScale = false) {
+  if (str === undefined || str === null || str === '') return fallback;
+  const raw = String(str).trim();
+  if (!raw) return fallback;
+  if (colorTable && colorTable.has(raw.toLowerCase())) {
+    return colorTable.get(raw.toLowerCase());
+  }
+  const parts = raw.split(',').map((n) => Number(n.trim()));
   if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return fallback;
-  const r = Math.round(Math.max(0, Math.min(1, parts[0])) * 255);
-  const g = Math.round(Math.max(0, Math.min(1, parts[1])) * 255);
-  const b = Math.round(Math.max(0, Math.min(1, parts[2])) * 255);
-  const a = parts.length >= 4 && Number.isFinite(parts[3]) ? Math.max(0, Math.min(1, parts[3])) : 1;
+  const isByteScale = forceByteScale || parts.some((n) => n > 1.0);
+  const norm = (v, isAlpha = false) => {
+    const f = isByteScale ? (v / 255.0) : v;
+    const clamped = Math.max(0, Math.min(1, f));
+    return isAlpha ? clamped : Math.round(clamped * 255);
+  };
+  const r = norm(parts[0]);
+  const g = norm(parts[1]);
+  const b = norm(parts[2]);
+  const a = parts.length >= 4 && Number.isFinite(parts[3]) ? norm(parts[3], true) : 1;
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
@@ -40,6 +51,7 @@ export class CryUiRenderer {
 
     this.skins = new Map();
     this.presets = new Map();
+    this.colorTable = new Map();
     this.textureCanvases = new Map();
     this.spriteDataUrls = new Map();
     this.fontLoaded = false;
@@ -51,7 +63,10 @@ export class CryUiRenderer {
     this._resizeBound = false;
     this._isSubmittingLogin = false;
     this._lastScreenTree = null;
+    this._lastScreenArgs = null;
     this._lastResizeHandler = null;
+    this._hudWidgets = null;
+    this._activeChatTab = 0;
   }
 
   tr(keyOrText) {
@@ -66,11 +81,11 @@ export class CryUiRenderer {
         if (resolvedBase && resolvedBase !== baseKey) return resolvedBase;
         if (tier === 'FULL') {
           const crowded = this.wasm.lookupString('STR_SERVER_CROWDED');
-          return (crowded && crowded !== 'STR_SERVER_CROWDED') ? crowded : 'Lotado';
+          if (crowded && crowded !== 'STR_SERVER_CROWDED') return crowded;
         }
         if (tier === 'NORMAL') {
           const freeStr = this.wasm.lookupString('STR_SERVER_FREE');
-          return (freeStr && freeStr !== 'STR_SERVER_FREE') ? freeStr : 'Normal';
+          if (freeStr && freeStr !== 'STR_SERVER_FREE') return freeStr;
         }
         return '';
       }
@@ -81,13 +96,75 @@ export class CryUiRenderer {
     return raw;
   }
 
+  _cleanDisplayText(txt) {
+    const clean = String(txt || '').trim();
+    if (!clean || /^STR_[A-Z0-9_]+$/i.test(clean)) return '';
+    return clean;
+  }
+
+  _collectColorTable(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.tag === 'color' && node.attrs?.desc && node.attrs?.value) {
+      const css = parseColorRgba(node.attrs.value, null, null, true);
+      if (css) this.colorTable.set(String(node.attrs.desc).trim().toLowerCase(), css);
+    }
+    if (Array.isArray(node.children)) {
+      for (const ch of node.children) this._collectColorTable(ch);
+    }
+  }
+
   async loadSkinCatalog() {
     if (!this.wasm?.initialized) return { skinCount: 0, presetCount: 0 };
-    const xmlEntries = this.wasm.listEntries('.xml');
-    const skinFiles = xmlEntries.filter((e) =>
+    const xmlEntries = this.wasm.listEntries('.xml') || [];
+
+    // 1. Parse official ui_colortable.xml if mounted
+    const colorEntry = xmlEntries.find((e) => /(?:^|\/)ui_colortable\.xml$/i.test(e));
+    if (colorEntry) {
+      const colorDec = await this.wasm.decodeXmlFromPakAsync(colorEntry);
+      if (colorDec?.ok && colorDec.tree) {
+        this._collectColorTable(colorDec.tree);
+      }
+    }
+
+    // 2. Follow official UI_Preload.xml <Preload name="..."/> load order first
+    const preloadEntry = xmlEntries.find((e) => /(?:^|\/)ui_preload\.xml$/i.test(e));
+    const preloadOrder = [];
+    if (preloadEntry) {
+      const pDec = await this.wasm.decodeXmlFromPakAsync(preloadEntry);
+      if (pDec?.ok && pDec.tree) {
+        const collectNames = (n) => {
+          if (!n || typeof n !== 'object') return;
+          if (/^preload$/i.test(n.tag || '') && n.attrs?.name) {
+            preloadOrder.push(String(n.attrs.name).trim().toLowerCase());
+          }
+          if (Array.isArray(n.children)) {
+            for (const c of n.children) collectNames(c);
+          }
+        };
+        collectNames(pDec.tree);
+      }
+    }
+
+    const preloadFiles = xmlEntries.filter((e) =>
       /(?:^|\/)preload\/[^/]+\.xml$/i.test(e) ||
-      /(?:^|\/)(?:v3_lobby|v4_lobby|hud_s1|hud_s2|login|ver4|ver5|version3|version4|version5)\.xml$/i.test(e)
+      /(?:^|\/)(?:v3_lobby|v4_lobby|hud_s1|hud_s2|hud_s3|login|ver4|ver5|version3|version4|version5)\.xml$/i.test(e)
     );
+    const seenFiles = new Set();
+    const ordered = [];
+
+    for (const name of preloadOrder) {
+      const matches = preloadFiles.filter((f) => {
+        const lf = f.toLowerCase();
+        return lf.endsWith(`/preload/${name}.xml`) || lf.endsWith(`/${name}.xml`) || lf === `${name}.xml`;
+      });
+      for (const m of matches) {
+        if (!seenFiles.has(m)) {
+          seenFiles.add(m);
+          ordered.push(m);
+        }
+      }
+    }
+
     const weight = (p) => {
       const l = p.toLowerCase();
       if (l.includes('version3') || l.includes('v3_lobby')) return 10;
@@ -96,13 +173,17 @@ export class CryUiRenderer {
       if (l.includes('ver5') || l.includes('version5') || l.includes('login.xml')) return 40;
       return 15;
     };
-    const ordered = skinFiles.sort((a, b) => (weight(a) - weight(b)) || a.localeCompare(b));
+    const remaining = preloadFiles
+      .filter((f) => !seenFiles.has(f))
+      .sort((a, b) => (weight(a) - weight(b)) || a.localeCompare(b));
+    ordered.push(...remaining);
+
     for (const file of ordered) {
       const dec = await this.wasm.decodeXmlFromPakAsync(file);
       if (!dec?.ok || !dec.tree) continue;
       this._indexSkinTree(dec.tree);
     }
-    return { skinCount: this.skins.size, presetCount: this.presets.size };
+    return { skinCount: this.skins.size, presetCount: this.presets.size, colorCount: this.colorTable.size };
   }
 
   _indexSkinTree(node) {
@@ -111,13 +192,18 @@ export class CryUiRenderer {
       this.skins.set(node.attrs.name, { attrs: node.attrs, children: node.children || [] });
     } else if (node.tag === 'Preset' && node.attrs?.name) {
       const states = {};
+      const statesByMain = {};
       for (const ch of (node.children || [])) {
         if (ch.tag === 'SkinRef' && ch.attrs?.name) {
-          const stKey = ch.attrs.sub_state || ch.attrs.state || 'default';
-          states[stKey] = ch.attrs.name;
+          const stKey = String(ch.attrs.sub_state || ch.attrs.state || 'default').toLowerCase();
+          const mainState = String(ch.attrs.main_state ?? ch.attrs.state ?? '0');
+          statesByMain[`${mainState}:${stKey}`] = ch.attrs.name;
+          if (mainState === '0' || !(stKey in states)) {
+            states[stKey] = ch.attrs.name;
+          }
         }
       }
-      this.presets.set(node.attrs.name, { attrs: node.attrs, states });
+      this.presets.set(node.attrs.name, { attrs: node.attrs, states, statesByMain });
     }
     if (Array.isArray(node.children)) {
       for (const c of node.children) this._indexSkinTree(c);
@@ -189,6 +275,9 @@ export class CryUiRenderer {
       if (pr?.states) {
         for (const skName of Object.values(pr.states)) addSkinTex(skName);
       }
+      if (pr?.statesByMain) {
+        for (const skName of Object.values(pr.statesByMain)) addSkinTex(skName);
+      }
     }
     if (Array.isArray(node.children)) {
       for (const ch of node.children) this._collectRequiredTexturesFromTree(ch, texSet);
@@ -218,7 +307,6 @@ export class CryUiRenderer {
     ctx.imageSmoothingEnabled = true;
 
     if (a.type === 'tiled' || a.src_middle_middle || a.src_left_middle) {
-      // 3-slice or 9-slice CryEngine UI patch composition
       const lt = parseRect(a.src_left_top);
       const mt = parseRect(a.src_middle_top);
       const rt = parseRect(a.src_right_top);
@@ -272,15 +360,13 @@ export class CryUiRenderer {
   }
 
   async prepareUiAssets(screenTree) {
-    await this.loadSkinCatalog();
+    if (this.skins.size === 0) await this.loadSkinCatalog();
     await this.ensureAtreiaFontLoaded();
     const requiredTex = this._collectRequiredTexturesFromTree(screenTree);
-    // Also preload dialog frame for native message modal
-    const dlgSkin = this.skins.get('lobby_dialog_frame');
-    if (dlgSkin?.attrs?.texture) requiredTex.add(dlgSkin.attrs.texture);
-    const okBtnSkin = this.skins.get('lobby_button_default_up');
-    if (okBtnSkin?.attrs?.texture) requiredTex.add(okBtnSkin.attrs.texture);
-
+    for (const skName of ['lobby_dialog_frame', 'lobby_button_default_up', 'v3_hud_char', 'v4_hud_char_s1']) {
+      const sk = this.skins.get(skName);
+      if (sk?.attrs?.texture) requiredTex.add(sk.attrs.texture);
+    }
     await Promise.all([...requiredTex].map((t) => this._ensureDdsTextureCanvas(t)));
     return { texturesLoaded: requiredTex.size };
   }
@@ -291,48 +377,53 @@ export class CryUiRenderer {
 
     const deco = screenTree.children.find((d) => d.attrs?.name === 'decoration_dialog');
     if (deco) {
-      const [, , refW, refH] = parseRect(deco.attrs?.frame, [0, 0, 1680, 1050]);
-      const scaleW = viewportW / Math.max(1, refW);
-      const scaleBar = Math.max(0.55, Math.min(1.25, scaleW));
-      const collectDeco = (node, offsetX = 0, offsetY = 0, vAlignParent = null) => {
-        for (const ch of (node.children || [])) {
-          if (ch.tag === 'Skin') {
-            results.push({
-              kind: 'skin',
-              skin: ch.attrs?.name,
-              x: offsetX * scaleBar,
-              y: offsetY,
-              w: (node.attrs?.frame ? parseRect(node.attrs.frame)[2] : 0) * scaleBar,
-              h: (node.attrs?.frame ? parseRect(node.attrs.frame)[3] : 0) * scaleBar,
-              vAlign: vAlignParent || node.attrs?.v_pos_align || 'top'
-            });
-            continue;
+      const decoFlags = String(deco.attrs?.flag || '').toLowerCase();
+      if (!decoFlags.includes('not_visible')) {
+        const [, , refW, refH] = parseRect(deco.attrs?.frame, [0, 0, 1680, 1050]);
+        const scaleW = viewportW / Math.max(1, refW);
+        const scaleBar = Math.max(0.55, Math.min(1.25, scaleW));
+        const collectDeco = (node, offsetX = 0, offsetY = 0, vAlignParent = null) => {
+          for (const ch of (node.children || [])) {
+            if (ch.tag === 'Skin') {
+              results.push({
+                kind: 'skin',
+                skin: ch.attrs?.name,
+                x: offsetX * scaleBar,
+                y: offsetY,
+                w: (node.attrs?.frame ? parseRect(node.attrs.frame)[2] : 0) * scaleBar,
+                h: (node.attrs?.frame ? parseRect(node.attrs.frame)[3] : 0) * scaleBar,
+                vAlign: vAlignParent || node.attrs?.v_pos_align || 'top'
+              });
+              continue;
+            }
+            const chFlags = String(ch.attrs?.flag || '').toLowerCase();
+            if (chFlags.includes('not_visible')) continue;
+            const [fx, fy, fw, fh] = parseRect(ch.attrs?.frame);
+            const vAlign = ch.attrs?.v_pos_align || vAlignParent || 'top';
+            let baseY = offsetY + fy * scaleBar;
+            if (vAlign === 'bottom' && ch.attrs?.v_pos_align === 'bottom') {
+              baseY = viewportH - (refH - fy) * scaleBar;
+            }
+            const childHasSkins = (ch.children || []).some((gc) => gc.tag === 'Skin');
+            if (childHasSkins) {
+              const sk = ch.children.find((gc) => gc.tag === 'Skin');
+              const xCentered = (viewportW - refW * scaleBar) * 0.5 + (offsetX + fx) * scaleBar;
+              results.push({
+                kind: 'skin',
+                skin: sk.attrs?.name,
+                x: xCentered,
+                y: baseY,
+                w: fw * scaleBar,
+                h: fh * scaleBar,
+                vAlign
+              });
+            } else {
+              collectDeco(ch, offsetX + fx, baseY, vAlign);
+            }
           }
-          const [fx, fy, fw, fh] = parseRect(ch.attrs?.frame);
-          const vAlign = ch.attrs?.v_pos_align || vAlignParent || 'top';
-          let baseY = offsetY + fy * scaleBar;
-          if (vAlign === 'bottom' && ch.attrs?.v_pos_align === 'bottom') {
-            baseY = viewportH - (refH - fy) * scaleBar;
-          }
-          const childHasSkins = (ch.children || []).some((gc) => gc.tag === 'Skin');
-          if (childHasSkins) {
-            const sk = ch.children.find((gc) => gc.tag === 'Skin');
-            const xCentered = (viewportW - refW * scaleBar) * 0.5 + (offsetX + fx) * scaleBar;
-            results.push({
-              kind: 'skin',
-              skin: sk.attrs?.name,
-              x: xCentered,
-              y: baseY,
-              w: fw * scaleBar,
-              h: fh * scaleBar,
-              vAlign
-            });
-          } else {
-            collectDeco(ch, offsetX + fx, baseY, vAlign);
-          }
-        }
-      };
-      collectDeco(deco, 0, 0, 'top');
+        };
+        collectDeco(deco, 0, 0, 'top');
+      }
     }
 
     const loginDlg = screenTree.children.find((d) => d.attrs?.name === 'login_dialog');
@@ -342,23 +433,15 @@ export class CryUiRenderer {
       const originX = (viewportW - refW * scale) * 0.5;
       const originY = (viewportH - refH * scale) * 0.5;
 
-      const REMOVED_LOGIN_WIDGETS = new Set([
-        'login_new',
-        'login_password',
-        'lobby_option',
-        'lobby_credit',
-        'login_exit'
-      ]);
       const walkWidgets = (node, px = 0, py = 0) => {
         for (const ch of (node.children || [])) {
           if (ch.tag !== 'Widget') continue;
           const flags = String(ch.attrs?.flag || '').toLowerCase();
-          if (flags.includes('not_visible')) continue;
-          if (REMOVED_LOGIN_WIDGETS.has(ch.attrs?.name || '')) continue;
+          if (flags.includes('not_visible') || (ch.attrs?.name || '') === 'prototype') continue;
 
           const [fx, fy, fw, fh] = parseRect(ch.attrs?.frame);
           const absX = px + fx;
-          let absY = py + fy;
+          const absY = py + fy;
           const screenX = originX + absX * scale;
           let screenY = originY + absY * scale;
           if (ch.attrs?.v_pos_align === 'bottom' && node === loginDlg) {
@@ -376,17 +459,19 @@ export class CryUiRenderer {
             skin: skinChild?.attrs?.name || null,
             text: this.tr(ch.attrs?.text || ''),
             textKey: ch.attrs?.text || '',
-            textColor: parseColorRgba(ch.attrs?.text_color),
-            textOverColor: parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color),
+            textColor: parseColorRgba(ch.attrs?.text_color, undefined, this.colorTable),
+            textOverColor: parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color, undefined, this.colorTable),
             halign: ch.attrs?.halign || 'center',
-            fontSize: Math.max(10, Math.round((Number(ch.attrs?.font_size) || 13) * scale)),
+            valign: ch.attrs?.valign || 'middle',
+            fontSize: Math.max(10, Math.round(Math.abs(Number(ch.attrs?.font_size) || 13) * scale)),
             tabstop: Number(ch.attrs?.tabstop) || 0,
             x: screenX,
             y: screenY,
             w: fw * scale,
             h: fh * scale,
             refW: fw,
-            refH: fh
+            refH: fh,
+            rawNode: ch
           };
           results.push(item);
 
@@ -403,6 +488,7 @@ export class CryUiRenderer {
 
   async renderLoginScreen(screenTree, { targetContainer = null } = {}) {
     this._lastScreenTree = screenTree;
+    this._lastScreenArgs = { screenTree, targetContainer };
     this._currentScreenMode = 'login';
     if (targetContainer) this.rootEl = targetContainer;
     if (!screenTree) return { ok: false, widgetCount: 0 };
@@ -414,13 +500,13 @@ export class CryUiRenderer {
       return { ok: true, widgetCount: layout.length, headless: true };
     }
 
-    const renderNow = () => this._mountLoginDom(screenTree);
-    renderNow();
+    this._mountLoginDom(screenTree);
 
     if (!this._resizeBound && typeof window !== 'undefined') {
       this._resizeBound = true;
       this._lastResizeHandler = () => {
-        if (this._currentScreenMode === 'login' && this._lastScreenTree && this.rootEl && this.rootEl.style.display !== 'none') {
+        if (!this.rootEl || this.rootEl.style.display === 'none') return;
+        if (this._currentScreenMode === 'login' && this._lastScreenTree) {
           this._mountLoginDom(this._lastScreenTree, true);
         }
       };
@@ -449,14 +535,15 @@ export class CryUiRenderer {
 
     for (const item of items) {
       if (item.w <= 0 || item.h <= 0) continue;
-
       if (item.kind === 'container') continue;
 
-      if (item.kind === 'editbox') {
+      if (item.kind === 'editbox' || item.kind === 'edit') {
         const input = document.createElement('input');
         input.type = item.flags.includes('password') ? 'password' : 'text';
         input.name = item.name || 'edit';
         input.id = item.name ? `cry-ui-${item.name}` : '';
+        input.dataset.xmlWidget = item.name || '';
+        input.dataset.xmlKind = item.kind;
         input.className = 'cry-ui-editbox';
         input.autocomplete = item.flags.includes('password') ? 'current-password' : 'username';
         input.spellcheck = false;
@@ -493,6 +580,8 @@ export class CryUiRenderer {
         btn.type = 'button';
         btn.className = 'cry-ui-button';
         btn.id = item.name ? `cry-ui-${item.name}` : '';
+        btn.dataset.xmlWidget = item.name || '';
+        btn.dataset.xmlKind = item.kind;
         btn.textContent = item.text;
         btn.style.left = `${Math.round(item.x)}px`;
         btn.style.top = `${Math.round(item.y)}px`;
@@ -502,10 +591,12 @@ export class CryUiRenderer {
         btn.style.fontSize = `${item.fontSize}px`;
         btn.style.fontFamily = fontStack;
 
-        const preset = item.preset ? this.presets.get(item.preset) : null;
-        const upUrl = preset?.states?.up ? this.renderSkinDataUrl(preset.states.up, item.refW, item.refH) : null;
-        const overUrl = preset?.states?.over ? this.renderSkinDataUrl(preset.states.over, item.refW, item.refH) : null;
-        const downUrl = preset?.states?.down ? this.renderSkinDataUrl(preset.states.down, item.refW, item.refH) : null;
+        const upSkin = this._resolvePresetSkin(item.preset, 'up') || item.skin;
+        const overSkin = this._resolvePresetSkin(item.preset, 'over') || upSkin;
+        const downSkin = this._resolvePresetSkin(item.preset, 'down') || overSkin;
+        const upUrl = upSkin ? this.renderSkinDataUrl(upSkin, item.refW, item.refH) : null;
+        const overUrl = overSkin ? this.renderSkinDataUrl(overSkin, item.refW, item.refH) : upUrl;
+        const downUrl = downSkin ? this.renderSkinDataUrl(downSkin, item.refW, item.refH) : overUrl;
 
         if (upUrl) {
           btn.style.backgroundImage = `url("${upUrl}")`;
@@ -525,8 +616,7 @@ export class CryUiRenderer {
           if (downUrl) btn.style.backgroundImage = `url("${downUrl}")`;
         });
         btn.addEventListener('mouseup', () => {
-          if (overUrl) btn.style.backgroundImage = `url("${overUrl}")`;
-          else if (upUrl) btn.style.backgroundImage = `url("${upUrl}")`;
+          if (overUrl || upUrl) btn.style.backgroundImage = `url("${overUrl || upUrl}")`;
         });
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -541,6 +631,8 @@ export class CryUiRenderer {
         const div = document.createElement('div');
         div.className = 'cry-ui-skin';
         if (item.name) div.id = `cry-ui-${item.name}`;
+        div.dataset.xmlWidget = item.name || '';
+        div.dataset.xmlKind = item.kind;
         div.style.left = `${Math.round(item.x)}px`;
         div.style.top = `${Math.round(item.y)}px`;
         div.style.width = `${Math.round(item.w)}px`;
@@ -556,6 +648,7 @@ export class CryUiRenderer {
       if (item.text) {
         const lbl = document.createElement('div');
         lbl.className = 'cry-ui-label';
+        if (item.name) lbl.dataset.xmlWidget = item.name;
         lbl.textContent = item.text;
         lbl.style.left = `${Math.round(item.x)}px`;
         lbl.style.top = `${Math.round(item.y)}px`;
@@ -602,21 +695,21 @@ export class CryUiRenderer {
       await this._showCreditsModal();
       return;
     }
-    if (action === 'new_account') {
+    if (action === 'new_account' || name === 'login_new' || name === 'login_password') {
       const label = name === 'login_password'
         ? this.tr('STR_LOBBY_LOGIN__CREATE_PASSWORD')
         : this.tr('STR_LOBBY_LOGIN__CREATE_ACCOUNT');
       this.showMessageBox({
-        title: label,
-        message: 'Utilize a conta cadastrada no LoginServer configurado para autenticar no AION WEB PORT.'
+        title: label || 'Conta',
+        message: 'Autenticação gerida pelo LoginServer oficial configurado.'
       });
       return;
     }
     if (action === 'Quit-Yes' || name === 'login_exit') {
       if (this.protocol) this.protocol.disconnect();
       this.showMessageBox({
-        title: this.tr('STR_LOBBY_LOGIN__QUIT'),
-        message: 'Sessão encerrada com segurança no navegador.'
+        title: this.tr('STR_LOBBY_LOGIN__QUIT') || 'Sair',
+        message: 'Sessão encerrada com segurança.'
       });
     }
   }
@@ -739,10 +832,15 @@ export class CryUiRenderer {
     return this.renderServerSelectScreen(servers);
   }
 
-  _resolvePresetSkin(presetName, state = 'up') {
+  _resolvePresetSkin(presetName, state = 'up', mainState = '0') {
     const pr = presetName ? this.presets.get(presetName) : null;
     if (!pr?.states) return null;
-    return pr.states[state] || pr.states.default || pr.states.normal || pr.states.up || Object.values(pr.states)[0] || null;
+    const st = String(state || 'up').toLowerCase();
+    if (pr.statesByMain) {
+      const exact = pr.statesByMain[`${mainState}:${st}`] || pr.statesByMain[`${mainState}:gauge`] || pr.statesByMain[`${mainState}:bg`];
+      if (exact) return exact;
+    }
+    return pr.states[st] || pr.states.gauge || pr.states.bg || pr.states.default || pr.states.normal || pr.states.up || Object.values(pr.states)[0] || null;
   }
 
   _applyWidgetBackground(el, item) {
@@ -760,7 +858,8 @@ export class CryUiRenderer {
       }
     }
     if (item.preset) {
-      const skUp = this._resolvePresetSkin(item.preset, 'up');
+      const preferredState = (item.kind === 'gauge' || item.kind === 'flygauge') ? 'gauge' : 'up';
+      const skUp = this._resolvePresetSkin(item.preset, preferredState) || this._resolvePresetSkin(item.preset, 'bg');
       const skOver = this._resolvePresetSkin(item.preset, 'over') || skUp;
       const skDown = this._resolvePresetSkin(item.preset, 'down') || skOver;
       const upUrl = skUp ? this.renderSkinDataUrl(skUp, w, h) : null;
@@ -771,7 +870,7 @@ export class CryUiRenderer {
         el.style.backgroundSize = '100% 100%';
         el.style.border = 'none';
         el.style.backgroundColor = 'transparent';
-        if (item.kind === 'button') {
+        if (item.kind === 'button' || item.kind === 'tabbutton') {
           el.addEventListener('mouseenter', () => { if (overUrl) el.style.backgroundImage = `url("${overUrl}")`; });
           el.addEventListener('mouseleave', () => { if (upUrl) el.style.backgroundImage = `url("${upUrl}")`; });
           el.addEventListener('mousedown', () => { if (downUrl) el.style.backgroundImage = `url("${downUrl}")`; });
@@ -783,11 +882,31 @@ export class CryUiRenderer {
     return false;
   }
 
-  resolveDialogLayout(dialogNode, viewportW = 1280, viewportH = 720, { refScreenW = 1920, refScreenH = 1080, skipNames = null } = {}) {
+  setGaugeValue(gaugeEl, ratio, labelText = null) {
+    if (!gaugeEl) return;
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(Number(ratio)) ? Number(ratio) : 0));
+    const fill = gaugeEl.querySelector?.('.cry-ui-xml-gauge-fill') || gaugeEl;
+    fill.style.clipPath = `inset(0 ${((1 - clamped) * 100).toFixed(2)}% 0 0)`;
+    if (labelText !== null && labelText !== undefined) {
+      let lbl = gaugeEl.querySelector?.('.cry-ui-widget-text');
+      if (!lbl && typeof document !== 'undefined') {
+        lbl = document.createElement('div');
+        lbl.className = 'cry-ui-widget-text';
+        lbl.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+        lbl.style.justifyContent = 'center';
+        lbl.style.fontSize = '11px';
+        lbl.style.color = '#f4f6ee';
+        gaugeEl.appendChild(lbl);
+      }
+      if (lbl) lbl.textContent = String(labelText);
+    }
+  }
+
+  resolveDialogLayout(dialogNode, viewportW = 1280, viewportH = 720, { refScreenW = 1920, refScreenH = 1080, skipNames = null, hudDock = false, forceHAlign = null, forceVAlign = null, leftOffset = 0, topOffset = 0, bottomOffset = 0, rightOffset = 0 } = {}) {
     if (!dialogNode) return { dialogRect: { x: 0, y: 0, w: viewportW, h: viewportH, scale: 1 }, items: [] };
     const [dfx, dfy, dfw, dfh] = parseRect(dialogNode.attrs?.frame, [0, 0, refScreenW, refScreenH]);
     const flagsDlg = String(dialogNode.attrs?.flag || '').toLowerCase();
-    const isFullScreen = flagsDlg.includes('alwaysfittoscreen') || (dfw >= refScreenW * 0.9 && dfh >= refScreenH * 0.9);
+    const isFullScreen = !hudDock && (flagsDlg.includes('alwaysfittoscreen') || (dfw >= refScreenW * 0.9 && dfh >= refScreenH * 0.9));
     let scale = 1.0;
     let dlgX = 0, dlgY = 0, dlgW = viewportW, dlgH = viewportH;
 
@@ -797,12 +916,25 @@ export class CryUiRenderer {
       dlgH = dfh * scale;
       dlgX = (viewportW - dlgW) * 0.5;
       dlgY = (viewportH - dlgH) * 0.5;
+    } else if (hudDock) {
+      scale = Math.max(0.65, Math.min(viewportW / Math.max(1, refScreenW), viewportH / Math.max(1, refScreenH), 1.0));
+      dlgW = Math.max(1, Math.min(viewportW, dfw * scale));
+      dlgH = Math.max(1, dfh * scale);
+      const ha = forceHAlign || dialogNode.attrs?.h_pos_align || 'left';
+      const va = forceVAlign || dialogNode.attrs?.v_pos_align || 'top';
+      if (ha === 'right') dlgX = Math.max(0, viewportW - dlgW - (rightOffset || 6));
+      else if (ha === 'center') dlgX = Math.max(0, (viewportW - dlgW) * 0.5);
+      else dlgX = Math.max(4, Math.min(viewportW - dlgW, leftOffset || (dfx * scale)));
+
+      if (va === 'bottom') dlgY = Math.max(0, viewportH - dlgH - (bottomOffset || 4));
+      else if (va === 'middle') dlgY = Math.max(0, (viewportH - dlgH) * 0.5);
+      else dlgY = Math.max(4, Math.min(viewportH - dlgH, topOffset || (dfy * scale)));
     } else {
       scale = Math.max(0.65, Math.min(viewportW / Math.max(1, refScreenW), viewportH / Math.max(1, refScreenH), 1.15));
       dlgW = Math.max(1, dfw * scale);
       dlgH = Math.max(1, dfh * scale);
-      const ha = dialogNode.attrs?.h_pos_align || 'left';
-      const va = dialogNode.attrs?.v_pos_align || 'top';
+      const ha = forceHAlign || dialogNode.attrs?.h_pos_align || 'left';
+      const va = forceVAlign || dialogNode.attrs?.v_pos_align || 'top';
       dlgX = ha === 'right'
         ? viewportW - Math.max(12, (refScreenW - dfx - dfw) * scale) - dlgW
         : ha === 'center'
@@ -821,6 +953,7 @@ export class CryUiRenderer {
       items.push({
         kind: 'dialog_bg',
         name: dialogNode.attrs?.name || 'dialog',
+        parentName: '',
         preset: dialogNode.attrs?.preset || null,
         skin: dlgSkinChild?.attrs?.name || null,
         flags: flagsDlg,
@@ -838,7 +971,7 @@ export class CryUiRenderer {
       });
     }
 
-    const walk = (node, px = 0, py = 0) => {
+    const walk = (node, px = 0, py = 0, parentName = '', tabCtx = null) => {
       for (const ch of (node.children || [])) {
         if (ch.tag !== 'Widget') continue;
         const name = ch.attrs?.name || '';
@@ -846,7 +979,28 @@ export class CryUiRenderer {
         const flags = String(ch.attrs?.flag || '').toLowerCase();
         if (flags.includes('not_visible') || name === 'prototype') continue;
 
+        const kind = ch.attrs?.type || 'static';
         const [fx, fy, fw, fh] = parseRect(ch.attrs?.frame);
+        if (node === dialogNode && isFullScreen && (fy >= dfh || fx >= dfw || fx + fw <= 0 || fy + fh <= 0)) {
+          continue;
+        }
+
+        let childTabCtx = tabCtx;
+        let itemTabsheet = tabCtx?.tabsheetName || null;
+        let itemTabPageIdx = tabCtx?.tabPageIndex;
+        let itemTabBtnIdx = undefined;
+
+        if (kind === 'tabsheet') {
+          childTabCtx = { tabsheetName: name || 'tabsheet', tabPageIndex: undefined, _nextPage: 0, _nextBtn: 0 };
+        } else if (kind === 'tabpage' && tabCtx?.tabsheetName) {
+          itemTabsheet = tabCtx.tabsheetName;
+          itemTabPageIdx = tabCtx._nextPage++;
+          childTabCtx = { ...tabCtx, tabPageIndex: itemTabPageIdx };
+        } else if (kind === 'tabbutton' && tabCtx?.tabsheetName) {
+          itemTabsheet = tabCtx.tabsheetName;
+          itemTabBtnIdx = tabCtx._nextBtn++;
+        }
+
         let absX = px + fx;
         let absY = py + fy;
         let sx = dlgX + absX * scale;
@@ -867,11 +1021,15 @@ export class CryUiRenderer {
         const rawColor = ch.attrs?.text_color;
         const parsedColor = (rawColor === '0.0,0.0,0.0,1.0' && isFullScreen)
           ? '#f0edd4'
-          : parseColorRgba(rawColor);
+          : parseColorRgba(rawColor, undefined, this.colorTable);
         const skinChild = (ch.children || []).find((gc) => gc.tag === 'Skin');
         items.push({
-          kind: ch.attrs?.type || 'static',
+          kind,
           name,
+          parentName,
+          tabsheetName: itemTabsheet,
+          tabPageIndex: itemTabPageIdx,
+          tabButtonIndex: itemTabBtnIdx,
           action: ch.attrs?.action || '',
           flags,
           preset: ch.attrs?.preset || null,
@@ -879,10 +1037,10 @@ export class CryUiRenderer {
           text: this.tr(ch.attrs?.text || ''),
           textKey: ch.attrs?.text || '',
           textColor: parsedColor,
-          textOverColor: parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color),
+          textOverColor: parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color, undefined, this.colorTable),
           halign: ch.attrs?.halign || 'center',
           valign: ch.attrs?.valign || 'middle',
-          fontSize: Math.max(10, Math.round((Math.abs(Number(ch.attrs?.font_size) || 13)) * scale)),
+          fontSize: Math.max(10, Math.round(Math.abs(Number(ch.attrs?.font_size) || 13) * scale)),
           x: sx,
           y: sy,
           w: Math.max(0, fw * scale),
@@ -892,11 +1050,11 @@ export class CryUiRenderer {
           rawNode: ch
         });
         if ((ch.children || []).some((gc) => gc.tag === 'Widget')) {
-          walk(ch, absX, absY);
+          walk(ch, absX, absY, name || parentName, childTabCtx);
         }
       }
     };
-    walk(dialogNode, 0, 0);
+    walk(dialogNode, 0, 0, '', null);
     return { dialogRect: { x: dlgX, y: dlgY, w: dlgW, h: dlgH, scale }, items };
   }
 
@@ -914,19 +1072,58 @@ export class CryUiRenderer {
     return null;
   }
 
+  activateTabPage(container, tabsheetName, pageIndex) {
+    if (!container || !tabsheetName) return;
+    const idxStr = String(pageIndex);
+    const children = container.children || [];
+    for (let i = 0; i < children.length; i++) {
+      const el = children[i];
+      if (!el?.dataset) continue;
+      if (el.dataset.tabSheet === tabsheetName && el.dataset.tabPageIndex !== undefined) {
+        el.style.display = el.dataset.tabPageIndex === idxStr ? '' : 'none';
+      }
+      if (el.dataset.tabSheetTarget === tabsheetName && el.dataset.tabButtonIndex !== undefined) {
+        el.classList?.toggle?.('active', el.dataset.tabButtonIndex === idxStr);
+      }
+    }
+  }
+
   _mountResolvedDialogItems(container, items, { onButtonClick = null, onWidgetCreated = null } = {}) {
     const fontStack = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
     const createdByName = new Map();
+    const listByName = new Map();
+    const register = (item, el) => {
+      if (item.tabsheetName) el.dataset.tabSheet = item.tabsheetName;
+      if (Number.isInteger(item.tabPageIndex)) {
+        el.dataset.tabPageIndex = String(item.tabPageIndex);
+        if (item.tabPageIndex > 0) el.style.display = 'none';
+      }
+      if (Number.isInteger(item.tabButtonIndex)) {
+        el.dataset.tabButtonIndex = String(item.tabButtonIndex);
+        el.dataset.tabSheetTarget = item.tabsheetName || '';
+        if (item.tabButtonIndex === 0) el.classList?.add?.('active');
+      }
+      if (item.name) {
+        if (!createdByName.has(item.name)) createdByName.set(item.name, el);
+        if (!listByName.has(item.name)) listByName.set(item.name, []);
+        listByName.get(item.name).push(el);
+      }
+      if (typeof onWidgetCreated === 'function') onWidgetCreated(item, el);
+    };
+
     for (const item of items) {
       if (item.w <= 0 || item.h <= 0) continue;
-      if (item.kind === 'container') continue;
+      if (item.kind === 'container' && !item.skin && !item.preset) continue;
 
       if (item.kind === 'button' || item.kind === 'tabbutton') {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'cry-ui-button cry-ui-xml-btn';
+        btn.className = item.kind === 'tabbutton' ? 'cry-ui-button cry-ui-xml-tabbtn' : 'cry-ui-button cry-ui-xml-btn';
         if (item.name) btn.id = `cry-ui-${item.name}`;
-        btn.textContent = item.text || '';
+        btn.dataset.xmlWidget = item.name || '';
+        btn.dataset.xmlKind = item.kind;
+        if (item.parentName) btn.dataset.xmlParent = item.parentName;
+        btn.textContent = this._cleanDisplayText(item.text);
         btn.style.left = `${Math.round(item.x)}px`;
         btn.style.top = `${Math.round(item.y)}px`;
         btn.style.width = `${Math.round(item.w)}px`;
@@ -942,29 +1139,96 @@ export class CryUiRenderer {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           this._playUiClickSound();
+          if (item.kind === 'tabbutton' && item.tabsheetName && Number.isInteger(item.tabButtonIndex)) {
+            this.activateTabPage(container, item.tabsheetName, item.tabButtonIndex);
+          }
           if (typeof onButtonClick === 'function') onButtonClick(item, btn, e);
         });
         container.appendChild(btn);
-        if (item.name) createdByName.set(item.name, btn);
-        if (typeof onWidgetCreated === 'function') onWidgetCreated(item, btn);
+        register(item, btn);
+        continue;
+      }
+
+      if (item.kind === 'editbox' || item.kind === 'edit') {
+        const input = document.createElement('input');
+        input.type = item.flags.includes('password') ? 'password' : 'text';
+        input.className = 'cry-ui-editbox';
+        if (item.name) input.id = `cry-ui-${item.name}`;
+        input.dataset.xmlWidget = item.name || '';
+        input.dataset.xmlKind = item.kind;
+        input.style.left = `${Math.round(item.x)}px`;
+        input.style.top = `${Math.round(item.y)}px`;
+        input.style.width = `${Math.round(item.w)}px`;
+        input.style.height = `${Math.round(item.h)}px`;
+        input.style.zIndex = '2';
+        input.style.color = item.textColor || '#f4f0dc';
+        input.style.fontSize = `${item.fontSize}px`;
+        input.style.fontFamily = fontStack;
+        this._applyWidgetBackground(input, item);
+        container.appendChild(input);
+        register(item, input);
+        continue;
+      }
+
+      if (item.kind === 'gauge' || item.kind === 'flygauge') {
+        const wrap = document.createElement('div');
+        wrap.className = 'cry-ui-skin cry-ui-xml-gauge';
+        if (item.name) wrap.id = `cry-ui-${item.name}`;
+        wrap.dataset.xmlWidget = item.name || '';
+        wrap.dataset.xmlKind = item.kind;
+        if (item.parentName) wrap.dataset.xmlParent = item.parentName;
+        wrap.style.left = `${Math.round(item.x)}px`;
+        wrap.style.top = `${Math.round(item.y)}px`;
+        wrap.style.width = `${Math.round(item.w)}px`;
+        wrap.style.height = `${Math.round(item.h)}px`;
+
+        const fill = document.createElement('div');
+        fill.className = 'cry-ui-xml-gauge-fill';
+        this._applyWidgetBackground(fill, item);
+        wrap.appendChild(fill);
+        if (item.text) {
+          this.setGaugeValue(wrap, 1, item.text);
+        }
+        container.appendChild(wrap);
+        register(item, wrap);
+        continue;
+      }
+
+      if (item.kind === 'checkbox') {
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'cry-ui-xml-checkbox';
+        if (item.name) cb.id = `cry-ui-${item.name}`;
+        cb.dataset.xmlWidget = item.name || '';
+        cb.dataset.xmlKind = item.kind;
+        cb.style.left = `${Math.round(item.x)}px`;
+        cb.style.top = `${Math.round(item.y)}px`;
+        cb.style.width = `${Math.round(item.w)}px`;
+        cb.style.height = `${Math.round(item.h)}px`;
+        container.appendChild(cb);
+        register(item, cb);
         continue;
       }
 
       const div = document.createElement('div');
-      div.className = item.kind === 'dialog_bg' ? 'cry-ui-skin cry-ui-dialog-bg' : 'cry-ui-skin';
+      div.className = item.kind === 'dialog_bg' ? 'cry-ui-skin cry-ui-dialog-bg' : `cry-ui-skin cry-ui-kind-${item.kind}`;
       if (item.name) div.id = `cry-ui-${item.name}`;
+      div.dataset.xmlWidget = item.name || '';
+      div.dataset.xmlKind = item.kind;
+      if (item.parentName) div.dataset.xmlParent = item.parentName;
       div.style.left = `${Math.round(item.x)}px`;
       div.style.top = `${Math.round(item.y)}px`;
       div.style.width = `${Math.round(item.w)}px`;
       div.style.height = `${Math.round(item.h)}px`;
-      if (item.kind === 'grid' || item.kind === 'staticex' || item.flags.includes('active')) {
+      if (item.kind === 'grid' || item.kind === 'listbox' || item.kind === 'combobox' || item.kind === 'itemview' || item.kind === 'staticex' || item.flags.includes('active')) {
         div.style.pointerEvents = 'auto';
       }
       this._applyWidgetBackground(div, item);
-      if (item.text && item.kind !== 'grid') {
+      const cleanLabel = this._cleanDisplayText(item.text);
+      if (cleanLabel && item.kind !== 'grid') {
         const lbl = document.createElement('div');
         lbl.className = 'cry-ui-widget-text';
-        lbl.textContent = item.text;
+        lbl.textContent = cleanLabel;
         lbl.style.color = item.textColor;
         lbl.style.fontSize = `${item.fontSize}px`;
         lbl.style.fontFamily = fontStack;
@@ -972,9 +1236,9 @@ export class CryUiRenderer {
         div.appendChild(lbl);
       }
       container.appendChild(div);
-      if (item.name) createdByName.set(item.name, div);
-      if (typeof onWidgetCreated === 'function') onWidgetCreated(item, div);
+      register(item, div);
     }
+    createdByName._allByName = listByName;
     return createdByName;
   }
 
@@ -1014,8 +1278,10 @@ export class CryUiRenderer {
     this.dismissMessageBox();
     this._currentScreenMode = 'server_select';
     this._lastServers = Array.isArray(servers) ? servers : [];
+    this._lastScreenArgs = { servers: this._lastServers };
 
-    const screenTree = await this._ensureDialogTree('serverSelect', 'data/ui/ui_serverselect.xml');
+    await this.wasm?.ensureClientCatalogsAsync?.();
+    const screenTree = await this._ensureDialogTree('serverSelect', 'ui/ui_serverselect.xml');
     if (screenTree) await this.prepareUiAssets(screenTree);
 
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
@@ -1032,11 +1298,7 @@ export class CryUiRenderer {
       const { items } = this.resolveDialogLayout(srvDlg, vw, vh, {
         refScreenW: 1920,
         refScreenH: 1080,
-        skipNames: new Set([
-          'security_button', 'serverList_origin', 'server_grid',
-          'server_text_01', 'server_text_02', 'server_text_03', 'server_text_04', 'server_text_05',
-          'server_stat_Green', 'server_stat_Yellow', 'server_stat_Orange', 'server_stat_Red', 'server_stat_Gray'
-        ])
+        skipNames: new Set(['serverList_origin', 'security_button'])
       });
       const widgets = this._mountResolvedDialogItems(wrap, items, {
         onButtonClick: (item, btn) => {
@@ -1052,36 +1314,23 @@ export class CryUiRenderer {
         }
       });
 
-      const statusItem = items.find((it) => it.name === 'server_status_container');
-      if (statusItem) {
-        const legend = document.createElement('div');
-        legend.className = 'cry-ui-server-legend';
-        legend.style.left = `${Math.round(statusItem.x)}px`;
-        legend.style.top = `${Math.round(statusItem.y)}px`;
-        legend.style.width = `${Math.round(statusItem.w)}px`;
-        legend.style.height = `${Math.round(statusItem.h)}px`;
-        const legendEntries = [
-          { dot: '#66df88', label: this.tr('STR_SERVER_FREE') || 'Normal' },
-          { dot: '#e5cd55', label: 'Normal' },
-          { dot: '#e69342', label: this.tr('STR_SERVER_CROWDED') || 'Cheio' },
-          { dot: '#df5252', label: 'Lotado' },
-          { dot: '#8c969c', label: this.tr('STR_SERVER_DOWN') || 'Desligado' }
-        ];
-        for (const le of legendEntries) {
-          const span = document.createElement('span');
-          span.className = 'cry-ui-legend-item';
-          span.innerHTML = `<i class="cry-ui-legend-dot" style="background:${le.dot}"></i>${le.label}`;
-          legend.appendChild(span);
-        }
-        wrap.appendChild(legend);
-      }
-
-      const gridEl = widgets.get('main_grid');
+      const gridEl = widgets.get('main_grid') || widgets.get('server_grid');
       const startBtn = widgets.get('start_button');
+      if (startBtn) {
+        startBtn.id = 'cry-ui-btn-server-enter';
+        if (selectedId == null) startBtn.disabled = true;
+      }
       if (gridEl) {
         gridEl.classList.add('cry-ui-xml-server-grid');
         const renderRows = () => {
           gridEl.innerHTML = '';
+          if (this._lastServers.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'cry-ui-empty-hint';
+            empty.textContent = this.tr('STR_SERVER_LIST_EMPTY') || 'Nenhum servidor informado pelo LoginServer.';
+            gridEl.appendChild(empty);
+            return;
+          }
           for (const srv of this._lastServers) {
             const row = document.createElement('button');
             row.type = 'button';
@@ -1090,7 +1339,7 @@ export class CryUiRenderer {
 
             const nameCol = document.createElement('span');
             nameCol.className = 'cry-ui-server-name';
-            nameCol.textContent = srv.name || `World #${srv.id}`;
+            nameCol.textContent = srv.name || this.wasm?.resolveServerDisplayName?.(srv.id) || String(srv.id);
 
             const charCol = document.createElement('span');
             charCol.className = 'cry-ui-server-chars';
@@ -1099,7 +1348,7 @@ export class CryUiRenderer {
             const statusCol = document.createElement('span');
             statusCol.className = `cry-ui-server-status ${srv.online ? 'online' : 'offline'}`;
             statusCol.textContent = srv.online
-              ? (this.tr('STR_SERVER_FREE') || 'Disponível')
+              ? (this.tr('STR_SERVER_FREE') || 'Normal')
               : (this.tr('STR_SERVER_DOWN') || 'Desligado');
 
             row.appendChild(nameCol);
@@ -1122,39 +1371,42 @@ export class CryUiRenderer {
         };
         renderRows();
       }
-      if (startBtn) startBtn.id = 'cry-ui-btn-server-enter';
       this.rootEl.innerHTML = '';
       this.rootEl.style.display = 'block';
       this.rootEl.appendChild(wrap);
       return;
     }
 
-    // Minimal host fallback when ui_serverselect.xml isn't mounted (e.g. headless DOM tests)
-    const backdrop = document.createElement('div');
-    backdrop.id = 'cry-ui-server-select';
-    backdrop.className = 'cry-ui-stage-backdrop';
     const panel = document.createElement('div');
     panel.className = 'cry-ui-panel cry-ui-server-panel';
     const listEl = document.createElement('div');
     listEl.id = 'cry-ui-server-list';
     listEl.className = 'cry-ui-server-list';
-    for (const srv of this._lastServers) {
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = `cry-ui-server-row${srv.id === selectedId ? ' selected' : ''}`;
-      row.textContent = srv.name || String(srv.id);
-      row.addEventListener('click', () => { selectedId = srv.id; });
-      listEl.appendChild(row);
+    if (this._lastServers.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'cry-ui-empty-hint';
+      empty.textContent = this.tr('STR_SERVER_LIST_EMPTY') || 'Nenhum servidor disponível.';
+      listEl.appendChild(empty);
+    } else {
+      for (const srv of this._lastServers) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `cry-ui-server-row${srv.id === selectedId ? ' selected' : ''}`;
+        row.textContent = srv.name || this.wasm?.resolveServerDisplayName?.(srv.id) || String(srv.id);
+        row.addEventListener('click', () => { selectedId = srv.id; });
+        listEl.appendChild(row);
+      }
     }
     const enterBtn = this._makeSkinnedButton('cry-ui-btn-server-enter', this.tr('STR_LOBBY_SERVER__START') || 'OK', 140, 28, () => {
       if (selectedId != null) this.protocol?.selectServer(selectedId);
     });
+    if (selectedId == null) enterBtn.disabled = true;
     panel.appendChild(listEl);
     panel.appendChild(enterBtn);
-    backdrop.appendChild(panel);
+    wrap.appendChild(panel);
     this.rootEl.innerHTML = '';
     this.rootEl.style.display = 'block';
-    this.rootEl.appendChild(backdrop);
+    this.rootEl.appendChild(wrap);
   }
 
   async renderCharSelectScreen(characters = []) {
@@ -1162,6 +1414,7 @@ export class CryUiRenderer {
     this.dismissMessageBox();
     this._currentScreenMode = 'char_select';
     this._lastCharacters = Array.isArray(characters) ? characters : [];
+    this._lastScreenArgs = { characters: this._lastCharacters };
 
     const validSelected = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId);
     this._selectedCharObjectId = validSelected ? validSelected.objectId : (this._lastCharacters[0]?.objectId ?? null);
@@ -1172,7 +1425,7 @@ export class CryUiRenderer {
     }
 
     await this.wasm?.ensureClientCatalogsAsync?.();
-    const screenTree = await this._ensureDialogTree('charSelect', 'data/ui/ui_select.xml');
+    const screenTree = await this._ensureDialogTree('charSelect', 'ui/ui_select.xml');
     if (screenTree) await this.prepareUiAssets(screenTree);
 
     const charLabels = new Map();
@@ -1197,7 +1450,7 @@ export class CryUiRenderer {
       const { dialogRect, items } = this.resolveDialogLayout(selDlg, vw, vh, {
         refScreenW: 1920,
         refScreenH: 1080,
-        skipNames: new Set(['lobby_option', 'lobby_credit', 'create_option_txt', 'create_team_txt', 'char_reason', 'select_restore'])
+        skipNames: new Set(['char_reason'])
       });
       const widgets = this._mountResolvedDialogItems(wrap, items, {
         onButtonClick: (item, btn) => {
@@ -1216,6 +1469,14 @@ export class CryUiRenderer {
               okText: this.tr('STR_LOBBY_LOGIN__OK') || 'OK',
               onConfirm: () => this.protocol?.deleteCharacter(ch.objectId)
             });
+          } else if (item.name === 'select_restore') {
+            const ch = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId);
+            if (!ch) return;
+            this.protocol?.restoreCharacter?.(ch.objectId);
+          } else if (item.name === 'lobby_option') {
+            this.onOpenOptions?.();
+          } else if (item.name === 'lobby_credit') {
+            this._showCreditsModal();
           } else if (item.name === 'quit_button' || item.name === 'select_server') {
             this.protocol?.disconnect();
             this.onReturnToLogin?.();
@@ -1227,7 +1488,22 @@ export class CryUiRenderer {
       const listEl = widgets.get('char_list');
       const startBtn = widgets.get('start_button');
       const delBtn = widgets.get('select_delete');
+      const restoreBtn = widgets.get('select_restore');
       if (startBtn) startBtn.id = 'cry-ui-btn-enter-world';
+
+      const syncActionButtons = () => {
+        const curSel = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId) || null;
+        const pendingDelete = Boolean(curSel && Number(curSel.deletionTime) > 0);
+        if (startBtn) startBtn.disabled = !curSel || pendingDelete;
+        if (delBtn) {
+          delBtn.disabled = !curSel;
+          delBtn.style.display = pendingDelete ? 'none' : '';
+        }
+        if (restoreBtn) {
+          restoreBtn.disabled = !curSel;
+          restoreBtn.style.display = pendingDelete ? '' : 'none';
+        }
+      };
 
       const slotUpSkin = this._resolvePresetSkin('v5_select_menu_slot', 'up');
       const slotSelSkin = this._resolvePresetSkin('v5_select_menu_selected_slot', 'up') || slotUpSkin;
@@ -1236,67 +1512,75 @@ export class CryUiRenderer {
       if (listEl) {
         listEl.classList.add('cry-ui-xml-char-list');
         const scale = dialogRect.scale || 0.7;
-        const cardW = Math.round(520 * scale);
         const cardH = Math.round(68 * scale);
 
         const renderCards = () => {
           listEl.innerHTML = '';
-          for (const ch of this._lastCharacters) {
-            const isSel = ch.objectId === this._selectedCharObjectId;
-            const labels = charLabels.get(ch.objectId) || {};
-            const card = document.createElement('button');
-            card.type = 'button';
-            card.className = `cry-ui-char-slot${isSel ? ' selected' : ''}`;
-            card.dataset.objectId = String(ch.objectId);
-            card.style.height = `${cardH}px`;
+          if (this._lastCharacters.length === 0) {
+            const empty = document.createElement('div');
+            empty.id = 'cry-ui-char-empty';
+            empty.className = 'cry-ui-empty-hint';
+            empty.textContent = this.tr('STR_LOGINSTAGE_CHOICE_CHARACTER_CREATE') || 'Nenhum personagem nesta conta.';
+            listEl.appendChild(empty);
+          } else {
+            for (const ch of this._lastCharacters) {
+              const isSel = ch.objectId === this._selectedCharObjectId;
+              const labels = charLabels.get(ch.objectId) || {};
+              const card = document.createElement('button');
+              card.type = 'button';
+              card.className = `cry-ui-char-slot${isSel ? ' selected' : ''}`;
+              card.dataset.objectId = String(ch.objectId);
+              card.style.height = `${cardH}px`;
 
-            const skName = isSel ? slotSelSkin : slotUpSkin;
-            const bgUrl = skName ? this.renderSkinDataUrl(skName, Math.round(376), 70) : null;
-            if (bgUrl) {
-              card.style.backgroundImage = `url("${bgUrl}")`;
-              card.style.backgroundSize = '100% 100%';
-            }
-
-            const infoCol = document.createElement('div');
-            infoCol.className = 'cry-ui-char-slot-info';
-            if (slotInfoSkin) {
-              const iUrl = this.renderSkinDataUrl(slotInfoSkin, 200, 70);
-              if (iUrl) infoCol.style.backgroundImage = `url("${iUrl}")`;
-            }
-            infoCol.textContent = labels.worldName || '';
-
-            const bodyCol = document.createElement('div');
-            bodyCol.className = 'cry-ui-char-slot-main';
-            const top = document.createElement('div');
-            top.className = 'cry-ui-char-stat';
-            top.textContent = `Lv.${ch.level || 1} ${labels.className || ''}`.trim();
-            const desc = document.createElement('div');
-            desc.className = 'cry-ui-char-desc';
-            desc.textContent = ch.name || `#${ch.objectId}`;
-            bodyCol.appendChild(top);
-            bodyCol.appendChild(desc);
-
-            card.appendChild(infoCol);
-            card.appendChild(bodyCol);
-            card.addEventListener('click', (e) => {
-              e.stopPropagation();
-              this._selectedCharObjectId = ch.objectId;
-              if (typeof this.onEnterCharSelect === 'function') {
-                this.onEnterCharSelect(this._lastCharacters, ch);
+              const skName = isSel ? slotSelSkin : slotUpSkin;
+              const bgUrl = skName ? this.renderSkinDataUrl(skName, 376, 70) : null;
+              if (bgUrl) {
+                card.style.backgroundImage = `url("${bgUrl}")`;
+                card.style.backgroundSize = '100% 100%';
               }
-              renderCards();
-            });
-            card.addEventListener('dblclick', (e) => {
-              e.stopPropagation();
-              if (startBtn) startBtn.disabled = true;
-              this.protocol?.enterWorld(ch.objectId);
-            });
-            listEl.appendChild(card);
+
+              const infoCol = document.createElement('div');
+              infoCol.className = 'cry-ui-char-slot-info';
+              if (slotInfoSkin) {
+                const iUrl = this.renderSkinDataUrl(slotInfoSkin, 200, 70);
+                if (iUrl) infoCol.style.backgroundImage = `url("${iUrl}")`;
+              }
+              infoCol.textContent = labels.worldName || '';
+
+              const bodyCol = document.createElement('div');
+              bodyCol.className = 'cry-ui-char-slot-main';
+              const top = document.createElement('div');
+              top.className = 'cry-ui-char-stat';
+              top.textContent = `Lv.${ch.level || 1} ${labels.className || ''}`.trim();
+              const desc = document.createElement('div');
+              desc.className = 'cry-ui-char-desc';
+              desc.textContent = ch.name || `#${ch.objectId}`;
+              bodyCol.appendChild(top);
+              bodyCol.appendChild(desc);
+
+              card.appendChild(infoCol);
+              card.appendChild(bodyCol);
+              card.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this._selectedCharObjectId = ch.objectId;
+                if (typeof this.onEnterCharSelect === 'function') {
+                  this.onEnterCharSelect(this._lastCharacters, ch);
+                }
+                renderCards();
+              });
+              card.addEventListener('dblclick', (e) => {
+                e.stopPropagation();
+                if (startBtn) startBtn.disabled = true;
+                this.protocol?.enterWorld(ch.objectId);
+              });
+              listEl.appendChild(card);
+            }
           }
-          if (startBtn) startBtn.disabled = this._selectedCharObjectId == null;
-          if (delBtn) delBtn.disabled = this._selectedCharObjectId == null;
+          syncActionButtons();
         };
         renderCards();
+      } else {
+        syncActionButtons();
       }
 
       this.rootEl.innerHTML = '';
@@ -1305,27 +1589,35 @@ export class CryUiRenderer {
       return;
     }
 
-    // Minimal host DOM fallback if UI_Select.xml unavailable
     const wrap = document.createElement('div');
     wrap.id = 'cry-ui-char-select';
-    wrap.className = 'cry-ui-char-stage';
+    wrap.className = 'cry-ui-dialog-layer';
     const panel = document.createElement('div');
     panel.className = 'cry-ui-panel cry-ui-char-panel';
     const listEl = document.createElement('div');
     listEl.id = 'cry-ui-char-list';
-    listEl.className = 'cry-ui-char-list';
-    for (const ch of this._lastCharacters) {
-      const labels = charLabels.get(ch.objectId) || {};
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = `cry-ui-char-card${ch.objectId === this._selectedCharObjectId ? ' selected' : ''}`;
-      card.textContent = `${ch.name} - Lv.${ch.level || 1} ${labels.className} | ${labels.worldName}`;
-      card.addEventListener('click', () => { this._selectedCharObjectId = ch.objectId; });
-      listEl.appendChild(card);
+    listEl.className = 'cry-ui-xml-char-list';
+    if (this._lastCharacters.length === 0) {
+      const empty = document.createElement('div');
+      empty.id = 'cry-ui-char-empty';
+      empty.className = 'cry-ui-empty-hint';
+      empty.textContent = this.tr('STR_LOGINSTAGE_CHOICE_CHARACTER_CREATE') || 'Nenhum personagem nesta conta.';
+      listEl.appendChild(empty);
+    } else {
+      for (const ch of this._lastCharacters) {
+        const labels = charLabels.get(ch.objectId) || {};
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `cry-ui-char-slot${ch.objectId === this._selectedCharObjectId ? ' selected' : ''}`;
+        card.textContent = `${ch.name} - Lv.${ch.level || 1} ${labels.className} | ${labels.worldName}`;
+        card.addEventListener('click', () => { this._selectedCharObjectId = ch.objectId; });
+        listEl.appendChild(card);
+      }
     }
     const enterBtn = this._makeSkinnedButton('cry-ui-btn-enter-world', this.tr('STR_LOBBY_SELECT__START') || 'Start', 220, 32, () => {
       if (this._selectedCharObjectId != null) this.protocol?.enterWorld(this._selectedCharObjectId);
     });
+    if (this._selectedCharObjectId == null) enterBtn.disabled = true;
     panel.appendChild(listEl);
     panel.appendChild(enterBtn);
     wrap.appendChild(panel);
@@ -1335,17 +1627,278 @@ export class CryUiRenderer {
   }
 
   async _openCreateCharacterModal() {
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined' || !this.rootEl) return;
     this.dismissMessageBox();
-    const createTree = await this._ensureDialogTree('charCreate', 'data/ui/ui_create.xml');
-    if (createTree) await this.prepareUiAssets(createTree);
-    await this.wasm?.ensureClientCatalogsAsync?.();
+    this._createWizardState = {
+      step: 1,
+      race: 0,
+      classId: 1,
+      gender: 1,
+      charName: ''
+    };
+    await this._renderCreateWizardStep(1);
+  }
 
-    const startingClassIds = [0, 3, 6, 9, 12, 15];
-    const classOptionsHtml = startingClassIds.map((cid) => {
-      const label = this.wasm?.resolveClassDisplayNameSync?.(cid) || String(cid);
-      return `<option value="${cid}">${label}</option>`;
-    }).join('');
+  async _renderCreateWizardStep(step = 1) {
+    if (!this.rootEl || typeof document === 'undefined') return;
+    this.dismissMessageBox();
+    this._currentScreenMode = 'char_create';
+    const state = (this._createWizardState ||= { step: 1, race: 0, classId: 1, gender: 1, charName: '' });
+    state.step = step;
+    this._lastScreenArgs = { createStep: step };
+
+    await this.wasm?.ensureClientCatalogsAsync?.();
+    const createTree = await this._ensureDialogTree('charCreate', 'ui/ui_create.xml');
+    if (createTree) await this.prepareUiAssets(createTree);
+
+    const dialogName = step === 1
+      ? 'create_race_dialog'
+      : step === 2
+        ? 'create_class_dialog'
+        : 'create_char_dialog';
+    const dlgNode = createTree?.children?.find((d) => d.attrs?.name === dialogName) || null;
+    if (!dlgNode) {
+      return this._renderCreateFallbackModal();
+    }
+
+    if (typeof this.onEnterCharSelect === 'function') {
+      this.onEnterCharSelect(this._lastCharacters || [], {
+        race: state.race,
+        gender: state.gender,
+        classId: state.classId,
+        name: state.charName || ''
+      });
+    }
+
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
+    const skipNames = step === 2
+      ? new Set(['class_skilllist_btn', 'class_stat_graph', 'info_grid'])
+      : step === 3
+        ? new Set(['__saveload_buttons__', 'npc_custom', 'custom_preset', 'custom_body'])
+        : null;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'cry-ui-char-create';
+    wrap.className = 'cry-ui-dialog-layer cry-ui-create-layer';
+    wrap.dataset.createStep = String(step);
+
+    const CREATE_CLASS_BTN_MAP = {
+      class_1: 1,
+      class_2: 2,
+      class_3: 4,
+      class_4: 5,
+      class_5: 7,
+      class_6: 8,
+      class_7: 10,
+      class_8: 11,
+      class_9: 13,
+      class_10: 16,
+      class_11: 19,
+      class_12: 22,
+      class_13: 25,
+      class_14: 20
+    };
+
+    const { items } = this.resolveDialogLayout(dlgNode, vw, vh, {
+      refScreenW: 1920,
+      refScreenH: 1080,
+      skipNames
+    });
+
+    const syncWizardHighlights = (widgets) => {
+      if (step === 1) {
+        const lBtn = widgets.get('create_race_light');
+        const dBtn = widgets.get('create_race_dark');
+        lBtn?.classList?.toggle?.('selected', state.race === 0);
+        dBtn?.classList?.toggle?.('selected', state.race === 1);
+      } else if (step === 2) {
+        for (const [btnName, cid] of Object.entries(CREATE_CLASS_BTN_MAP)) {
+          widgets.get(btnName)?.classList?.toggle?.('selected', state.classId === cid);
+        }
+        widgets.get('Lobby_men_button')?.classList?.toggle?.('selected', state.gender === 0);
+        widgets.get('Lobby_women_button')?.classList?.toggle?.('selected', state.gender === 1);
+        const clsTitle = widgets.get('class_name_detail');
+        if (clsTitle) {
+          const resolvedName = this.wasm?.resolveClassDisplayNameSync?.(state.classId) || String(state.classId);
+          const lbl = clsTitle.querySelector?.('.cry-ui-widget-text');
+          if (lbl) lbl.textContent = resolvedName;
+          else clsTitle.textContent = resolvedName;
+        }
+      }
+    };
+
+    let widgetsRef = null;
+    const submitCreateFromXml = (nextBtn = null) => {
+      const nameInput = widgetsRef?.get('char_name');
+      const charName = String(nameInput?.value ?? state.charName ?? '').trim();
+      state.charName = charName;
+      if (charName.length < 2) {
+        this.showMessageBox({
+          title: this.tr('STR_LOBBY_SELECT__CREATE_CHARACTER') || 'Criar Personagem',
+          message: this.tr('STR_MSG_INVALID_CHAR_NAME') || 'Nome do personagem inválido (mínimo 2 caracteres).'
+        });
+        return;
+      }
+      if (nextBtn) nextBtn.disabled = true;
+      this.protocol?.createCharacter({
+        charName,
+        race: state.race,
+        classId: state.classId,
+        gender: state.gender
+      });
+    };
+
+    const widgets = this._mountResolvedDialogItems(wrap, items, {
+      onButtonClick: (item, btn) => {
+        if (step === 1) {
+          if (item.name === 'create_race_light') {
+            state.race = 0;
+            syncWizardHighlights(widgets);
+            this.onEnterCharSelect?.(this._lastCharacters || [], { race: 0, gender: state.gender, classId: state.classId });
+            return;
+          }
+          if (item.name === 'create_race_dark') {
+            state.race = 1;
+            syncWizardHighlights(widgets);
+            this.onEnterCharSelect?.(this._lastCharacters || [], { race: 1, gender: state.gender, classId: state.classId });
+            return;
+          }
+          if (item.name === 'next_button') {
+            this._renderCreateWizardStep(2);
+            return;
+          }
+          if (item.name === 'prev_button' || item.name === 'quit_button') {
+            this.renderCharSelectScreen(this.protocol?.characters || []);
+            return;
+          }
+        } else if (step === 2) {
+          if (item.name in CREATE_CLASS_BTN_MAP) {
+            state.classId = CREATE_CLASS_BTN_MAP[item.name];
+            syncWizardHighlights(widgets);
+            return;
+          }
+          if (item.name === 'Lobby_men_button' || item.name === 'Lobby_women_button') {
+            state.gender = item.name === 'Lobby_men_button' ? 0 : 1;
+            syncWizardHighlights(widgets);
+            this.onEnterCharSelect?.(this._lastCharacters || [], { race: state.race, gender: state.gender, classId: state.classId });
+            return;
+          }
+          if (item.name === 'next_button') {
+            this._renderCreateWizardStep(3);
+            return;
+          }
+          if (item.name === 'prev_button') {
+            this._renderCreateWizardStep(1);
+            return;
+          }
+          if (item.name === 'quit_button') {
+            this.renderCharSelectScreen(this.protocol?.characters || []);
+            return;
+          }
+        } else if (step === 3) {
+          if (item.name === 'next_button') {
+            submitCreateFromXml(btn);
+            return;
+          }
+          if (item.name === 'check_name') {
+            const nameInput = widgets.get('char_name');
+            const candidate = String(nameInput?.value ?? '').trim();
+            const valid = /^[A-Za-zÀ-ÿ]{2,16}$/.test(candidate);
+            this.showMessageBox({
+              title: this.tr('STR_LOBBY_CREATE__CUSTOM_NAME_CHECK') || 'Verificar Nome',
+              message: valid
+                ? `${candidate}: formato válido para o servidor.`
+                : (this.tr('STR_MSG_INVALID_CHAR_NAME') || 'Nome inválido: utilize apenas 2 a 16 letras.')
+            });
+            return;
+          }
+          if (item.name === 'prev_button') {
+            state.charName = widgets.get('char_name')?.value || state.charName;
+            this._renderCreateWizardStep(2);
+            return;
+          }
+          if (item.name === 'quit_button') {
+            this.renderCharSelectScreen(this.protocol?.characters || []);
+            return;
+          }
+        }
+      }
+    });
+    widgetsRef = widgets;
+
+    if (step === 1) {
+      const resolveRaceLabel = (keys, fallback) => {
+        for (const k of keys) {
+          const val = this._cleanDisplayText(this.tr(k));
+          if (val) return val;
+        }
+        return fallback;
+      };
+      const elyosTitle = resolveRaceLabel(['STR_RACE_ELYOS', 'STR_LIGHT_RACE', 'STR_COMMON__LIGHT_RACE'], 'Elyos');
+      const asmoTitle = resolveRaceLabel(['STR_RACE_ASMODIAN', 'STR_DARK_RACE', 'STR_COMMON__DARK_RACE'], 'Asmodian');
+      const mountRaceOverlay = (targetEl, titleText, subText, cls) => {
+        if (!targetEl || typeof document === 'undefined') return;
+        const card = document.createElement('div');
+        card.className = `cry-ui-race-badge ${cls}`;
+        const nameEl = document.createElement('div');
+        nameEl.className = 'cry-ui-race-name';
+        nameEl.textContent = titleText;
+        const subEl = document.createElement('div');
+        subEl.className = 'cry-ui-race-sub';
+        subEl.textContent = subText;
+        card.appendChild(nameEl);
+        card.appendChild(subEl);
+        targetEl.appendChild(card);
+      };
+      const lBtn = widgets.get('create_race_light');
+      const dBtn = widgets.get('create_race_dark');
+      mountRaceOverlay(widgets.get('htmlview_race_light') || lBtn, elyosTitle, 'Filhos da Luz · Santuário', 'cry-ui-race-elyos');
+      mountRaceOverlay(widgets.get('htmlview_race_dark') || dBtn, asmoTitle, 'Filhos das Trevas · Pandaemônio', 'cry-ui-race-asmo');
+      if (lBtn) lBtn.addEventListener('dblclick', (e) => { e.stopPropagation(); state.race = 0; this._renderCreateWizardStep(2); });
+      if (dBtn) dBtn.addEventListener('dblclick', (e) => { e.stopPropagation(); state.race = 1; this._renderCreateWizardStep(2); });
+    } else if (step === 2) {
+      const menBtn = widgets.get('Lobby_men_button');
+      const womenBtn = widgets.get('Lobby_women_button');
+      if (menBtn) { menBtn.title = 'Masculino'; menBtn.textContent = ''; }
+      if (womenBtn) { womenBtn.title = 'Feminino'; womenBtn.textContent = ''; }
+    } else if (step === 3) {
+      const nameInput = widgets.get('char_name');
+      if (nameInput) {
+        nameInput.maxLength = 16;
+        nameInput.autocomplete = 'off';
+        nameInput.value = state.charName || '';
+        nameInput.placeholder = this.tr('STR_LOBBY_CREATE__CUSTOM_NAME') || 'Nome';
+        nameInput.addEventListener('input', () => { state.charName = nameInput.value; });
+        nameInput.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
+            submitCreateFromXml(widgets.get('next_button'));
+          }
+        });
+      }
+    }
+
+    syncWizardHighlights(widgets);
+    this.rootEl.innerHTML = '';
+    this.rootEl.style.display = 'block';
+    this.rootEl.appendChild(wrap);
+    if (step === 3) {
+      widgets.get('char_name')?.focus?.();
+    }
+  }
+
+  _renderCreateFallbackModal() {
+    if (typeof document === 'undefined') return;
+    const candidateIds = [1, 2, 4, 5, 7, 8, 10, 11, 13, 16, 19, 20, 22, 25];
+    const classOptionsHtml = candidateIds
+      .map((cid) => {
+        const label = this.wasm?.resolveClassDisplayNameSync?.(cid);
+        if (!label || label === String(cid) || /^STR_/i.test(label)) return null;
+        return `<option value="${cid}">${label}</option>`;
+      })
+      .filter(Boolean)
+      .join('');
 
     const parent = this.rootEl || document.body;
     const backdrop = document.createElement('div');
@@ -1356,12 +1909,6 @@ export class CryUiRenderer {
     box.className = 'cry-ui-msgbox cry-ui-create-modal';
     box.style.width = '406px';
     box.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
-    const bgSkin = this._resolvePresetSkin('v4_dialog2', 'up') || 'lobby_dialog_frame';
-    const bgUrl = this.renderSkinDataUrl(bgSkin, 406, 330);
-    if (bgUrl) {
-      box.style.backgroundImage = `url("${bgUrl}")`;
-      box.style.backgroundSize = '100% 100%';
-    }
 
     const title = document.createElement('div');
     title.className = 'cry-ui-msgbox-title';
@@ -1383,7 +1930,7 @@ export class CryUiRenderer {
     const confirmBtn = this._makeSkinnedButton('cry-create-confirm', this.tr('STR_LOBBY_CREATE__CUSTOM_CREATE') || 'OK', 120, 28, () => {
       const charName = form.querySelector('#cry-create-name')?.value?.trim() || '';
       const race = Number(form.querySelector('#cry-create-race')?.value || 0);
-      const classId = Number(form.querySelector('#cry-create-class')?.value || 0);
+      const classId = Number(form.querySelector('#cry-create-class')?.value || 1);
       const gender = Number(form.querySelector('#cry-create-gender')?.value ?? 1);
       if (charName.length < 2) return;
       confirmBtn.disabled = true;
@@ -1404,13 +1951,33 @@ export class CryUiRenderer {
   handleCreateCharacterResult(ev) {
     if (!ev) return;
     if (ev.code === 0) {
+      if (ev.character?.objectId) {
+        this._selectedCharObjectId = ev.character.objectId;
+      }
       this.dismissMessageBox();
       this.renderCharSelectScreen(this.protocol?.characters || []);
       return;
     }
+    if (typeof document !== 'undefined') {
+      for (const id of ['cry-ui-next_button', 'cry-create-confirm']) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = false;
+      }
+    }
+    const errKeyByCode = {
+      4: 'STR_CREATE_CHAR_ONLY_MSG',
+      5: 'STR_MSG_INVALID_CHAR_NAME',
+      9: 'STR_MSG_BANNED_CHAR_NAME',
+      10: 'STR_MSG_CHARACTER_NAME_EXIST',
+      11: 'STR_MSG_CHARACTER_NAME_EXIST',
+      20: 'STR_CANT_GOTO_CREATE_CHAR'
+    };
+    const key = errKeyByCode[Number(ev.code)] || 'STR_CANT_GOTO_CREATE_CHAR';
+    const localized = this.tr(key);
+    const msg = (localized && localized !== key) ? localized : `Error #${ev.code ?? '?'}`;
     this.showMessageBox({
       title: this.tr('STR_LOBBY_SELECT__CREATE_CHARACTER') || 'Create',
-      message: `${ev.code ?? '?'}`
+      message: msg
     });
   }
 
@@ -1423,183 +1990,371 @@ export class CryUiRenderer {
     if (!this.rootEl || typeof document === 'undefined') return;
     this.dismissMessageBox();
     this._currentScreenMode = 'in_world';
+    this._lastScreenArgs = { spawnEv, stats };
 
+    await this.wasm?.ensureClientCatalogsAsync?.();
     const ch = this.protocol?.selectedChar || {};
     const worldId = spawnEv?.worldId || ch.mapId || 0;
-    const zoneName = (await this.wasm?.resolveWorldDisplayName?.(worldId)) || String(worldId);
+    const zoneName = (await this.wasm?.resolveWorldDisplayName?.(worldId)) || (worldId ? String(worldId) : '');
 
-    const [basicTree, expTree, radarTree, quickbarTree, startTree, chatTree] = await Promise.all([
-      this._ensureDialogTree('basicStatus', 'ui/game_hud_s1/basic_status_dialog.xml'),
-      this._ensureDialogTree('expBar', 'ui/game_hud_s1/exp_bar_dialog.xml'),
-      this._ensureDialogTree('radarDialog', 'ui/game_hud_s1/radar_dialog.xml'),
-      this._ensureDialogTree('quickbarDialog', 'ui/game_hud_s1/quickbar_dialog.xml'),
-      this._ensureDialogTree('startDialog', 'ui/game_hud_s1/start_dialog.xml'),
-      this._ensureDialogTree('chatDialog', 'ui/game/chat_dialog.xml')
+    // Prefer Classic 5.0 game_hud_s2 dialogs, falling back to game_hud_s1
+    const pickDlg = async (key, name) => {
+      const s2 = await this._ensureDialogTree(key, `ui/game_hud_s2/${name}.xml`);
+      if (s2) return s2;
+      return this._ensureDialogTree(key, `ui/game_hud_s1/${name}.xml`);
+    };
+
+    const [basicTree, expTree, radarTree, quickbarTree, startTree, chatTree, targetTree] = await Promise.all([
+      pickDlg('basicStatus', 'basic_status_dialog'),
+      pickDlg('expBar', 'exp_bar_dialog'),
+      pickDlg('radarDialog', 'radar_dialog'),
+      pickDlg('quickbarDialog', 'quickbar_dialog'),
+      pickDlg('startDialog', 'start_dialog'),
+      this._ensureDialogTree('chatDialog', 'ui/game/chat_dialog.xml'),
+      this._ensureDialogTree('targetDialog', 'ui/game/target_dialog.xml')
     ]);
-    for (const t of [basicTree, expTree, radarTree, quickbarTree, startTree, chatTree]) {
+    for (const t of [basicTree, expTree, radarTree, quickbarTree, startTree, chatTree, targetTree]) {
       if (t) await this.prepareUiAssets(t);
     }
-    await this._ensureDdsTextureCanvas('textures/ui/v4_hud_s1.dds');
-    await this._ensureDdsTextureCanvas('textures/ui/v4_l10n.dds');
 
     const hud = document.createElement('div');
     hud.id = 'cry-ui-inworld-hud';
     hud.className = 'cry-ui-hud';
 
-    // 1. Official Status Unit Frame (`v4_hud_char_s1` skin from preload/hud_s1.xml + live HP/MP/DP + LV + Name)
-    const unit = document.createElement('div');
-    unit.id = 'cry-ui-hud-unit';
-    unit.className = 'cry-ui-hud-unit';
-    const charFrameUrl = this.renderSkinDataUrl('v4_hud_char_s1', 353, 151);
-    if (charFrameUrl) {
-      unit.classList.add('skinned');
-      unit.style.backgroundImage = `url("${charFrameUrl}")`;
-      unit.style.backgroundSize = '100% 100%';
-    }
-    unit.innerHTML = `
-      <div class="cry-ui-hud-header">
-        <span id="cry-hud-char-name" class="cry-ui-hud-name"></span>
-        <span id="cry-hud-char-lvl" class="cry-ui-hud-lvl"></span>
-      </div>
-      <div class="cry-ui-hud-bars">
-        <div class="cry-ui-hud-bar cry-bar-hp"><div id="cry-hud-hp-fill" class="cry-ui-hud-fill"></div><span id="cry-hud-hp-text" class="cry-ui-hud-bartext">HP</span></div>
-        <div class="cry-ui-hud-bar cry-bar-mp"><div id="cry-hud-mp-fill" class="cry-ui-hud-fill"></div><span id="cry-hud-mp-text" class="cry-ui-hud-bartext">MP</span></div>
-        <div class="cry-ui-hud-bar cry-bar-dp"><div id="cry-hud-dp-fill" class="cry-ui-hud-fill"></div><span id="cry-hud-dp-text" class="cry-ui-hud-bartext">DP</span></div>
-      </div>
-      <div class="cry-ui-hud-loc">
-        <span id="cry-hud-zone"></span>
-        <span id="cry-hud-coords"></span>
-      </div>
-    `;
-    unit.querySelector('#cry-hud-char-name').textContent = ch.name || 'Daeva';
-    unit.querySelector('#cry-hud-char-lvl').textContent = `LV ${stats?.level || ch.level || 1}`;
-    unit.querySelector('#cry-hud-zone').textContent = zoneName;
-    unit.querySelector('#cry-hud-coords').textContent = spawnEv
-      ? `${Math.round(spawnEv.x || 0)}, ${Math.round(spawnEv.y || 0)}, ${Math.round(spawnEv.z || 0)}`
-      : '';
-
-    const subzoneBg = this.renderSkinDataUrl('v4_hud_subzone_name_s1', 134, 38);
-    if (subzoneBg) {
-      const zEl = unit.querySelector('#cry-hud-zone');
-      zEl.style.backgroundImage = `url("${subzoneBg}")`;
-      zEl.style.backgroundSize = '100% 100%';
-      zEl.classList.add('cry-ui-subzone-badge');
-    }
-
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
 
-    // 2. Authentic Bottom Docked HUD Dialogs from `UI_GameHUD_s1.xml` (Quickbar, Exp Bar, Start Button, Radar)
-    const hudWidgetsLayer = document.createElement('div');
-    hudWidgetsLayer.className = 'cry-ui-hud-xml-layer';
-    for (const tree of [expTree, quickbarTree, startTree, radarTree]) {
+    const mountTree = (tree, { skipNames = null, onButtonClick = null, forceHAlign = null, forceVAlign = null, leftOffset = 0, topOffset = 0, bottomOffset = 0, rightOffset = 0 } = {}) => {
       const dlg = tree?.tag === 'Dialog' ? tree : tree?.children?.find((c) => c.tag === 'Dialog');
-      if (!dlg) continue;
-      const { items } = this.resolveDialogLayout(dlg, vw, vh, { refScreenW: 1280, refScreenH: 960 });
-      this._mountResolvedDialogItems(hudWidgetsLayer, items, {
-        onButtonClick: (item) => {
-          if (item.name === 'start_button') {
-            this.protocol?.disconnect();
-            this.onReturnToLogin?.();
-            if (this._lastScreenTree) this._mountLoginDom(this._lastScreenTree, true);
-          }
-        }
+      if (!dlg) return { wrap: null, widgets: new Map(), dialogRect: { x: 0, y: 0, w: 0, h: 0, scale: 1 } };
+      const layer = document.createElement('div');
+      layer.className = 'cry-ui-hud-dialog';
+      layer.dataset.xmlDialog = dlg.attrs?.name || '';
+      const { dialogRect, items } = this.resolveDialogLayout(dlg, vw, vh, {
+        refScreenW: 1920,
+        refScreenH: 1080,
+        skipNames,
+        hudDock: true,
+        forceHAlign,
+        forceVAlign,
+        leftOffset,
+        topOffset,
+        bottomOffset,
+        rightOffset
       });
-    }
+      const widgets = this._mountResolvedDialogItems(layer, items, { onButtonClick });
+      hud.appendChild(layer);
+      return { wrap: layer, widgets, dialogRect };
+    };
 
-    const sysWrap = document.createElement('div');
-    sysWrap.id = 'cry-ui-hud-sys';
-    sysWrap.className = 'cry-ui-hud-sys';
-    const logoutBtn = this._makeSkinnedButton('cry-ui-btn-logout', this.tr('STR_LOBBY_SELECT__TITLE') || 'Personagens', 120, 26, () => {
-      this.protocol?.disconnect();
-      this.onReturnToLogin?.();
-      if (this._lastScreenTree) this._mountLoginDom(this._lastScreenTree, true);
+    // 1. Basic Status Dialog (Character Unit Frame: Level, HP, MP, DP gauges from XML)
+    const basicRes = mountTree(basicTree, {
+      skipNames: new Set(['sp_gauge_bg', 'sp_gauge', 'ep_gauge_bg', 'ep_gauge', 'dp_level'])
     });
-    sysWrap.appendChild(logoutBtn);
-
-    // 3. Official Chat Dialog (`ui/game/chat_dialog.xml`)
-    const chat = document.createElement('div');
-    chat.id = 'cry-ui-hud-chat';
-    chat.className = 'cry-ui-hud-chat';
-    const chatTabBg = this.renderSkinDataUrl(this._resolvePresetSkin('v3_chat_tabpage', 'up') || '', 390, 126);
-    if (chatTabBg) {
-      chat.style.backgroundImage = `url("${chatTabBg}")`;
-      chat.style.backgroundSize = '100% 100%';
+    const basicW = basicRes.widgets;
+    for (const dpKey of ['dp_gauge_1', 'dp_gauge_2', 'dp_gauge_3']) {
+      const dpEl = basicW.get(dpKey);
+      if (dpEl) this.setGaugeValue(dpEl, 0, null);
     }
-    const chatLog = document.createElement('div');
-    chatLog.id = 'cry-ui-chat-log';
-    chatLog.className = 'cry-ui-chat-log';
-    const chatInput = document.createElement('input');
-    chatInput.id = 'cry-ui-chat-input';
-    chatInput.type = 'text';
-    chatInput.className = 'cry-ui-chat-input';
-    chatInput.placeholder = this.tr('STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_0') || 'Chat';
-    chatInput.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') {
-        const msg = chatInput.value.trim();
-        if (msg) {
-          this.protocol?.sendChat(msg, 0);
-          chatInput.value = '';
+    const lvlEl = basicW.get('level');
+    if (lvlEl) {
+      const txtNode = lvlEl.querySelector?.('.cry-ui-widget-text');
+      const lvStr = String(stats?.level || ch.level || 1);
+      if (txtNode) {
+        txtNode.textContent = lvStr;
+        txtNode.style.justifyContent = 'center';
+        txtNode.style.color = '#f6e7b8';
+        txtNode.style.fontWeight = '700';
+      } else {
+        lvlEl.textContent = lvStr;
+        lvlEl.style.display = 'flex';
+        lvlEl.style.alignItems = 'center';
+        lvlEl.style.justifyContent = 'center';
+        lvlEl.style.color = '#f6e7b8';
+        lvlEl.style.fontWeight = '700';
+      }
+    }
+
+    // 2. Exp Bar Dialog (bottom full-width XML gauge)
+    const expRes = mountTree(expTree, { skipNames: new Set(['reward_prototype']) });
+    const tempExpGaugeEl = expRes.widgets.get('temp_exp_gauge') || null;
+    if (tempExpGaugeEl) this.setGaugeValue(tempExpGaugeEl, 0, null);
+    const expGaugeEl = expRes.widgets.get('exp_gauge') || null;
+    if (expGaugeEl) this.setGaugeValue(expGaugeEl, 0, null);
+
+    // 3. Quickbar Dialog (12 XML itemview slots docked above exp_bar_dialog)
+    mountTree(quickbarTree, { bottomOffset: 10 });
+
+    // 4. Radar Dialog (Top-right compass + subzone_text + fly_gauge + time_text)
+    const radarRes = mountTree(radarTree);
+    const flyGauge2El = radarRes.widgets.get('fly_gauge02') || null;
+    if (flyGauge2El) this.setGaugeValue(flyGauge2El, 0, null);
+    const subzoneEl = radarRes.widgets.get('subzone_text') || null;
+    if (subzoneEl) {
+      const tEl = subzoneEl.querySelector?.('.cry-ui-widget-text');
+      if (tEl) {
+        tEl.textContent = zoneName;
+        tEl.style.justifyContent = 'flex-start';
+        tEl.style.whiteSpace = 'nowrap';
+      } else {
+        subzoneEl.textContent = zoneName;
+        subzoneEl.style.display = 'flex';
+        subzoneEl.style.alignItems = 'center';
+        subzoneEl.style.justifyContent = 'flex-start';
+        subzoneEl.style.whiteSpace = 'nowrap';
+        subzoneEl.style.overflow = 'hidden';
+        subzoneEl.style.color = '#f3eedc';
+        subzoneEl.style.fontSize = '12px';
+        subzoneEl.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+      }
+    }
+    const timeTextEl = radarRes.widgets.get('time_text') || null;
+    if (timeTextEl) {
+      timeTextEl.style.display = 'flex';
+      timeTextEl.style.alignItems = 'center';
+      timeTextEl.style.justifyContent = 'center';
+      timeTextEl.style.whiteSpace = 'nowrap';
+    }
+
+    // 5. Start Dialog (Bottom-right XML menu dock, filtering duplicate overlay state buttons)
+    mountTree(startTree, {
+      skipNames: new Set(['etc_full_mail', 'etc_shugo_mail', 'etc_express_mail', 'etc_indun_reg', 'etc_indun_wait', 'etc_gatha', 'etc_dailyquest']),
+      onButtonClick: (item) => {
+        if (item.name === 'default_game_menu' || item.name === 'start_button') {
+          this.showMessageBox({
+            title: this.tr('STR_LOBBY_SELECT__TITLE') || 'Personagens',
+            message: this.tr('STR_LOBBY_LOGIN__QUIT') || 'Encerrar sessão atual e retornar?',
+            okText: this.tr('STR_LOBBY_LOGIN__OK') || 'OK',
+            onConfirm: () => {
+              this.protocol?.disconnect();
+              this.onReturnToLogin?.();
+              if (this._lastScreenTree) this._mountLoginDom(this._lastScreenTree, true);
+            }
+          });
         }
-        this.scene?.canvas?.focus?.();
       }
     });
-    chat.appendChild(chatLog);
-    chat.appendChild(chatInput);
 
-    hud.appendChild(hudWidgetsLayer);
-    hud.appendChild(unit);
-    hud.appendChild(sysWrap);
-    hud.appendChild(chat);
+    // 6. Target Dialog (mounted hidden initially; activates ONLY the matching container e.g. container1)
+    const targetRes = mountTree(targetTree, {
+      skipNames: new Set(['container2', 'container3', 'container4', 'container5', 'container6'])
+    });
+    if (targetRes.wrap) {
+      targetRes.wrap.id = 'cry-ui-target-dialog';
+      targetRes.wrap.style.display = 'none';
+    }
+
+    // 7. Chat Dialog (XML tabsheet + tabbuttons + server chat stream + chat input)
+    let activeChannel = 0;
+    const chatRes = mountTree(chatTree, {
+      skipNames: new Set(['ch_tab_2', 'ch_tab_3', 'ch_tab_4', 'ch_tab_5', 'ch_tab_6', 'ch_tabpage_2', 'ch_tabpage_3', 'ch_tabpage_4', 'ch_tabpage_5', 'ch_tabpage_6']),
+      forceHAlign: 'left',
+      forceVAlign: 'bottom',
+      bottomOffset: 58,
+      leftOffset: 8,
+      onButtonClick: (item) => {
+        const m = /^ch_tab_(\d+)$/.exec(item.name || '');
+        if (m) {
+          activeChannel = Number(m[1]) || 0;
+          this._activeChatTab = activeChannel;
+          if (chatRes.wrap) {
+            this.activateTabPage(chatRes.wrap, 'chat_tabframe', activeChannel);
+          }
+        }
+      }
+    });
+    const chatTab0 = chatRes.widgets.get('ch_tab_0');
+    const chatTab1 = chatRes.widgets.get('ch_tab_1');
+    if (chatTab0) {
+      chatTab0.textContent = this._cleanDisplayText(this.tr('STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_0')) || 'Todos';
+      chatTab0.style.width = '52px';
+    }
+    if (chatTab1) {
+      const combatLbl = this._cleanDisplayText(this.tr('STR_CHAT_GROUP_COMBAT')) || 'Combate';
+      chatTab1.textContent = combatLbl;
+      const tab0Left = parseFloat(chatTab0?.style?.left || '42') || 42;
+      chatTab1.style.left = `${Math.round(tab0Left + 56)}px`;
+      chatTab1.style.width = '68px';
+    }
+    let chatLog = null;
+    if (chatRes.wrap) {
+      const tabPageEl = chatRes.widgets.get('ch_tabpage_0') || chatRes.wrap;
+      const chatHost = document.createElement('div');
+      chatHost.className = 'cry-ui-chat-host';
+      chatHost.style.position = 'absolute';
+      chatHost.style.left = tabPageEl.style.left || '0px';
+      chatHost.style.top = tabPageEl.style.top || '26px';
+      chatHost.style.width = tabPageEl.style.width || '390px';
+      chatHost.style.height = tabPageEl.style.height || '126px';
+      chatHost.style.pointerEvents = 'auto';
+
+      const logHost = document.createElement('div');
+      logHost.id = 'cry-ui-chat-log';
+      logHost.className = 'cry-ui-chat-log cry-ui-xml-chat-log';
+      chatHost.appendChild(logHost);
+      chatLog = logHost;
+
+      const chatInput = document.createElement('input');
+      chatInput.id = 'cry-ui-chat-input';
+      chatInput.type = 'text';
+      chatInput.className = 'cry-ui-chat-input';
+      chatInput.placeholder = this.tr('STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_0') || 'Chat';
+      chatInput.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+      chatInput.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          const msg = chatInput.value.trim();
+          if (msg) {
+            this.protocol?.sendChat(msg, activeChannel);
+            chatInput.value = '';
+          }
+          this.scene?.canvas?.focus?.();
+        }
+      });
+      chatHost.appendChild(chatInput);
+      chatRes.wrap.appendChild(chatHost);
+    }
 
     this.rootEl.innerHTML = '';
     this.rootEl.style.display = 'block';
     this.rootEl.appendChild(hud);
-    this._hudEls = {
-      unit,
-      lvlEl: unit.querySelector('#cry-hud-char-lvl'),
-      hpFill: unit.querySelector('#cry-hud-hp-fill'),
-      hpText: unit.querySelector('#cry-hud-hp-text'),
-      mpFill: unit.querySelector('#cry-hud-mp-fill'),
-      mpText: unit.querySelector('#cry-hud-mp-text'),
-      dpFill: unit.querySelector('#cry-hud-dp-fill'),
-      dpText: unit.querySelector('#cry-hud-dp-text'),
-      zoneEl: unit.querySelector('#cry-hud-zone'),
-      coordsEl: unit.querySelector('#cry-hud-coords'),
+
+    this._hudWidgets = {
+      hud,
+      zoneName,
+      lvlEl,
+      hpGaugeEl: basicW.get('hp_gauge') || null,
+      mpGaugeEl: basicW.get('mp_gauge') || null,
+      dpGauge1El: basicW.get('dp_gauge_1') || null,
+      dpGauge2El: basicW.get('dp_gauge_2') || null,
+      dpGauge3El: basicW.get('dp_gauge_3') || null,
+      dpTextEl: basicW.get('dp_gauge_text') || null,
+      expGaugeEl,
+      subzoneEl,
+      timeTextEl,
+      flyGaugeEl: radarRes.widgets.get('fly_gauge01') || null,
+      targetWrap: targetRes.wrap,
+      targetNameEl: targetRes.widgets.get('name') || null,
+      targetLvlEl: targetRes.widgets.get('level') || null,
+      targetHpGaugeEl: targetRes.widgets.get('hp_gauge') || null,
+      targetDistEl: targetRes.widgets.get('target_dist') || null,
       chatLog
     };
+
+    if (spawnEv) this.updateWorldCoords(spawnEv.x || 0, spawnEv.y || 0, spawnEv.z || 0);
     if (stats) this.updatePlayerStats(stats);
   }
 
   updatePlayerStats(stats) {
-    if (!stats || !this._hudEls) return;
-    const { lvlEl, hpFill, hpText, mpFill, mpText, dpFill, dpText } = this._hudEls;
-    if (lvlEl && stats.level) lvlEl.textContent = `LV ${stats.level}`;
-    const maxHp = Math.max(1, Number(stats.maxHp || 100));
+    if (!stats || !this._hudWidgets) return;
+    this._lastStats = stats;
+    const { lvlEl, hpGaugeEl, mpGaugeEl, dpGauge1El, dpGauge2El, dpGauge3El, dpTextEl, expGaugeEl, flyGaugeEl } = this._hudWidgets;
+    if (lvlEl && stats.level) {
+      const txt = lvlEl.querySelector?.('.cry-ui-widget-text');
+      if (txt) txt.textContent = String(stats.level);
+      else lvlEl.textContent = String(stats.level);
+    }
+    const maxHp = Math.max(1, Number(stats.maxHp || 1));
     const curHp = Math.max(0, Number(stats.hp ?? maxHp));
-    if (hpFill) hpFill.style.width = `${Math.min(100, Math.round((curHp / maxHp) * 100))}%`;
-    if (hpText) hpText.textContent = `HP ${curHp} / ${maxHp}`;
+    if (hpGaugeEl) this.setGaugeValue(hpGaugeEl, curHp / maxHp, `${curHp} / ${maxHp}`);
 
-    const maxMp = Math.max(1, Number(stats.maxMp || 100));
+    const maxMp = Math.max(1, Number(stats.maxMp || 1));
     const curMp = Math.max(0, Number(stats.mp ?? maxMp));
-    if (mpFill) mpFill.style.width = `${Math.min(100, Math.round((curMp / maxMp) * 100))}%`;
-    if (mpText) mpText.textContent = `MP ${curMp} / ${maxMp}`;
+    if (mpGaugeEl) this.setGaugeValue(mpGaugeEl, curMp / maxMp, `${curMp} / ${maxMp}`);
 
     const maxDp = Math.max(1, Number(stats.maxDp || 4000));
     const curDp = Math.max(0, Number(stats.dp ?? 0));
-    if (dpFill) dpFill.style.width = `${Math.min(100, Math.round((curDp / maxDp) * 100))}%`;
-    if (dpText) dpText.textContent = `DP ${curDp} / ${maxDp}`;
+    if (dpGauge1El) this.setGaugeValue(dpGauge1El, Math.max(0, Math.min(1, curDp / 2000)), null);
+    if (dpGauge2El) this.setGaugeValue(dpGauge2El, Math.max(0, Math.min(1, (curDp - 2000) / 2000)), null);
+    if (dpGauge3El) this.setGaugeValue(dpGauge3El, Math.max(0, Math.min(1, (curDp - 4000) / 2000)), null);
+    if (dpTextEl) {
+      const dpTxt = dpTextEl.querySelector?.('.cry-ui-widget-text');
+      if (dpTxt) {
+        dpTxt.textContent = `${curDp} / ${maxDp}`;
+        dpTxt.style.justifyContent = 'center';
+        dpTxt.style.color = '#ffe9a6';
+        dpTxt.style.fontWeight = '700';
+        dpTxt.style.textShadow = '0 1px 2px #000, 0 0 4px #000';
+      } else {
+        dpTextEl.textContent = `${curDp} / ${maxDp}`;
+        dpTextEl.style.color = '#ffe9a6';
+        dpTextEl.style.fontSize = '10px';
+        dpTextEl.style.fontWeight = '700';
+        dpTextEl.style.textShadow = '0 1px 2px #000, 0 0 4px #000';
+      }
+    }
+
+    if (expGaugeEl && Number.isFinite(Number(stats.exp)) && Number(stats.maxExp) > 0) {
+      this.setGaugeValue(expGaugeEl, Number(stats.exp) / Number(stats.maxExp), null);
+    }
+    if (flyGaugeEl && Number(stats.maxFp) > 0) {
+      this.setGaugeValue(flyGaugeEl, Math.max(0, Math.min(1, Number(stats.fp ?? stats.maxFp) / Number(stats.maxFp))), null);
+    }
+  }
+
+  updateTargetFrame(target = null, ev = null) {
+    if (!this._hudWidgets?.targetWrap) return;
+    const { targetWrap, targetNameEl, targetLvlEl, targetHpGaugeEl, targetDistEl } = this._hudWidgets;
+    const objectId = Number(target?.objectId || ev?.targetObjectId || 0);
+    if (!target && !objectId) {
+      targetWrap.style.display = 'none';
+      return;
+    }
+    targetWrap.style.display = 'block';
+    const nameStr = target?.name || (target?.templateId ? this.wasm?.resolveNpcDisplayName?.(target) : '') || (objectId ? `#${objectId}` : '');
+    if (targetNameEl) {
+      const lbl = targetNameEl.querySelector?.('.cry-ui-widget-text');
+      if (lbl) lbl.textContent = nameStr;
+      else {
+        targetNameEl.textContent = nameStr;
+        targetNameEl.style.color = '#f4f0e0';
+        targetNameEl.style.fontSize = '12px';
+        targetNameEl.style.display = 'flex';
+        targetNameEl.style.alignItems = 'center';
+      }
+    }
+    if (targetLvlEl) {
+      const lvStr = target?.level ? String(target.level) : '';
+      const lbl = targetLvlEl.querySelector?.('.cry-ui-widget-text');
+      if (lbl) lbl.textContent = lvStr;
+      else {
+        targetLvlEl.textContent = lvStr;
+        targetLvlEl.style.color = '#f2cf72';
+        targetLvlEl.style.fontSize = '11px';
+        targetLvlEl.style.display = 'flex';
+        targetLvlEl.style.alignItems = 'center';
+        targetLvlEl.style.justifyContent = 'center';
+      }
+    }
+    if (targetHpGaugeEl) {
+      const hpPct = Number.isFinite(Number(ev?.hpPercent))
+        ? Math.max(0, Math.min(1, Number(ev.hpPercent) / 100))
+        : (Number.isFinite(Number(target?.hpPercent)) ? Math.max(0, Math.min(1, Number(target.hpPercent) / 100)) : 1.0);
+      this.setGaugeValue(targetHpGaugeEl, hpPct, null);
+    }
+    if (targetDistEl && target && this.scene?.charPos) {
+      const tx = Number(target.x) || 0;
+      const ty = Number(target.y) || 0;
+      const px = Number(this.scene.charPos[0]) || 0;
+      const py = -(Number(this.scene.charPos[2]) || 0);
+      const dist = Math.hypot(tx - px, ty - py);
+      targetDistEl.textContent = `${dist.toFixed(1)}m`;
+      targetDistEl.style.color = '#d9e7ef';
+      targetDistEl.style.fontSize = '10px';
+    }
   }
 
   updateWorldCoords(x, y, z) {
-    if (this._hudEls?.coordsEl) {
-      this._hudEls.coordsEl.textContent = `${Math.round(x)}, ${Math.round(y)}, ${Math.round(z)}`;
+    if (!this._hudWidgets) return;
+    if (this._hudWidgets.timeTextEl && Number.isFinite(Number(x))) {
+      this._hudWidgets.timeTextEl.textContent = `${Math.round(x)},${Math.round(y)}`;
+      this._hudWidgets.timeTextEl.style.color = '#dde9f0';
+      this._hudWidgets.timeTextEl.style.fontSize = '10px';
     }
   }
 
   appendChatMessage(ev) {
-    const log = this._hudEls?.chatLog;
+    const log = this._hudWidgets?.chatLog;
     if (!log || !ev?.message) return;
     const cleanBody = String(ev.message).replace(/[\x00-\x1f\x7f\uE000-\uF8FF]/g, '').trim();
     if (!cleanBody) return;
@@ -1612,6 +2367,42 @@ export class CryUiRenderer {
       log.removeChild(log.firstChild);
     }
     log.scrollTop = log.scrollHeight;
+  }
+
+  async reloadActiveUiXml(virtualPath) {
+    if (!this.wasm?.reloadXmlFromClient || !virtualPath) {
+      return { ok: false, mode: this._currentScreenMode, path: virtualPath, nodeCount: 0 };
+    }
+    const dec = await this.wasm.reloadXmlFromClient(virtualPath);
+    if (!dec?.ok) {
+      return { ok: false, mode: this._currentScreenMode, path: virtualPath, nodeCount: 0 };
+    }
+    this.spriteDataUrls.clear();
+    const low = String(virtualPath).toLowerCase();
+    if (low.includes('preload/') || low.includes('colortable') || low.includes('ui_preload')) {
+      this.skins.clear();
+      this.presets.clear();
+      this.colorTable.clear();
+      await this.loadSkinCatalog();
+    }
+    if (low.includes('ui_login.xml') && dec.tree) {
+      this._lastScreenTree = dec.tree;
+    }
+
+    if (typeof document !== 'undefined' && this.rootEl) {
+      if (this._currentScreenMode === 'login' && (this._lastScreenTree || dec.tree)) {
+        await this.renderLoginScreen(this._lastScreenTree || dec.tree);
+      } else if (this._currentScreenMode === 'server_select') {
+        await this.renderServerSelectScreen(this._lastServers || []);
+      } else if (this._currentScreenMode === 'char_select') {
+        await this.renderCharSelectScreen(this._lastCharacters || []);
+      } else if (this._currentScreenMode === 'char_create') {
+        await this._renderCreateWizardStep(this._createWizardState?.step || 1);
+      } else if (this._currentScreenMode === 'in_world') {
+        await this.renderInWorldHud(this._lastScreenArgs?.spawnEv || null, this._lastStats || this._lastScreenArgs?.stats || null);
+      }
+    }
+    return { ok: true, mode: this._currentScreenMode, path: virtualPath, nodeCount: dec.nodeCount || 0 };
   }
 
   showMessageBox({ title = 'AION', message = '', okText = null, onConfirm = null } = {}) {

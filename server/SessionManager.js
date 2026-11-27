@@ -223,13 +223,10 @@ export class SessionManager {
       };
     }
 
-    // Create new exclusive session with complete per-player state isolation (Requirement 7)
+    // Create new exclusive session for transport isolation without fabricating any game/character state.
+    // All authoritative character, inventory, zone, and world state comes exclusively from LoginServer/GameServer.
     const sessionId = crypto.randomUUID();
     const authToken = crypto.randomBytes(24).toString('hex');
-    const spawnAngle = (this.activeSessions.size * 0.55) % (Math.PI * 2);
-    const spawnRadius = this.activeSessions.size === 0 ? 0.0 : (2.5 + (this.activeSessions.size % 8) * 1.2);
-    const spawnX = Number((Math.cos(spawnAngle) * spawnRadius).toFixed(2));
-    const spawnZ = Number((Math.sin(spawnAngle) * spawnRadius).toFixed(2));
 
     const session = {
       sessionId,
@@ -246,37 +243,7 @@ export class SessionManager {
       createdAt: now,
       lastHeartbeat: now,
       isDisconnecting: false,
-      characterState: {
-        characterId: `char_${accountId}`,
-        name: accountId,
-        className: 'Gladiator',
-        level: 50,
-        hp: 8500,
-        maxHp: 8500,
-        mp: 4200,
-        maxMp: 4200,
-        position: [spawnX, 2.23, spawnZ],
-        rotation: [0.0, 0.0, 0.0],
-        moveDestination: null,
-        targetEntityId: null,
-        zone: 'world_poeta_login'
-      },
-      inventoryState: {
-        kinah: 100000,
-        items: [
-          { itemId: 100000723, name: 'Tahabata Greatsword', slot: 0, count: 1 }
-        ],
-        questProgress: {
-          activeQuests: [1001],
-          completedQuests: []
-        }
-      },
-      cameraState: {
-        azimuth: 45.0,
-        elevation: 20.0,
-        distance: 14.0,
-        target: [spawnX, 3.43, spawnZ]
-      },
+      clientTelemetry: {},
       inputState: {
         hasFocus: true,
         activeKeys: [],
@@ -588,9 +555,7 @@ export class SessionManager {
       clientInstanceId: session.clientInstanceId,
       createdAt: session.createdAt,
       leaseDurationMs: this.leaseDurationMs,
-      characterState: session.characterState ? structuredClone(session.characterState) : null,
-      inventoryState: session.inventoryState ? structuredClone(session.inventoryState) : null,
-      cameraState: session.cameraState ? structuredClone(session.cameraState) : null
+      clientTelemetry: session.clientTelemetry ? structuredClone(session.clientTelemetry) : {}
     };
   }
 
@@ -642,17 +607,15 @@ export class SessionManager {
     const session = check.session;
     session.lastHeartbeat = Date.now();
 
-    if (patch.characterState && typeof patch.characterState === 'object') {
-      Object.assign(session.characterState, patch.characterState);
-    }
-    if (patch.inventoryState && typeof patch.inventoryState === 'object') {
-      Object.assign(session.inventoryState, patch.inventoryState);
+    // Only allow transport/client telemetry patches; never store or fabricate game/character/inventory state here.
+    if (!session.clientTelemetry || typeof session.clientTelemetry !== 'object') {
+      session.clientTelemetry = {};
     }
     if (patch.cameraState && typeof patch.cameraState === 'object') {
-      Object.assign(session.cameraState, patch.cameraState);
+      session.clientTelemetry.cameraState = structuredClone(patch.cameraState);
     }
     if (patch.inputState && typeof patch.inputState === 'object') {
-      Object.assign(session.inputState, patch.inputState);
+      session.clientTelemetry.inputState = structuredClone(patch.inputState);
     }
     return { ok: true, session: this._sanitizeSession(session) };
   }

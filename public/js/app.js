@@ -16,6 +16,7 @@ import { CryEngineWasmClient } from './wasm/CryEngineWasmClient.js?v=phase5';
 import { AionProtocolClient } from './net/AionProtocolClient.js?v=phase7';
 import { CryUiRenderer } from './ui/CryUiRenderer.js?v=phase8';
 import { resolveEngineProfile } from './profiles/EngineProfileRegistry.js';
+import { WorldStreamingManager } from './scene/WorldStreamingManager.js?v=phase8';
 
 class AionApp {
   constructor() {
@@ -1040,9 +1041,11 @@ class AionApp {
           onCharacterCreated: (ev) => this.cryUi?.handleCreateCharacterResult?.(ev),
           onCharacterDeleted: (ev) => this.cryUi?.handleDeleteCharacterResult?.(ev),
           onPlayerStats: (stats) => this.cryUi?.updatePlayerStats?.(stats),
+          onTargetChanged: (tgt, ev) => this.cryUi?.updateTargetFrame?.(tgt, ev),
+          onServerPositionCorrection: (ev) => this.scene?.setWasmWorldOrigin?.(ev),
           onChatMessage: (msg) => this.cryUi?.appendChatMessage?.(msg),
           onPlayerSpawn: (spawnEv) => {
-            this.scene?.setWasmWorldOrigin?.(spawnEv);
+            this.scene?.setWasmWorldOrigin?.(spawnEv, this.protocolClient?.selectedChar?.objectId);
             this.cryUi?.renderInWorldHud?.(spawnEv, this.protocolClient?.playerStats);
             this._transitionToWorldLevel(spawnEv).catch((err) => {
               console.warn('[AION WEB PORT] World transition notice:', err?.message || err);
@@ -1065,6 +1068,7 @@ class AionApp {
             if (this.settingsModal) this.settingsModal.style.display = 'flex';
           },
           onReturnToLogin: () => {
+            this.scene?.setWorldStreamer?.(null);
             if (this._loginSceneData && this.scene) {
               this.scene.setWasmSceneData(this._loginSceneData);
             }
@@ -1075,13 +1079,51 @@ class AionApp {
             console.warn('[AION WEB PORT] Char select 3D notice:', err?.message || err);
           });
         };
+        if (typeof window !== 'undefined') {
+          window.__aionReloadUiXml = (virtualPath) => this.cryUi?.reloadActiveUiXml?.(virtualPath);
+        }
         this._loginSceneData = mergedSceneData;
         await this.cryUi.renderLoginScreen(mergedSceneData.uiScreens.login.tree);
       }
+
+      if (typeof window !== 'undefined' && !this._telemetryKeysBound) {
+        this._telemetryKeysBound = true;
+        const overlay = document.getElementById('webport-telemetry-overlay');
+        const toggleBtn = document.getElementById('btn-toggle-freecam');
+        const refreshFreeCamBtn = () => {
+          if (toggleBtn) {
+            toggleBtn.textContent = this.scene?.freeCameraEnabled ? 'Free Cam: ON (F4)' : 'Free Cam: OFF (F4)';
+          }
+        };
+        if (toggleBtn) {
+          toggleBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            this.scene?.toggleFreeCamera?.();
+            refreshFreeCamBtn();
+          });
+        }
+        window.addEventListener('keydown', (ev) => {
+          const activeTag = (document.activeElement?.tagName || '').toUpperCase();
+          if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+          if (ev.code === 'F3' && overlay) {
+            ev.preventDefault();
+            overlay.style.display = (overlay.style.display === 'none' || !overlay.style.display) ? 'block' : 'none';
+            refreshFreeCamBtn();
+          } else if (ev.code === 'F4' && this.scene) {
+            ev.preventDefault();
+            this.scene.toggleFreeCamera();
+            refreshFreeCamBtn();
+          }
+        });
+      }
       if (this.scene) {
-        this.scene.onWasmPlayerMoved = (ax, ay, az, h) => {
-          this.protocolClient?.sendMove(ax, ay, az, h, 0xE0);
+        this.scene.onWasmPlayerMoved = (ax, ay, az, h, mask = 0xE0) => {
+          this.protocolClient?.sendMove(ax, ay, az, h, mask);
           this.cryUi?.updateWorldCoords?.(ax, ay, az);
+        };
+        this.scene.onWorldEntityClicked = (hit) => {
+          const objId = Number(hit?.entity?.objectId || hit?.entity?.serverObjId || 0);
+          if (objId > 0) this.protocolClient?.sendTargetSelect?.(objId, false);
         };
       }
 
@@ -1114,10 +1156,15 @@ class AionApp {
 
   async _transitionToCharSelectScene(_chars, selChar) {
     if (!this.wasmClient || !this.scene) return;
+    this._resetAfkTimer?.();
+    this.scene.setWorldStreamer?.(null);
     const isDark = Number(selChar?.race) === 1;
     const camName = isDark ? 'Camera_Select_Dark' : 'Camera_Select_Light';
     const envName = isDark ? 'CH_Select_DF' : 'CH_CL_Select_LF';
-    const key = `${camName}:${selChar?.race ?? 0}:${selChar?.gender ?? 1}`;
+    const visSig = Array.isArray(selChar?.visibleItems)
+      ? selChar.visibleItems.map((v) => Number(v?.itemId) || 0).filter(Boolean).join(',')
+      : '';
+    const key = `${camName}:${selChar?.objectId ?? 'preview'}:${selChar?.race ?? 0}:${selChar?.gender ?? 1}:${selChar?.classId ?? 0}:${visSig}`;
     if (this._lastCharSelectCamKey === key) return;
     this._lastCharSelectCamKey = key;
     const [selectScene, pcModel] = await Promise.all([
@@ -1126,10 +1173,15 @@ class AionApp {
         timeEnvName: envName
       }),
       selChar
-        ? (this.wasmClient.resolveEntityMeshAsync?.({ isNpc: false, race: selChar.race ?? 0, gender: selChar.gender ?? 1 }) || Promise.resolve(null))
+        ? (this.wasmClient.resolveEntityMeshAsync?.({
+            isNpc: false,
+            race: selChar.race ?? 0,
+            gender: selChar.gender ?? 1,
+            visibleItems: selChar.visibleItems || []
+          }) || Promise.resolve(null))
         : Promise.resolve(null)
     ]);
-    if (this.cryUi?._currentScreenMode !== 'char_select') return;
+    if (this.cryUi?._currentScreenMode !== 'char_select' && this.cryUi?._currentScreenMode !== 'char_create') return;
     const anchor = selectScene?.charSelectAnchors?.[isDark ? 'dark' : 'light'] || null;
     const worldProps = [...(selectScene?.worldProps || [])];
     if (anchor && pcModel) {
@@ -1164,97 +1216,135 @@ class AionApp {
 
   async _transitionToWorldLevel(spawnEv) {
     if (!spawnEv || !this.wasmClient || !this.scene) return;
-    this._lastCharSelectCamKey = null;
-    if (typeof window !== 'undefined') window.__aionWorldTransitionDone = false;
-    const worldId = spawnEv.worldId || 0;
-    const levelName = await this.wasmClient.resolveWorldLevelName(worldId);
-    if (!levelName || levelName === 'login') {
-      this.scene.setWasmWorldOrigin(spawnEv);
-      if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
-      return;
-    }
-    const prefix = `levels/${levelName}`;
-    await this.wasmClient.locateAndMountMissingPaks([
-      `${prefix}/mission_mission0.xml`,
-      `${prefix}/leveldata.xml`,
-      `${prefix}/terrain/land_map.h32`,
-      `${prefix}/terrain/cover_low_000.dds`
-    ]);
-    const levelInfo = await this.wasmClient.parseLevelDataXml(levelName);
-    const mapWorldSize = levelInfo?.mapWorldSize || 3072.0;
-    const spawnCryX = Number(spawnEv.x) || 0;
-    const spawnCryY = Number(spawnEv.y) || 0;
-    const spawnWz = -spawnCryY;
-    const h32Entries = this.wasmClient.listEntries?.('.h32') || [];
-    const ddsEntries = this.wasmClient.listEntries?.('.dds') || [];
-    const levelH32 = h32Entries.find((e) => e.toLowerCase().startsWith(prefix + '/')) || null;
-    const levelCoverDds = ddsEntries.find((e) => e.toLowerCase().startsWith(prefix + '/terrain/') && /cover.*\.dds$/i.test(e)) || null;
-    const selChar = this.protocolClient?.selectedChar || {};
-    const [terrain, terrainTexture, worldScene, pcModel] = await Promise.all([
-      levelH32 ? this.wasmClient.buildTerrainRegionFromH32FromPakAsync(levelH32, 192, mapWorldSize, 0.03125, spawnCryX, spawnCryY, 1024.0) : Promise.resolve(null),
-      levelCoverDds ? this.wasmClient.loadDdsFromPakAsync(levelCoverDds) : Promise.resolve(null),
-      this.wasmClient.loadLevelSceneAssets(levelName, () => {}, { focusPos: [spawnCryX, Number(spawnEv.z) || 0, spawnWz] }),
-      this.wasmClient.resolveEntityMeshAsync?.({ isNpc: false, race: selChar.race ?? 0, gender: selChar.gender ?? 1 }) || Promise.resolve(null)
-    ]);
-
-    let sampledGroundY = Number(spawnEv.z) || 0;
-    if (terrain && terrain.vertices && terrain.vertices.length >= 8) {
-      const h = this.wasmClient.constructor.sampleHeightFromTerrainMesh(terrain, spawnCryX, spawnWz);
-      if (Number.isFinite(h) && h > 0.1) sampledGroundY = h;
-    }
-
-    const filteredProps = (worldScene?.worldProps || []).filter(
-      (p) => !/collision_wall|walk_obstacle|occluder/i.test(p?.name || '')
-    );
-    if (pcModel) {
-      const yawRad = ((Number(spawnEv.heading) || 0) * (Math.PI * 2.0)) / 120.0;
-      const c = Math.cos(yawRad), s = Math.sin(yawRad);
-      const pm = new Float32Array([
-        c, 0, -s, 0,
-        0, 1,  0, 0,
-        s, 0,  c, 0,
-        spawnCryX, sampledGroundY, spawnWz, 1
+    this._worldTransitionInProgress = true;
+    this._resetAfkTimer?.();
+    try {
+      this._lastCharSelectCamKey = null;
+      if (typeof window !== 'undefined') window.__aionWorldTransitionDone = false;
+      const worldId = spawnEv.worldId || 0;
+      const levelName = await this.wasmClient.resolveWorldLevelName(worldId);
+      if (!levelName || levelName === 'login') {
+        this.scene.setWasmWorldOrigin(spawnEv);
+        if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
+        return;
+      }
+      const prefix = `levels/${levelName}`;
+      await this.wasmClient.locateAndMountMissingPaks([
+        `${prefix}/mission_mission0.xml`,
+        `${prefix}/leveldata.xml`,
+        `${prefix}/terrain/land_map.h32`,
+        `${prefix}/terrain/cover_low_000.dds`
       ]);
-      const parts = Array.isArray(pcModel.parts) ? pcModel.parts : (pcModel.mesh ? [pcModel] : []);
-      parts.forEach((part, idx) => {
-        if (!part?.mesh) return;
-        filteredProps.push({
-          id: `local_pc_part_${idx}`,
-          name: part.path || 'pc.cgf',
-          label: selChar.name || 'Player',
-          mesh: part.mesh,
-          materialBundle: part.materialBundle,
-          modelMatrix: pm,
-          unlit: false,
-          alphaTest: part.mesh.material?.alphaTest || 0.0,
-          opacity: 1.0
-        });
-      });
-    }
+      const levelInfo = await this.wasmClient.parseLevelDataXml(levelName);
+      const mapWorldSize = levelInfo?.mapWorldSize || 3072.0;
+      const spawnCryX = Number(spawnEv.x) || 0;
+      const spawnCryY = Number(spawnEv.y) || 0;
+      const spawnWz = -spawnCryY;
+      const h32Entries = this.wasmClient.listEntries?.('.h32') || [];
+      const ddsEntries = this.wasmClient.listEntries?.('.dds') || [];
+      const levelH32 = h32Entries.find((e) => e.toLowerCase().startsWith(prefix + '/')) || null;
+      const levelCoverDds = ddsEntries.find((e) => e.toLowerCase().startsWith(prefix + '/terrain/') && /cover.*\.dds$/i.test(e)) || null;
+      const selChar = this.protocolClient?.selectedChar || {};
+      const [terrainTexture, worldScene, pcModel] = await Promise.all([
+        levelCoverDds ? this.wasmClient.loadDdsFromPakAsync(levelCoverDds) : Promise.resolve(null),
+        this.wasmClient.loadLevelSceneAssets(levelName, () => {}, { focusPos: [spawnCryX, Number(spawnEv.z) || 0, spawnWz] }),
+        this.wasmClient.resolveEntityMeshAsync?.({
+          isNpc: false,
+          race: selChar.race ?? 0,
+          gender: selChar.gender ?? 1,
+          visibleItems: selChar.visibleItems || []
+        }) || Promise.resolve(null),
+        levelH32 ? this.wasmClient.ensureEntryAvailable(levelH32) : Promise.resolve(false)
+      ]);
 
-    const hasLevelData = Boolean(
-      terrain ||
-      worldScene?.skyboxFaces?.length ||
-      filteredProps.length ||
-      worldScene?.skydome
-    );
-    if (hasLevelData) {
-      this.scene.setWasmSceneData({
-        ...worldScene,
-        worldProps: filteredProps,
-        terrain,
-        terrainTexture,
-        terrainGroundY: sampledGroundY,
-        cameraPreset: null
-      });
+      const streamer = (levelH32 || worldScene?.rawBrushScene || worldScene?.rawObjectsScene)
+        ? new WorldStreamingManager({
+            wasmClient: this.wasmClient,
+            backend: this.activeBackend,
+            levelName,
+            levelInfo: worldScene?.levelInfo || levelInfo || { mapWorldSize },
+            h32Path: levelH32,
+            coverTexture: terrainTexture,
+            brushScene: worldScene?.rawBrushScene || null,
+            objectsScene: worldScene?.rawObjectsScene || null
+          })
+        : null;
+
+      const rawSpawnZ = Number(spawnEv.z);
+      let sampledGroundY = Number.isFinite(rawSpawnZ) ? rawSpawnZ : 0;
+      if (streamer) {
+        await streamer.preloadNear([spawnCryX, sampledGroundY, spawnWz], 150, 72);
+        streamer.update([spawnCryX, sampledGroundY, spawnWz]);
+        const h = streamer.sampleHeight(spawnCryX, spawnWz);
+        if (Number.isFinite(h) && h > 0.1 && (!Number.isFinite(rawSpawnZ) || Math.abs(rawSpawnZ) < 0.01 || Math.abs(h - rawSpawnZ) <= 2.5)) {
+          sampledGroundY = h;
+        }
+        this.scene.setWorldStreamer?.(streamer);
+      } else {
+        this.scene.setWorldStreamer?.(null);
+      }
+
+      const filteredProps = (worldScene?.worldProps || []).filter(
+        (p) => !/collision_wall|walk_obstacle|occluder/i.test(p?.name || '')
+      );
+      if (pcModel) {
+        const yawRad = ((Number(spawnEv.heading) || 0) * (Math.PI * 2.0)) / 120.0;
+        const c = Math.cos(yawRad), s = Math.sin(yawRad);
+        const pm = new Float32Array([
+          c, 0, -s, 0,
+          0, 1,  0, 0,
+          s, 0,  c, 0,
+          spawnCryX, sampledGroundY, spawnWz, 1
+        ]);
+        const parts = Array.isArray(pcModel.parts) ? pcModel.parts : (pcModel.mesh ? [pcModel] : []);
+        parts.forEach((part, idx) => {
+          if (!part?.mesh) return;
+          filteredProps.push({
+            id: `local_pc_part_${idx}`,
+            name: part.path || 'pc.cgf',
+            label: selChar.name || 'Player',
+            mesh: part.mesh,
+            materialBundle: part.materialBundle,
+            modelMatrix: new Float32Array(pm),
+            isLocalPlayer: true,
+            unlit: false,
+            alphaTest: part.mesh.material?.alphaTest || 0.0,
+            opacity: 1.0
+          });
+        });
+      }
+
+      const hasLevelData = Boolean(
+        streamer ||
+        worldScene?.skyboxFaces?.length ||
+        filteredProps.length ||
+        worldScene?.skydome
+      );
+      if (hasLevelData) {
+        this.scene.setWasmSceneData({
+          ...worldScene,
+          worldProps: filteredProps,
+          terrain: null,
+          terrainTexture: null,
+          terrainGroundY: sampledGroundY,
+          cameraPreset: null
+        });
+        if (streamer?.coarseTerrain?.mesh) {
+          this.scene.wasmTerrainMesh = streamer.coarseTerrain.mesh;
+        }
+      }
+      this.scene.setWasmWorldOrigin(spawnEv, selChar.objectId);
+      if (hasLevelData) {
+        this.scene.elevation = 8.0;
+        this.scene.distance = 9.0;
+        this.scene.azimuth = 250.0;
+      }
+      this.canvas?.focus?.();
+      if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
+    } finally {
+      this._worldTransitionInProgress = false;
+      this._resetAfkTimer?.();
     }
-    this.scene.setWasmWorldOrigin(spawnEv);
-    if (hasLevelData) {
-      this.scene.elevation = 8.0;
-      this.scene.distance = 9.0;
-      this.scene.azimuth = 250.0;
-    }
-    if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
   }
 
   _fadeLoadingScreen() {
@@ -1326,6 +1416,17 @@ class AionApp {
     setEl('telemetry-input-queue', inQueue);
     setEl('telemetry-memory', `${metrics.memoryUsageMb ?? 64.0} / ${metrics.vramMb ?? 8.0} MB`);
     setEl('telemetry-dropped', metrics.droppedFrames ?? 0);
+
+    const wpOverlay = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
+    if (wpOverlay && wpOverlay.style.display !== 'none') {
+      setEl('wp-tel-backend', metrics.backendType || this.activeBackendType || 'WebGPU');
+      setEl('wp-tel-fps', `${metrics.fps ?? 0} FPS (${metrics.avgFrameTimeMs ?? 0} ms)`);
+      setEl('wp-tel-draws', `${metrics.drawCalls ?? 0} (${metrics.instancedBatches ?? 0} instanced)`);
+      setEl('wp-tel-chunks', `${metrics.activeChunks ?? 0} chunks / ${metrics.loadedTerrainTiles ?? 0} tiles`);
+      setEl('wp-tel-culling', `Vis:${metrics.renderedInstances ?? 0} Frust:-${metrics.frustumCulled ?? 0} HiZ:-${metrics.occlusionCulled ?? 0} LOD:-${metrics.lodCulled ?? 0}`);
+      const wpPos = metrics.worldPos || [0, 0, 0];
+      setEl('wp-tel-coords', `${wpPos[0]}, ${wpPos[1]}, ${wpPos[2]}`);
+    }
   }
 
   /**
@@ -1418,7 +1519,8 @@ class AionApp {
   }
 
   _enterAfk() {
-    if (this.isAfk || !this.scene || this.isFullscreen()) return;
+    if (this.isAfk || !this.scene || this._worldTransitionInProgress) return;
+    if (this.isFullscreen()) return;
     this.isAfk = true;
     console.log('[Aion Web] Inactivity detected. Entering AFK/IDLE power-saving mode.');
 

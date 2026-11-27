@@ -84,6 +84,11 @@ export class AionProtocolClient {
 
   disconnect() {
     this._clearTimers();
+    this.characters = [];
+    this._pendingCharacters = [];
+    this.selectedChar = null;
+    this.playerStats = null;
+    this.selectedTarget = null;
     if (this.ws) {
       const s = this.ws;
       this.ws = null;
@@ -200,7 +205,8 @@ export class AionProtocolClient {
       const target = this.compat.selectServer(this.servers, ev.serverId, {
         fallbackHost: this.loginHost || this.compat.configuredHost,
         gameHostOverride: this.gameHost,
-        gamePortOverride: this.gamePortOverride
+        gamePortOverride: this.gamePortOverride,
+        forcePortOverride: Boolean(this.gamePortOverride)
       });
       this.selectedServer = target.raw;
       this.connectGame({ host: target.host, port: target.port });
@@ -220,8 +226,14 @@ export class AionProtocolClient {
       try { prev.close(1000, 'Switching to GameServer'); } catch {}
     }
     this.wasm.resetGameNet();
-    const wsUrl = this._buildWsUrl('game', host || this.gameHost, port || this.gamePortOverride);
-    this._setPhase('GAME_CONNECTING', `Conectando ao GameServer (:${port || this.gamePortOverride || 7777})...`);
+    this.characters = [];
+    this._pendingCharacters = [];
+    this.selectedChar = null;
+    this.playerStats = null;
+    this.selectedTarget = null;
+    const effectivePort = port || this.gamePortOverride;
+    const wsUrl = this._buildWsUrl('game', host || this.gameHost, effectivePort);
+    this._setPhase('GAME_CONNECTING', `Conectando ao GameServer (:${effectivePort || '?'})...`);
 
     return new Promise((resolve, reject) => {
       const WSImpl = globalThis.WebSocket;
@@ -310,6 +322,35 @@ export class AionProtocolClient {
     } else if (ev.type === 'SM_STATS_INFO') {
       this.playerStats = ev;
       this.onPlayerStats(ev);
+    } else if (ev.type === 'SM_STATUPDATE_HP') {
+      this.playerStats = { ...(this.playerStats || {}), hp: ev.hp, maxHp: ev.maxHp };
+      this.onPlayerStats(this.playerStats);
+    } else if (ev.type === 'SM_STATUPDATE_MP') {
+      this.playerStats = { ...(this.playerStats || {}), mp: ev.mp, maxMp: ev.maxMp };
+      this.onPlayerStats(this.playerStats);
+    } else if (ev.type === 'SM_STATUPDATE_DP') {
+      this.playerStats = { ...(this.playerStats || {}), dp: ev.dp };
+      this.onPlayerStats(this.playerStats);
+    } else if (ev.type === 'SM_STATUPDATE_EXP') {
+      this.playerStats = { ...(this.playerStats || {}), exp: ev.exp, maxExp: ev.maxExp, recoverableExp: ev.recoverableExp };
+      this.onPlayerStats(this.playerStats);
+    } else if (ev.type === 'SM_TELEPORT_LOC') {
+      this._setPhase('IN_WORLD', `Teletransportando (Mapa ${ev.worldId})...`);
+      this.onPlayerSpawn(ev);
+    } else if (ev.type === 'SM_POSITION' || ev.type === 'SM_FORCED_MOVE') {
+      if (this.selectedChar && ev.objectId === this.selectedChar.objectId) {
+        this.onServerPositionCorrection?.(ev);
+      } else {
+        const world = this.wasm.getWorldEntities();
+        this.onWorldEntities(world.entities, ev);
+      }
+    } else if (ev.type === 'SM_TARGET_SELECTED' || ev.type === 'SM_TARGET_UPDATE') {
+      if (ev.type === 'SM_TARGET_SELECTED') {
+        this.selectedTarget = ev.objectId ? ev : null;
+      } else if (this.selectedChar && ev.playerObjectId === this.selectedChar.objectId) {
+        this.selectedTarget = ev.targetObjectId ? { ...(this.selectedTarget || {}), objectId: ev.targetObjectId } : null;
+      }
+      this.onTargetChanged?.(this.selectedTarget, ev);
     } else if (ev.type === 'SM_PLAYER_SPAWN') {
       this._setPhase('IN_WORLD', `Em jogo (Mapa ${ev.worldId})`);
       this._sendFrame(this.wasm.gameBuildLevelReady());
@@ -323,12 +364,22 @@ export class AionProtocolClient {
       this.onPlayerSpawn(ev);
     } else if (
       ev.type === 'SM_PLAYER_INFO' ||
+      ev.type === 'SM_UPDATE_PLAYER_APPEARANCE' ||
       ev.type === 'SM_NPC_INFO' ||
       ev.type === 'SM_MOVE' ||
       ev.type === 'SM_DELETE'
     ) {
       const world = this.wasm.getWorldEntities();
       this.onWorldEntities(world.entities, ev);
+    } else if (ev.type === 'SM_SYSTEM_MESSAGE') {
+      const rawMsg = this.wasm.lookupStringById?.(ev.msgId) || '';
+      const formatted = rawMsg ? this.wasm.fixupText(rawMsg) : `[SysMsg #${ev.msgId}]`;
+      this.onChatMessage({
+        chatType: ev.chatType ?? 25,
+        senderObjectId: ev.senderObjectId || 0,
+        senderName: '',
+        message: formatted
+      });
     } else if (ev.type === 'SM_MESSAGE') {
       const cleanText = this.wasm.fixupText(ev.message || '');
       this.onChatMessage({
@@ -372,6 +423,11 @@ export class AionProtocolClient {
   sendMove(x, y, z, heading = 0, mask = 0xE0) {
     if (this.phase !== 'IN_WORLD') return false;
     return this._sendFrame(this.wasm.gameBuildMove(x, y, z, heading, mask, x, y, z));
+  }
+
+  sendTargetSelect(objectId, selectTargetOfTarget = false) {
+    if (this.phase !== 'IN_WORLD') return false;
+    return this._sendFrame(this.wasm.gameBuildTargetSelect(objectId >>> 0, selectTargetOfTarget));
   }
 
   sendChat(utf8Message, chatType = 0) {

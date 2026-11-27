@@ -26,6 +26,8 @@ bool BuildTerrainFromH32(
   out.vertexCount = res * res;
   out.indexCount = (res - 1) * (res - 1) * 6;
   out.interleavedVerts.assign(size_t(out.vertexCount) * 8, 0.0f);
+  out.surfaceIds.clear();
+  out.surfaceIds.reserve(out.vertexCount);
   out.indices.clear();
   out.indices.reserve(out.indexCount);
 
@@ -47,6 +49,7 @@ bool BuildTerrainFromH32(
       dst[2] = z;
       dst[6] = u;
       dst[7] = v;
+      out.surfaceIds.push_back(h32Bytes[off + 2] & 0x1Fu);
     }
   }
 
@@ -132,6 +135,7 @@ bool BuildTerrainRegionFromH32(
   out.vertexCount = res * res;
   out.indexCount = (res - 1) * (res - 1) * 6;
   out.interleavedVerts.assign(size_t(out.vertexCount) * 8, 0.0f);
+  out.surfaceIds.assign(size_t(out.vertexCount), 0);
   out.indices.clear();
   out.indices.reserve(out.indexCount);
 
@@ -155,12 +159,14 @@ bool BuildTerrainRegionFromH32(
       const uint16_t rawH = uint16_t(h32Bytes[off]) | (uint16_t(h32Bytes[off + 1]) << 8);
       const float y = float(rawH) * effScale;
 
-      float* dst = &out.interleavedVerts[(size_t(gy) * res + gx) * 8];
+      const size_t vertIdx = size_t(gy) * res + gx;
+      float* dst = &out.interleavedVerts[vertIdx * 8];
       dst[0] = wx;
       dst[1] = y;
       dst[2] = -wy;
       dst[6] = u;
       dst[7] = v;
+      out.surfaceIds[vertIdx] = h32Bytes[off + 2] & 0x1Fu;
     }
   }
 
@@ -211,6 +217,118 @@ bool BuildTerrainRegionFromH32(
     }
   }
 
+  return true;
+}
+
+bool BuildTerrainTileFromH32(
+  const uint8_t* h32Bytes,
+  size_t len,
+  uint32_t tileVerts,
+  float mapWorldSize,
+  float heightScale,
+  float minCryX,
+  float minCryY,
+  float tileSpan,
+  TerrainMeshBuffer& out) {
+  if (!h32Bytes || len < 12 || tileVerts < 2 || mapWorldSize <= 1.0f || tileSpan <= 0.0f) return false;
+
+  const size_t totalPoints = len / 3;
+  const uint32_t hmapDim = static_cast<uint32_t>(std::floor(std::sqrt(static_cast<double>(totalPoints))));
+  if (hmapDim < 2 || size_t(hmapDim) * size_t(hmapDim) > totalPoints) return false;
+
+  const uint32_t res = tileVerts;
+  const float effScale = (heightScale > 0.0f) ? heightScale : 0.03125f;
+  const float texelStep = mapWorldSize / float(hmapDim - 1);
+
+  auto sampleRawHeight = [&](uint32_t ix, uint32_t iy) -> float {
+    const uint32_t cx = std::min<uint32_t>(ix, hmapDim - 1);
+    const uint32_t cy = std::min<uint32_t>(iy, hmapDim - 1);
+    const size_t off = (size_t(cx) * hmapDim + cy) * 3;
+    const uint16_t rawH = uint16_t(h32Bytes[off]) | (uint16_t(h32Bytes[off + 1]) << 8);
+    return float(rawH) * effScale;
+  };
+
+  auto sampleBilinearHeight = [&](float wx, float wy) -> float {
+    const float fx = std::max(0.0f, std::min(1.0f, wx / mapWorldSize)) * float(hmapDim - 1);
+    const float fy = std::max(0.0f, std::min(1.0f, wy / mapWorldSize)) * float(hmapDim - 1);
+    const uint32_t x0 = static_cast<uint32_t>(std::floor(fx));
+    const uint32_t y0 = static_cast<uint32_t>(std::floor(fy));
+    const uint32_t x1 = std::min<uint32_t>(x0 + 1, hmapDim - 1);
+    const uint32_t y1 = std::min<uint32_t>(y0 + 1, hmapDim - 1);
+    const float sx = fx - float(x0);
+    const float sy = fy - float(y0);
+    const float h00 = sampleRawHeight(x0, y0);
+    const float h10 = sampleRawHeight(x1, y0);
+    const float h01 = sampleRawHeight(x0, y1);
+    const float h11 = sampleRawHeight(x1, y1);
+    const float hx0 = h00 + (h10 - h00) * sx;
+    const float hx1 = h01 + (h11 - h01) * sx;
+    return hx0 + (hx1 - hx0) * sy;
+  };
+
+  out.gridRes = res;
+  out.sourceWidth = hmapDim;
+  out.vertexCount = res * res;
+  out.indexCount = (res - 1) * (res - 1) * 6;
+  out.interleavedVerts.assign(size_t(out.vertexCount) * 8, 0.0f);
+  out.surfaceIds.assign(size_t(out.vertexCount), 0);
+  out.indices.clear();
+  out.indices.reserve(out.indexCount);
+
+  for (uint32_t gy = 0; gy < res; ++gy) {
+    const float ty = float(gy) / float(res - 1);
+    const float wy = std::max(0.0f, std::min(mapWorldSize, minCryY + ty * tileSpan));
+    const float v = wy / mapWorldSize;
+    const uint32_t iy = std::min<uint32_t>(static_cast<uint32_t>(std::lround(v * float(hmapDim - 1))), hmapDim - 1);
+    for (uint32_t gx = 0; gx < res; ++gx) {
+      const float tx = float(gx) / float(res - 1);
+      const float wx = std::max(0.0f, std::min(mapWorldSize, minCryX + tx * tileSpan));
+      const float u = wx / mapWorldSize;
+      const uint32_t ix = std::min<uint32_t>(static_cast<uint32_t>(std::lround(u * float(hmapDim - 1))), hmapDim - 1);
+
+      const float y = sampleBilinearHeight(wx, wy);
+      const float hL = sampleBilinearHeight(wx - texelStep, wy);
+      const float hR = sampleBilinearHeight(wx + texelStep, wy);
+      const float hD = sampleBilinearHeight(wx, wy - texelStep);
+      const float hU = sampleBilinearHeight(wx, wy + texelStep);
+      const float dYdX = (hR - hL) / (2.0f * texelStep);
+      const float dYdWy = (hU - hD) / (2.0f * texelStep);
+      float nx = -dYdX;
+      float ny = 1.0f;
+      float nz = dYdWy;
+      const float invLen = 1.0f / std::sqrt(nx * nx + ny * ny + nz * nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+
+      const size_t vertIdx = size_t(gy) * res + gx;
+      float* dst = &out.interleavedVerts[vertIdx * 8];
+      dst[0] = wx;
+      dst[1] = y;
+      dst[2] = -wy;
+      dst[3] = nx;
+      dst[4] = ny;
+      dst[5] = nz;
+      dst[6] = u;
+      dst[7] = v;
+      out.surfaceIds[vertIdx] = h32Bytes[(size_t(ix) * hmapDim + iy) * 3 + 2] & 0x1Fu;
+    }
+  }
+
+  for (uint32_t gy = 0; gy < res - 1; ++gy) {
+    for (uint32_t gx = 0; gx < res - 1; ++gx) {
+      const uint32_t i0 = gy * res + gx;
+      const uint32_t i1 = i0 + 1;
+      const uint32_t i2 = (gy + 1) * res + gx;
+      const uint32_t i3 = i2 + 1;
+      out.indices.push_back(i0);
+      out.indices.push_back(i1);
+      out.indices.push_back(i2);
+      out.indices.push_back(i1);
+      out.indices.push_back(i3);
+      out.indices.push_back(i2);
+    }
+  }
   return true;
 }
 

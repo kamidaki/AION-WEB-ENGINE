@@ -56,11 +56,13 @@ test('Phase 6 Authentic UI_Login.xml Renderer & Auth Flow', async (t) => {
       assert.equal(passwordBox?.kind, 'editbox');
       assert.ok(passwordBox?.flags.includes('password'));
       assert.equal(okBtn?.text, 'OK');
-      assert.equal(regBtn, undefined);
-      assert.equal(pwdBtn, undefined);
-      assert.equal(optionBtn, undefined);
-      assert.equal(creditBtn, undefined);
-      assert.equal(quitBtn, undefined);
+      // UI_Login.xml visibility is governed exclusively by XML flag="not_visible" (no hardcoded widget strip)
+      for (const optWidget of [regBtn, pwdBtn, optionBtn, creditBtn, quitBtn]) {
+        if (optWidget) {
+          assert.ok(!optWidget.flags.includes('not_visible'), `${optWidget.name} must not have not_visible`);
+        }
+      }
+      assert.ok(optionBtn && quitBtn, 'Visible buttons declared in UI_Login.xml must be laid out');
       assert.ok(okBtn.x > 0 && okBtn.x < 1280 && okBtn.y > 0 && okBtn.y < 720);
       assert.equal(ui.tr('STR_LOGIN_ERROR_CONNECTION_FAIL'), 'Não é possível conectar-se ao servidor de login.');
     } finally {

@@ -197,9 +197,9 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
   });
 
   // =========================================================================
-  // REQUIREMENT 2: WORLD INTERACTION — 3D GROUND CLICK & ENTITY PICKING
+  // REQUIREMENT 2: WORLD INTERACTION — 3D GROUND RAYCAST & ENTITY TARGETING
   // =========================================================================
-  await t.test('2. World Interaction: 3D Ground Click-to-Move, Terrain Raycast & Entity Differentiation', () => {
+  await t.test('2. World Interaction: 3D Ground Raycast, Entity Targeting & Server-Authoritative Movement', () => {
     const canvas = new MockDOMTarget();
     const backend = new HeadlessBenchmarkBackend(canvas);
     const scene = new AionScene(canvas, backend, { heightfield: heightfieldFixture }, {
@@ -208,44 +208,45 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     });
 
     // Add a remote player entity to verify player picking differentiation
+    const peerY = scene.sampleTerrainHeight(-3.5, 4.0);
     scene.remotePlayers.set('remote_peer_1', {
       id: 'peer_1',
       sessionId: 'remote_peer_1',
       name: 'ElyosRanger',
-      position: [-3.5, scene.sampleTerrainHeight(-3.5, 4.0), 4.0],
+      position: [-3.5, peerY, 4.0],
       rotation: [0, 0, 0]
     });
 
+    let clickedCallbackHit = null;
+    scene.onWorldEntityClicked = (hit) => { clickedCallbackHit = hit; };
+
     // 1. Click on 3D Ground (lower-center of viewport looking at terrain in front of character)
+    const startPos = [...scene.charPos];
     const groundHit = scene.handleWorldClick(960, 780, { timeStamp: performance.now() });
     assert.ok(groundHit, 'Clicking on 3D ground must produce a valid 3D world hit');
     assert.equal(groundHit.category, 'ground', 'Must identify 3D ground surface click');
-    assert.ok(Array.isArray(scene.moveDestination), 'Ground click must set character 3D moveDestination');
-
-    const startX = scene.charPos[0];
-    const startZ = scene.charPos[2];
-    // Step simulation 0.5 seconds and verify character moves along authentic terrain toward destination
+    assert.equal(scene.moveDestination, null, 'Clicking ground must NOT invent client-side moveDestination without server authority');
     scene._updateSimulation(0.5);
-    const movedDist = Math.hypot(scene.charPos[0] - startX, scene.charPos[2] - startZ);
-    assert.ok(movedDist > 0.5, `Character must move toward clicked 3D ground point (moved ${movedDist.toFixed(2)}m)`);
-    const expectedGroundY = scene.sampleTerrainHeight(scene.charPos[0], scene.charPos[2]);
-    assert.ok(Math.abs(scene.charPos[1] - expectedGroundY) < 0.01, 'Character Y elevation must adhere to authentic terrain heightmap');
+    assert.deepEqual(scene.charPos, startPos, 'Unsolicited ground click must NOT teleport character without WASD/server confirmation');
 
-    // 2. Verify UI clicks are blocked from triggering 3D world movement
-    const prevDest = scene.moveDestination ? [...scene.moveDestination] : null;
+    // 2. Verify WASD movement emits CryEngine world coords without double-adding spawn origin
+    let movedArgs = null;
+    scene.setWasmWorldOrigin({ worldId: 210010000, x: 804.0, y: 1365.0, z: 118.0, heading: 0 });
+    scene.onWasmPlayerMoved = (x, y, z, heading) => { movedArgs = { x, y, z, heading }; };
+    scene._lastNetMoveSentMs = 0;
+    scene.activeKeys.add('KeyW');
+    scene._updateSimulation(0.25);
+    scene.activeKeys.clear();
+    assert.ok(movedArgs, 'WASD movement must emit CM_MOVE callback');
+    assert.ok(Math.abs(movedArgs.x - 804.0) < 5.0, `Expected CryX near 804.0 (no double-origin bug), got ${movedArgs.x}`);
+    assert.ok(Math.abs(movedArgs.y - 1365.0) < 5.0, `Expected CryY near 1365.0 (proper Y-flip), got ${movedArgs.y}`);
+
+    // 3. Verify UI clicks are blocked from triggering 3D world actions
     const uiButtonTarget = {
       closest: (sel) => sel.includes('button') ? {} : null
     };
     assert.equal(scene.isEventOverUIElement({ target: uiButtonTarget }), true, 'Must detect UI element click');
-    canvas.dispatchEvent({
-      type: 'mousedown',
-      target: uiButtonTarget,
-      button: 0,
-      buttons: 1,
-      clientX: 200,
-      clientY: 200
-    });
-    assert.deepEqual(scene.moveDestination, prevDest, 'Clicking UI element must NOT alter 3D character moveDestination');
+    assert.equal(clickedCallbackHit, null, 'Ground click alone must not invoke entity targeting callback');
 
     scene.destroy();
   });

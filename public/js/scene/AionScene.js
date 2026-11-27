@@ -4,6 +4,7 @@
 import { Mat4 } from './Math3D.js';
 import { CursorManager, CursorState } from '../ui/CursorManager.js';
 import { WebAudioSoundBridge } from '../audio/WebAudioSoundBridge.js';
+import { VisibilityCuller } from './VisibilityCuller.js';
 
 export class AionScene {
   constructor(canvas, backend, assets, options = {}) {
@@ -120,10 +121,18 @@ export class AionScene {
     };
 
     // Character & World Navigation State (Requirement 2)
-    this.charPos = [0.0, 2.23, 0.0];
+    this.charPos = [0.0, 0.0, 0.0];
     this.charRotY = 0.0;
     this.moveSpeed = 6.0; // Authentic Aion base run speed (6.0 m/s)
     this.moveDestination = null;
+    this._wasMovingLocally = false;
+    this._lastNetMoveSentMs = 0;
+    this.freeCameraEnabled = false;
+    this.freeCameraPos = null;
+    this.freeCameraSpeed = 48.0;
+    this.visibilityCuller = new VisibilityCuller();
+    this.worldStreamer = null;
+    this._lastFrameDrawCalls = 0;
     this.selectedEntity = null;
     this.lastPickedHit = null;
 
@@ -137,7 +146,6 @@ export class AionScene {
 
     this.running = true;
     this.isPaused = false;
-    this.streamLoopActive = false;
     this.wasmClient = options.wasmClient || null;
     this.soundBridge = options.soundBridge || (this.wasmClient ? new WebAudioSoundBridge(this.wasmClient) : null);
     this.onWasmRaycastHit = options.onWasmRaycastHit || null;
@@ -218,6 +226,10 @@ export class AionScene {
    * Samples the 3D terrain elevation at world (x, z) using the loaded CryEngine heightmap mesh.
    */
   sampleTerrainHeight(x, z) {
+    if (this.worldStreamer) {
+      const streamedY = this.worldStreamer.sampleHeight(x, z);
+      if (Number.isFinite(streamedY)) return streamedY;
+    }
     const wTerrain = this.wasmTerrainMesh;
     if (wTerrain && wTerrain.vertices && Number.isFinite(wTerrain.sourceDim) && wTerrain.sourceDim >= 2) {
       const gridDim = wTerrain.sourceDim;
@@ -375,8 +387,8 @@ export class AionScene {
           }
         }
         const finalT = 0.5 * (lo + hi);
-        const gx = Math.max(-240, Math.min(240, ray.origin[0] + ray.dir[0] * finalT));
-        const gz = Math.max(-240, Math.min(240, ray.origin[2] + ray.dir[2] * finalT));
+        const gx = ray.origin[0] + ray.dir[0] * finalT;
+        const gz = ray.origin[2] + ray.dir[2] * finalT;
         const gy = this.sampleTerrainHeight(gx, gz);
         return {
           hit: true,
@@ -394,12 +406,13 @@ export class AionScene {
       prevDiff = diff;
     }
 
-    // Fallback intersection with base horizontal ground plane y = 2.23 if looking near horizon
+    // Fallback intersection with current character elevation plane if ray aims near horizon
     if (Math.abs(ray.dir[1]) > 1e-4) {
-      const tPlane = (2.23 - ray.origin[1]) / ray.dir[1];
+      const basePlaneY = Number.isFinite(this.charPos?.[1]) ? this.charPos[1] : 0.0;
+      const tPlane = (basePlaneY - ray.origin[1]) / ray.dir[1];
       if (tPlane > 0 && tPlane <= maxDist) {
-        const gx = Math.max(-240, Math.min(240, ray.origin[0] + ray.dir[0] * tPlane));
-        const gz = Math.max(-240, Math.min(240, ray.origin[2] + ray.dir[2] * tPlane));
+        const gx = ray.origin[0] + ray.dir[0] * tPlane;
+        const gz = ray.origin[2] + ray.dir[2] * tPlane;
         const gy = this.sampleTerrainHeight(gx, gz);
         return {
           hit: true,
@@ -471,14 +484,19 @@ export class AionScene {
 
     const azRad = this.azimuth * (Math.PI / 180.0);
     const elRad = this.elevation * (Math.PI / 180.0);
-    // Camera target tracks character position in 3D world
-    this.target[0] = this.charPos[0];
-    this.target[1] = this.charPos[1] + 1.17;
-    this.target[2] = this.charPos[2];
+    const anchor = (this.freeCameraEnabled && Array.isArray(this.freeCameraPos))
+      ? this.freeCameraPos
+      : this.charPos;
+    const targetHeightOffset = this.freeCameraEnabled ? 0.0 : 1.17;
+    // Camera target tracks either free camera inspector anchor or authoritative player position
+    this.target[0] = anchor[0];
+    this.target[1] = anchor[1] + targetHeightOffset;
+    this.target[2] = anchor[2];
 
-    const eyeX = this.target[0] + this.distance * Math.cos(elRad) * Math.sin(azRad);
-    const eyeY = this.target[1] + this.distance * Math.sin(elRad);
-    const eyeZ = this.target[2] + this.distance * Math.cos(elRad) * Math.cos(azRad);
+    const orbitDist = this.freeCameraEnabled ? Math.max(0.5, this.distance) : this.distance;
+    const eyeX = this.target[0] + orbitDist * Math.cos(elRad) * Math.sin(azRad);
+    const eyeY = this.target[1] + orbitDist * Math.sin(elRad);
+    const eyeZ = this.target[2] + orbitDist * Math.cos(elRad) * Math.cos(azRad);
 
     if (this.lighting) {
       if (!this.lighting.cameraPos) {
@@ -1045,15 +1063,8 @@ export class AionScene {
     this._recordInputLatency(domEvent);
     this.lastPickedHit = hit;
     this.selectedEntity = hit.entity || null;
-
-    // Set character navigation destination (for ground click or approaching clicked entity)
-    this.moveDestination = [hit.point[0], hit.point[1], hit.point[2]];
-
-    // Update character yaw immediately toward destination
-    const dx = this.moveDestination[0] - this.charPos[0];
-    const dz = this.moveDestination[2] - this.charPos[2];
-    if (dx * dx + dz * dz > 0.001) {
-      this.charRotY = Math.atan2(dx, dz);
+    if (hit.entity && typeof this.onWorldEntityClicked === 'function') {
+      this.onWorldEntityClicked(hit);
     }
 
     // Update authentic Aion cursor state
@@ -1093,12 +1104,21 @@ export class AionScene {
 
     for (let i = 0; i < list.length; i++) {
       const ent = list[i];
+      if (!ent || (this.localPlayerObjectId && Number(ent.objectId) === Number(this.localPlayerObjectId))) {
+        continue;
+      }
       const wx = Number(ent.x) || 0;
       const wz = -(Number(ent.y) || 0);
-      let gY = Number.isFinite(Number(ent.z)) ? Number(ent.z) : (this.wasmCharHomeGroundY || 0);
-      if (this.wasmClient && this.wasmTerrainMesh) {
-        const sampled = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, wx, wz);
-        if (Number.isFinite(sampled) && sampled !== 0) gY = sampled;
+      const rawZ = Number(ent.z);
+      let gY = Number.isFinite(rawZ) ? rawZ : (this.wasmCharHomeGroundY || 0);
+      let sampled = NaN;
+      if (this.worldStreamer) {
+        sampled = this.worldStreamer.sampleHeight(wx, wz);
+      } else if (this.wasmClient && this.wasmTerrainMesh) {
+        sampled = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, wx, wz);
+      }
+      if (Number.isFinite(sampled) && sampled !== 0 && (!Number.isFinite(rawZ) || Math.abs(rawZ) < 0.01 || Math.abs(sampled - rawZ) <= 2.5)) {
+        gY = sampled;
       }
       const yawRad = ((Number(ent.heading) || 0) * (Math.PI * 2.0)) / 120.0;
       const c = Math.cos(yawRad);
@@ -1121,7 +1141,10 @@ export class AionScene {
         }
       }
 
-      const modelKey = ent.isNpc ? `npc_${ent.templateId || 0}` : `pc_${ent.race || 0}_${ent.gender || 0}`;
+      const equipSig = (!ent.isNpc && Array.isArray(ent.visibleItems))
+        ? ent.visibleItems.map((x) => `${Number(x?.slot) || 0}:${Number(x?.itemId) || 0}`).filter((s) => !s.endsWith(':0')).sort().join(',')
+        : '';
+      const modelKey = ent.isNpc ? `npc_${ent.templateId || 0}` : `pc_${ent.race || 0}_${ent.gender || 0}_${equipSig}`;
       const cachedModel = this._remoteModelGpuCache.get(modelKey);
       if (Array.isArray(cachedModel) && cachedModel.length > 0) {
         for (let pi = 0; pi < cachedModel.length; pi++) {
@@ -1201,7 +1224,9 @@ export class AionScene {
         });
       }
 
-      const labelText = ent.name || `#${ent.objectId}`;
+      const resolvedNpcName = ent.isNpc ? (this.wasmClient?.resolveNpcDisplayName?.(ent) || '') : '';
+      const cleanNpcName = (resolvedNpcName && !/^#\d+$/.test(resolvedNpcName)) ? resolvedNpcName : '';
+      const labelText = cleanNpcName || ent.name || `#${ent.objectId}`;
       const cacheKey = `${ent.isNpc ? 'n' : 'p'}:${labelText}`;
       let plateEntry = this._remotePlateCache.get(cacheKey);
       if (!plateEntry && this.wasmClient?.renderTextRgba && typeof this.backend.createRawTexture === 'function') {
@@ -1277,20 +1302,37 @@ export class AionScene {
   /**
    * Releases fixed lobby camera lock and switches to orbital in-world gameplay view.
    */
-  setWasmWorldOrigin(spawnEv) {
+  setWasmWorldOrigin(spawnEv, localObjectId = null) {
     if (!spawnEv) return;
+    if (localObjectId != null || spawnEv.objectId != null) {
+      this.localPlayerObjectId = Number(localObjectId ?? spawnEv.objectId ?? 0) || 0;
+    }
     this.wasmCameraPreset = null;
     this._wasmParallaxX = 0;
     this._wasmParallaxY = 0;
     this.wasmAutoRotate = false;
+    this.wasmCharHomeCenterY = 0;
+    this.moveDestination = null;
+    this._wasMovingLocally = false;
+    this._lastNetMoveSentMs = 0;
+    this.freeCameraEnabled = false;
+    this.freeCameraPos = null;
     const wx = Number(spawnEv.x || 0);
     const wz = -(Number(spawnEv.y || 0));
-    let groundY = Number.isFinite(this.wasmCharHomeGroundY) ? this.wasmCharHomeGroundY : (Number(spawnEv.z) || 0);
-    if (this.wasmClient && this.wasmTerrainMesh) {
-      const sampled = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, wx, wz);
-      if (Number.isFinite(sampled) && sampled !== 0) groundY = sampled;
+    const rawZ = Number(spawnEv.z);
+    let groundY = Number.isFinite(rawZ) ? rawZ : 0;
+    let sampled = NaN;
+    if (this.worldStreamer) {
+      sampled = this.worldStreamer.sampleHeight(wx, wz);
+    } else if (this.wasmClient && this.wasmTerrainMesh) {
+      sampled = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, wx, wz);
     }
+    if (Number.isFinite(sampled) && sampled !== 0 && (!Number.isFinite(rawZ) || Math.abs(rawZ) < 0.01 || Math.abs(sampled - rawZ) <= 2.5)) {
+      groundY = sampled;
+    }
+    this.wasmCharHomeGroundY = groundY;
     this.charPos = [wx, groundY, wz];
+    this.charRotY = ((Number(spawnEv.heading) || 0) * (Math.PI * 2.0)) / 120.0;
     this.distance = 8.5;
     this.elevation = 20.0;
     this.wasmWorldOrigin = {
@@ -1300,6 +1342,22 @@ export class AionScene {
       z: Number(spawnEv.z || 0),
       heading: Number(spawnEv.heading || 0)
     };
+  }
+
+  toggleFreeCamera(enabled) {
+    const next = typeof enabled === 'boolean' ? enabled : !this.freeCameraEnabled;
+    this.freeCameraEnabled = next;
+    if (next && !this.freeCameraPos) {
+      this.freeCameraPos = [this.charPos[0], this.charPos[1] + 4.0, this.charPos[2]];
+    }
+    return this.freeCameraEnabled;
+  }
+
+  setWorldStreamer(streamer) {
+    if (this.worldStreamer && this.worldStreamer !== streamer) {
+      try { this.worldStreamer.dispose?.(); } catch {}
+    }
+    this.worldStreamer = streamer || null;
   }
 
   /**
@@ -1427,6 +1485,8 @@ export class AionScene {
           depthWrite: prop.depthWrite !== undefined ? prop.depthWrite : !prop.isTransparent,
           alphaTest: Number(prop.alphaTest || 0.0),
           opacity: Number.isFinite(prop.opacity) ? prop.opacity : 1.0,
+          isLocalPlayer: Boolean(prop.isLocalPlayer),
+          isLocalPlayerNameplate: Boolean(prop.isLocalPlayerNameplate),
           isProp: true,
           isTerrain: false
         });
@@ -1748,7 +1808,36 @@ export class AionScene {
       if (this.activeKeys.has('KeyD') || this.activeKeys.has('ArrowRight')) moveX += 1;
     }
 
+    if (this.freeCameraEnabled) {
+      if (!this.freeCameraPos) {
+        this.freeCameraPos = [this.charPos[0], this.charPos[1] + 4.0, this.charPos[2]];
+      }
+      const flyUp = (this.activeKeys.has('Space') || this.activeKeys.has('KeyE') ? 1 : 0)
+        - (this.activeKeys.has('KeyC') || this.activeKeys.has('ControlLeft') ? 1 : 0);
+      if (moveX !== 0 || moveZ !== 0 || flyUp !== 0) {
+        const azRad = this.azimuth * (Math.PI / 180.0);
+        const forwardX = -Math.sin(azRad);
+        const forwardZ = -Math.cos(azRad);
+        const rightX = Math.cos(azRad);
+        const rightZ = -Math.sin(azRad);
+        const worldDx = rightX * moveX + forwardX * (-moveZ);
+        const worldDz = rightZ * moveX + forwardZ * (-moveZ);
+        const horizLen = Math.hypot(worldDx, worldDz);
+        const boost = this.activeKeys.has('ShiftLeft') || this.activeKeys.has('ShiftRight') ? 3.5 : 1.0;
+        const speed = this.freeCameraSpeed * boost * dtSec;
+        if (horizLen > 1e-5) {
+          this.freeCameraPos[0] += (worldDx / horizLen) * speed;
+          this.freeCameraPos[2] += (worldDz / horizLen) * speed;
+        }
+        if (flyUp !== 0) {
+          this.freeCameraPos[1] += flyUp * speed * 0.75;
+        }
+      }
+      return;
+    }
+
     if (moveX !== 0 || moveZ !== 0) {
+      this._wasMovingLocally = true;
       this.wasmAutoRotate = false;
       const azRad = this.azimuth * (Math.PI / 180.0);
       const forwardX = -Math.sin(azRad);
@@ -1761,14 +1850,25 @@ export class AionScene {
       const len = Math.hypot(worldDx, worldDz) || 1.0;
       const step = this.moveSpeed * dtSec;
 
-      this.charPos[0] = Math.max(-240, Math.min(240, this.charPos[0] + (worldDx / len) * step));
-      this.charPos[2] = Math.max(-240, Math.min(240, this.charPos[2] + (worldDz / len) * step));
-      if (this.engineMode === 'WASM_CRYENGINE' && this.wasmTerrainMesh) {
+      this.charPos[0] += (worldDx / len) * step;
+      this.charPos[2] += (worldDz / len) * step;
+      let sampledH = NaN;
+      if (this.engineMode === 'WASM_CRYENGINE' && this.worldStreamer) {
+        sampledH = this.worldStreamer.sampleHeight(this.charPos[0], this.charPos[2]);
+      } else if (this.engineMode === 'WASM_CRYENGINE' && this.terrainSampler) {
+        sampledH = this.terrainSampler.sampleHeight(this.charPos[0], -this.charPos[2]);
+      } else if (this.engineMode === 'WASM_CRYENGINE' && this.wasmTerrainMesh) {
         const gY = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, this.charPos[0], this.charPos[2]);
-        const deltaGround = gY - this.wasmCharHomeGroundY;
-        this.charPos[1] = this.wasmCharHomeCenterY + deltaGround;
+        if (Number.isFinite(gY) && gY !== 0) {
+          sampledH = this.wasmCharHomeCenterY
+            ? (this.wasmCharHomeCenterY + (gY - this.wasmCharHomeGroundY))
+            : gY;
+        }
       } else {
-        this.charPos[1] = this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
+        sampledH = this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
+      }
+      if (Number.isFinite(sampledH) && Math.abs(sampledH - this.charPos[1]) <= 3.5) {
+        this.charPos[1] = sampledH;
       }
       this.charRotY = Math.atan2(worldDx, worldDz);
 
@@ -1782,16 +1882,25 @@ export class AionScene {
         );
       }
       const nowMoveMs = performance.now();
-      if (typeof this.onWasmPlayerMoved === 'function' && (nowMoveMs - (this._lastNetMoveSentMs || 0)) >= 250) {
+      if (typeof this.onWasmPlayerMoved === 'function' && (!this._lastNetMoveSentMs || (nowMoveMs - this._lastNetMoveSentMs) >= 200)) {
         this._lastNetMoveSentMs = nowMoveMs;
-        const orig = this.wasmWorldOrigin || { x: 0, y: 0, z: 0 };
         const aionHeading = Math.round((((this.charRotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
-        this.onWasmPlayerMoved(orig.x + this.charPos[0], orig.y + this.charPos[2], orig.z + (this.charPos[1] - this.wasmCharHomeCenterY), aionHeading);
+        // WebGPU world coords [x, y, z] map cleanly back to CryEngine world coords [x, -z, y] without double-adding spawn origin.
+        this.onWasmPlayerMoved(this.charPos[0], -this.charPos[2], this.charPos[1], aionHeading, 0xE0);
       }
       return;
     }
 
-    // 2. Ground Click-to-Move navigation toward `this.moveDestination`
+    if (this._wasMovingLocally) {
+      this._wasMovingLocally = false;
+      this._lastNetMoveSentMs = 0;
+      if (typeof this.onWasmPlayerMoved === 'function') {
+        const aionHeading = Math.round((((this.charRotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
+        this.onWasmPlayerMoved(this.charPos[0], -this.charPos[2], this.charPos[1], aionHeading, 0x00);
+      }
+    }
+
+    // 2. Server-authorized or benchmark destination interpolation
     if (this.moveDestination) {
       const dx = this.moveDestination[0] - this.charPos[0];
       const dz = this.moveDestination[2] - this.charPos[2];
@@ -1802,7 +1911,7 @@ export class AionScene {
         if (!this.selectedEntity) {
           this.charPos[0] = this.moveDestination[0];
           this.charPos[2] = this.moveDestination[2];
-          this.charPos[1] = this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
+          this.charPos[1] = this.moveDestination[1] ?? this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
         }
         this.moveDestination = null;
       } else {
@@ -1876,7 +1985,21 @@ export class AionScene {
         this.metrics.memoryUsageMb = Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1));
       }
 
-      this.metrics.drawCalls = 1;
+      const streamStats = this.worldStreamer?.getStats?.() || {};
+      const cullStats = this.visibilityCuller?.getStats?.() || {};
+      this.metrics.drawCalls = this._lastFrameDrawCalls || 1;
+      this.metrics.instancedBatches = streamStats.instancedBatches || 0;
+      this.metrics.activeChunks = streamStats.activeChunks || 0;
+      this.metrics.loadedTerrainTiles = streamStats.loadedTerrainTiles || 0;
+      this.metrics.renderedInstances = streamStats.renderedInstances || 0;
+      this.metrics.frustumCulled = cullStats.frustumCulled || 0;
+      this.metrics.occlusionCulled = cullStats.occlusionCulled || 0;
+      this.metrics.lodCulled = cullStats.lodCulled || 0;
+      this.metrics.backendType = this.backend?.type || 'WebGPU';
+      this.metrics.freeCamera = Boolean(this.freeCameraEnabled);
+      this.metrics.worldPos = this.freeCameraEnabled && this.freeCameraPos
+        ? [Math.round(this.freeCameraPos[0]), Math.round(-this.freeCameraPos[2]), Math.round(this.freeCameraPos[1])]
+        : [Math.round(this.charPos[0]), Math.round(-this.charPos[2]), Math.round(this.charPos[1])];
       this.onMetrics(this.metrics);
     }
   }
@@ -2003,13 +2126,31 @@ export class AionScene {
         totalDrawCalls++;
       }
 
-      // 3. Prepare opaque & transparent world items
+      // 2b. Full-map spatial streaming, terrain tiles, GPU instancing & Frustum/LOD/Hi-Z culling
+      if (this.worldStreamer) {
+        this.worldStreamer.update(eyeCam);
+        totalDrawCalls += this.worldStreamer.render(this.backend, this.viewProjMatrix, wasmLighting, this.visibilityCuller);
+      }
+
+      // 3. Prepare opaque & transparent dynamic scene items (character, remote entities, login diorama)
       const renderLists = [this.wasmSceneItems || [], this.wasmRemoteItems || []];
       for (const items of renderLists) {
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
           if (!item.gpuMesh) continue;
-          if (item.isSkinned) {
+          if (item.isLocalPlayer) {
+            const m = item.modelMatrix;
+            m[0] = yawC;  m[1] = 0; m[2] = -yawS; m[3] = 0;
+            m[4] = 0;     m[5] = 1; m[6] = 0;     m[7] = 0;
+            m[8] = yawS;  m[9] = 0; m[10] = yawC; m[11] = 0;
+            m[12] = this.charPos[0]; m[13] = this.charPos[1]; m[14] = this.charPos[2]; m[15] = 1;
+          } else if (item.isLocalPlayerNameplate) {
+            const m = item.modelMatrix;
+            m[0] = bC;  m[1] = 0; m[2] = -bS; m[3] = 0;
+            m[4] = 0;   m[5] = 1; m[6] = 0;   m[7] = 0;
+            m[8] = bS;  m[9] = 0; m[10] = bC; m[11] = 0;
+            m[12] = this.charPos[0]; m[13] = this.charPos[1] + 2.15; m[14] = this.charPos[2]; m[15] = 1;
+          } else if (item.isSkinned) {
             const m = item.modelMatrix;
             m[0] = yawC;  m[1] = 0; m[2] = -yawS; m[3] = 0;
             m[4] = 0;     m[5] = 1; m[6] = 0;     m[7] = 0;
@@ -2074,6 +2215,7 @@ export class AionScene {
           totalDrawCalls++;
         }
       }
+      this._lastFrameDrawCalls = totalDrawCalls;
       this.metrics.drawCalls = totalDrawCalls;
       this.backend.endFrame();
       return;
@@ -2086,6 +2228,7 @@ export class AionScene {
 
   destroy() {
     this.running = false;
+    this.setWorldStreamer(null);
     if (this.ws) {
       this.ws.close();
     }

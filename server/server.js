@@ -782,14 +782,14 @@ const server = http.createServer(async (req, res) => {
     ''
   ).trim();
 
-  const streamLocalFileWithRange = (req, res, match, extraHeaderKey = null, extraHeaderVal = null) => {
+  const streamLocalFileWithRange = (req, res, match, extraHeaderKey = null, extraHeaderVal = null, { noStore = false } = {}) => {
     try {
       const total = match.sizeBytes;
       const rangeHeader = req.headers.range;
       const baseHeaders = {
         'Content-Type': 'application/octet-stream',
         'Accept-Ranges': 'bytes',
-        'Cache-Control': 'public, max-age=3600'
+        'Cache-Control': noStore ? 'no-store, no-cache, must-revalidate' : 'public, max-age=3600'
       };
       if (extraHeaderKey && extraHeaderVal) baseHeaders[extraHeaderKey] = extraHeaderVal;
 
@@ -832,11 +832,13 @@ const server = http.createServer(async (req, res) => {
     const detected = clientRoot ? ClientProfileDetector.detect(clientRoot) : null;
     const engineProfile = detected?.engineProfile || ClientProfileDetector.resolveProfileAdapter('aion-classic-5.0');
     const defaultHost = String(configManager.get('AION_SERVER_IP', '127.0.0.1') || '127.0.0.1').trim();
+    const forceGamePortRaw = String(configManager.get('AION_FORCE_GAME_PORT', '') || '').trim();
+    const forcedGamePort = forceGamePortRaw ? parseInt(forceGamePortRaw, 10) : null;
     const network = {
       loginHost: String(configManager.get('AION_LOGIN_HOST', defaultHost) || defaultHost).trim(),
       loginPort: parseInt(configManager.get('AION_LOGIN_PORT', '2106'), 10) || 2106,
       gameHost: String(configManager.get('AION_GAME_HOST', defaultHost) || defaultHost).trim(),
-      gamePort: parseInt(configManager.get('AION_GAME_PORT', '7777'), 10) || 7777
+      gamePort: Number.isInteger(forcedGamePort) && forcedGamePort >= 1 && forcedGamePort <= 65535 ? forcedGamePort : null
     };
     sendJson(res, 200, { ok: true, ...cfg, network, profileId: engineProfile.id, engineProfile });
     return;
@@ -904,7 +906,8 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 404, { ok: false, error: 'Client VFS file not available.' });
       return;
     }
-    streamLocalFileWithRange(req, res, match, 'X-Aion-Vfs-Path', match.key);
+    const isDynamicXml = /\.(xml|cfg|ini|lst)$/i.test(relPath) || parsedUrl.searchParams.has('nocache');
+    streamLocalFileWithRange(req, res, match, 'X-Aion-Vfs-Path', match.key, { noStore: isDynamicXml });
     return;
   }
 

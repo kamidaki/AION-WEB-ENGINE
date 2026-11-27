@@ -2,7 +2,9 @@
 #pragma once
 
 #include "stdafx.h"
+#include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unordered_map>
 #include <memory>
@@ -47,8 +49,13 @@ public:
   bool MountPakCentralDirectoryWithRoot(const char* pakName, const char* bindRoot, int priority, const uint8_t* cdBytes, size_t cdSize, bool isAionMagic);
   bool RegisterLooseFile(const char* virtualPath, const uint8_t* data, size_t size);
   bool IsEntryCached(const char* virtualPath) const;
+  bool IsEntryLayerCached(const MountedPakEntry& entry) const;
   bool GetEntryMeta(const char* virtualPath, MountedPakEntry& outEntry) const;
+  size_t GetEntryLayers(const char* virtualPath, std::vector<MountedPakEntry>& outLayers) const;
   bool CacheEntryFromLocalSlice(const char* virtualPath, const uint8_t* sliceData, size_t sliceSize);
+  bool CacheEntryLayerFromLocalSlice(const char* virtualPath, size_t layerIdx, const uint8_t* sliceData, size_t sliceSize);
+  bool EvictCachedEntry(const char* virtualPath);
+  bool ReadAllEntryLayers(const char* virtualPath, std::vector<std::vector<uint8_t>>& outBuffers);
   void ClearAllPaks();
   int GetTotalEntryCount() const;
   const char* GetEntryPathByIndex(int index) const;
@@ -108,8 +115,12 @@ private:
   std::unordered_map<std::string, size_t> m_lookupByBasename;
   std::unordered_map<std::string, std::vector<uint8_t>> m_looseFiles;
   std::unordered_map<FILE*, std::unique_ptr<VirtualFileHandle>> m_openHandles;
+  size_t m_cachedDecompressedBytes = 0;
+  std::deque<std::pair<size_t, std::string>> m_cacheFifo;
 
   void IndexEntryWithPriority(size_t flatIdx);
+  void StoreDecodedInArchive(size_t archiveIdx, const std::string& lowerPath, std::vector<uint8_t> decoded);
+  static bool IsPinnedCachePath(const std::string& lowerPath);
   static bool InflateZipPayload(
     const uint8_t* compData,
     size_t compSize,

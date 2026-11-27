@@ -3,6 +3,20 @@
 
 ## [1.2.4] — Novembro de 2026
 
+### Fase 12 — Reorientação Arquitetural Crítica, Renderização Integral de Mapas, Zero Mock-Data e Playtest E2E
+
+- **Eliminação Definitiva de Mock-Data e Resquícios `LIVE_GAME`:**
+  - Removidos estados fictícios de personagem/inventário/câmera em `SessionManager.js`, fallback forçado de servidor `:7777` em `/api/vfs/config` e `WebCompatibilityAdapter.js`, placeholders `"NPC #%u (Lv.%u)"` em `SM_NPC_INFO` e mapeamento legado de classes 4.8 em `CryEngineWasmClient.js` (substituído por `pc/client_character_class_info.xml` Classic 5.0 e `visibleItems` de `340B`); purgados `updateLiveTexture` e o ramo `uHasTexture == 2` em `RAL.js`, `WebGPUBackend.js`, `WebGL2Backend.js` e `AionScene.js`.
+- **Renderização Integral de Mapas em GPU & Streaming Espacial (`VisibilityCuller.js` + `WorldStreamingManager.js`):**
+  - `CryPhysicsSceneAion.cpp` + `CryStaticModelAion.cpp` + `TerrainH32.cpp`: parser `objects.lst` (`0x10`), separação de `eventMask` (`eventThemeMask` em `brush.lst`) de `isCollisionOnly` para ocultar `3.143` adereços sazonais sobrepostos e o plano `bu_id_transform_shadow`, suporte a submeshes `MTL_MULTI` (`0x0747` em `offset + 2560`), transparência `OpacityShiftLayer` e tiles H32 sem costura (`65×65` vértices).
+  - `WebGPUBackend.js` / `WebGL2Backend.js`: removido teto `MAX_DRAWS_PER_FRAME = 256` (`INITIAL_DRAW_CAPACITY = 2048` dinâmico), shader instanciado `vs_instanced` (`drawMeshInstanced`), `submeshRange`, `deleteBuffer`, culling (frustum 6 planos, LOD, Hi-Z 64×36), chunks `128m × 128m` com orçamento `4 ms/frame`, `preloadNear` center-first e elevação preservada do ponto de spawn.
+- **Protocolo Classic 5.0, Cache WASM `48 MB` e Mesclagem L10N Multi-Camada:**
+  - `AionNetAion.cpp`: corrigido bloco de aparência de `76` bytes em `CM_CREATE_CHARACTER` (`WriteZeros(49)`), parsing completo de `visibleItems` em `SM_CREATE_CHARACTER` e EXP em `SM_STATS_INFO`.
+  - `WebSystemPal.cpp` + `AionXmlAion.cpp` + `CMakeLists.txt`: evicção FIFO de `48 MB` no cache PAK em C++ + limpeza pós-decodificação em JS, `MAXIMUM_MEMORY=1073741824` (`1 GB`), mesclagem ordenada de camadas L10N (`data.pak` + `z_patch001.pak`) com fallback case-insensitive `g_stringsLower` e compilação `[68/68]` gerando `aion_cryengine.wasm` (`1.635.062` B) e `aion_cryengine.js` (`83.474` B).
+- **UI XML Nativa Integral & Validação Completa (`177/177` testes + E2E ao vivo):**
+  - `CryUiRenderer.js`: suporte a `UI_Preload.xml`, `ui_colortable.xml`, HUD completo (`basic_status_dialog`, `exp_bar_dialog`, `quickbar_dialog`, `radar_dialog`, `start_dialog`, `target_dialog`, `chat_dialog`), hot-reload dinâmico de XML via `/api/vfs/locate`, overlay diagnóstico externo (`F3` WebGPU / `F4` Free Cam) sem sobreposição ao HUD/radar e exclusão de elmo flutuante no chão do lobby.
+  - Suíte completa `npm test` aprovada (**177/177** testes em `6` suites, `0` falhas) incluindo `tests/architectural_reorientation.test.js` (`Test A`–`Test I`), validada em playtest ao vivo com conta `obelisk` contra `:2106`/`:7777` até Santuário em WebGPU (`34 FPS / 29.21 ms`, `791` draw calls, `49 chunks / 49 tiles`, caminhada WASD, órbita, `F3`, `F4` Free Cam e streaming prolongado com `0` erros de console/WASM).
+
 ### Reorientação Arquitetural Completa (Fases 0 a 11: CryEngine WASM + WebGPU/WebGL2 + Fluxo Vivo + Terreno H32)
 
 - **Substituição Integral de Frame Streaming e Mocks pela AION WEB ENGINE Nativa em WebAssembly (`engine-wasm/` + `scripts/build_wasm.bat`):**

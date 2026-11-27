@@ -22,8 +22,43 @@ static std::string g_lastJson = "{}";
 static std::vector<ExternalMaterialDesc> g_materials;
 static std::string g_materialsJson = "[]";
 static std::unordered_map<std::string, std::string> g_strings;
+static std::unordered_map<std::string, std::string> g_stringsLower;
+static std::unordered_map<uint32_t, std::string> g_stringsById;
+
+static std::string AsciiLower(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (unsigned char c : s) {
+    out.push_back(static_cast<char>(std::tolower(c)));
+  }
+  return out;
+}
+
+struct CompactItemEntry {
+  uint32_t id = 0;
+  std::string name;
+  std::string desc;
+  std::string mesh;
+  std::string meshChange;
+  std::string equipmentSlots;
+  std::string iconName;
+};
+
+struct CompactNpcEntry {
+  uint32_t id = 0;
+  std::string name;
+  std::string desc;
+  std::string dir;
+  std::string mesh;
+  int32_t scale = 100;
+  uint32_t titleDesc = 0;
+};
+
+static std::unordered_map<uint32_t, CompactItemEntry> g_itemsById;
+static std::unordered_map<uint32_t, CompactNpcEntry> g_npcsById;
 static std::string g_lookupTmp;
 static std::string g_fixupTmp;
+static std::string g_catalogJsonTmp;
 
 static void AppendUtf8(std::string& out, uint32_t cp) {
   if (cp < 0x80) {
@@ -287,7 +322,7 @@ static bool ParsePlainXmlBuffer(const uint8_t* data, size_t len, BinXmlNode& out
   return !outRoot.tag.empty();
 }
 
-static void SerializeNodeToJson(const BinXmlNode& node, std::string& out, int depth = 0, uint32_t maxNodes = 24000, uint32_t* written = nullptr) {
+static void SerializeNodeToJson(const BinXmlNode& node, std::string& out, int depth = 0, uint32_t maxNodes = 80000, uint32_t* written = nullptr) {
   uint32_t local = 0;
   if (!written) written = &local;
   (*written)++;
@@ -402,12 +437,22 @@ static void ExtractStringsRecursive(const BinXmlNode& node, uint32_t& added) {
   if (node.tag == "string" || node.tag == "client_error_msg") {
     std::string key;
     std::string body;
+    uint32_t strId = 0;
     for (const auto& ch : node.children) {
       if (ch.tag == "name") key = ch.text;
       else if (ch.tag == "body") body = ch.text;
+      else if (ch.tag == "id" && !ch.text.empty()) {
+        strId = static_cast<uint32_t>(std::strtoul(ch.text.c_str(), nullptr, 10));
+      }
     }
     if (!key.empty()) {
       g_strings[key] = body;
+      g_stringsLower[AsciiLower(key)] = body;
+    }
+    if (strId != 0) {
+      g_stringsById[strId] = body;
+    }
+    if (!key.empty() || strId != 0) {
       ++added;
     }
     return;
@@ -415,6 +460,198 @@ static void ExtractStringsRecursive(const BinXmlNode& node, uint32_t& added) {
   for (const auto& ch : node.children) {
     ExtractStringsRecursive(ch, added);
   }
+}
+
+static bool EqualsAsciiLower(const std::string& s, const char* lowerLit) {
+  size_t i = 0;
+  for (; i < s.size() && lowerLit[i] != '\0'; ++i) {
+    if (static_cast<char>(std::tolower(static_cast<unsigned char>(s[i]))) != lowerLit[i]) return false;
+  }
+  return i == s.size() && lowerLit[i] == '\0';
+}
+
+static bool SkipBinXmlSubtree(const uint8_t* buf, size_t len, size_t& pos, int depth = 0) {
+  if (depth > 96 || pos >= len) return false;
+  uint32_t tagIdx = 0;
+  if (!ReadVarint(buf, len, pos, tagIdx) || pos >= len) return false;
+  (void)tagIdx;
+  const uint8_t flags = buf[pos++];
+  if (flags & 0x01) {
+    uint32_t txtIdx = 0;
+    if (!ReadVarint(buf, len, pos, txtIdx)) return false;
+  }
+  if (flags & 0x02) {
+    uint32_t attrCount = 0;
+    if (!ReadVarint(buf, len, pos, attrCount) || attrCount > 4096) return false;
+    for (uint32_t i = 0; i < attrCount; ++i) {
+      uint32_t k = 0, v = 0;
+      if (!ReadVarint(buf, len, pos, k) || !ReadVarint(buf, len, pos, v)) return false;
+    }
+  }
+  if (flags & 0x04) {
+    uint32_t childCount = 0;
+    if (!ReadVarint(buf, len, pos, childCount) || childCount > 65536) return false;
+    for (uint32_t i = 0; i < childCount; ++i) {
+      if (!SkipBinXmlSubtree(buf, len, pos, depth + 1)) return false;
+    }
+  }
+  return true;
+}
+
+static void ExtractItemFromNodeTree(const BinXmlNode& node, uint32_t& indexed) {
+  if (EqualsAsciiLower(node.tag, "client_item") || EqualsAsciiLower(node.tag, "item")) {
+    CompactItemEntry item;
+    for (const auto& ch : node.children) {
+      if (ch.text.empty()) continue;
+      if (EqualsAsciiLower(ch.tag, "id")) item.id = static_cast<uint32_t>(std::strtoul(ch.text.c_str(), nullptr, 10));
+      else if (EqualsAsciiLower(ch.tag, "name")) item.name = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "desc")) item.desc = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "mesh")) item.mesh = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "mesh_change")) item.meshChange = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "equipment_slots")) item.equipmentSlots = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "icon_name")) item.iconName = ch.text;
+    }
+    if (item.id != 0) {
+      g_itemsById[item.id] = std::move(item);
+      ++indexed;
+    }
+    return;
+  }
+  for (const auto& ch : node.children) {
+    ExtractItemFromNodeTree(ch, indexed);
+  }
+}
+
+static void ExtractNpcFromNodeTree(const BinXmlNode& node, uint32_t& indexed) {
+  if (EqualsAsciiLower(node.tag, "npc_client")) {
+    CompactNpcEntry npc;
+    for (const auto& ch : node.children) {
+      if (ch.text.empty()) continue;
+      if (EqualsAsciiLower(ch.tag, "id")) npc.id = static_cast<uint32_t>(std::strtoul(ch.text.c_str(), nullptr, 10));
+      else if (EqualsAsciiLower(ch.tag, "name")) npc.name = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "desc")) npc.desc = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "dir")) npc.dir = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "mesh")) npc.mesh = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "scale")) npc.scale = std::atoi(ch.text.c_str());
+      else if (EqualsAsciiLower(ch.tag, "title_desc")) npc.titleDesc = static_cast<uint32_t>(std::strtoul(ch.text.c_str(), nullptr, 10));
+    }
+    if (npc.id != 0) {
+      g_npcsById[npc.id] = std::move(npc);
+      ++indexed;
+    }
+    return;
+  }
+  for (const auto& ch : node.children) {
+    ExtractNpcFromNodeTree(ch, indexed);
+  }
+}
+
+static bool StreamIndexBinXmlCatalog(const uint8_t* data, size_t len, bool isItems, uint32_t& outIndexed) {
+  outIndexed = 0;
+  if (!data || len < 4 || data[0] != 0x80) return false;
+  size_t pos = 1;
+  uint32_t strBytes = 0;
+  if (!ReadVarint(data, len, pos, strBytes) || pos + strBytes > len) return false;
+  const uint8_t* tbl = data + pos;
+  size_t cur = pos + strBytes;
+
+  uint32_t rootTagIdx = 0;
+  if (!ReadVarint(data, len, cur, rootTagIdx) || cur >= len) return false;
+  (void)rootTagIdx;
+  const uint8_t rootFlags = data[cur++];
+  if (rootFlags & 0x01) { uint32_t t = 0; if (!ReadVarint(data, len, cur, t)) return false; }
+  if (rootFlags & 0x02) {
+    uint32_t ac = 0;
+    if (!ReadVarint(data, len, cur, ac) || ac > 4096) return false;
+    for (uint32_t i = 0; i < ac; ++i) {
+      uint32_t k = 0, v = 0;
+      if (!ReadVarint(data, len, cur, k) || !ReadVarint(data, len, cur, v)) return false;
+    }
+  }
+  if (!(rootFlags & 0x04)) return true;
+
+  uint32_t entryCount = 0;
+  if (!ReadVarint(data, len, cur, entryCount)) return false;
+  for (uint32_t ei = 0; ei < entryCount && cur < len; ++ei) {
+    uint32_t entryTagIdx = 0;
+    if (!ReadVarint(data, len, cur, entryTagIdx) || cur >= len) return false;
+    const uint8_t entryFlags = data[cur++];
+    const std::string entryTag = ReadUtf16StringFromTable(tbl, strBytes, entryTagIdx);
+    const bool wantedEntry = isItems
+      ? (EqualsAsciiLower(entryTag, "client_item") || EqualsAsciiLower(entryTag, "item"))
+      : EqualsAsciiLower(entryTag, "npc_client");
+
+    if (entryFlags & 0x01) { uint32_t t = 0; if (!ReadVarint(data, len, cur, t)) return false; }
+    if (entryFlags & 0x02) {
+      uint32_t ac = 0;
+      if (!ReadVarint(data, len, cur, ac) || ac > 4096) return false;
+      for (uint32_t i = 0; i < ac; ++i) {
+        uint32_t k = 0, v = 0;
+        if (!ReadVarint(data, len, cur, k) || !ReadVarint(data, len, cur, v)) return false;
+      }
+    }
+    if (!(entryFlags & 0x04)) continue;
+
+    uint32_t fieldCount = 0;
+    if (!ReadVarint(data, len, cur, fieldCount)) return false;
+    CompactItemEntry item;
+    CompactNpcEntry npc;
+    for (uint32_t fi = 0; fi < fieldCount && cur < len; ++fi) {
+      uint32_t fTagIdx = 0;
+      if (!ReadVarint(data, len, cur, fTagIdx) || cur >= len) return false;
+      const uint8_t fFlags = data[cur++];
+      std::string val;
+      if (fFlags & 0x01) {
+        uint32_t txtIdx = 0;
+        if (!ReadVarint(data, len, cur, txtIdx)) return false;
+        if (wantedEntry) val = ReadUtf16StringFromTable(tbl, strBytes, txtIdx);
+      }
+      if (fFlags & 0x02) {
+        uint32_t ac = 0;
+        if (!ReadVarint(data, len, cur, ac) || ac > 4096) return false;
+        for (uint32_t a = 0; a < ac; ++a) {
+          uint32_t k = 0, v = 0;
+          if (!ReadVarint(data, len, cur, k) || !ReadVarint(data, len, cur, v)) return false;
+        }
+      }
+      if (fFlags & 0x04) {
+        uint32_t cc = 0;
+        if (!ReadVarint(data, len, cur, cc)) return false;
+        for (uint32_t c = 0; c < cc; ++c) {
+          if (!SkipBinXmlSubtree(data, len, cur, 3)) return false;
+        }
+      }
+      if (!wantedEntry || val.empty()) continue;
+      const std::string fTag = ReadUtf16StringFromTable(tbl, strBytes, fTagIdx);
+      if (isItems) {
+        if (EqualsAsciiLower(fTag, "id")) item.id = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
+        else if (EqualsAsciiLower(fTag, "name")) item.name = std::move(val);
+        else if (EqualsAsciiLower(fTag, "desc")) item.desc = std::move(val);
+        else if (EqualsAsciiLower(fTag, "mesh")) item.mesh = std::move(val);
+        else if (EqualsAsciiLower(fTag, "mesh_change")) item.meshChange = std::move(val);
+        else if (EqualsAsciiLower(fTag, "equipment_slots")) item.equipmentSlots = std::move(val);
+        else if (EqualsAsciiLower(fTag, "icon_name")) item.iconName = std::move(val);
+      } else {
+        if (EqualsAsciiLower(fTag, "id")) npc.id = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
+        else if (EqualsAsciiLower(fTag, "name")) npc.name = std::move(val);
+        else if (EqualsAsciiLower(fTag, "desc")) npc.desc = std::move(val);
+        else if (EqualsAsciiLower(fTag, "dir")) npc.dir = std::move(val);
+        else if (EqualsAsciiLower(fTag, "mesh")) npc.mesh = std::move(val);
+        else if (EqualsAsciiLower(fTag, "scale")) npc.scale = std::atoi(val.c_str());
+        else if (EqualsAsciiLower(fTag, "title_desc")) npc.titleDesc = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
+      }
+    }
+    if (wantedEntry) {
+      if (isItems && item.id != 0) {
+        g_itemsById[item.id] = std::move(item);
+        ++outIndexed;
+      } else if (!isItems && npc.id != 0) {
+        g_npcsById[npc.id] = std::move(npc);
+        ++outIndexed;
+      }
+    }
+  }
+  return true;
 }
 
 } // namespace
@@ -427,6 +664,10 @@ void XmlSystemReset() {
   g_materials.clear();
   g_materialsJson = "[]";
   g_strings.clear();
+  g_stringsLower.clear();
+  g_stringsById.clear();
+  g_itemsById.clear();
+  g_npcsById.clear();
 }
 
 bool XmlDecodeFromBytes(const char* virtualName, const uint8_t* data, size_t len) {
@@ -501,22 +742,26 @@ bool XmlLoadMaterialsFromPak(const char* virtualPath) {
 
 uint32_t XmlLoadStringsFromPak(const char* virtualPath) {
   if (!virtualPath || !*virtualPath) return 0;
-  std::vector<uint8_t> bytes;
-  if (!GetWebCrySystem()->GetWebPak()->ReadEntryBytes(virtualPath, bytes) || bytes.empty()) {
+  std::vector<std::vector<uint8_t>> layerBuffers;
+  if (!GetWebCrySystem()->GetWebPak()->ReadAllEntryLayers(virtualPath, layerBuffers) || layerBuffers.empty()) {
     return 0;
   }
-  BinXmlNode root;
-  uint32_t nodes = 0;
-  bool ok = (bytes[0] == 0x80)
-    ? ParseBinaryXmlBuffer(bytes.data(), bytes.size(), root, nodes)
-    : ParsePlainXmlBuffer(bytes.data(), bytes.size(), root, nodes);
-  if (!ok) return 0;
 
   uint32_t added = 0;
-  ExtractStringsRecursive(root, added);
+  for (const auto& bytes : layerBuffers) {
+    if (bytes.empty()) continue;
+    BinXmlNode root;
+    uint32_t nodes = 0;
+    const bool ok = (bytes[0] == 0x80)
+      ? ParseBinaryXmlBuffer(bytes.data(), bytes.size(), root, nodes)
+      : ParsePlainXmlBuffer(bytes.data(), bytes.size(), root, nodes);
+    if (ok) {
+      ExtractStringsRecursive(root, added);
+    }
+  }
   GetWebCrySystem()->GetWebLog()->Log(
-    "CryXml indexed Strings '%s': +%u (total=%u)",
-    virtualPath, added, static_cast<unsigned>(g_strings.size())
+    "CryXml indexed Strings '%s' (%u layers): +%u (total=%u)",
+    virtualPath, static_cast<unsigned>(layerBuffers.size()), added, static_cast<unsigned>(g_strings.size())
   );
   return added;
 }
@@ -528,7 +773,96 @@ const char* XmlLookupString(const char* strKey) {
     g_lookupTmp = it->second;
     return g_lookupTmp.c_str();
   }
+  auto itLow = g_stringsLower.find(AsciiLower(strKey));
+  if (itLow != g_stringsLower.end()) {
+    g_lookupTmp = itLow->second;
+    return g_lookupTmp.c_str();
+  }
   return strKey;
+}
+
+const char* XmlLookupStringById(uint32_t id) {
+  if (id == 0) return "";
+  auto it = g_stringsById.find(id);
+  if (it != g_stringsById.end()) {
+    g_lookupTmp = it->second;
+    return g_lookupTmp.c_str();
+  }
+  return "";
+}
+
+uint32_t XmlIndexItemsFromPak(const char* virtualPath) {
+  if (!virtualPath || !*virtualPath) return 0;
+  std::vector<uint8_t> bytes;
+  if (!GetWebCrySystem()->GetWebPak()->ReadEntryBytes(virtualPath, bytes) || bytes.empty()) return 0;
+  uint32_t indexed = 0;
+  if (bytes[0] == 0x80) {
+    StreamIndexBinXmlCatalog(bytes.data(), bytes.size(), true, indexed);
+  } else {
+    BinXmlNode root;
+    uint32_t nodes = 0;
+    if (ParsePlainXmlBuffer(bytes.data(), bytes.size(), root, nodes)) {
+      ExtractItemFromNodeTree(root, indexed);
+    }
+  }
+  GetWebCrySystem()->GetWebLog()->Log(
+    "CryXml indexed Items '%s': +%u (total=%u)",
+    virtualPath, indexed, static_cast<unsigned>(g_itemsById.size())
+  );
+  return indexed;
+}
+
+const char* XmlLookupItemJson(uint32_t itemId) {
+  auto it = g_itemsById.find(itemId);
+  if (it == g_itemsById.end()) return "";
+  const auto& e = it->second;
+  std::string out = "{\"id\":" + std::to_string(e.id);
+  out += ",\"name\":"; AppendJsonEscaped(out, e.name);
+  out += ",\"desc\":"; AppendJsonEscaped(out, e.desc);
+  out += ",\"mesh\":"; AppendJsonEscaped(out, e.mesh);
+  out += ",\"meshChange\":"; AppendJsonEscaped(out, e.meshChange);
+  out += ",\"equipmentSlots\":"; AppendJsonEscaped(out, e.equipmentSlots);
+  out += ",\"iconName\":"; AppendJsonEscaped(out, e.iconName);
+  out.push_back('}');
+  g_catalogJsonTmp = std::move(out);
+  return g_catalogJsonTmp.c_str();
+}
+
+uint32_t XmlIndexNpcsFromPak(const char* virtualPath) {
+  if (!virtualPath || !*virtualPath) return 0;
+  std::vector<uint8_t> bytes;
+  if (!GetWebCrySystem()->GetWebPak()->ReadEntryBytes(virtualPath, bytes) || bytes.empty()) return 0;
+  uint32_t indexed = 0;
+  if (bytes[0] == 0x80) {
+    StreamIndexBinXmlCatalog(bytes.data(), bytes.size(), false, indexed);
+  } else {
+    BinXmlNode root;
+    uint32_t nodes = 0;
+    if (ParsePlainXmlBuffer(bytes.data(), bytes.size(), root, nodes)) {
+      ExtractNpcFromNodeTree(root, indexed);
+    }
+  }
+  GetWebCrySystem()->GetWebLog()->Log(
+    "CryXml indexed NPCs '%s': +%u (total=%u)",
+    virtualPath, indexed, static_cast<unsigned>(g_npcsById.size())
+  );
+  return indexed;
+}
+
+const char* XmlLookupNpcJson(uint32_t npcId) {
+  auto it = g_npcsById.find(npcId);
+  if (it == g_npcsById.end()) return "";
+  const auto& e = it->second;
+  std::string out = "{\"id\":" + std::to_string(e.id);
+  out += ",\"name\":"; AppendJsonEscaped(out, e.name);
+  out += ",\"desc\":"; AppendJsonEscaped(out, e.desc);
+  out += ",\"dir\":"; AppendJsonEscaped(out, e.dir);
+  out += ",\"mesh\":"; AppendJsonEscaped(out, e.mesh);
+  out += ",\"scale\":" + std::to_string(e.scale);
+  out += ",\"titleDesc\":" + std::to_string(e.titleDesc);
+  out.push_back('}');
+  g_catalogJsonTmp = std::move(out);
+  return g_catalogJsonTmp.c_str();
 }
 
 // Clean-room implementation inspired by TextEngine.dll FixupText:

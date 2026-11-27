@@ -42,7 +42,14 @@ bool XmlLoadMaterialsFromPak(const char* virtualPath);
 // Load UI string table entries from Strings.pak (client_strings_*.xml 0x80)
 uint32_t XmlLoadStringsFromPak(const char* virtualPath);
 const char* XmlLookupString(const char* strKey);
+const char* XmlLookupStringById(uint32_t id);
 const char* XmlFixupText(const char* rawText);
+
+// Compact C++ streaming indexers for large catalogs (items/client_items.xml 46MB, npcs/client_npcs.xml 16MB)
+uint32_t XmlIndexItemsFromPak(const char* virtualPath);
+const char* XmlLookupItemJson(uint32_t itemId);
+uint32_t XmlIndexNpcsFromPak(const char* virtualPath);
+const char* XmlLookupNpcJson(uint32_t npcId);
 
 const char* XmlGetLastRootTag();
 uint32_t XmlGetLastNodeCount();

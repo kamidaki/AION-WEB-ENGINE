@@ -11,6 +11,7 @@ namespace aion_wasm {
 struct BrushGeometryEntry {
   std::string filename;
   int32_t flags = 0;
+  bool isCollisionOnly = false;
   float minBBox[3] = {0, 0, 0};
   float maxBBox[3] = {0, 0, 0};
 };
@@ -20,6 +21,8 @@ struct BrushInstanceEntry {
   int32_t geomIndex = -1;
   int32_t materialId = -1;
   int32_t flags = 0;
+  uint32_t eventMask = 0;
+  bool isCollisionOnly = false;
   // Column-major 4x4 WebGPU model matrix (converted from CryMatrix34 Z-up -> Y-up, scaled by user worldScale)
   float modelMatrix[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
   float worldPos[3] = {0, 0, 0};
@@ -29,6 +32,13 @@ struct ParsedBrushScene {
   uint32_t version = 0;
   std::vector<BrushGeometryEntry> geoms;
   std::vector<BrushInstanceEntry> instances;
+};
+
+struct ParsedObjectsScene {
+  uint32_t version = 0;
+  uint32_t count = 0;
+  // Flat packed records of 6 floats each: [wx, wy, wz, scale, yawRad, vegIdxFloat]
+  std::vector<float> flatRecords;
 };
 
 struct RaycastResult {
@@ -50,5 +60,8 @@ uint32_t PhysicsGetEntityCount();
 
 bool ParseBrushLstFromPak(const char* virtualPath, float worldScale, ParsedBrushScene& outScene);
 bool ParseBrushLstBytes(const uint8_t* data, size_t len, float worldScale, ParsedBrushScene& outScene);
+
+bool ParseObjectsLstFromPak(const char* virtualPath, float mapWorldSize, ParsedObjectsScene& outObjects);
+bool ParseObjectsLstBytes(const uint8_t* data, size_t len, float mapWorldSize, ParsedObjectsScene& outObjects);
 
 } // namespace aion_wasm

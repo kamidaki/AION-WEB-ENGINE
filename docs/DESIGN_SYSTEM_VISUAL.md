@@ -5,7 +5,7 @@
 ---
 
 > [!IMPORTANT]
-> **AUTORIDADE VISUAL PERMANENTE (LAUNCHER DESKTOP):** Este documento define o padrão visual do **Aion Web Port Launcher** (`launcher/src/main.rs` -> `Aion Web Port.exe`), interface administrativa desktop opcional (referência de layout em `docs/assets/screenshots/launcher_gui.png`). Para a arquitetura principal do motor de jogo rodando em navegador (CryEngine WASM + WebGPU/WebGL2), consulte [architecture.md](./architecture.md). Qualquer modificação visual no Launcher Desktop deve seguir integralmente os padrões aqui fixados.
+> **AUTORIDADE VISUAL PERMANENTE (LAUNCHER DESKTOP):** Este documento define o padrão visual do **Aion Web Port Launcher** (`launcher/src/main.rs` -> `Aion Web Port.exe`), interface administrativa desktop opcional. Para a arquitetura principal do motor de jogo rodando em navegador (CryEngine WASM + WebGPU/WebGL2), consulte [architecture.md](./architecture.md). Qualquer modificação visual no Launcher Desktop deve seguir integralmente os padrões aqui fixados.
 
 ---
 

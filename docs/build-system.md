@@ -9,7 +9,7 @@
 | **Git** (`2.48.1`) | `IMPLEMENTADO` | Controle de versao e clonagem do `emsdk` |
 | **Rust / Cargo** (`1.95.0`) | `IMPLEMENTADO` | Compila o launcher e painel administrativo desktop `Aion Web Port.exe` (`launcher/`) |
 | **MSVC (`cl.exe`), CMake & Ninja** (Visual Studio 2022) | `IMPLEMENTADO` | Toolchain nativa auxiliar e suporte de build Windows |
-| **Emscripten SDK (`emcc` / `em++` `7.0.1`)** | `IMPLEMENTADO` (C:\tools\emsdk) | Toolchain ativa via `scripts/build_wasm.bat` + `engine-wasm/CMakeLists.txt` gerando `public/wasm/aion_cryengine.wasm` (`1.564.130` B) e `.js` (`80.957` B) |
+| **Emscripten SDK (`emcc` / `em++` `7.0.1`)** | `IMPLEMENTADO` (C:\tools\emsdk) | Toolchain ativa via `scripts/build_wasm.bat` + `engine-wasm/CMakeLists.txt` gerando `public/wasm/aion_cryengine.wasm` (`1.635.062` B) e `.js` (`83.474` B) |
 
 ---
 
@@ -29,9 +29,9 @@ O pipeline ativo utiliza **Emscripten `7.0.1` (`emcmake.exe` + CMake + Ninja)** 
 1. Instalacao isolada em `C:\tools\emsdk`, ativada automaticamente por `scripts/build_wasm.bat`.
 2. Raiz [CMakeLists.txt](../engine-wasm/CMakeLists.txt) em `engine-wasm/`:
    - Compila as bibliotecas estaticas `cryphysics_wasm` (`33` fontes C++ de `Código Fonte - CryPhysics.dll` com guards `__EMSCRIPTEN__` + fix de pointer provenance UB em `Vec3_tpl::permutated`/`Vec2_tpl::operator[]`), `cryanimation_wasm` (`5` fontes `CrySkin*`/`CryVertexBinding` de `Código Fonte - CryAnimation.dll` + `CryAnimationBridge.cpp`), `cryentity_wasm` (`IDGenerator.cpp` de `Código Fonte - CryEntitySystem.dll`), `freetype2_wasm` (`17` unidades C modulares do `FreeType2` embutido em `Código Fonte - CryFont.dll` com assinaturas normalizadas para `call_indirect` do WASM sem mutar o diretorio original) e `lua41_wasm` (`26` arquivos C de `Lua 4.1 alpha` + `vectorlib.c` de `Código Fonte - CryScriptSystem.dll` com `DEBUG_BREAK` sanitizado em staging).
-   - Liga no executavel final `9` fontes C originais `CrySystem/zlib/*.c`, `5` fontes C++ originais `Cry3DEngine` (`Geom.cpp`, `Node.cpp`, `Helper.cpp`, `Light.cpp`, `File.cpp`) e `13` modulos Web PAL/bridge (`WebSystemPal.cpp`, `CryStaticModelAion.cpp`, `DdsDecoder.cpp`, `TerrainH32.cpp`, `CryAnimationAion.cpp`, `CryPhysicsSceneAion.cpp`, `CryFontAion.cpp`, `CryInputAion.cpp`, `CrySoundAion.cpp`, `CryScriptAion.cpp`, `AionXmlAion.cpp`, `AionNetAion.cpp`, `CryWasmExports.cpp`).
+   - Liga no executavel final `9` fontes C originais `CrySystem/zlib/*.c`, `5` fontes C++ originais `Cry3DEngine` (`Geom.cpp`, `Node.cpp`, `Helper.cpp`, `Light.cpp`, `File.cpp`) e `13` modulos Web PAL/bridge (`WebSystemPal.cpp` com eviccao FIFO de `48 MB` via `EvictCachedEntry` e helpers multi-camada L10N, `CryStaticModelAion.cpp`, `DdsDecoder.cpp`, `TerrainH32.cpp`, `CryAnimationAion.cpp`, `CryPhysicsSceneAion.cpp`, `CryFontAion.cpp`, `CryInputAion.cpp`, `CrySoundAion.cpp`, `CryScriptAion.cpp`, `AionXmlAion.cpp`, `AionNetAion.cpp`, `CryWasmExports.cpp`).
    - Copia `CryCommon/`, `CryPhysics`, `CryAnimation`, `CryEntitySystem/IDGenerator.*`, `FreeType2/` e `CryScriptSystem/LUA/` para a pasta de build `engine-wasm/build-wasm/` aplicando adaptacoes C/C++ estritas para WASM32 sem alterar os fontes originais em `Códigos bin64`, priorizando `engine-wasm/pal/`.
 3. Artefatos gerados publicados em `public/wasm/`:
-   - `aion_cryengine.wasm` (`1.564.130` bytes, SHA-256 `4A7B4E622A411041C4DC9F61A828353301F28041CFF9AC7FF87E9F1D229997E2`)
-   - `aion_cryengine.js` (`80.957` bytes, modulo ES6 `-s MODULARIZE=1 -s EXPORT_ES6=1`, SHA-256 `A2B7FD51CA8B0E3065917FA88EF32711EDBB225DF3927A14446476BA171FEDDF`)
-4. Flags aplicadas: `-std=gnu++14 -O2 -fno-strict-aliasing -DLINUX=1 -DCRY_WASM_BROWSER=1 -fdelayed-template-parsing -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 -s MAXIMUM_MEMORY=536870912` (sem pthread obrigatorio).
+   - `aion_cryengine.wasm` (`1.635.062` bytes, SHA-256 `95DAAB01D5533370DF5AA2B8B905F05DD968B646F2074549DFBE9B7EABF4DA4A`)
+   - `aion_cryengine.js` (`83.474` bytes, modulo ES6 `-s MODULARIZE=1 -s EXPORT_ES6=1`, SHA-256 `A4C959EDC83445065F50BB39E7F47DF23B3C71D8DBA228F442F1AADBDC75415B`)
+4. Flags aplicadas: `-std=gnu++14 -O2 -fno-strict-aliasing -DLINUX=1 -DCRY_WASM_BROWSER=1 -fdelayed-template-parsing -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=33554432 -s MAXIMUM_MEMORY=1073741824` (`1 GB`, sem pthread obrigatorio).

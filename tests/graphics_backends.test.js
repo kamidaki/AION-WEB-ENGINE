@@ -93,7 +93,7 @@ test('Graphics Backends (WebGPU + WebGL2 Exclusively), 3D Raycast Math & Native 
       assert.equal(typeof b.initialize, 'function');
       assert.equal(typeof b.createBuffer, 'function');
       assert.equal(typeof b.createTexture, 'function');
-      assert.equal(typeof b.updateLiveTexture, 'function');
+      assert.equal(b.updateLiveTexture, undefined, 'Legacy LIVE_GAME updateLiveTexture streaming must be removed');
       assert.equal(typeof b.beginFrame, 'function');
       assert.equal(typeof b.drawIndexed, 'function');
       assert.equal(typeof b.endFrame, 'function');

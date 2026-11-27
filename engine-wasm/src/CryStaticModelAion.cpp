@@ -71,14 +71,41 @@ static std::string ExtractShaderInParens(const std::string& mtlName) {
   return "";
 }
 
-static bool ParseMaterialTextureRef(CXFile* f, int offset, int nextChunkEnd, LoadedCgfMesh& outMesh) {
-  if (f->FSeek(offset, SEEK_SET)) return false;
-  CHUNK_HEADER ch{};
-  if (f->FRead(&ch, sizeof(ch), 1) != 1) return false;
-  if (ch.ChunkType != ChunkType_Mtl) return false;
+static bool ContainsCaseInsensitive(const std::string& hay, const char* needle) {
+  if (!needle || !*needle) return false;
+  std::string low;
+  low.reserve(hay.size());
+  for (unsigned char c : hay) low.push_back(static_cast<char>(std::tolower(c)));
+  return low.find(needle) != std::string::npos;
+}
 
-  const int chunkLen = (nextChunkEnd > offset) ? std::min(nextChunkEnd - offset, 8192) : 2560;
+static bool IsNoDrawOrCollisionName(const std::string& name) {
+  return ContainsCaseInsensitive(name, "collision") ||
+         ContainsCaseInsensitive(name, "nodraw") ||
+         ContainsCaseInsensitive(name, "phys_proxy") ||
+         ContainsCaseInsensitive(name, "walk_obstacle") ||
+         ContainsCaseInsensitive(name, "occluder");
+}
+
+static bool IsMaterialCollisionOnly(const AionMaterialDescriptor& mtl) {
+  return mtl.mtlCollide >= 0.5f ||
+         ContainsCaseInsensitive(mtl.name, "nodraw") ||
+         ContainsCaseInsensitive(mtl.name, "collision");
+}
+
+static bool ParseMaterialTextureRef(
+  CXFile* f,
+  const CHUNK_HEADER& ch,
+  int offset,
+  int nextChunkEnd,
+  LoadedCgfMesh& outMesh,
+  std::unordered_map<int32_t, AionMaterialDescriptor>& mtlByChunkId) {
+  if (ch.ChunkType != ChunkType_Mtl) return false;
+  const int chunkLen = (nextChunkEnd > offset) ? std::min(nextChunkEnd - offset, 16384) : 4096;
   if (chunkLen <= static_cast<int>(sizeof(CHUNK_HEADER))) return false;
+
+  AionMaterialDescriptor desc;
+  desc.chunkId = ch.ChunkID;
 
   auto recordTex = [&](const std::string& tex, std::string& targetSlot) {
     if (tex.empty()) return;
@@ -86,49 +113,103 @@ static bool ParseMaterialTextureRef(CXFile* f, int offset, int nextChunkEnd, Loa
     outMesh.textureNames.push_back(tex);
   };
 
-  if (ch.ChunkVersion == 0x0747u && chunkLen >= static_cast<int>(sizeof(AionMtlChunkDesc0747Raw))) {
-    if (f->FSeek(offset, SEEK_SET) == 0) {
-      AionMtlChunkDesc0747Raw m747{};
-      if (f->FRead(&m747, sizeof(m747), 1) == 1) {
-        const std::string slotDiffuse = ExtractCleanString(m747.slots[1].name, 128);
-        const bool isFallbackNoUv = (slotDiffuse.find("DefaultNoUVs") != std::string::npos);
-        if (outMesh.material.diffuseTex.empty() || (!isFallbackNoUv && outMesh.material.shaderName.empty() && !slotDiffuse.empty())) {
-          outMesh.material.name = ExtractCleanString(m747.name, sizeof(m747.name));
-          outMesh.material.shaderName = ExtractShaderInParens(outMesh.material.name);
-          outMesh.material.diffuseColor[0] = float(m747.col_d[0]) / 255.0f;
-          outMesh.material.diffuseColor[1] = float(m747.col_d[1]) / 255.0f;
-          outMesh.material.diffuseColor[2] = float(m747.col_d[2]) / 255.0f;
-          outMesh.material.specularColor[0] = float(m747.col_s[0]) / 255.0f;
-          outMesh.material.specularColor[1] = float(m747.col_s[1]) / 255.0f;
-          outMesh.material.specularColor[2] = float(m747.col_s[2]) / 255.0f;
-          outMesh.material.ambientColor[0] = float(m747.col_a[0]) / 255.0f;
-          outMesh.material.ambientColor[1] = float(m747.col_a[1]) / 255.0f;
-          outMesh.material.ambientColor[2] = float(m747.col_a[2]) / 255.0f;
-          outMesh.material.alphaTest = m747.alphaTest;
-          outMesh.material.specLevel = m747.specLevel > 0.0f ? m747.specLevel : 0.28f;
-          outMesh.material.specShininess = m747.specShininess > 1.0f ? m747.specShininess : 36.0f;
-          outMesh.material.selfIllum = m747.selfIllum;
-          outMesh.material.opacity = m747.opacity > 0.0f ? m747.opacity : 1.0f;
+  if (ch.ChunkVersion == 0x0747u && chunkLen >= 152) {
+    // Common 0x0747 header up to mtlType (+144..+148) + 4B multi_mtl_counts / col_d
+    uint8_t hdr152[152] = {0};
+    if (f->FSeek(offset, SEEK_SET) == 0 && f->FRead(hdr152, sizeof(hdr152), 1) == 1) {
+      char rawName[64] = {0};
+      std::memcpy(rawName, hdr152 + 16, 64);
+      desc.name = ExtractCleanString(rawName, 64);
+      desc.shaderName = ExtractShaderInParens(desc.name);
+      std::memcpy(&desc.alphaTest, hdr152 + 140, 4);
+      std::memcpy(&desc.mtlType, hdr152 + 144, 4);
+
+      if (desc.mtlType == 2) {
+        // MTL_MULTI: Classic 5.0 0x0747 stores flags/collide at +2544/+2548 and childChunkIds at +2560
+        // (compact variants < 2560B store them at +1348 and +1364).
+        uint32_t multiCount = 0;
+        std::memcpy(&multiCount, hdr152 + 148, 4);
+        const int flagsOff = (chunkLen >= 2560) ? 2544 : 1348;
+        const int idsOff = (chunkLen >= 2560) ? 2560 : 1364;
+        if (chunkLen >= idsOff && f->FSeek(offset + flagsOff, SEEK_SET) == 0) {
+          uint32_t tailFlags = 0;
+          float tailCollide = 0.0f;
+          if (f->FRead(&tailFlags, 4, 1) == 1 && f->FRead(&tailCollide, 4, 1) == 1) {
+            desc.mtlFlags = tailFlags;
+            desc.mtlCollide = tailCollide;
+            desc.twoSided = (tailFlags & 2u) != 0;
+            desc.additive = (tailFlags & 16u) != 0;
+          }
+          const uint32_t availIds = (chunkLen > idsOff) ? static_cast<uint32_t>((chunkLen - idsOff) / 4) : 0u;
+          const uint32_t nRead = std::min<uint32_t>({multiCount, availIds, 256u});
+          if (nRead > 0 && f->FSeek(offset + idsOff, SEEK_SET) == 0) {
+            desc.childChunkIds.resize(nRead);
+            f->FRead(desc.childChunkIds.data(), sizeof(int32_t), nRead);
+          }
         }
-        recordTex(ExtractCleanString(m747.slots[1].name, 128), outMesh.material.diffuseTex);
-        recordTex(ExtractCleanString(m747.slots[4].name, 128), outMesh.material.normalTex);
-        recordTex(ExtractCleanString(m747.slots[7].name, 128), outMesh.material.specularTex);
-        if (outMesh.material.specularTex.empty()) {
-          recordTex(ExtractCleanString(m747.slots[2].name, 128), outMesh.material.specularTex);
-        }
-        recordTex(ExtractCleanString(m747.slots[5].name, 128), outMesh.material.emissiveTex);
-        recordTex(ExtractCleanString(m747.slots[3].name, 128), outMesh.material.opacityTex);
+        mtlByChunkId[ch.ChunkID] = desc;
         return true;
+      }
+
+      if (chunkLen >= static_cast<int>(sizeof(AionMtlChunkDesc0747Raw)) && f->FSeek(offset, SEEK_SET) == 0) {
+        AionMtlChunkDesc0747Raw m747{};
+        if (f->FRead(&m747, sizeof(m747), 1) == 1) {
+          desc.diffuseColor[0] = float(m747.col_d[0]) / 255.0f;
+          desc.diffuseColor[1] = float(m747.col_d[1]) / 255.0f;
+          desc.diffuseColor[2] = float(m747.col_d[2]) / 255.0f;
+          desc.specularColor[0] = float(m747.col_s[0]) / 255.0f;
+          desc.specularColor[1] = float(m747.col_s[1]) / 255.0f;
+          desc.specularColor[2] = float(m747.col_s[2]) / 255.0f;
+          desc.ambientColor[0] = float(m747.col_a[0]) / 255.0f;
+          desc.ambientColor[1] = float(m747.col_a[1]) / 255.0f;
+          desc.ambientColor[2] = float(m747.col_a[2]) / 255.0f;
+          desc.specLevel = m747.specLevel > 0.0f ? m747.specLevel : 0.28f;
+          desc.specShininess = m747.specShininess > 1.0f ? m747.specShininess : 36.0f;
+          desc.selfIllum = m747.selfIllum;
+          desc.opacity = m747.opacity > 0.0f ? m747.opacity : 1.0f;
+          if (chunkLen >= 2560 && f->FSeek(offset + 2544, SEEK_SET) == 0) {
+            f->FRead(&desc.mtlFlags, 4, 1);
+            f->FRead(&desc.mtlCollide, 4, 1);
+            desc.twoSided = (desc.mtlFlags & 2u) != 0;
+            desc.additive = (desc.mtlFlags & 16u) != 0;
+          }
+          recordTex(ExtractCleanString(m747.slots[1].name, 128), desc.diffuseTex);
+          recordTex(ExtractCleanString(m747.slots[4].name, 128), desc.normalTex);
+          recordTex(ExtractCleanString(m747.slots[7].name, 128), desc.specularTex);
+          if (desc.specularTex.empty()) {
+            recordTex(ExtractCleanString(m747.slots[2].name, 128), desc.specularTex);
+          }
+          recordTex(ExtractCleanString(m747.slots[5].name, 128), desc.emissiveTex);
+          recordTex(ExtractCleanString(m747.slots[3].name, 128), desc.opacityTex);
+
+          mtlByChunkId[ch.ChunkID] = desc;
+          const bool isFallbackNoUv = (desc.diffuseTex.find("DefaultNoUVs") != std::string::npos);
+          if (!IsMaterialCollisionOnly(desc) &&
+              (outMesh.material.diffuseTex.empty() || (!isFallbackNoUv && outMesh.material.shaderName.empty() && !desc.diffuseTex.empty()))) {
+            outMesh.material = desc;
+          }
+          return true;
+        }
       }
     }
   } else if (ch.ChunkVersion == MTL_CHUNK_DESC_0746::VERSION) {
     if (f->FSeek(offset, SEEK_SET) == 0) {
       MTL_CHUNK_DESC_0746 m746{};
       if (f->FRead(&m746, sizeof(m746), 1) == 1) {
-        recordTex(ExtractCleanString(m746.tex_d.name, sizeof(m746.tex_d.name)), outMesh.material.diffuseTex);
-        recordTex(ExtractCleanString(m746.tex_b.name, sizeof(m746.tex_b.name)), outMesh.material.normalTex);
-        recordTex(ExtractCleanString(m746.tex_s.name, sizeof(m746.tex_s.name)), outMesh.material.specularTex);
-        recordTex(ExtractCleanString(m746.tex_g.name, sizeof(m746.tex_g.name)), outMesh.material.emissiveTex);
+        desc.name = ExtractCleanString(m746.name, sizeof(m746.name));
+        desc.shaderName = ExtractShaderInParens(desc.name);
+        desc.mtlType = static_cast<int32_t>(m746.MtlType);
+        desc.mtlFlags = static_cast<uint32_t>(m746.flags);
+        desc.twoSided = (desc.mtlFlags & 2u) != 0;
+        desc.additive = (desc.mtlFlags & 16u) != 0;
+        recordTex(ExtractCleanString(m746.tex_d.name, sizeof(m746.tex_d.name)), desc.diffuseTex);
+        recordTex(ExtractCleanString(m746.tex_b.name, sizeof(m746.tex_b.name)), desc.normalTex);
+        recordTex(ExtractCleanString(m746.tex_s.name, sizeof(m746.tex_s.name)), desc.specularTex);
+        recordTex(ExtractCleanString(m746.tex_g.name, sizeof(m746.tex_g.name)), desc.emissiveTex);
+        mtlByChunkId[ch.ChunkID] = desc;
+        if (!IsMaterialCollisionOnly(desc) && outMesh.material.diffuseTex.empty()) {
+          outMesh.material = desc;
+        }
         return true;
       }
     }
@@ -136,9 +217,15 @@ static bool ParseMaterialTextureRef(CXFile* f, int offset, int nextChunkEnd, Loa
     if (f->FSeek(offset, SEEK_SET) == 0) {
       MTL_CHUNK_DESC_0745 m745{};
       if (f->FRead(&m745, sizeof(m745), 1) == 1) {
-        recordTex(ExtractCleanString(m745.tex_d.name, sizeof(m745.tex_d.name)), outMesh.material.diffuseTex);
-        recordTex(ExtractCleanString(m745.tex_b.name, sizeof(m745.tex_b.name)), outMesh.material.normalTex);
-        recordTex(ExtractCleanString(m745.tex_s.name, sizeof(m745.tex_s.name)), outMesh.material.specularTex);
+        desc.name = ExtractCleanString(m745.name, sizeof(m745.name));
+        desc.shaderName = ExtractShaderInParens(desc.name);
+        recordTex(ExtractCleanString(m745.tex_d.name, sizeof(m745.tex_d.name)), desc.diffuseTex);
+        recordTex(ExtractCleanString(m745.tex_b.name, sizeof(m745.tex_b.name)), desc.normalTex);
+        recordTex(ExtractCleanString(m745.tex_s.name, sizeof(m745.tex_s.name)), desc.specularTex);
+        mtlByChunkId[ch.ChunkID] = desc;
+        if (!IsMaterialCollisionOnly(desc) && outMesh.material.diffuseTex.empty()) {
+          outMesh.material = desc;
+        }
         return true;
       }
     }
@@ -159,17 +246,21 @@ static bool ParseMaterialTextureRef(CXFile* f, int offset, int nextChunkEnd, Loa
             for (char& lc : low) lc = static_cast<char>(std::tolower(static_cast<unsigned char>(lc)));
             if (low.find(".dds") != std::string::npos || low.find(".tga") != std::string::npos || low.find(".bmp") != std::string::npos) {
               outMesh.textureNames.push_back(cur);
-              if (low.find("_ddn.") != std::string::npos) recordTex(cur, outMesh.material.normalTex);
-              else if (low.find("_sp.") != std::string::npos) recordTex(cur, outMesh.material.specularTex);
-              else if (low.find("_illum.") != std::string::npos) recordTex(cur, outMesh.material.emissiveTex);
-              else if (low.find("_mask.") != std::string::npos) recordTex(cur, outMesh.material.opacityTex);
-              else if (outMesh.material.diffuseTex.empty()) outMesh.material.diffuseTex = cur;
+              if (low.find("_ddn.") != std::string::npos) recordTex(cur, desc.normalTex);
+              else if (low.find("_sp.") != std::string::npos) recordTex(cur, desc.specularTex);
+              else if (low.find("_illum.") != std::string::npos) recordTex(cur, desc.emissiveTex);
+              else if (low.find("_mask.") != std::string::npos) recordTex(cur, desc.opacityTex);
+              else if (desc.diffuseTex.empty()) desc.diffuseTex = cur;
             }
           }
           cur.clear();
         }
       }
     }
+  }
+  mtlByChunkId[ch.ChunkID] = desc;
+  if (outMesh.material.diffuseTex.empty() && !desc.diffuseTex.empty()) {
+    outMesh.material = desc;
   }
   return true;
 }
@@ -192,7 +283,16 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
   std::vector<CHUNK_HEADER> chunks(static_cast<size_t>(nChunks));
   if (f->FRead(chunks.data(), sizeof(CHUNK_HEADER), nChunks) != nChunks) return false;
 
+  // Compute accurate byte bounds per chunk by sorting FileOffsets so MTL chunks know exact byte length
+  std::vector<int> sortedOffsets;
+  sortedOffsets.reserve(static_cast<size_t>(nChunks) + 1);
+  for (int i = 0; i < nChunks; ++i) sortedOffsets.push_back(chunks[i].FileOffset);
+  if (fh.ChunkTableOffset > 0) sortedOffsets.push_back(fh.ChunkTableOffset);
+  std::sort(sortedOffsets.begin(), sortedOffsets.end());
+
   std::vector<CBaseObj*> objs(static_cast<size_t>(nChunks), nullptr);
+  std::unordered_map<int32_t, AionMaterialDescriptor> mtlByChunkId;
+  std::vector<int32_t> mtlChunkOrder;
   int numObjs = 0;
 
   for (int i = 0; i < nChunks; ++i) {
@@ -211,8 +311,10 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
         obj = new CLight();
         break;
       case ChunkType_Mtl: {
-        const int nextEnd = (chunks[i].FileOffset < fh.ChunkTableOffset) ? fh.ChunkTableOffset : (chunks[i].FileOffset + 4096);
-        ParseMaterialTextureRef(f, chunks[i].FileOffset, nextEnd, outMesh);
+        auto itNext = std::upper_bound(sortedOffsets.begin(), sortedOffsets.end(), chunks[i].FileOffset);
+        const int nextEnd = (itNext != sortedOffsets.end()) ? *itNext : (chunks[i].FileOffset + 4096);
+        ParseMaterialTextureRef(f, chunks[i], chunks[i].FileOffset, nextEnd, outMesh, mtlByChunkId);
+        mtlChunkOrder.push_back(chunks[i].ChunkID);
         break;
       }
       default:
@@ -232,30 +334,81 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
 
   outMesh.interleavedVerts.clear();
   outMesh.indices.clear();
+  outMesh.submeshes.clear();
   outMesh.minBounds[0] = outMesh.minBounds[1] = outMesh.minBounds[2] = std::numeric_limits<float>::max();
   outMesh.maxBounds[0] = outMesh.maxBounds[1] = outMesh.maxBounds[2] = std::numeric_limits<float>::lowest();
 
-  auto emitGeom = [&](CGeom* geom, const Matrix44* transformMat) {
+  // Group emitted faces by resolved material chunkId so multi-submaterial meshes draw with exact submesh textures/flags
+  struct TriangleBucket {
+    int32_t matChunkId = 0;
+    AionMaterialDescriptor mat;
+    std::vector<uint32_t> triIndices;
+  };
+  std::vector<TriangleBucket> buckets;
+  std::unordered_map<int32_t, size_t> bucketByMatChunk;
+
+  auto findFirstVisualMtl = [&]() -> const AionMaterialDescriptor* {
+    for (int32_t cid : mtlChunkOrder) {
+      auto it = mtlByChunkId.find(cid);
+      if (it != mtlByChunkId.end() && it->second.mtlType != 2 && !IsMaterialCollisionOnly(it->second)) {
+        return &it->second;
+      }
+    }
+    return nullptr;
+  };
+  const AionMaterialDescriptor* fallbackVisualMtl = findFirstVisualMtl();
+
+  auto emitGeom = [&](CGeom* geom, const Matrix44* transformMat, int32_t nodeMatId) {
     if (!geom || !geom->m_pVertices || !geom->m_pFaces || geom->m_Chunk.nVerts <= 0 || geom->m_Chunk.nFaces <= 0) {
       return;
     }
     outMesh.geomCount++;
+
+    const AionMaterialDescriptor* nodeMtl = nullptr;
+    if (nodeMatId >= 0) {
+      auto it = mtlByChunkId.find(nodeMatId);
+      if (it != mtlByChunkId.end()) nodeMtl = &it->second;
+    }
 
     std::unordered_map<uint64_t, uint32_t> dedup;
     dedup.reserve(static_cast<size_t>(geom->m_Chunk.nVerts) * 2);
 
     for (int fi = 0; fi < geom->m_Chunk.nFaces; ++fi) {
       const CryFace& face = geom->m_pFaces[fi];
+
+      // Resolve effective face material via node's MTL_MULTI child array or direct single material
+      int32_t resolvedCid = nodeMatId;
+      const AionMaterialDescriptor* resolvedMtl = nodeMtl;
+      if (nodeMtl && nodeMtl->mtlType == 2 && !nodeMtl->childChunkIds.empty()) {
+        if (face.MatID >= 0 && static_cast<size_t>(face.MatID) < nodeMtl->childChunkIds.size()) {
+          resolvedCid = nodeMtl->childChunkIds[static_cast<size_t>(face.MatID)];
+          auto itSub = mtlByChunkId.find(resolvedCid);
+          resolvedMtl = (itSub != mtlByChunkId.end()) ? &itSub->second : nullptr;
+        }
+      }
+      if (!resolvedMtl) {
+        resolvedMtl = fallbackVisualMtl;
+        resolvedCid = resolvedMtl ? resolvedMtl->chunkId : 0;
+      }
+      if (resolvedMtl && IsMaterialCollisionOnly(*resolvedMtl)) {
+        continue; // Exclude collision/NoDraw triangles from visual geometry
+      }
+
+      uint32_t triVerts[3] = {0, 0, 0};
+      bool validTri = true;
       for (int c = 0; c < 3; ++c) {
         const int vi = face[c];
         const int ti = (geom->m_pTexFaces) ? geom->m_pTexFaces[fi][c] : vi;
-        if (vi < 0 || vi >= geom->m_Chunk.nVerts) continue;
+        if (vi < 0 || vi >= geom->m_Chunk.nVerts) {
+          validTri = false;
+          break;
+        }
 
         const int safeTi = (geom->m_pUVs && ti >= 0 && ti < geom->m_Chunk.nTVerts) ? ti : -1;
         const uint64_t key = (uint64_t(uint32_t(vi)) << 32) | uint32_t(safeTi + 1);
         auto it = dedup.find(key);
         if (it != dedup.end()) {
-          outMesh.indices.push_back(it->second);
+          triVerts[c] = it->second;
           continue;
         }
 
@@ -287,7 +440,7 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
         outMesh.interleavedVerts.push_back(u);
         outMesh.interleavedVerts.push_back(v);
         outMesh.geomVertexIndices.push_back(static_cast<uint32_t>(vi));
-        outMesh.indices.push_back(outIdx);
+        triVerts[c] = outIdx;
 
         outMesh.minBounds[0] = std::min(outMesh.minBounds[0], wx);
         outMesh.minBounds[1] = std::min(outMesh.minBounds[1], wy);
@@ -296,7 +449,48 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
         outMesh.maxBounds[1] = std::max(outMesh.maxBounds[1], wy);
         outMesh.maxBounds[2] = std::max(outMesh.maxBounds[2], wz);
       }
+      if (!validTri) continue;
+
+      auto bIt = bucketByMatChunk.find(resolvedCid);
+      size_t bIdx = 0;
+      if (bIt == bucketByMatChunk.end()) {
+        bIdx = buckets.size();
+        bucketByMatChunk[resolvedCid] = bIdx;
+        TriangleBucket tb;
+        tb.matChunkId = resolvedCid;
+        if (resolvedMtl) tb.mat = *resolvedMtl;
+        buckets.push_back(std::move(tb));
+      } else {
+        bIdx = bIt->second;
+      }
+      buckets[bIdx].triIndices.push_back(triVerts[0]);
+      buckets[bIdx].triIndices.push_back(triVerts[1]);
+      buckets[bIdx].triIndices.push_back(triVerts[2]);
     }
+  };
+
+  auto isCollisionNode = [&](CNodeCGF* node) -> bool {
+    const std::string nodeName = ExtractCleanString(node->m_Chunk.name, sizeof(node->m_Chunk.name));
+    if (IsNoDrawOrCollisionName(nodeName)) return true;
+    if (node->m_Chunk.MatID >= 0) {
+      auto it = mtlByChunkId.find(node->m_Chunk.MatID);
+      if (it != mtlByChunkId.end()) {
+        const auto& m = it->second;
+        if (m.mtlType != 2 && IsMaterialCollisionOnly(m)) return true;
+        if (m.mtlType == 2 && !m.childChunkIds.empty()) {
+          bool allCollision = true;
+          for (int32_t cid : m.childChunkIds) {
+            auto subIt = mtlByChunkId.find(cid);
+            if (subIt == mtlByChunkId.end() || !IsMaterialCollisionOnly(subIt->second)) {
+              allCollision = false;
+              break;
+            }
+          }
+          if (allCollision) return true;
+        }
+      }
+    }
+    return false;
   };
 
   bool emittedAnyFromNode = false;
@@ -305,11 +499,12 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
     if (!obj || obj->m_ChunkHeader.ChunkType != ChunkType_Node) continue;
     auto* node = static_cast<CNodeCGF*>(obj);
     if (!node->m_pObj || node->m_pObj->m_ChunkHeader.ChunkType != ChunkType_Mesh) continue;
+    if (isCollisionNode(node)) continue; // Exclude collision/NoDraw/proxy mesh nodes
     Matrix44 mat = node->m_Chunk.tm;
     for (CNodeCGF* p = node->m_pParent; p; p = p->m_pParent) {
       mat = mat * p->m_Chunk.tm;
     }
-    emitGeom(static_cast<CGeom*>(node->m_pObj), &mat);
+    emitGeom(static_cast<CGeom*>(node->m_pObj), &mat, node->m_Chunk.MatID);
     emittedAnyFromNode = true;
   }
 
@@ -317,7 +512,7 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
   if (!emittedAnyFromNode) {
     for (int i = 0; i < numObjs; ++i) {
       if (objs[i] && objs[i]->m_ChunkHeader.ChunkType == ChunkType_Mesh) {
-        emitGeom(static_cast<CGeom*>(objs[i]), nullptr);
+        emitGeom(static_cast<CGeom*>(objs[i]), nullptr, -1);
       }
     }
   }
@@ -326,12 +521,27 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
     delete objs[i];
   }
 
+  // Pack contiguous submesh index slices
+  for (const auto& b : buckets) {
+    if (b.triIndices.empty()) continue;
+    CgfSubmesh sm;
+    sm.firstIndex = static_cast<uint32_t>(outMesh.indices.size());
+    sm.indexCount = static_cast<uint32_t>(b.triIndices.size());
+    sm.materialId = b.matChunkId;
+    sm.material = b.mat;
+    outMesh.indices.insert(outMesh.indices.end(), b.triIndices.begin(), b.triIndices.end());
+    outMesh.submeshes.push_back(std::move(sm));
+  }
+
   outMesh.vertexCount = static_cast<uint32_t>(outMesh.interleavedVerts.size() / 8);
   outMesh.indexCount = static_cast<uint32_t>(outMesh.indices.size());
   if (outMesh.vertexCount == 0 || outMesh.indexCount == 0) {
     outMesh.minBounds[0] = outMesh.minBounds[1] = outMesh.minBounds[2] = 0.0f;
     outMesh.maxBounds[0] = outMesh.maxBounds[1] = outMesh.maxBounds[2] = 0.0f;
     return false;
+  }
+  if (!outMesh.submeshes.empty() && !outMesh.submeshes[0].material.diffuseTex.empty()) {
+    outMesh.material = outMesh.submeshes[0].material;
   }
   if (!outMesh.material.diffuseTex.empty()) {
     outMesh.primaryDiffuseTexture = outMesh.material.diffuseTex;

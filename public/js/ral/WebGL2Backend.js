@@ -1,7 +1,7 @@
 // public/js/ral/WebGL2Backend.js
 // OpenGL ES 3.00 / WebGL 2 Backend with Visual Parity to WebGPU:
-// 16x Anisotropic Filtering, Mipmaps, Derivative Normal Perturbation, Blinn-Phong Specular,
-// Hemisphere Ambient Occlusion, Shadow Attenuation, ACES Filmic Tone Mapping, and sRGB Gamma Correction
+// Hardware Instancing (drawElementsInstanced), Submesh Ranges, 16x Anisotropic Filtering,
+// Derivative Normal Perturbation, Blinn-Phong Specular, ACES Filmic Tone Mapping & sRGB Gamma.
 
 import { IRenderBackend, BackendType } from './RAL.js';
 
@@ -23,6 +23,33 @@ void main() {
   vec4 worldPos = uModel * vec4(aPosition, 1.0);
   vWorldPos = worldPos.xyz;
   vWorldNormal = normalize(mat3(uModel) * aNormal);
+  vUV = aUV;
+  gl_Position = uViewProj * worldPos;
+}
+`;
+
+const VS_INSTANCED_GLSL = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUV;
+layout(location = 3) in vec4 aInstCol0;
+layout(location = 4) in vec4 aInstCol1;
+layout(location = 5) in vec4 aInstCol2;
+layout(location = 6) in vec4 aInstCol3;
+
+uniform mat4 uViewProj;
+
+out vec3 vWorldNormal;
+out vec3 vWorldPos;
+out vec2 vUV;
+
+void main() {
+  mat4 uModelInst = mat4(aInstCol0, aInstCol1, aInstCol2, aInstCol3);
+  vec4 worldPos = uModelInst * vec4(aPosition, 1.0);
+  vWorldPos = worldPos.xyz;
+  vWorldNormal = normalize((uModelInst * vec4(aNormal, 0.0)).xyz);
   vUV = aUV;
   gl_Position = uViewProj * worldPos;
 }
@@ -71,7 +98,6 @@ vec3 acesToneMap(vec3 x) {
 }
 
 void main() {
-  // Micro-surface normal perturbation + optional _ddn.dds tangent-space normal map via cotangent frame
   vec3 dPdx = dFdx(vWorldPos);
   vec3 dPdy = dFdy(vWorldPos);
   vec2 dUVdx = dFdx(vUV);
@@ -83,10 +109,6 @@ void main() {
   vec4 texColor = vec4(0.78, 0.75, 0.68, 1.0);
   if (uHasTexture > 0) {
     texColor = texture(uSampler, vUV);
-    if (uHasTexture == 2) {
-      fragColor = vec4(texColor.rgb, 1.0);
-      return;
-    }
   }
 
   float outAlpha = clamp(texColor.a * uOpacity, 0.0, 1.0);
@@ -126,23 +148,19 @@ void main() {
   vec3 V = normalize(uCameraPos - vWorldPos);
   vec3 H = normalize(L + V);
 
-  // Convert sRGB texture sample to linear space
   vec3 baseLinear = pow(max(texColor.rgb, vec3(0.0)), vec3(2.2));
 
-  // CryEngine 1 Outdoor Half-Lambert Wrap Lighting + Self-Shadowing Slope Attenuation
   float rawNdotL = dot(N, L);
   float wrapNdotL = max(0.18, rawNdotL * 0.78 + 0.22);
   float shadowFactor = smoothstep(-0.15, 0.25, rawNdotL) * 0.75 + 0.25;
   vec3 diffuse = uSunColor * wrapNdotL * shadowFactor;
 
-  // Hemisphere Sky/Ground Ambient Occlusion
   float hemiFactor = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
   vec3 groundBounce = uAmbientColor * 0.55;
   vec3 skyAmbient = uAmbientColor * 1.15;
   float aoFactor = clamp(0.72 + 0.28 * N.y, 0.45, 1.0);
   vec3 ambient = mix(groundBounce, skyAmbient, hemiFactor) * aoFactor;
 
-  // Blinn-Phong Specular Reflection + optional _sp.dds Specular Map
   float specStrength = max(uSpecularStrength, 0.22);
   if (uHasSpecularMap > 0) {
     vec3 spTex = texture(uSpecularMap, vUV).rgb;
@@ -159,11 +177,8 @@ void main() {
   }
 
   vec3 litLinear = (ambient + diffuse) * baseLinear + specular * 0.35 + emissive;
-
-  // CryEngine Atmospheric Distance Fog
   litLinear = mix(fogLinear, litLinear, fogFactor);
 
-  // ACES Filmic Tone Mapping + sRGB Gamma Correction (identical to WebGPUBackend)
   vec3 mapped = acesToneMap(litLinear * 1.15);
   float invGamma = 1.0 / max(uGamma, 2.2);
   vec3 finalSrgb = pow(mapped, vec3(invGamma));
@@ -178,7 +193,11 @@ export class WebGL2Backend extends IRenderBackend {
     this.type = BackendType.WEBGL2;
     this.gl = null;
     this.program = null;
+    this.instancedProgram = null;
     this.uniforms = {};
+    this.instancedUniforms = {};
+    this.instanceVbo = null;
+    this.instanceVboByteCapacity = 0;
     this.dummyTexture = null;
     this.extAnisotropic = null;
     this.extS3tc = null;
@@ -212,7 +231,6 @@ export class WebGL2Backend extends IRenderBackend {
       }
     }
 
-    // Probe extensions for full visual parity with WebGPU
     if (typeof gl.getExtension === 'function') {
       this.extAnisotropic =
         gl.getExtension('EXT_texture_filter_anisotropic') ||
@@ -270,58 +288,57 @@ export class WebGL2Backend extends IRenderBackend {
     this._createDummyTexture();
   }
 
-  _createProgram() {
+  _linkProgram(vsSource, fsSource) {
     const gl = this.gl;
     const vs = gl.createShader(gl.VERTEX_SHADER);
-    gl.shaderSource(vs, VS_GLSL);
+    gl.shaderSource(vs, vsSource);
     gl.compileShader(vs);
     if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
       throw new Error('VS Error: ' + gl.getShaderInfoLog(vs));
     }
 
     const fs = gl.createShader(gl.FRAGMENT_SHADER);
-    gl.shaderSource(fs, FS_GLSL);
+    gl.shaderSource(fs, fsSource);
     gl.compileShader(fs);
     if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
       throw new Error('FS Error: ' + gl.getShaderInfoLog(fs));
     }
 
-    this.program = gl.createProgram();
-    gl.attachShader(this.program, vs);
-    gl.attachShader(this.program, fs);
-    gl.linkProgram(this.program);
-    if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) {
-      throw new Error('Program Link Error: ' + gl.getProgramInfoLog(this.program));
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error('Program Link Error: ' + gl.getProgramInfoLog(prog));
     }
+    return prog;
+  }
 
+  _collectUniformLocations(prog) {
+    const gl = this.gl;
+    const names = [
+      'uModel', 'uViewProj', 'uSunDir', 'uSunColor', 'uAmbientColor',
+      'uFogColor', 'uFogDensity', 'uCameraPos', 'uSpecularStrength', 'uShininess',
+      'uGamma', 'uSampler', 'uNormalMap', 'uSpecularMap', 'uEmissiveMap',
+      'uHasTexture', 'uHasNormalMap', 'uHasSpecularMap', 'uHasEmissiveMap',
+      'uNormalStrength', 'uEmissiveStrength', 'uUnlitMode', 'uAlphaTest', 'uOpacity', 'uIgnoreFog'
+    ];
+    const map = {};
+    for (const n of names) map[n] = gl.getUniformLocation(prog, n);
+    return map;
+  }
+
+  _createProgram() {
+    const gl = this.gl;
+    this.program = this._linkProgram(VS_GLSL, FS_GLSL);
+    this.uniforms = this._collectUniformLocations(this.program);
+
+    this.instancedProgram = this._linkProgram(VS_INSTANCED_GLSL, FS_GLSL);
+    this.instancedUniforms = this._collectUniformLocations(this.instancedProgram);
+
+    this.instanceVbo = gl.createBuffer();
+    this.allocatedBuffers.add(this.instanceVbo);
     gl.useProgram(this.program);
-    this.uniforms = {
-      uModel: gl.getUniformLocation(this.program, 'uModel'),
-      uViewProj: gl.getUniformLocation(this.program, 'uViewProj'),
-      uSunDir: gl.getUniformLocation(this.program, 'uSunDir'),
-      uSunColor: gl.getUniformLocation(this.program, 'uSunColor'),
-      uAmbientColor: gl.getUniformLocation(this.program, 'uAmbientColor'),
-      uFogColor: gl.getUniformLocation(this.program, 'uFogColor'),
-      uFogDensity: gl.getUniformLocation(this.program, 'uFogDensity'),
-      uCameraPos: gl.getUniformLocation(this.program, 'uCameraPos'),
-      uSpecularStrength: gl.getUniformLocation(this.program, 'uSpecularStrength'),
-      uShininess: gl.getUniformLocation(this.program, 'uShininess'),
-      uGamma: gl.getUniformLocation(this.program, 'uGamma'),
-      uSampler: gl.getUniformLocation(this.program, 'uSampler'),
-      uNormalMap: gl.getUniformLocation(this.program, 'uNormalMap'),
-      uSpecularMap: gl.getUniformLocation(this.program, 'uSpecularMap'),
-      uEmissiveMap: gl.getUniformLocation(this.program, 'uEmissiveMap'),
-      uHasTexture: gl.getUniformLocation(this.program, 'uHasTexture'),
-      uHasNormalMap: gl.getUniformLocation(this.program, 'uHasNormalMap'),
-      uHasSpecularMap: gl.getUniformLocation(this.program, 'uHasSpecularMap'),
-      uHasEmissiveMap: gl.getUniformLocation(this.program, 'uHasEmissiveMap'),
-      uNormalStrength: gl.getUniformLocation(this.program, 'uNormalStrength'),
-      uEmissiveStrength: gl.getUniformLocation(this.program, 'uEmissiveStrength'),
-      uUnlitMode: gl.getUniformLocation(this.program, 'uUnlitMode'),
-      uAlphaTest: gl.getUniformLocation(this.program, 'uAlphaTest'),
-      uOpacity: gl.getUniformLocation(this.program, 'uOpacity'),
-      uIgnoreFog: gl.getUniformLocation(this.program, 'uIgnoreFog')
-    };
   }
 
   _createDummyTexture() {
@@ -355,6 +372,23 @@ export class WebGL2Backend extends IRenderBackend {
     gl.bufferSubData(target, offsetBytes, data);
   }
 
+  deleteBuffer(bufOrMesh) {
+    if (!this.gl || !bufOrMesh) return;
+    const gl = this.gl;
+    const del = (b) => {
+      if (b && this.allocatedBuffers.has(b)) {
+        gl.deleteBuffer(b);
+        this.allocatedBuffers.delete(b);
+      }
+    };
+    if (bufOrMesh.gpuVertexBuffer || bufOrMesh.gpuIndexBuffer) {
+      del(bufOrMesh.gpuVertexBuffer);
+      del(bufOrMesh.gpuIndexBuffer);
+    } else {
+      del(bufOrMesh);
+    }
+  }
+
   createTexture(image) {
     const gl = this.gl;
     const texture = gl.createTexture();
@@ -372,33 +406,6 @@ export class WebGL2Backend extends IRenderBackend {
     return texture;
   }
 
-  updateLiveTexture(image) {
-    const gl = this.gl;
-    if (!this.liveTexture) {
-      this.liveTexture = gl.createTexture();
-      this.liveTexture._isLiveStream = true;
-      gl.bindTexture(gl.TEXTURE_2D, this.liveTexture);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      this.liveTexWidth = image.width;
-      this.liveTexHeight = image.height;
-      this.allocatedTextures.add(this.liveTexture);
-    } else {
-      gl.bindTexture(gl.TEXTURE_2D, this.liveTexture);
-      if (this.liveTexWidth === image.width && this.liveTexHeight === image.height) {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      } else {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-        this.liveTexWidth = image.width;
-        this.liveTexHeight = image.height;
-      }
-    }
-    return this.liveTexture;
-  }
-
   resize(width, height) {
     if (this.gl && !this.disposed) {
       this.gl.viewport(0, 0, width, height);
@@ -406,7 +413,7 @@ export class WebGL2Backend extends IRenderBackend {
   }
 
   deleteTexture(texture) {
-    if (this.gl && texture && texture !== this.liveTexture) {
+    if (this.gl && texture) {
       this.gl.deleteTexture(texture);
       this.allocatedTextures.delete(texture);
     }
@@ -421,39 +428,34 @@ export class WebGL2Backend extends IRenderBackend {
     gl.useProgram(this.program);
   }
 
-  drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture) {
-    if (this.disposed || !this.gl) return;
+  _bindSharedMaterialAndUniforms(uLocs, viewProjMatrix, lighting, texture) {
     const gl = this.gl;
-
     if (typeof gl.depthMask === 'function') {
       gl.depthMask(lighting.depthWrite !== false);
     }
     if (typeof gl.blendFunc === 'function') {
       gl.blendFunc(gl.SRC_ALPHA, lighting.additive ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
     }
-    gl.uniformMatrix4fv(this.uniforms.uModel, false, modelMatrix);
-    gl.uniformMatrix4fv(this.uniforms.uViewProj, false, viewProjMatrix);
-    gl.uniform3fv(this.uniforms.uSunDir, lighting.sunDir);
-    gl.uniform3fv(this.uniforms.uSunColor, lighting.sunColor);
-    gl.uniform3fv(this.uniforms.uAmbientColor, lighting.ambientColor);
-    gl.uniform3fv(this.uniforms.uFogColor, lighting.fogColor);
-    gl.uniform1f(this.uniforms.uFogDensity, lighting.fogDensity);
-    if (this.uniforms.uUnlitMode) gl.uniform1f(this.uniforms.uUnlitMode, Number(lighting.unlitMode || 0.0));
-    if (this.uniforms.uAlphaTest) gl.uniform1f(this.uniforms.uAlphaTest, Number(lighting.alphaTest || 0.0));
-    if (this.uniforms.uOpacity) gl.uniform1f(this.uniforms.uOpacity, Number.isFinite(lighting.opacity) ? lighting.opacity : 1.0);
-    if (this.uniforms.uIgnoreFog) gl.uniform1f(this.uniforms.uIgnoreFog, Number(lighting.ignoreFog || 0.0));
-    if (this.uniforms.uCameraPos) {
-      gl.uniform3fv(this.uniforms.uCameraPos, lighting.cameraPos || [0.0, 25.0, 45.0]);
+    if (lighting.twoSided === false) {
+      gl.enable(gl.CULL_FACE);
+    } else {
+      gl.disable(gl.CULL_FACE);
     }
-    if (this.uniforms.uSpecularStrength) {
-      gl.uniform1f(this.uniforms.uSpecularStrength, lighting.specularStrength ?? 0.28);
-    }
-    if (this.uniforms.uShininess) {
-      gl.uniform1f(this.uniforms.uShininess, lighting.shininess ?? 36.0);
-    }
-    if (this.uniforms.uGamma) {
-      gl.uniform1f(this.uniforms.uGamma, lighting.gamma ?? 2.2);
-    }
+
+    gl.uniformMatrix4fv(uLocs.uViewProj, false, viewProjMatrix);
+    gl.uniform3fv(uLocs.uSunDir, lighting.sunDir);
+    gl.uniform3fv(uLocs.uSunColor, lighting.sunColor);
+    gl.uniform3fv(uLocs.uAmbientColor, lighting.ambientColor);
+    gl.uniform3fv(uLocs.uFogColor, lighting.fogColor);
+    gl.uniform1f(uLocs.uFogDensity, lighting.fogDensity);
+    if (uLocs.uUnlitMode) gl.uniform1f(uLocs.uUnlitMode, Number(lighting.unlitMode || 0.0));
+    if (uLocs.uAlphaTest) gl.uniform1f(uLocs.uAlphaTest, Number(lighting.alphaTest || 0.0));
+    if (uLocs.uOpacity) gl.uniform1f(uLocs.uOpacity, Number.isFinite(lighting.opacity) ? lighting.opacity : 1.0);
+    if (uLocs.uIgnoreFog) gl.uniform1f(uLocs.uIgnoreFog, Number(lighting.ignoreFog || 0.0));
+    if (uLocs.uCameraPos) gl.uniform3fv(uLocs.uCameraPos, lighting.cameraPos || [0.0, 25.0, 45.0]);
+    if (uLocs.uSpecularStrength) gl.uniform1f(uLocs.uSpecularStrength, lighting.specularStrength ?? 0.28);
+    if (uLocs.uShininess) gl.uniform1f(uLocs.uShininess, lighting.shininess ?? 36.0);
+    if (uLocs.uGamma) gl.uniform1f(uLocs.uGamma, lighting.gamma ?? 2.2);
 
     const isMatBundle = Boolean(
       texture &&
@@ -468,33 +470,42 @@ export class WebGL2Backend extends IRenderBackend {
     gl.activeTexture(gl.TEXTURE0);
     if (diffuseTex) {
       gl.bindTexture(gl.TEXTURE_2D, diffuseTex);
-      gl.uniform1i(this.uniforms.uHasTexture, diffuseTex._isLiveStream ? 2 : 1);
+      gl.uniform1i(uLocs.uHasTexture, 1);
     } else {
       gl.bindTexture(gl.TEXTURE_2D, this.dummyTexture);
-      gl.uniform1i(this.uniforms.uHasTexture, 0);
+      gl.uniform1i(uLocs.uHasTexture, 0);
     }
-    gl.uniform1i(this.uniforms.uSampler, 0);
+    gl.uniform1i(uLocs.uSampler, 0);
 
-    if (this.uniforms.uNormalMap) {
+    if (uLocs.uNormalMap) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, normalTex || this.dummyNormalTexture || this.dummyTexture);
-      gl.uniform1i(this.uniforms.uNormalMap, 1);
-      gl.uniform1i(this.uniforms.uHasNormalMap, normalTex ? 1 : 0);
-      gl.uniform1f(this.uniforms.uNormalStrength, (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85);
+      gl.uniform1i(uLocs.uNormalMap, 1);
+      gl.uniform1i(uLocs.uHasNormalMap, normalTex ? 1 : 0);
+      gl.uniform1f(uLocs.uNormalStrength, (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85);
     }
-    if (this.uniforms.uSpecularMap) {
+    if (uLocs.uSpecularMap) {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, specularTex || this.dummyTexture);
-      gl.uniform1i(this.uniforms.uSpecularMap, 2);
-      gl.uniform1i(this.uniforms.uHasSpecularMap, specularTex ? 1 : 0);
+      gl.uniform1i(uLocs.uSpecularMap, 2);
+      gl.uniform1i(uLocs.uHasSpecularMap, specularTex ? 1 : 0);
     }
-    if (this.uniforms.uEmissiveMap) {
+    if (uLocs.uEmissiveMap) {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, emissiveTex || this.dummyBlackTexture || this.dummyTexture);
-      gl.uniform1i(this.uniforms.uEmissiveMap, 3);
-      gl.uniform1i(this.uniforms.uHasEmissiveMap, emissiveTex ? 1 : 0);
-      gl.uniform1f(this.uniforms.uEmissiveStrength, (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.85);
+      gl.uniform1i(uLocs.uEmissiveMap, 3);
+      gl.uniform1i(uLocs.uHasEmissiveMap, emissiveTex ? 1 : 0);
+      gl.uniform1f(uLocs.uEmissiveStrength, (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.85);
     }
+  }
+
+  drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture, submeshRange = null) {
+    if (this.disposed || !this.gl || !mesh?.gpuVertexBuffer || !mesh?.gpuIndexBuffer) return;
+    const gl = this.gl;
+
+    gl.useProgram(this.program);
+    gl.uniformMatrix4fv(this.uniforms.uModel, false, modelMatrix);
+    this._bindSharedMaterialAndUniforms(this.uniforms, viewProjMatrix, lighting, texture);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.gpuVertexBuffer);
     gl.enableVertexAttribArray(0);
@@ -506,15 +517,77 @@ export class WebGL2Backend extends IRenderBackend {
 
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.gpuIndexBuffer);
     const indexType = mesh.indexType === 32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    gl.drawElements(gl.TRIANGLES, mesh.indexCount, indexType, 0);
+    const bytesPerIndex = mesh.indexType === 32 ? 4 : 2;
+    const firstIndex = submeshRange ? (submeshRange.firstIndex >>> 0) : 0;
+    const count = submeshRange ? (submeshRange.indexCount >>> 0) : (mesh.indexCount >>> 0);
+    if (count > 0) {
+      gl.drawElements(gl.TRIANGLES, count, indexType, firstIndex * bytesPerIndex);
+    }
+  }
+
+  drawMeshInstanced(mesh, instanceMatrices, instanceCount, viewProjMatrix, lighting, texture, submeshRange = null) {
+    const count = Math.max(0, instanceCount | 0);
+    if (this.disposed || !this.gl || count === 0 || !mesh?.gpuVertexBuffer || !mesh?.gpuIndexBuffer) return;
+    const gl = this.gl;
+
+    gl.useProgram(this.instancedProgram);
+    this._bindSharedMaterialAndUniforms(this.instancedUniforms, viewProjMatrix, lighting, texture);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.gpuVertexBuffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribDivisor(0, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+    gl.vertexAttribDivisor(1, 0);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
+    gl.vertexAttribDivisor(2, 0);
+
+    const neededFloats = count * 16;
+    const neededBytes = neededFloats * 4;
+    const src = instanceMatrices.length === neededFloats
+      ? instanceMatrices
+      : instanceMatrices.subarray(0, neededFloats);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceVbo);
+    if (neededBytes > this.instanceVboByteCapacity) {
+      this.instanceVboByteCapacity = Math.max(neededBytes, 64 * 1024);
+      gl.bufferData(gl.ARRAY_BUFFER, this.instanceVboByteCapacity, gl.DYNAMIC_DRAW);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, src);
+
+    for (let col = 0; col < 4; col++) {
+      const loc = 3 + col;
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 64, col * 16);
+      gl.vertexAttribDivisor(loc, 1);
+    }
+
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.gpuIndexBuffer);
+    const indexType = mesh.indexType === 32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+    const bytesPerIndex = mesh.indexType === 32 ? 4 : 2;
+    const firstIndex = submeshRange ? (submeshRange.firstIndex >>> 0) : 0;
+    const idxCount = submeshRange ? (submeshRange.indexCount >>> 0) : (mesh.indexCount >>> 0);
+    if (idxCount > 0) {
+      gl.drawElementsInstanced(gl.TRIANGLES, idxCount, indexType, firstIndex * bytesPerIndex, count);
+    }
+
+    for (let col = 0; col < 4; col++) {
+      const loc = 3 + col;
+      gl.vertexAttribDivisor(loc, 0);
+      gl.disableVertexAttribArray(loc);
+    }
+    gl.useProgram(this.program);
   }
 
   endFrame() {
-    if (this.gl && typeof this.gl.depthMask === 'function') {
-      this.gl.depthMask(true);
-    }
-    if (this.gl && typeof this.gl.blendFunc === 'function') {
-      this.gl.blendFunc(this.gl.SRC_ALPHA, this.gl.ONE_MINUS_SRC_ALPHA);
+    if (this.gl) {
+      if (typeof this.gl.disable === 'function') this.gl.disable(this.gl.CULL_FACE);
+      if (typeof this.gl.depthMask === 'function') this.gl.depthMask(true);
+      if (typeof this.gl.blendFunc === 'function') {
+        this.gl.blendFunc(this.gl.SRC_ALPHA, this.gl.ONE_MINUS_SRC_ALPHA);
+      }
     }
   }
 
@@ -526,7 +599,10 @@ export class WebGL2Backend extends IRenderBackend {
     for (const b of this.allocatedBuffers) gl.deleteBuffer(b);
     for (const t of this.allocatedTextures) gl.deleteTexture(t);
     if (this.dummyTexture) gl.deleteTexture(this.dummyTexture);
+    if (this.dummyNormalTexture) gl.deleteTexture(this.dummyNormalTexture);
+    if (this.dummyBlackTexture) gl.deleteTexture(this.dummyBlackTexture);
     if (this.program) gl.deleteProgram(this.program);
+    if (this.instancedProgram) gl.deleteProgram(this.instancedProgram);
 
     this.allocatedBuffers.clear();
     this.allocatedTextures.clear();

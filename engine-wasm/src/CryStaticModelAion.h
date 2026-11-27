@@ -12,6 +12,12 @@
 namespace aion_wasm {
 
 struct AionMaterialDescriptor {
+  int32_t chunkId = -1;
+  int32_t mtlType = 1;
+  uint32_t mtlFlags = 0;
+  float mtlCollide = 0.0f;
+  bool twoSided = false;
+  bool additive = false;
   std::string name;
   std::string shaderName;
   std::string diffuseTex;
@@ -27,12 +33,21 @@ struct AionMaterialDescriptor {
   float selfIllum = 0.0f;
   float opacity = 1.0f;
   float alphaTest = 0.0f;
+  std::vector<int32_t> childChunkIds;
+};
+
+struct CgfSubmesh {
+  uint32_t firstIndex = 0;
+  uint32_t indexCount = 0;
+  int32_t materialId = 0;
+  AionMaterialDescriptor material;
 };
 
 struct LoadedCgfMesh {
   std::vector<float> interleavedVerts; // [px, py, pz, nx, ny, nz, u, v] converted to WebGPU Y-up (-Z forward)
   std::vector<uint32_t> indices;
   std::vector<uint32_t> geomVertexIndices; // Maps each expanded render vertex back to source CryVertex index (for CrySkinFull)
+  std::vector<CgfSubmesh> submeshes;
   uint32_t vertexCount = 0;
   uint32_t indexCount = 0;
   uint32_t cgfVersion = 0;

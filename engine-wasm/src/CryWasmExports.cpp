@@ -27,6 +27,7 @@ static aion_wasm::LoadedCgfMesh g_lastMesh;
 static aion_wasm::DecodedDdsResult g_lastTex;
 static aion_wasm::TerrainMeshBuffer g_lastTerrain;
 static aion_wasm::ParsedBrushScene g_lastBrushScene;
+static aion_wasm::ParsedObjectsScene g_lastObjectsScene;
 static aion_wasm::RaycastResult g_lastRayHit;
 static aion_wasm::FontRenderResult g_lastFontRender;
 static aion_wasm::OggVorbisHeaderInfo g_lastOggInfo;
@@ -34,6 +35,7 @@ static std::vector<uint8_t> g_lastPakEntryBytes;
 static uint32_t g_lastProbeCdSize = 0;
 static uint32_t g_lastProbeMagic = 0;
 static aion_wasm::MountedPakEntry g_lastProbedEntry;
+static std::vector<aion_wasm::MountedPakEntry> g_lastEntryLayers;
 
 } // namespace
 
@@ -127,6 +129,38 @@ AION_EXPORT int aion_pak_cache_entry_slice(const char* virtualPath, const uint8_
   return aion_wasm::GetWebCrySystem()->GetWebPak()->CacheEntryFromLocalSlice(virtualPath, slicePtr, sliceSize) ? 1 : 0;
 }
 
+AION_EXPORT int aion_pak_evict_entry(const char* virtualPath) {
+  return aion_wasm::GetWebCrySystem()->GetWebPak()->EvictCachedEntry(virtualPath) ? 1 : 0;
+}
+
+AION_EXPORT uint32_t aion_pak_get_entry_layer_count(const char* virtualPath) {
+  return static_cast<uint32_t>(aion_wasm::GetWebCrySystem()->GetWebPak()->GetEntryLayers(virtualPath, g_lastEntryLayers));
+}
+
+AION_EXPORT uint32_t aion_pak_get_entry_layer_meta(uint32_t layerIdx, int fieldIdx) {
+  if (layerIdx >= g_lastEntryLayers.size()) return 0u;
+  const auto& e = g_lastEntryLayers[layerIdx];
+  switch (fieldIdx) {
+    case 0: return 1u;
+    case 1: return e.localHeaderOffset;
+    case 2: return e.compressedSize;
+    case 3: return e.uncompressedSize;
+    case 4: return e.method;
+    case 5: return e.isAionMagic ? 1u : 0u;
+    case 6: return aion_wasm::GetWebCrySystem()->GetWebPak()->IsEntryLayerCached(e) ? 1u : 0u;
+    default: return 0u;
+  }
+}
+
+AION_EXPORT const char* aion_pak_get_entry_layer_pak_name(uint32_t layerIdx) {
+  if (layerIdx >= g_lastEntryLayers.size()) return "";
+  return g_lastEntryLayers[layerIdx].pakName.c_str();
+}
+
+AION_EXPORT int aion_pak_cache_entry_layer_slice(const char* virtualPath, uint32_t layerIdx, const uint8_t* slicePtr, uint32_t sliceSize) {
+  return aion_wasm::GetWebCrySystem()->GetWebPak()->CacheEntryLayerFromLocalSlice(virtualPath, layerIdx, slicePtr, sliceSize) ? 1 : 0;
+}
+
 AION_EXPORT void aion_pak_clear() {
   aion_wasm::GetWebCrySystem()->GetWebPak()->ClearAllPaks();
 }
@@ -205,6 +239,44 @@ AION_EXPORT float aion_mesh_get_bound(int idx) {
   if (idx >= 3 && idx < 6) return g_lastMesh.maxBounds[idx - 3];
   return 0.0f;
 }
+AION_EXPORT uint32_t aion_mesh_get_submesh_count() {
+  return static_cast<uint32_t>(g_lastMesh.submeshes.size());
+}
+AION_EXPORT uint32_t aion_mesh_get_submesh_first_index(uint32_t smIdx) {
+  return (smIdx < g_lastMesh.submeshes.size()) ? g_lastMesh.submeshes[smIdx].firstIndex : 0u;
+}
+AION_EXPORT uint32_t aion_mesh_get_submesh_index_count(uint32_t smIdx) {
+  return (smIdx < g_lastMesh.submeshes.size()) ? g_lastMesh.submeshes[smIdx].indexCount : 0u;
+}
+AION_EXPORT const char* aion_mesh_get_submesh_diffuse_tex(uint32_t smIdx) {
+  return (smIdx < g_lastMesh.submeshes.size()) ? g_lastMesh.submeshes[smIdx].material.diffuseTex.c_str() : "";
+}
+AION_EXPORT const char* aion_mesh_get_submesh_normal_tex(uint32_t smIdx) {
+  return (smIdx < g_lastMesh.submeshes.size()) ? g_lastMesh.submeshes[smIdx].material.normalTex.c_str() : "";
+}
+AION_EXPORT const char* aion_mesh_get_submesh_specular_tex(uint32_t smIdx) {
+  return (smIdx < g_lastMesh.submeshes.size()) ? g_lastMesh.submeshes[smIdx].material.specularTex.c_str() : "";
+}
+AION_EXPORT const char* aion_mesh_get_submesh_emissive_tex(uint32_t smIdx) {
+  return (smIdx < g_lastMesh.submeshes.size()) ? g_lastMesh.submeshes[smIdx].material.emissiveTex.c_str() : "";
+}
+AION_EXPORT const char* aion_mesh_get_submesh_shader(uint32_t smIdx) {
+  return (smIdx < g_lastMesh.submeshes.size()) ? g_lastMesh.submeshes[smIdx].material.shaderName.c_str() : "";
+}
+AION_EXPORT float aion_mesh_get_submesh_param(uint32_t smIdx, int paramIdx) {
+  if (smIdx >= g_lastMesh.submeshes.size()) return 0.0f;
+  const auto& m = g_lastMesh.submeshes[smIdx].material;
+  switch (paramIdx) {
+    case 0: return m.specLevel;
+    case 1: return m.specShininess;
+    case 2: return m.selfIllum;
+    case 3: return m.opacity;
+    case 4: return m.alphaTest;
+    case 5: return m.twoSided ? 1.0f : 0.0f;
+    case 6: return m.additive ? 1.0f : 0.0f;
+    default: return 0.0f;
+  }
+}
 
 // ---------- DDS Texture Loading ----------
 AION_EXPORT int aion_load_dds_from_pak(const char* virtualPath) {
@@ -262,6 +334,23 @@ AION_EXPORT int aion_build_h32_region_from_pak(
     h32Bytes.data(), h32Bytes.size(), gridRes, mapWorldSize, heightScale, centerCryX, centerCryY, regionSpan, g_lastTerrain) ? 1 : 0;
 }
 
+AION_EXPORT int aion_build_h32_tile_from_pak(
+  const char* virtualPath,
+  uint32_t tileVerts,
+  float mapWorldSize,
+  float heightScale,
+  float minCryX,
+  float minCryY,
+  float tileSpan) {
+  std::vector<uint8_t> h32Bytes;
+  if (!aion_wasm::GetWebCrySystem()->GetWebPak()->ReadEntryBytes(virtualPath, h32Bytes)) {
+    return 0;
+  }
+  g_lastTerrain = aion_wasm::TerrainMeshBuffer{};
+  return aion_wasm::BuildTerrainTileFromH32(
+    h32Bytes.data(), h32Bytes.size(), tileVerts, mapWorldSize, heightScale, minCryX, minCryY, tileSpan, g_lastTerrain) ? 1 : 0;
+}
+
 AION_EXPORT uint32_t aion_terrain_get_vertex_count() { return g_lastTerrain.vertexCount; }
 AION_EXPORT uint32_t aion_terrain_get_index_count() { return g_lastTerrain.indexCount; }
 AION_EXPORT uint32_t aion_terrain_get_source_dim() { return g_lastTerrain.sourceWidth; }
@@ -270,6 +359,9 @@ AION_EXPORT const float* aion_terrain_get_vertices_ptr() {
 }
 AION_EXPORT const uint32_t* aion_terrain_get_indices_ptr() {
   return g_lastTerrain.indices.empty() ? nullptr : g_lastTerrain.indices.data();
+}
+AION_EXPORT const uint8_t* aion_terrain_get_surface_ids_ptr() {
+  return g_lastTerrain.surfaceIds.empty() ? nullptr : g_lastTerrain.surfaceIds.data();
 }
 
 // ---------- CryAnimation (lf.cgf Skeleton + .caf 0x0829 + CrySkinFull CPU/WASM Skinning) ----------
@@ -439,6 +531,28 @@ AION_EXPORT int32_t aion_scene_get_brush_instance_id(uint32_t idx) {
 AION_EXPORT const float* aion_scene_get_brush_instance_matrix(uint32_t idx) {
   if (idx >= g_lastBrushScene.instances.size()) return nullptr;
   return g_lastBrushScene.instances[idx].modelMatrix;
+}
+AION_EXPORT int aion_scene_get_brush_geom_is_collision(uint32_t idx) {
+  if (idx >= g_lastBrushScene.geoms.size()) return 0;
+  return g_lastBrushScene.geoms[idx].isCollisionOnly ? 1 : 0;
+}
+AION_EXPORT int aion_scene_get_brush_instance_is_collision(uint32_t idx) {
+  if (idx >= g_lastBrushScene.instances.size()) return 0;
+  return g_lastBrushScene.instances[idx].isCollisionOnly ? 1 : 0;
+}
+AION_EXPORT uint32_t aion_scene_get_brush_instance_event_mask(uint32_t idx) {
+  if (idx >= g_lastBrushScene.instances.size()) return 0u;
+  return g_lastBrushScene.instances[idx].eventMask;
+}
+
+AION_EXPORT int aion_scene_parse_objects_lst_from_pak(const char* virtualPath, float mapWorldSize) {
+  return aion_wasm::ParseObjectsLstFromPak(virtualPath, mapWorldSize, g_lastObjectsScene) ? 1 : 0;
+}
+AION_EXPORT uint32_t aion_scene_get_object_count() {
+  return g_lastObjectsScene.count;
+}
+AION_EXPORT const float* aion_scene_get_object_data_ptr() {
+  return g_lastObjectsScene.flatRecords.empty() ? nullptr : g_lastObjectsScene.flatRecords.data();
 }
 
 // ---------- CryFont (FreeType 2 TTF Rasterizer -> RGBA8 GPU Atlas) ----------
@@ -618,6 +732,21 @@ AION_EXPORT uint32_t aion_xml_load_strings_from_pak(const char* virtualPath) {
 AION_EXPORT const char* aion_xml_lookup_string(const char* key) {
   return aion_wasm::XmlLookupString(key);
 }
+AION_EXPORT const char* aion_xml_lookup_string_by_id(uint32_t id) {
+  return aion_wasm::XmlLookupStringById(id);
+}
+AION_EXPORT uint32_t aion_xml_index_items_from_pak(const char* virtualPath) {
+  return aion_wasm::XmlIndexItemsFromPak(virtualPath);
+}
+AION_EXPORT const char* aion_xml_lookup_item_json(uint32_t itemId) {
+  return aion_wasm::XmlLookupItemJson(itemId);
+}
+AION_EXPORT uint32_t aion_xml_index_npcs_from_pak(const char* virtualPath) {
+  return aion_wasm::XmlIndexNpcsFromPak(virtualPath);
+}
+AION_EXPORT const char* aion_xml_lookup_npc_json(uint32_t npcId) {
+  return aion_wasm::XmlLookupNpcJson(npcId);
+}
 AION_EXPORT const char* aion_xml_fixup_text(const char* rawText) {
   return aion_wasm::XmlFixupText(rawText);
 }
@@ -673,6 +802,9 @@ AION_EXPORT uint32_t aion_net_game_build_restore_char(uint32_t objectId) {
 }
 AION_EXPORT uint32_t aion_net_game_build_move(float x, float y, float z, uint32_t heading, uint32_t mask, float x2, float y2, float z2) {
   return aion_wasm::NetGameBuildMove(x, y, z, static_cast<uint8_t>(heading), static_cast<uint8_t>(mask), x2, y2, z2);
+}
+AION_EXPORT uint32_t aion_net_game_build_target_select(uint32_t targetObjectId, uint32_t selectTargetOfTarget) {
+  return aion_wasm::NetGameBuildTargetSelect(targetObjectId, static_cast<uint8_t>(selectTargetOfTarget ? 1 : 0));
 }
 AION_EXPORT uint32_t aion_net_game_build_chat(uint32_t chatType, const char* utf8Message) {
   return aion_wasm::NetGameBuildChat(static_cast<uint8_t>(chatType), utf8Message);

@@ -94,18 +94,19 @@ export class CryEngineWasmClient {
     }
   }
 
-  async mountLooseFileFromUrl(virtualPath, url) {
+  async mountLooseFileFromUrl(virtualPath, url, options = {}) {
     await this.init();
     const m = this.module;
     if (typeof m._aion_pak_register_loose_file !== 'function') return { ok: false };
+    const bypassCache = Boolean(options.bypassCache);
     const safeKey = `vfs_loose_${String(virtualPath).replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase()}`;
-    let buf = this.assetCache ? await this.assetCache.getBinaryChunk(safeKey) : null;
+    let buf = (!bypassCache && this.assetCache) ? await this.assetCache.getBinaryChunk(safeKey) : null;
     if (!buf) {
-      const res = await fetch(url);
+      const res = await fetch(url, bypassCache ? { cache: 'no-store' } : undefined);
       if (!res.ok) return { ok: false };
       buf = await res.arrayBuffer();
       this.bytesFetchedOverNetwork += buf.byteLength;
-      if (this.assetCache && buf.byteLength > 0) {
+      if (!bypassCache && this.assetCache && buf.byteLength > 0) {
         await this.assetCache.setBinaryChunk(safeKey, buf, { filename: virtualPath, size: buf.byteLength });
       }
     }
@@ -302,6 +303,81 @@ export class CryEngineWasmClient {
     return { ok: Boolean(ok), totalEntries: m._aion_pak_get_entry_count(), mode: 'file-slice' };
   }
 
+  isEntryCached(virtualPath) {
+    if (!this.initialized || !this.module || !virtualPath) return false;
+    return Boolean(this._withCStr(virtualPath, (p) => this.module._aion_pak_is_entry_cached(p)));
+  }
+
+  evictCachedEntry(virtualPath) {
+    if (!this.initialized || !this.module || !virtualPath || typeof this.module._aion_pak_evict_entry !== 'function') {
+      return false;
+    }
+    return Boolean(this._withCStr(virtualPath, (p) => this.module._aion_pak_evict_entry(p)));
+  }
+
+  async ensureAllEntryLayersAvailable(virtualPath) {
+    if (!this.initialized || !virtualPath) return false;
+    const m = this.module;
+    if (typeof m._aion_pak_get_entry_layer_count !== 'function') {
+      return this.ensureEntryAvailable(virtualPath);
+    }
+    const layers = [];
+    this._withCStr(virtualPath, (p) => {
+      const count = m._aion_pak_get_entry_layer_count(p);
+      for (let i = 0; i < count; i++) {
+        layers.push({
+          idx: i,
+          localOff: m._aion_pak_get_entry_layer_meta(i, 1),
+          compSize: m._aion_pak_get_entry_layer_meta(i, 2),
+          cached: Boolean(m._aion_pak_get_entry_layer_meta(i, 6)),
+          pakName: m.UTF8ToString(m._aion_pak_get_entry_layer_pak_name(i))
+        });
+      }
+    });
+    if (layers.length === 0) return this.ensureEntryAvailable(virtualPath);
+
+    let anyReady = false;
+    for (const layer of layers) {
+      if (layer.cached) {
+        anyReady = true;
+        continue;
+      }
+      if (!layer.pakName) continue;
+      const src = this.streamSources.get(layer.pakName);
+      if (!src) continue;
+      const safePakKey = String(layer.pakName).replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase();
+      const sliceKey = `byoc_slice_${safePakKey}_${virtualPath.replace(/[^a-zA-Z0-9._-]/g, '_').toLowerCase()}_${layer.compSize}`;
+      let sliceBytes = null;
+      if (this.assetCache) {
+        const cached = await this.assetCache.getBinaryChunk(sliceKey);
+        if (cached && cached.byteLength > 0) {
+          sliceBytes = new Uint8Array(cached instanceof ArrayBuffer ? cached : cached.buffer);
+        }
+      }
+      if (!sliceBytes) {
+        const sliceLen = Math.min(src.totalBytes - layer.localOff, layer.compSize + 1024);
+        if (src.kind === 'url') {
+          sliceBytes = await this._fetchRangeBytes(src.url, layer.localOff, layer.localOff + sliceLen - 1);
+        } else if (src.kind === 'file') {
+          sliceBytes = new Uint8Array(await src.file.slice(layer.localOff, layer.localOff + sliceLen).arrayBuffer());
+        }
+        if (!sliceBytes || sliceBytes.byteLength === 0) continue;
+        if (this.assetCache) {
+          await this.assetCache.setBinaryChunk(sliceKey, sliceBytes.buffer, { filename: virtualPath, size: sliceBytes.byteLength });
+        }
+      }
+      const sp = m._malloc(sliceBytes.byteLength);
+      try {
+        m.HEAPU8.set(sliceBytes, sp);
+        const ok = this._withCStr(virtualPath, (p) => m._aion_pak_cache_entry_layer_slice(p, layer.idx, sp, sliceBytes.byteLength));
+        if (ok) anyReady = true;
+      } finally {
+        m._free(sp);
+      }
+    }
+    return anyReady || Boolean(this._withCStr(virtualPath, (p) => m._aion_pak_get_entry_meta(p, 0)));
+  }
+
   async ensureEntryAvailable(virtualPath) {
     if (!this.initialized || !virtualPath) return false;
     const m = this.module;
@@ -388,7 +464,9 @@ export class CryEngineWasmClient {
   async loadCgfFromPakAsync(virtualPath, scale = 0.04) {
     const ready = await this.ensureEntryAvailable(virtualPath);
     if (!ready) return null;
-    return this.loadCgfFromPak(virtualPath, scale);
+    const mesh = this.loadCgfFromPak(virtualPath, scale);
+    this.evictCachedEntry(virtualPath);
+    return mesh;
   }
 
   loadCgfBytes(debugName, arrayBuffer, scale = 0.04) {
@@ -428,6 +506,28 @@ export class CryEngineWasmClient {
 
     const vertices = new Float32Array(m.HEAPF32.buffer, vtxPtr, vertexCount * 8).slice();
     const indices = new Uint32Array(m.HEAPU32.buffer, idxPtr, indexCount).slice();
+    const submeshes = [];
+    const smCount = typeof m._aion_mesh_get_submesh_count === 'function' ? m._aion_mesh_get_submesh_count() : 0;
+    for (let i = 0; i < smCount; i++) {
+      submeshes.push({
+        firstIndex: m._aion_mesh_get_submesh_first_index(i),
+        indexCount: m._aion_mesh_get_submesh_index_count(i),
+        material: {
+          shaderName: m.UTF8ToString(m._aion_mesh_get_submesh_shader(i)),
+          diffuseTex: m.UTF8ToString(m._aion_mesh_get_submesh_diffuse_tex(i)),
+          normalTex: m.UTF8ToString(m._aion_mesh_get_submesh_normal_tex(i)),
+          specularTex: m.UTF8ToString(m._aion_mesh_get_submesh_specular_tex(i)),
+          emissiveTex: m.UTF8ToString(m._aion_mesh_get_submesh_emissive_tex(i)),
+          specLevel: m._aion_mesh_get_submesh_param(i, 0),
+          specShininess: m._aion_mesh_get_submesh_param(i, 1),
+          selfIllum: m._aion_mesh_get_submesh_param(i, 2),
+          opacity: m._aion_mesh_get_submesh_param(i, 3),
+          alphaTest: m._aion_mesh_get_submesh_param(i, 4),
+          twoSided: m._aion_mesh_get_submesh_param(i, 5) > 0.5,
+          additive: m._aion_mesh_get_submesh_param(i, 6) > 0.5
+        }
+      });
+    }
 
     return {
       name,
@@ -453,6 +553,7 @@ export class CryEngineWasmClient {
           m._aion_mesh_get_mtl_param(7)
         ]
       },
+      submeshes,
       bounds,
       vertices,
       indices
@@ -470,7 +571,9 @@ export class CryEngineWasmClient {
     if (!virtualPath) return null;
     const ready = await this.ensureEntryAvailable(virtualPath);
     if (!ready) return null;
-    return this.loadDdsFromPak(virtualPath);
+    const tex = this.loadDdsFromPak(virtualPath);
+    this.evictCachedEntry(virtualPath);
+    return tex;
   }
 
   loadDdsBytes(arrayBuffer, name = 'memory.dds') {
@@ -620,6 +723,52 @@ export class CryEngineWasmClient {
     );
   }
 
+  buildTerrainTileFromH32FromPak(
+    virtualPath,
+    tileVerts = 65,
+    mapWorldSize = 3072.0,
+    heightScale = 0.03125,
+    minCryX = 0.0,
+    minCryY = 0.0,
+    tileSpan = 128.0
+  ) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const m = this.module;
+    if (typeof m._aion_build_h32_tile_from_pak !== 'function') {
+      return this.buildTerrainRegionFromH32FromPak(virtualPath, tileVerts, mapWorldSize, heightScale, minCryX + tileSpan * 0.5, minCryY + tileSpan * 0.5, tileSpan);
+    }
+    const ok = this._withCStr(virtualPath, (p) =>
+      m._aion_build_h32_tile_from_pak(p, tileVerts, mapWorldSize, heightScale, minCryX, minCryY, tileSpan)
+    );
+    if (!ok) return null;
+    const sourceDim = m._aion_terrain_get_source_dim();
+    const vertexCount = m._aion_terrain_get_vertex_count();
+    const indexCount = m._aion_terrain_get_index_count();
+    const vtxPtr = m._aion_terrain_get_vertices_ptr();
+    const idxPtr = m._aion_terrain_get_indices_ptr();
+    const surfPtr = typeof m._aion_terrain_get_surface_ids_ptr === 'function' ? m._aion_terrain_get_surface_ids_ptr() : 0;
+    if (!vtxPtr || !idxPtr || vertexCount === 0 || indexCount === 0) return null;
+    return {
+      name: virtualPath,
+      sourceDim,
+      mapWorldSize,
+      minCryX,
+      minCryY,
+      tileSpan,
+      vertexCount,
+      indexCount,
+      vertices: new Float32Array(m.HEAPF32.buffer, vtxPtr, vertexCount * 8).slice(),
+      indices: new Uint32Array(m.HEAPU32.buffer, idxPtr, indexCount).slice(),
+      surfaceIds: surfPtr ? new Uint8Array(m.HEAPU8.buffer, surfPtr, vertexCount).slice() : new Uint8Array(vertexCount)
+    };
+  }
+
+  async buildTerrainTileFromH32FromPakAsync(virtualPath, tileVerts = 65, mapWorldSize = 3072.0, heightScale = 0.03125, minCryX = 0.0, minCryY = 0.0, tileSpan = 128.0) {
+    const ready = await this.ensureEntryAvailable(virtualPath);
+    if (!ready) return null;
+    return this.buildTerrainTileFromH32FromPak(virtualPath, tileVerts, mapWorldSize, heightScale, minCryX, minCryY, tileSpan);
+  }
+
   async parseLevelDataXml(levelName = 'lf1') {
     const clean = String(levelName || '').trim().toLowerCase();
     if (!clean) return null;
@@ -634,13 +783,43 @@ export class CryEngineWasmClient {
     const unitSize = Number(attrs.HeightmapUnitSize) || 2;
     const xSize = Number(attrs.HeightmapXSize) || 1536;
     const ySize = Number(attrs.HeightmapYSize) || xSize;
+
+    const vegetationFiles = [];
+    const vegBlockMatch = text.match(/<Vegetation>([\s\S]*?)<\/Vegetation>/i);
+    if (vegBlockMatch) {
+      for (const om of vegBlockMatch[1].matchAll(/<Object\s+([^>]+?)\/?>/gi)) {
+        const oa = this._parseXmlAttrMap(om[1]);
+        if (oa.FileName) {
+          vegetationFiles.push(oa.FileName.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase());
+        }
+      }
+    }
+
+    const surfaceTypes = [];
+    const surfBlockMatch = text.match(/<SurfaceTypes>([\s\S]*?)<\/SurfaceTypes>/i);
+    if (surfBlockMatch) {
+      for (const sm of surfBlockMatch[1].matchAll(/<SurfaceType\s+([^>]+?)\/?>/gi)) {
+        const sa = this._parseXmlAttrMap(sm[1]);
+        surfaceTypes.push({
+          name: sa.Name || '',
+          detailTexture: (sa.DetailTexture || '').replace(/\\/g, '/').toLowerCase(),
+          detailScaleX: Number(sa.DetailScaleX) || 1,
+          detailScaleY: Number(sa.DetailScaleY) || 1,
+          offsetU: Number(sa.Offset_U) || 0,
+          offsetV: Number(sa.Offset_V) || 0
+        });
+      }
+    }
+
     return {
       name: attrs.Name || clean,
       unitSize,
       xSize,
       ySize,
       mapWorldSize: xSize * unitSize,
-      waterLevel: Number(attrs.WaterLevel) || 0
+      waterLevel: Number(attrs.WaterLevel) || 0,
+      vegetationFiles,
+      surfaceTypes
     };
   }
 
@@ -648,7 +827,7 @@ export class CryEngineWasmClient {
    * Resolves diffuse + companion AION maps (_ddn normal, _sp specular, _illum emissive)
    * from CGF 0x0747 material descriptors and mounted PAK entries.
    */
-  async loadMaterialBundleForMesh(cgfMesh, diffuseOverride = null, ddsEntries = null) {
+  async loadMaterialBundleForMesh(cgfMesh, diffuseOverride = null, ddsEntries = null, skipLocate = false) {
     const expandTexCandidates = (rawTex) => {
       const clean = String(rawTex || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
       if (!clean) return [];
@@ -657,12 +836,14 @@ export class CryEngineWasmClient {
       return list;
     };
     const mtlRaw = cgfMesh?.material || {};
-    const locateMissing = [];
-    for (const ref of [diffuseOverride, mtlRaw.diffuseTex, mtlRaw.normalTex, mtlRaw.specularTex, mtlRaw.emissiveTex]) {
-      for (const cand of expandTexCandidates(ref)) locateMissing.push(cand);
-    }
-    if (locateMissing.length > 0) {
-      await this.locateAndMountMissingPaks?.(locateMissing);
+    if (!skipLocate) {
+      const locateMissing = [];
+      for (const ref of [diffuseOverride, mtlRaw.diffuseTex, mtlRaw.normalTex, mtlRaw.specularTex, mtlRaw.emissiveTex]) {
+        for (const cand of expandTexCandidates(ref)) locateMissing.push(cand);
+      }
+      if (locateMissing.length > 0) {
+        await this.locateAndMountMissingPaks?.(locateMissing);
+      }
     }
     const allDds = ddsEntries || this.listEntries('.dds');
     const findMatch = (candidate) => {
@@ -740,6 +921,49 @@ export class CryEngineWasmClient {
       specShininess: mtl.specShininess ?? 36.0,
       selfIllum: mtl.selfIllum ?? 0.0
     };
+  }
+
+  async loadSubmeshMaterialsForMesh(cgfMesh, ddsEntries = null) {
+    const subs = Array.isArray(cgfMesh?.submeshes) ? cgfMesh.submeshes : [];
+    if (subs.length <= 1) {
+      const bundle = await this.loadMaterialBundleForMesh(cgfMesh, null, ddsEntries, Boolean(ddsEntries));
+      return [bundle];
+    }
+    if (!ddsEntries) {
+      const batchRefs = new Set();
+      const pushRef = (r) => {
+        const clean = String(r || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+        if (!clean) return;
+        batchRefs.add(clean);
+        if (clean.includes('/mesh/')) batchRefs.add(clean.replace('/mesh/', '/texture/'));
+      };
+      for (const r of [cgfMesh.material?.diffuseTex, cgfMesh.material?.normalTex, cgfMesh.material?.specularTex, cgfMesh.material?.emissiveTex]) {
+        pushRef(r);
+      }
+      for (const sm of subs) {
+        const m = sm.material || {};
+        pushRef(m.diffuseTex);
+        pushRef(m.normalTex);
+        pushRef(m.specularTex);
+        pushRef(m.emissiveTex);
+      }
+      if (batchRefs.size > 0) {
+        await this.locateAndMountMissingPaks?.([...batchRefs]);
+      }
+    }
+    const resolvedDds = ddsEntries || this.listEntries('.dds');
+    const bundles = [];
+    for (const sm of subs) {
+      const pseudoMesh = {
+        name: cgfMesh.name,
+        material: { ...(cgfMesh.material || {}), ...(sm.material || {}) }
+      };
+      const bundle = await this.loadMaterialBundleForMesh(pseudoMesh, sm.material?.diffuseTex || null, resolvedDds, true);
+      bundle.twoSided = sm.material?.twoSided;
+      bundle.additive = sm.material?.additive;
+      bundles.push(bundle);
+    }
+    return bundles;
   }
 
   // ---------- Fase 3: CryAnimation (Skeleton + .caf 0x0829 + CrySkinFull) ----------
@@ -887,6 +1111,8 @@ export class CryEngineWasmClient {
       geoms.push(m.UTF8ToString(m._aion_scene_get_brush_geom_name(i)));
     }
     const instCount = m._aion_scene_get_brush_instance_count();
+    const hasCollisionApi = typeof m._aion_scene_get_brush_instance_is_collision === 'function';
+    const hasEventMaskApi = typeof m._aion_scene_get_brush_instance_event_mask === 'function';
     const instances = [];
     for (let i = 0; i < instCount; i++) {
       const ptr = m._aion_scene_get_brush_instance_matrix(i);
@@ -896,10 +1122,24 @@ export class CryEngineWasmClient {
       instances.push({
         id: m._aion_scene_get_brush_instance_id(i),
         geomIndex: m._aion_scene_get_brush_instance_geom(i),
+        isCollisionOnly: hasCollisionApi ? Boolean(m._aion_scene_get_brush_instance_is_collision(i)) : false,
+        eventMask: hasEventMaskApi ? (m._aion_scene_get_brush_instance_event_mask(i) >>> 0) : 0,
         modelMatrix
       });
     }
     return { geoms, instances };
+  }
+
+  async loadObjectsLstScene(virtualPath = 'objects.lst', mapWorldSize = 3072.0) {
+    if (!this.initialized || typeof this.module._aion_scene_parse_objects_lst_from_pak !== 'function') return null;
+    if (!(await this.ensureEntryAvailable(virtualPath))) return null;
+    const m = this.module;
+    const ok = this._withCStr(virtualPath, (p) => m._aion_scene_parse_objects_lst_from_pak(p, mapWorldSize));
+    if (!ok) return null;
+    const count = m._aion_scene_get_object_count();
+    const ptr = m._aion_scene_get_object_data_ptr();
+    const records = (ptr && count > 0) ? new Float32Array(m.HEAPF32.buffer, ptr, count * 6).slice() : new Float32Array(0);
+    return { count, records };
   }
 
   registerPhysicsTerrainAndEntities(entities = []) {
@@ -1270,15 +1510,125 @@ export class CryEngineWasmClient {
 
   async loadStringsFromPakAsync(virtualPath) {
     if (!this.initialized || !virtualPath) return { count: 0, totalStrings: 0 };
-    if (!(await this.ensureEntryAvailable(virtualPath))) return { count: 0, totalStrings: this.module._aion_xml_get_string_count() };
+    if (!(await this.ensureAllEntryLayersAvailable(virtualPath))) return { count: 0, totalStrings: this.module._aion_xml_get_string_count() };
     const m = this.module;
     const count = this._withCStr(virtualPath, (p) => m._aion_xml_load_strings_from_pak(p));
+    this.evictCachedEntry(virtualPath);
     return { count, totalStrings: m._aion_xml_get_string_count() };
+  }
+
+  async reloadXmlFromClient(virtualPath) {
+    if (!this.initialized || !virtualPath) return { ok: false, rootTag: '', nodeCount: 0, tree: null };
+    const cleanPath = String(virtualPath).trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    try {
+      const res = await fetch('/api/vfs/locate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths: [cleanPath], lang: this.clientConfig?.activeLanguage || null })
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const match = json?.matches?.[cleanPath];
+        if (match?.loose && match.relPath) {
+          await this.mountLooseFileFromUrl(
+            cleanPath,
+            `/api/vfs/file?path=${encodeURIComponent(match.relPath)}&nocache=${Date.now()}`,
+            { bypassCache: true }
+          );
+        }
+      }
+    } catch {}
+    const decoded = await this.decodeXmlFromPakAsync(cleanPath);
+    if (decoded.ok && this.uiScreens) {
+      for (const [k, scr] of Object.entries(this.uiScreens)) {
+        if (scr?.path?.toLowerCase() === cleanPath) {
+          this.uiScreens[k] = {
+            path: cleanPath,
+            rootTag: decoded.rootTag,
+            nodeCount: decoded.nodeCount,
+            tree: decoded.tree
+          };
+        }
+      }
+    }
+    return decoded;
   }
 
   lookupString(strKey) {
     if (!this.initialized || !strKey) return '';
     return this._withCStr(strKey, (kp) => this.module.UTF8ToString(this.module._aion_xml_lookup_string(kp)));
+  }
+
+  lookupStringById(id) {
+    if (!this.initialized || !id || typeof this.module._aion_xml_lookup_string_by_id !== 'function') return '';
+    return this.module.UTF8ToString(this.module._aion_xml_lookup_string_by_id(id >>> 0));
+  }
+
+  async indexItemsCatalogFromPakAsync(virtualPath = 'items/client_items.xml') {
+    if (!this.initialized || typeof this.module._aion_xml_index_items_from_pak !== 'function') return 0;
+    if (!(await this.ensureEntryAvailable(virtualPath))) return 0;
+    const count = this._withCStr(virtualPath, (p) => this.module._aion_xml_index_items_from_pak(p));
+    this.evictCachedEntry(virtualPath);
+    return count;
+  }
+
+  lookupItemById(itemId) {
+    const id = Number(itemId);
+    if (!this.initialized || !Number.isFinite(id) || id <= 0 || typeof this.module._aion_xml_lookup_item_json !== 'function') return null;
+    if (!this._itemJsonCache) this._itemJsonCache = new Map();
+    if (this._itemJsonCache.has(id)) return this._itemJsonCache.get(id);
+    const json = this.module.UTF8ToString(this.module._aion_xml_lookup_item_json(id >>> 0));
+    let parsed = null;
+    if (json) {
+      try { parsed = JSON.parse(json); } catch {}
+    }
+    this._itemJsonCache.set(id, parsed);
+    return parsed;
+  }
+
+  async indexNpcsCatalogFromPakAsync(virtualPath = 'npcs/client_npcs.xml') {
+    if (!this.initialized || typeof this.module._aion_xml_index_npcs_from_pak !== 'function') return 0;
+    if (!(await this.ensureEntryAvailable(virtualPath))) return 0;
+    const count = this._withCStr(virtualPath, (p) => this.module._aion_xml_index_npcs_from_pak(p));
+    this.evictCachedEntry(virtualPath);
+    return count;
+  }
+
+  lookupNpcById(npcId) {
+    const id = Number(npcId);
+    if (!this.initialized || !Number.isFinite(id) || id <= 0 || typeof this.module._aion_xml_lookup_npc_json !== 'function') return null;
+    if (!this._npcJsonCache) this._npcJsonCache = new Map();
+    if (this._npcJsonCache.has(id)) return this._npcJsonCache.get(id);
+    const json = this.module.UTF8ToString(this.module._aion_xml_lookup_npc_json(id >>> 0));
+    let parsed = null;
+    if (json) {
+      try { parsed = JSON.parse(json); } catch {}
+    }
+    this._npcJsonCache.set(id, parsed);
+    return parsed;
+  }
+
+  resolveServerDisplayName(serverId) {
+    const idNum = Number(serverId);
+    if (this._serverListNames?.has(idNum)) {
+      return this._serverListNames.get(idNum);
+    }
+    return Number.isFinite(idNum) && idNum > 0 ? `Server #${idNum}` : '';
+  }
+
+  resolveNpcDisplayName(ent) {
+    if (!ent) return '';
+    const npc = ent.templateId ? this.lookupNpcById(ent.templateId) : null;
+    if (npc?.desc) {
+      const s = this.lookupString(npc.desc);
+      if (s && s !== npc.desc) return s;
+    }
+    if (ent.l10nId) {
+      const s = this.lookupStringById(ent.l10nId);
+      if (s) return s;
+    }
+    if (npc?.name) return npc.name;
+    return ent.name || (ent.templateId ? `#${ent.templateId}` : '');
   }
 
   fixupText(rawText) {
@@ -1408,6 +1758,11 @@ export class CryEngineWasmClient {
     return this._copyTxFrame(this.module._aion_net_game_build_move(x, y, z, heading >>> 0, mask >>> 0, x2, y2, z2));
   }
 
+  gameBuildTargetSelect(targetObjectId, selectTargetOfTarget = false) {
+    if (!this.initialized || typeof this.module._aion_net_game_build_target_select !== 'function') return new Uint8Array(0);
+    return this._copyTxFrame(this.module._aion_net_game_build_target_select(targetObjectId >>> 0, selectTargetOfTarget ? 1 : 0));
+  }
+
   gameBuildChat(chatType, utf8Message) {
     if (!this.initialized) return new Uint8Array(0);
     return this._withCStr(utf8Message || '', (mp) =>
@@ -1469,72 +1824,142 @@ export class CryEngineWasmClient {
       await this.loadStringsFromPakAsync(levelStringsPath);
       this._levelStringsLoaded = true;
     }
-    const key = `STR_ZONE_NAME_${code.toUpperCase()}`;
-    const localized = this.lookupString(key);
-    if (localized && localized !== key) return localized;
-    return code.toUpperCase();
+    const baseCode = code.toUpperCase();
+    const candidates = [baseCode];
+    if (/\d[a-z]$/i.test(baseCode)) candidates.push(baseCode.slice(0, -1));
+    for (const c of candidates) {
+      const key = `STR_ZONE_NAME_${c}`;
+      const localized = this.lookupString(key);
+      if (localized && localized !== key) return localized;
+    }
+    return baseCode;
   }
 
   async ensureClientCatalogsAsync() {
     if (!this._catalogsPromise) {
       this._catalogsPromise = (async () => {
-        await this.locateAndMountMissingPaks?.([
+        const stringPaths = [
           'strings/client_strings_ui.xml',
           'strings/client_strings_level.xml',
+          'strings/client_strings_msg.xml',
+          'strings/client_strings_npc.xml',
+          'strings/client_strings_monster.xml',
+          'strings/client_strings_etc.xml',
+          'strings/client_strings_dic_people.xml',
+          'strings/client_strings_dic_monster.xml',
+          'strings/client_strings_item.xml',
+          'strings/client_strings_item2.xml',
+          'strings/client_strings_quest.xml',
+          'strings/client_strings_pc.xml',
+          'strings/stringtable_dialog.xml',
+          'strings/error/clienterrormsgs.xml'
+        ];
+        await this.locateAndMountMissingPaks?.([
+          ...stringPaths,
+          'ui/serverlist.xml',
+          'data/ui/serverlist.xml',
+          'pc/client_character_class_info.xml',
           'data/pc/client_character_class_info.xml',
-          'data/pc/client_pcrace.xml',
+          'pc/client_pcrace.xml',
+          'items/client_items.xml',
+          'npcs/client_npcs.xml',
           'data/npcs/client_npcs.xml'
         ]);
         const xmls = this.listEntries('.xml');
-        const levelStr = xmls.find((e) => /(?:^|\/)strings\/client_strings_level\.xml$/i.test(e));
-        if (levelStr && !this._levelStringsLoaded) {
-          await this.loadStringsFromPakAsync(levelStr);
-          this._levelStringsLoaded = true;
+        for (const sp of stringPaths) {
+          const found = xmls.find((e) => e.toLowerCase() === sp || e.toLowerCase().endsWith('/' + sp));
+          if (found) await this.loadStringsFromPakAsync(found);
         }
-        const uiStr = xmls.find((e) => /(?:^|\/)strings\/client_strings_ui\.xml$/i.test(e));
-        if (uiStr && !this._uiStringsLoaded) {
-          await this.loadStringsFromPakAsync(uiStr);
-          this._uiStringsLoaded = true;
+        this._levelStringsLoaded = true;
+        this._uiStringsLoaded = true;
+
+        if (!this._serverListNames) {
+          this._serverListNames = new Map();
+          const srvPath = xmls.find((e) => /(?:^|\/)(?:ui\/)?serverlist\.xml$/i.test(e)) || 'ui/serverlist.xml';
+          const srvXml = await this.decodeXmlFromPakAsync(srvPath);
+          const walkSrv = (node) => {
+            if (!node) return;
+            if (node.tag === 'server') {
+              const idNum = Number(node.attrs?.id ?? node.children?.find((c) => c.tag === 'id')?.text);
+              const nameText = node.attrs?.name || node.children?.find((c) => c.tag === 'name')?.text || node.text || '';
+              if (Number.isFinite(idNum) && idNum > 0 && nameText.trim()) {
+                this._serverListNames.set(idNum, this.lookupString(nameText.trim()) || nameText.trim());
+              }
+            }
+            for (const c of (node.children || [])) walkSrv(c);
+          };
+          walkSrv(srvXml?.tree);
         }
 
         if (!this._classInfoMap) {
           this._classInfoMap = new Map();
-          const clsXml = await this.decodeXmlFromPakAsync('data/pc/client_character_class_info.xml');
+          const clsPath = xmls.find((e) => /(?:^|\/)pc\/client_character_class_info\.xml$/i.test(e)) || 'pc/client_character_class_info.xml';
+          const clsXml = await this.decodeXmlFromPakAsync(clsPath);
+          const infoByClassName = new Map();
           for (const node of (clsXml?.tree?.children || [])) {
             const getTag = (t) => node.children?.find((c) => c.tag === t)?.text?.trim() || '';
-            const idNum = Number(getTag('id'));
             const className = getTag('class_name');
-            const descKey = getTag('desc');
-            if (Number.isFinite(idNum) && className) {
-              const strKey = `STR_CLASS_NAME_${className.toUpperCase()}`;
-              const loc = this.lookupString(strKey);
-              this._classInfoMap.set(idNum, {
-                id: idNum,
+            if (className) {
+              infoByClassName.set(className.toLowerCase(), {
+                xmlId: Number(getTag('id')) || 0,
                 className,
-                descKey,
-                displayName: (loc && loc !== strKey) ? loc : className
+                descRaw: getTag('desc')
+              });
+            }
+          }
+          this._classInfoByName = infoByClassName;
+
+          // Classic 5.0 protocol classId -> authoritative L10N string key / ID from Strings.pak + client_character_class_info.xml
+          const classicClassL10nRefs = {
+            0: { key: 'STR_CLASS_NAME_WARRIOR', strId: 240000, xmlName: 'warrior' },
+            1: { key: 'STR_CLASS_NAME_FIGHTER', strId: 240001, xmlName: 'fighter' },
+            2: { key: 'STR_CLASS_NAME_KNIGHT', strId: 240002, xmlName: 'knight' },
+            3: { key: 'STR_CLASS_NAME_SCOUT', strId: 240003, xmlName: 'scout' },
+            4: { key: 'STR_CLASS_NAME_ASSASSIN', strId: 240004, xmlName: 'assassin' },
+            5: { key: 'STR_CLASS_NAME_RANGER', strId: 240005, xmlName: 'ranger' },
+            6: { key: 'STR_CLASS_NAME_MAGE', strId: 240006, xmlName: 'mage' },
+            7: { key: 'STR_CLASS_NAME_WIZARD', strId: 240007, xmlName: 'wizard' },
+            8: { key: 'STR_CLASS_NAME_ELEMENTALIST', strId: 240008, xmlName: 'elementallist' },
+            9: { key: 'STR_CLASS_NAME_CLERIC', strId: 240009, xmlName: 'cleric' },
+            10: { key: 'STR_CLASS_NAME_PRIEST', strId: 240010, xmlName: 'priest' },
+            11: { key: 'STR_CLASS_NAME_CHANTER', strId: 240011, xmlName: 'chanter' },
+            12: { key: 'STR_CLASS_NAME_MONK', strId: 907565, xmlName: 'monk' },
+            13: { key: 'STR_CLASS_NAME_THUNDERER', strId: 907566, xmlName: 'thunderer' },
+            15: { key: 'STR_CLASS_NAME_STRIKER', strId: 908460, xmlName: 'striker' },
+            16: { key: 'STR_CLASS_NAME_BATTLEMASTER', strId: 908461, xmlName: 'battlemaster' },
+            17: { key: 'STR_CLASS_NAME_ARTIST', strId: 1990003, xmlName: 'artist' },
+            18: { key: 'STR_CLASS_NAME_ORCHESTRATOR', strId: 909301, xmlName: 'orchestrator' },
+            19: { key: 'STR_CLASS_NAME_LUMINES', strId: 909302, xmlName: 'lumines' },
+            20: { key: 'STR_CLASS_NAME_BARD', strId: 1990004, xmlName: 'bard' },
+            21: { key: 'STR_CLASS_NAME_ENGINEER', strId: 913661, xmlName: 'engineer' },
+            22: { key: 'STR_CLASS_NAME_GUNNER', strId: 913662, xmlName: 'gunner' },
+            24: { key: 'STR_CLASS_NAME_REAPER', strId: 914615, xmlName: 'reaper' },
+            25: { key: 'STR_CLASS_NAME_SOUL_REAPER', strId: 914138, xmlName: 'runeblade' }
+          };
+          for (const [cidStr, ref] of Object.entries(classicClassL10nRefs)) {
+            const cid = Number(cidStr);
+            const xmlInfo = infoByClassName.get(ref.xmlName);
+            let loc = this.lookupString(ref.key);
+            if (!loc || loc === ref.key) loc = this.lookupStringById(ref.strId);
+            if ((!loc || loc === ref.key) && xmlInfo?.descRaw) {
+              const s = this.lookupString(xmlInfo.descRaw);
+              if (s && s !== xmlInfo.descRaw) loc = s;
+            }
+            if (loc && loc !== ref.key) {
+              this._classInfoMap.set(cid, {
+                id: cid,
+                className: xmlInfo?.className || ref.xmlName,
+                displayName: loc
               });
             }
           }
         }
 
-        if (!this._npcCatalogMap) {
-          this._npcCatalogMap = new Map();
-          const npcXml = await this.decodeXmlFromPakAsync('data/npcs/client_npcs.xml');
-          for (const node of (npcXml?.tree?.children || [])) {
-            let id = null, dir = '', mesh = '', scale = 100;
-            for (const c of (node.children || [])) {
-              if (!c.text) continue;
-              if (c.tag === 'id') id = Number(c.text);
-              else if (c.tag === 'dir') dir = c.text.trim();
-              else if (c.tag === 'mesh') mesh = c.text.trim();
-              else if (c.tag === 'scale') scale = Number(c.text) || 100;
-            }
-            if (Number.isFinite(id) && dir && mesh) {
-              this._npcCatalogMap.set(id, { id, dir, mesh, scale });
-            }
-          }
-        }
+        const itemPath = xmls.find((e) => /(?:^|\/)items\/client_items\.xml$/i.test(e)) || 'items/client_items.xml';
+        await this.indexItemsCatalogFromPakAsync(itemPath);
+
+        const npcPath = xmls.find((e) => /(?:^|\/)npcs\/client_npcs\.xml$/i.test(e)) || 'npcs/client_npcs.xml';
+        await this.indexNpcsCatalogFromPakAsync(npcPath);
       })();
     }
     return this._catalogsPromise;
@@ -1542,23 +1967,11 @@ export class CryEngineWasmClient {
 
   resolveClassDisplayNameSync(classId) {
     const id = Number(classId);
-    // Standard AION protocol class enum -> client string key suffix
-    const protocolKeyById = [
-      'WARRIOR', 'FIGHTER', 'KNIGHT', 'SCOUT', 'ASSASSIN', 'RANGER',
-      'MAGE', 'WIZARD', 'ELEMENTALIST', 'PRIEST', 'CLERIC', 'CHANTER',
-      'ENGINEER', 'MONK', 'GUNNER', 'ARTIST', 'BARD', 'THUNDERER'
-    ];
-    const suffix = protocolKeyById[id];
-    if (suffix) {
-      const k = `STR_CLASS_NAME_${suffix}`;
-      const loc = this.lookupString(k);
-      if (loc && loc !== k) return loc;
-      const rss = this.lookupString(`STR_RSS_CLASS_STATE_CLASS_${id}`);
-      if (rss && !rss.startsWith('STR_')) return rss;
-    }
     if (this._classInfoMap?.has(id)) {
       return this._classInfoMap.get(id).displayName;
     }
+    const rss = this.lookupString(`STR_RSS_CLASS_STATE_CLASS_${id}`);
+    if (rss && !rss.startsWith('STR_')) return rss;
     return Number.isFinite(id) ? String(id) : '';
   }
 
@@ -1573,54 +1986,116 @@ export class CryEngineWasmClient {
     if (!this._entityMeshCache) this._entityMeshCache = new Map();
 
     const isNpc = Boolean(ent.isNpc);
+    const visItems = Array.isArray(ent.visibleItems) ? ent.visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
+    const equipSig = visItems.map((x) => `${x.slot}:${x.itemId}`).sort().join(',');
     const cacheKey = isNpc
       ? `npc_${ent.templateId || 0}`
-      : `pc_${ent.race || 0}_${ent.gender || 0}`;
+      : `pc_${ent.race || 0}_${ent.gender || 0}_${equipSig}`;
     if (this._entityMeshCache.has(cacheKey)) {
       return this._entityMeshCache.get(cacheKey);
     }
 
     const parts = [];
 
-    if (isNpc && ent.templateId && this._npcCatalogMap?.has(Number(ent.templateId))) {
-      const npc = this._npcCatalogMap.get(Number(ent.templateId));
-      const cleanDir = npc.dir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
-      const meshLower = npc.mesh.toLowerCase();
-      const leafDir = cleanDir.split('/').pop();
-      const candidates = [
-        `objects/${cleanDir}/${meshLower}.cgf`,
-        `objects/${cleanDir}/mesh/${meshLower}.cgf`,
-        `objects/npc/${leafDir}/${meshLower}.cgf`
-      ];
-      const modelScale = 0.01 * ((Number(npc.scale) || 100) / 100.0);
-      await this.locateAndMountMissingPaks?.(candidates);
-      for (const cgfPath of candidates) {
-        const m = await this.loadCgfFromPakAsync(cgfPath, modelScale);
-        if (m && m.vertices && m.indices && m.vertexCount > 0) {
-          const materialBundle = await this.loadMaterialBundleForMesh(m, null, null);
-          parts.push({ mesh: m, materialBundle, path: cgfPath });
-          break;
+    if (isNpc && ent.templateId) {
+      const npc = this.lookupNpcById(ent.templateId);
+      if (npc && npc.dir && npc.mesh) {
+        const cleanDir = npc.dir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+        const meshLower = npc.mesh.toLowerCase();
+        const leafDir = cleanDir.split('/').pop();
+        const candidates = [
+          `objects/${cleanDir}/${meshLower}.cgf`,
+          `objects/${cleanDir}/mesh/${meshLower}.cgf`,
+          `objects/npc/${leafDir}/${meshLower}.cgf`
+        ];
+        const modelScale = 0.01 * ((Number(npc.scale) || 100) / 100.0);
+        await this.locateAndMountMissingPaks?.(candidates);
+        for (const cgfPath of candidates) {
+          const m = await this.loadCgfFromPakAsync(cgfPath, modelScale);
+          if (m && m.vertices && m.indices && m.vertexCount > 0) {
+            const materialBundle = await this.loadMaterialBundleForMesh(m, null, null);
+            parts.push({ mesh: m, materialBundle, path: cgfPath });
+            break;
+          }
         }
       }
     } else if (!isNpc) {
       const racePrefix = Number(ent.race) === 1 ? 'd' : 'l';
       const genderChar = Number(ent.gender) === 0 ? 'm' : 'f';
       const code = `${racePrefix}${genderChar}`;
-      const pcPartPaths = [
-        `objects/pc/${code}/mesh/${code}ch_a001_body.cgf`,
-        `objects/pc/${code}/mesh/${code}ch_a001a_leg.cgf`,
-        `objects/pc/${code}/mesh/${code}ch_a001_foot.cgf`,
-        `objects/pc/${code}/mesh/${code}ch_a001a_hand.cgf`,
-        `objects/pc/${code}/mesh/${code}ch_a001a_shoulder.cgf`,
-        `objects/pc/${code}/mesh/${code}001_head.cgf`,
-        `objects/pc/${code}/mesh/${code}001_hair.cgf`
-      ];
-      await this.locateAndMountMissingPaks?.(pcPartPaths);
-      for (const cgfPath of pcPartPaths) {
+      const pcPartPaths = [];
+      for (const vis of visItems) {
+        const itemDef = this.lookupItemById(vis.itemId);
+        const eqSlot = String(itemDef?.equipmentSlots || '').toLowerCase();
+        if (eqSlot && !/torso|leg|glove|foot|shoulder|waist/.test(eqSlot)) continue;
+        const meshName = (itemDef?.meshChange && itemDef.meshChange !== '0')
+          ? itemDef.meshChange
+          : itemDef?.mesh;
+        if (meshName) {
+          const cleanM = meshName.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.cgf$/i, '').toLowerCase();
+          if (!cleanM) continue;
+          if (cleanM.includes('/')) {
+            pcPartPaths.push(`${cleanM}.cgf`);
+          } else if (cleanM.startsWith(code)) {
+            pcPartPaths.push(`objects/pc/${code}/mesh/${cleanM}.cgf`);
+          } else {
+            pcPartPaths.push(`objects/pc/${code}/mesh/${code}${cleanM}.cgf`);
+          }
+        }
+      }
+      // Authentic base head/hair + verified Classic 5.0 starter body/armor set fallback when no torso/body loaded
+      pcPartPaths.push(`objects/pc/${code}/mesh/${code}001_head.cgf`);
+      pcPartPaths.push(`objects/pc/${code}/mesh/${code}001_hair.cgf`);
+
+      const uniquePaths = [...new Set(pcPartPaths)];
+      await this.locateAndMountMissingPaks?.(uniquePaths);
+      const loadedMeshes = [];
+      for (const cgfPath of uniquePaths) {
         const m = await this.loadCgfFromPakAsync(cgfPath, 0.01);
         if (m && m.vertices && m.indices && m.vertexCount > 0) {
-          const materialBundle = await this.loadMaterialBundleForMesh(m, null, null);
-          parts.push({ mesh: m, materialBundle, path: cgfPath });
+          loadedMeshes.push({ mesh: m, path: cgfPath });
+        }
+      }
+      const hasBodyMesh = loadedMeshes.some((p) => /_(?:body|torso)(?:[a-z0-9]*)?\.cgf$/i.test(p.path));
+      if (!hasBodyMesh) {
+        const starterParts = [
+          `objects/pc/${code}/mesh/${code}ch_a001_body.cgf`,
+          `objects/pc/${code}/mesh/${code}ch_a001_leg.cgf`,
+          `objects/pc/${code}/mesh/${code}ch_a001_hand.cgf`,
+          `objects/pc/${code}/mesh/${code}ch_a001_foot.cgf`,
+          `objects/pc/${code}/mesh/${code}ch_a001_shoulder.cgf`
+        ];
+        await this.locateAndMountMissingPaks?.(starterParts);
+        for (const sp of starterParts) {
+          if (loadedMeshes.some((p) => p.path === sp)) continue;
+          const m = await this.loadCgfFromPakAsync(sp, 0.01);
+          if (m && m.vertices && m.indices && m.vertexCount > 0) {
+            loadedMeshes.push({ mesh: m, path: sp });
+          }
+        }
+      }
+      if (loadedMeshes.length > 0) {
+        const texRefs = new Set();
+        const addTexRef = (r) => {
+          const clean = String(r || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+          if (!clean) return;
+          texRefs.add(clean);
+          if (clean.includes('/mesh/')) texRefs.add(clean.replace('/mesh/', '/texture/'));
+        };
+        for (const lm of loadedMeshes) {
+          const mtl = lm.mesh.material || {};
+          addTexRef(mtl.diffuseTex);
+          addTexRef(mtl.normalTex);
+          addTexRef(mtl.specularTex);
+          addTexRef(mtl.emissiveTex);
+        }
+        if (texRefs.size > 0) {
+          await this.locateAndMountMissingPaks?.([...texRefs]);
+        }
+        const allDds = this.listEntries('.dds');
+        for (const lm of loadedMeshes) {
+          const materialBundle = await this.loadMaterialBundleForMesh(lm.mesh, null, allDds, true);
+          parts.push({ mesh: lm.mesh, materialBundle, path: lm.path });
         }
       }
     }
@@ -1747,13 +2222,14 @@ export class CryEngineWasmClient {
     const oggEntries = this.listEntries('.ogg');
     const xmlEntries = this.listEntries('.xml');
 
-    // Load core UI/Dialog/Error L10N String Tables in priority order
+    // Load core UI/Dialog/Error L10N String Tables for boot (NPC catalog strings load on demand in ensureClientCatalogsAsync)
     onProgress?.('CARREGANDO TABELAS DE STRINGS L10N...');
     const stringTargets = [
       'strings/client_strings_ui.xml',
       'strings/client_strings_level.xml',
       'strings/stringtable_dialog.xml',
       'strings/client_strings_msg.xml',
+      'strings/client_strings_pc.xml',
       'strings/error/clienterrormsgs.xml'
     ];
     for (const sPath of stringTargets) {
@@ -1802,23 +2278,30 @@ export class CryEngineWasmClient {
 
     const uiScreens = {};
     const uiScreenTargets = [
+      { key: 'preload', pattern: /(?:^|\/)(?:ui\/)?ui_preload\.xml$/i },
+      { key: 'colortable', pattern: /(?:^|\/)(?:ui\/)?ui_colortable\.xml$/i },
       { key: 'login', pattern: /(?:^|\/)ui_login\.xml$/i },
       { key: 'serverSelect', pattern: /(?:^|\/)ui_serverselect\.xml$/i },
       { key: 'charSelect', pattern: /(?:^|\/)ui_select\.xml$/i },
+      { key: 'lobbySelect', pattern: /(?:^|\/)ui_lobby_select\.xml$/i },
       { key: 'charCreate', pattern: /(?:^|\/)ui_create\.xml$/i },
       { key: 'gameHud', pattern: /(?:^|\/)ui_game\.xml$/i },
+      { key: 'gameHudS2', pattern: /(?:^|\/)ui_gamehud_s2\.xml$/i },
       { key: 'gameHudS1', pattern: /(?:^|\/)ui_gamehud_s1\.xml$/i },
+      { key: 'hudSkinsS2', pattern: /(?:^|\/)preload\/hud_s2\.xml$/i },
       { key: 'hudSkinsS1', pattern: /(?:^|\/)preload\/hud_s1\.xml$/i },
-      { key: 'basicStatus', pattern: /(?:^|\/)game_hud_s1\/basic_status_dialog\.xml$/i },
-      { key: 'expBar', pattern: /(?:^|\/)game_hud_s1\/exp_bar_dialog\.xml$/i },
-      { key: 'subzoneName', pattern: /(?:^|\/)game_hud_s1\/subzone_name_dialog\.xml$/i },
-      { key: 'radarDialog', pattern: /(?:^|\/)game_hud_s1\/radar_dialog\.xml$/i },
-      { key: 'quickbarDialog', pattern: /(?:^|\/)game_hud_s1\/quickbar_dialog\.xml$/i },
-      { key: 'startDialog', pattern: /(?:^|\/)game_hud_s1\/start_dialog\.xml$/i },
+      { key: 'basicStatus', pattern: /(?:^|\/)game_hud_s2\/basic_status_dialog\.xml$/i, fallback: /(?:^|\/)game_hud_s1\/basic_status_dialog\.xml$/i },
+      { key: 'expBar', pattern: /(?:^|\/)game_hud_s2\/exp_bar_dialog\.xml$/i, fallback: /(?:^|\/)game_hud_s1\/exp_bar_dialog\.xml$/i },
+      { key: 'subzoneName', pattern: /(?:^|\/)game_hud_s2\/subzone_name_dialog\.xml$/i, fallback: /(?:^|\/)game_hud_s1\/subzone_name_dialog\.xml$/i },
+      { key: 'radarDialog', pattern: /(?:^|\/)game_hud_s2\/radar_dialog\.xml$/i, fallback: /(?:^|\/)game_hud_s1\/radar_dialog\.xml$/i },
+      { key: 'quickbarDialog', pattern: /(?:^|\/)game_hud_s2\/quickbar_dialog\.xml$/i, fallback: /(?:^|\/)game_hud_s1\/quickbar_dialog\.xml$/i },
+      { key: 'startDialog', pattern: /(?:^|\/)game_hud_s2\/start_dialog\.xml$/i, fallback: /(?:^|\/)game_hud_s1\/start_dialog\.xml$/i },
+      { key: 'targetDialog', pattern: /(?:^|\/)game\/target_dialog\.xml$/i },
       { key: 'chatDialog', pattern: /(?:^|\/)game\/chat_dialog\.xml$/i }
     ];
     for (const target of uiScreenTargets) {
-      const entry = xmlEntries.find((e) => target.pattern.test(e));
+      const entry = xmlEntries.find((e) => target.pattern.test(e))
+        || (target.fallback ? xmlEntries.find((e) => target.fallback.test(e)) : null);
       if (entry) {
         onProgress?.(`DECODIFICANDO UI 0x80: ${entry.split('/').pop()}...`);
         const decoded = await this.decodeXmlFromPakAsync(entry);
@@ -1903,14 +2386,22 @@ export class CryEngineWasmClient {
       }
     } catch {}
 
+    let mounted = 0;
     const uniquePaks = new Map();
-    for (const pak of Object.values(matches)) {
-      if (pak?.key && !uniquePaks.has(pak.key)) {
-        uniquePaks.set(pak.key, pak);
+    for (const [vpath, matchInfo] of Object.entries(matches)) {
+      if (matchInfo?.loose && matchInfo.relPath) {
+        try {
+          const lr = await this.mountLooseFileFromUrl(
+            vpath,
+            `/api/vfs/file?path=${encodeURIComponent(matchInfo.relPath)}&nocache=${Date.now()}`,
+            { bypassCache: true }
+          );
+          if (lr.ok) mounted++;
+        } catch {}
+      } else if (matchInfo?.key && !uniquePaks.has(matchInfo.key)) {
+        uniquePaks.set(matchInfo.key, matchInfo);
       }
     }
-
-    let mounted = 0;
     for (const pak of uniquePaks.values()) {
       const alreadyMounted = this.streamSources.has(pak.key) || this.mountedPaks.some((mp) => mp.name === pak.key);
       if (alreadyMounted) continue;
@@ -2135,9 +2626,15 @@ export class CryEngineWasmClient {
     }
 
     // 3. Dynamically resolve brush.lst instances near focus point / active camera
+    // (For full-map streaming on non-login levels, rawBrushScene + rawObjectsScene + levelInfo are also returned.)
     const worldProps = [];
-    const brushScene = await this.loadBrushScene(`${levelPrefix}/brush.lst`, 1.0);
-    if (brushScene && brushScene.instances.length > 0) {
+    const levelInfo = isLoginScene ? null : await this.parseLevelDataXml(levelName);
+    const [brushScene, objectsScene] = await Promise.all([
+      this.loadBrushScene(`${levelPrefix}/brush.lst`, 1.0),
+      isLoginScene ? Promise.resolve(null) : this.loadObjectsLstScene(`${levelPrefix}/objects.lst`, levelInfo?.mapWorldSize || 3072.0)
+    ]);
+    const shouldPreloadSubset = isLoginScene;
+    if (brushScene && brushScene.instances.length > 0 && shouldPreloadSubset) {
       const focusPos = Array.isArray(options?.focusPos) && options.focusPos.length >= 3
         ? options.focusPos
         : (cameraPreset?.pos || [0, 0, 0]);
@@ -2147,6 +2644,7 @@ export class CryEngineWasmClient {
       const nearby = [];
       for (let i = 0; i < brushScene.instances.length; i++) {
         const inst = brushScene.instances[i];
+        if (!isLoginScene && inst.isCollisionOnly) continue;
         const geomPath = String(brushScene.geoms[inst.geomIndex] || '').replace(/\\/g, '/').toLowerCase();
         if (!geomPath) continue;
         if (!isLoginScene && /collision_wall|walk_obstacle|occluder/i.test(geomPath)) continue;
@@ -2303,6 +2801,9 @@ export class CryEngineWasmClient {
 
     return {
       levelName,
+      levelInfo,
+      rawBrushScene: brushScene,
+      rawObjectsScene: objectsScene,
       cameraPreset,
       charSelectAnchors,
       environmentLighting,

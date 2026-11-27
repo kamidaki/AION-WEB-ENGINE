@@ -25,6 +25,18 @@
     <!-- CryEngine Authentic XML UI Layer (UI_Login.xml / L10N / Skinned DDS Atlas) -->
     <div id="cry-ui-root" class="cry-ui-root" style="display: none;"></div>
 
+    <!-- External Web Port Technical Telemetry Overlay (F3) — strictly outside AION XML UI -->
+    <div id="webport-telemetry-overlay" class="webport-telemetry-overlay" style="display: none;">
+      <div class="webport-tel-title">AION WEB PORT — DIAGNOSTIC (F3)</div>
+      <div class="webport-tel-row"><span>Backend:</span><strong id="wp-tel-backend">WebGPU</strong></div>
+      <div class="webport-tel-row"><span>Render:</span><strong id="wp-tel-fps">0 FPS</strong></div>
+      <div class="webport-tel-row"><span>Draw Calls:</span><strong id="wp-tel-draws">0</strong></div>
+      <div class="webport-tel-row"><span>Streaming:</span><strong id="wp-tel-chunks">0 chunks</strong></div>
+      <div class="webport-tel-row"><span>Culling:</span><strong id="wp-tel-culling">-</strong></div>
+      <div class="webport-tel-row"><span>Coords:</span><strong id="wp-tel-coords">0, 0, 0</strong></div>
+      <button id="btn-toggle-freecam" type="button" class="webport-tel-btn">Free Cam: OFF (F4)</button>
+    </div>
+
     <!-- Bottom Left HUD Layer: Standalone Naked Icons (Requirement 1.1 & 1.4) -->
     <!-- Positioned directly on the game interface, no card, no background, no border, no container box -->
     <div id="corner-controls-bar" class="corner-controls-bar">

@@ -13,6 +13,7 @@ struct TerrainMeshBuffer {
   uint32_t indexCount = 0;
   std::vector<float> interleavedVerts; // [px, py, pz, nx, ny, nz, u, v]
   std::vector<uint32_t> indices;
+  std::vector<uint8_t> surfaceIds; // H32 byte2 & 0x1F surface type index per vertex
 };
 
 bool BuildTerrainFromH32(
@@ -32,6 +33,17 @@ bool BuildTerrainRegionFromH32(
   float centerCryX,
   float centerCryY,
   float regionSpan,
+  TerrainMeshBuffer& out);
+
+bool BuildTerrainTileFromH32(
+  const uint8_t* h32Bytes,
+  size_t len,
+  uint32_t tileVerts,
+  float mapWorldSize,
+  float heightScale,
+  float minCryX,
+  float minCryY,
+  float tileSpan,
   TerrainMeshBuffer& out);
 
 } // namespace aion_wasm

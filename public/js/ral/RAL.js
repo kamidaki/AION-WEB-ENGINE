@@ -175,20 +175,28 @@ export class IRenderBackend {
     throw new Error('createRawTexture() called without initialized WebGPU device or WebGL2 context');
   }
 
-  updateLiveTexture(image) {
-    return this.createTexture(image);
-  }
-
   deleteTexture(texture) {
     // Default no-op for backends without explicit texture disposal
+  }
+
+  deleteBuffer(_bufferOrMesh) {
+    // Default no-op for backends without explicit buffer disposal
   }
 
   beginFrame(clearColor, depth) {
     throw new Error('beginFrame() not implemented');
   }
 
-  drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture) {
+  drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture, _submeshRange = null) {
     throw new Error('drawIndexed() not implemented');
+  }
+
+  drawMeshInstanced(mesh, instanceMatrices, instanceCount, viewProjMatrix, lighting, texture, submeshRange = null) {
+    const count = Math.max(0, instanceCount | 0);
+    for (let i = 0; i < count; i++) {
+      const slice = instanceMatrices.subarray(i * 16, (i + 1) * 16);
+      this.drawIndexed(mesh, slice, viewProjMatrix, lighting, texture, submeshRange);
+    }
   }
 
   endFrame() {

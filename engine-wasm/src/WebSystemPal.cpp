@@ -189,6 +189,47 @@ void CWebCryPak::ClearAllPaks() {
   m_lookupByBasename.clear();
   m_flatEntries.clear();
   m_archives.clear();
+  m_cachedDecompressedBytes = 0;
+  m_cacheFifo.clear();
+}
+
+bool CWebCryPak::IsPinnedCachePath(const std::string& lowerPath) {
+  auto endsWith = [&](const char* ext, size_t extLen) -> bool {
+    return lowerPath.size() >= extLen &&
+           lowerPath.compare(lowerPath.size() - extLen, extLen, ext) == 0;
+  };
+  return endsWith(".h32", 4) || endsWith(".lst", 4) || endsWith(".ttf", 4) || endsWith(".ogg", 4);
+}
+
+void CWebCryPak::StoreDecodedInArchive(size_t archiveIdx, const std::string& lowerPath, std::vector<uint8_t> decoded) {
+  if (archiveIdx >= m_archives.size()) return;
+  auto& arc = m_archives[archiveIdx];
+  auto prevIt = arc->cachedDecompressed.find(lowerPath);
+  if (prevIt != arc->cachedDecompressed.end()) {
+    const size_t prevSz = prevIt->second.size();
+    m_cachedDecompressedBytes = (m_cachedDecompressedBytes >= prevSz) ? (m_cachedDecompressedBytes - prevSz) : 0;
+  }
+  m_cachedDecompressedBytes += decoded.size();
+  arc->cachedDecompressed[lowerPath] = std::move(decoded);
+
+  if (!IsPinnedCachePath(lowerPath)) {
+    m_cacheFifo.emplace_back(archiveIdx, lowerPath);
+  }
+
+  constexpr size_t kMaxCachedBytes = 48u * 1024u * 1024u;
+  while (m_cachedDecompressedBytes > kMaxCachedBytes && !m_cacheFifo.empty()) {
+    const auto oldest = std::move(m_cacheFifo.front());
+    m_cacheFifo.pop_front();
+    if (oldest.first < m_archives.size()) {
+      auto& oldCache = m_archives[oldest.first]->cachedDecompressed;
+      auto itOld = oldCache.find(oldest.second);
+      if (itOld != oldCache.end()) {
+        const size_t sz = itOld->second.size();
+        m_cachedDecompressedBytes = (m_cachedDecompressedBytes >= sz) ? (m_cachedDecompressedBytes - sz) : 0;
+        oldCache.erase(itOld);
+      }
+    }
+  }
 }
 
 void CWebCryPak::IndexEntryWithPriority(size_t flatIdx) {
@@ -373,16 +414,20 @@ bool CWebCryPak::RegisterLooseFile(const char* virtualPath, const uint8_t* data,
   return true;
 }
 
+bool CWebCryPak::IsEntryLayerCached(const MountedPakEntry& entry) const {
+  if (entry.archiveIndex >= m_archives.size()) return false;
+  const auto& arc = m_archives[entry.archiveIndex];
+  if (!arc->isStreamBacked && !arc->rawBytes.empty()) return true;
+  return arc->cachedDecompressed.find(entry.lowerPath) != arc->cachedDecompressed.end();
+}
+
 bool CWebCryPak::IsEntryCached(const char* virtualPath) const {
   const std::string norm = NormalizePath(virtualPath);
   if (norm.empty()) return false;
   if (m_looseFiles.find(norm) != m_looseFiles.end()) return true;
   MountedPakEntry entry;
   if (!GetEntryMeta(virtualPath, entry)) return false;
-  if (entry.archiveIndex >= m_archives.size()) return false;
-  const auto& arc = m_archives[entry.archiveIndex];
-  if (!arc->isStreamBacked && !arc->rawBytes.empty()) return true;
-  return arc->cachedDecompressed.find(entry.lowerPath) != arc->cachedDecompressed.end();
+  return IsEntryLayerCached(entry);
 }
 
 bool CWebCryPak::GetEntryMeta(const char* virtualPath, MountedPakEntry& outEntry) const {
@@ -397,6 +442,51 @@ bool CWebCryPak::GetEntryMeta(const char* virtualPath, MountedPakEntry& outEntry
   }
   outEntry = m_flatEntries[it->second];
   return true;
+}
+
+size_t CWebCryPak::GetEntryLayers(const char* virtualPath, std::vector<MountedPakEntry>& outLayers) const {
+  outLayers.clear();
+  const std::string norm = NormalizePath(virtualPath);
+  if (norm.empty()) return 0;
+
+  std::unordered_map<size_t, size_t> idxByArchive;
+  for (size_t i = 0; i < m_flatEntries.size(); ++i) {
+    const auto& e = m_flatEntries[i];
+    if (e.boundPath == norm || e.lowerPath == norm) {
+      if (idxByArchive.find(e.archiveIndex) == idxByArchive.end()) {
+        idxByArchive[e.archiveIndex] = i;
+        outLayers.push_back(e);
+      }
+    }
+  }
+  if (outLayers.empty()) {
+    const size_t slashPos = norm.find_last_of('/');
+    const std::string base = (slashPos == std::string::npos) ? norm : norm.substr(slashPos + 1);
+    for (size_t i = 0; i < m_flatEntries.size(); ++i) {
+      const auto& e = m_flatEntries[i];
+      const size_t s = e.lowerPath.find_last_of('/');
+      const std::string eb = (s == std::string::npos) ? e.lowerPath : e.lowerPath.substr(s + 1);
+      if (eb == base && idxByArchive.find(e.archiveIndex) == idxByArchive.end()) {
+        idxByArchive[e.archiveIndex] = i;
+        outLayers.push_back(e);
+      }
+    }
+  }
+  std::sort(outLayers.begin(), outLayers.end(), [](const MountedPakEntry& a, const MountedPakEntry& b) {
+    if (a.priority != b.priority) return a.priority < b.priority;
+    return a.archiveIndex < b.archiveIndex;
+  });
+  bool hasL10nLayer = false;
+  for (const auto& e : outLayers) {
+    if (e.priority >= 60) { hasL10nLayer = true; break; }
+  }
+  if (hasL10nLayer) {
+    outLayers.erase(
+      std::remove_if(outLayers.begin(), outLayers.end(), [](const MountedPakEntry& e) { return e.priority < 50; }),
+      outLayers.end()
+    );
+  }
+  return outLayers.size();
 }
 
 bool CWebCryPak::InflateZipPayload(
@@ -461,6 +551,31 @@ bool CWebCryPak::InflateZipPayload(
   return true;
 }
 
+bool CWebCryPak::CacheEntryLayerFromLocalSlice(const char* virtualPath, size_t layerIdx, const uint8_t* sliceData, size_t sliceSize) {
+  std::vector<MountedPakEntry> layers;
+  if (GetEntryLayers(virtualPath, layers) == 0 || layerIdx >= layers.size()) return false;
+  const MountedPakEntry& entry = layers[layerIdx];
+  if (entry.archiveIndex >= m_archives.size()) return false;
+  if (!sliceData || sliceSize < sizeof(ZipFile::LocalFileHeader)) return false;
+
+  ZipFile::LocalFileHeader lfh{};
+  std::memcpy(&lfh, sliceData, sizeof(ZipFile::LocalFileHeader));
+  if (lfh.lSignature != ZipFile::LocalFileHeader::SIGNATURE && lfh.lSignature != kAionLocalSig) {
+    return false;
+  }
+  const size_t dataOff = sizeof(ZipFile::LocalFileHeader) + lfh.nFileNameLength + lfh.nExtraFieldLength;
+  if (dataOff + entry.compressedSize > sliceSize) return false;
+
+  std::vector<uint8_t> decoded;
+  const bool isAion = entry.isAionMagic || (lfh.lSignature == kAionLocalSig);
+  if (!InflateZipPayload(sliceData + dataOff, entry.compressedSize, entry.uncompressedSize, entry.method, isAion, decoded)) {
+    return false;
+  }
+
+  StoreDecodedInArchive(entry.archiveIndex, entry.lowerPath, std::move(decoded));
+  return true;
+}
+
 bool CWebCryPak::CacheEntryFromLocalSlice(const char* virtualPath, const uint8_t* sliceData, size_t sliceSize) {
   MountedPakEntry entry;
   if (!GetEntryMeta(virtualPath, entry)) return false;
@@ -481,8 +596,54 @@ bool CWebCryPak::CacheEntryFromLocalSlice(const char* virtualPath, const uint8_t
     return false;
   }
 
-  m_archives[entry.archiveIndex]->cachedDecompressed[entry.lowerPath] = std::move(decoded);
+  StoreDecodedInArchive(entry.archiveIndex, entry.lowerPath, std::move(decoded));
   return true;
+}
+
+bool CWebCryPak::EvictCachedEntry(const char* virtualPath) {
+  std::vector<MountedPakEntry> layers;
+  if (GetEntryLayers(virtualPath, layers) == 0) return false;
+  bool anyEvicted = false;
+  for (const auto& entry : layers) {
+    if (entry.archiveIndex >= m_archives.size()) continue;
+    auto& cache = m_archives[entry.archiveIndex]->cachedDecompressed;
+    auto it = cache.find(entry.lowerPath);
+    if (it != cache.end()) {
+      const size_t sz = it->second.size();
+      m_cachedDecompressedBytes = (m_cachedDecompressedBytes >= sz) ? (m_cachedDecompressedBytes - sz) : 0;
+      cache.erase(it);
+      anyEvicted = true;
+    }
+  }
+  return anyEvicted;
+}
+
+bool CWebCryPak::ReadAllEntryLayers(const char* virtualPath, std::vector<std::vector<uint8_t>>& outBuffers) {
+  outBuffers.clear();
+  const std::string norm = NormalizePath(virtualPath);
+  if (norm.empty()) return false;
+
+  std::vector<MountedPakEntry> layers;
+  GetEntryLayers(virtualPath, layers);
+  for (const auto& entry : layers) {
+    std::vector<uint8_t> buf;
+    if (DecompressEntry(entry, buf) && !buf.empty()) {
+      outBuffers.push_back(std::move(buf));
+    }
+  }
+
+  auto looseIt = m_looseFiles.find(norm);
+  if (looseIt != m_looseFiles.end() && !looseIt->second.empty()) {
+    outBuffers.push_back(looseIt->second);
+  } else {
+    const size_t slashPos = norm.find_last_of('/');
+    const std::string base = (slashPos == std::string::npos) ? norm : norm.substr(slashPos + 1);
+    auto looseBase = m_looseFiles.find(base);
+    if (looseBase != m_looseFiles.end() && !looseBase->second.empty()) {
+      outBuffers.push_back(looseBase->second);
+    }
+  }
+  return !outBuffers.empty();
 }
 
 int CWebCryPak::GetTotalEntryCount() const {

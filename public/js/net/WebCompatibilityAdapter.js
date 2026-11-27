@@ -136,24 +136,36 @@ export function sanitizeGameServerIp(rawIp, fallbackHost = '127.0.0.1') {
 export function selectGameServerEntry(servers, serverId, {
   fallbackHost = '127.0.0.1',
   gameHostOverride = null,
-  gamePortOverride = null
+  gamePortOverride = null,
+  forcePortOverride = false
 } = {}) {
   const list = Array.isArray(servers) ? servers : [];
+  if (list.length === 0) {
+    throw new Error('SERVER_LIST_EMPTY: LoginServer did not provide any GameServer entries');
+  }
   const wantedId = Number(serverId);
-  const matched = list.find((s) => Number(s?.id) === wantedId)
-    || list[0]
-    || { id: wantedId || 1, ip: fallbackHost, port: 7777 };
+  const matched = list.find((s) => Number(s?.id) === wantedId);
+  if (!matched) {
+    throw new Error(`SERVER_NOT_FOUND: Selected GameServer id=${serverId} not found in LoginServer list`);
+  }
 
   const host = gameHostOverride
     ? resolveEndpointHost(gameHostOverride, { configuredHost: fallbackHost })
     : sanitizeGameServerIp(matched.ip, fallbackHost);
-  const rawPort = Number(gamePortOverride || matched.port || 7777);
-  const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 7777;
+  const serverPort = Number(matched.port);
+  const overridePort = Number(gamePortOverride);
+  // Authoritative LoginServer SM_SERVER_LIST port takes priority unless explicitly forced or server port is absent.
+  const chosenPort = (forcePortOverride && Number.isInteger(overridePort) && overridePort >= 1 && overridePort <= 65535)
+    ? overridePort
+    : (Number.isInteger(serverPort) && serverPort >= 1 && serverPort <= 65535 ? serverPort : overridePort);
+  if (!Number.isInteger(chosenPort) || chosenPort < 1 || chosenPort > 65535) {
+    throw new Error(`SERVER_INVALID_PORT: GameServer id=${matched.id} has no valid TCP port (${matched.port})`);
+  }
 
   return {
-    id: Number(matched.id || wantedId || 1),
+    id: Number(matched.id),
     host,
-    port,
+    port: chosenPort,
     online: matched.online !== false,
     charCount: Number(matched.charCount || 0),
     curPlayers: Number(matched.curPlayers || 0),
@@ -300,7 +312,7 @@ export class WebCompatibilityAdapter {
       ...srv,
       id: Number(srv?.id || 0),
       ip: sanitizeGameServerIp(srv?.ip, effectiveFallback),
-      port: Number(srv?.port || 7777)
+      port: Number(srv?.port || 0)
     }));
   }
 
