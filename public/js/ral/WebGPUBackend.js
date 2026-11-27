@@ -12,7 +12,7 @@ struct Uniforms {
   sunDir: vec4<f32>,          // xyz: sunDir, w: ignoreFog
   sunColor: vec4<f32>,        // rgb: sunColor, w: opacity
   ambientColor: vec4<f32>,    // rgb: ambientColor, w: alphaTest
-  fogColor: vec4<f32>,
+  fogColor: vec4<f32>,        // rgb: fogColor, w: terrain detail (0 = off, else projAxis*100 + detailScaleU)
   params: vec4<f32>,          // x: fogDensity, y: hasTexture, z: specularStrength, w: shininess
   cameraPos: vec4<f32>,       // xyz: cameraPos, w: gamma
   materialParams: vec4<f32>,  // x: normalStrength, y: specularMapGain, z: emissiveStrength, w: unlitMode
@@ -99,7 +99,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let geoN = normalize(cross(dPdx, dPdy));
   var N = normalize(mix(baseN, geoN, 0.08));
 
-  let texColor = select(
+  let rawColor = select(
     vec4<f32>(0.78, 0.75, 0.68, 1.0),
     textureSample(t_diffuse, s_sampler, sampleUv),
     u.params.y > 0.5
@@ -107,6 +107,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let normSample = textureSample(t_normal, s_sampler, sampleUv).xyz;
   let specSample = textureSample(t_specular, s_sampler, sampleUv).rgb;
   let illumSample = textureSample(t_emissive, s_sampler, sampleUv).rgb;
+
+  // Terrain detail layer (AION leveldata.xml SurfaceType): the detail texture rides in the emissive slot,
+  // tiled in world space along its projection axis and modulating the low-res cover map, faded out with distance.
+  // Web space: x = CryX, y = CryZ (up), z = -CryY.
+  let terrainEnc = u.fogColor.w;
+  let tAxis = floor(terrainEnc / 100.0);
+  let tScaleU = terrainEnc - tAxis * 100.0;
+  let tScaleV = u.materialParams.z;
+  var detUV = vec2<f32>(in.worldPos.x * tScaleU, -in.worldPos.z * tScaleV);           // ProjAxis Z (top-down)
+  if (tAxis > 1.5) {
+    detUV = vec2<f32>(in.worldPos.x * tScaleU, -in.worldPos.y * tScaleV);             // ProjAxis Y (CryXZ plane)
+  } else if (tAxis > 0.5) {
+    detUV = vec2<f32>(-in.worldPos.z * tScaleU, -in.worldPos.y * tScaleV);            // ProjAxis X (CryYZ plane)
+  }
+  let detSample = textureSample(t_emissive, s_sampler, detUV).rgb;
+  let detFade = 1.0 - smoothstep(35.0, 140.0, length(in.worldPos - u.cameraPos.xyz));
+  let detMod = mix(vec3<f32>(1.0), detSample * 2.0, detFade);
+  let texColor = select(rawColor, vec4<f32>(rawColor.rgb * detMod, rawColor.a), terrainEnc > 0.0);
 
   let outAlpha = clamp(texColor.a * u.sunColor.w, 0.0, 1.0);
   if (u.ambientColor.w > 0.0 && outAlpha < u.ambientColor.w) {
@@ -671,17 +689,21 @@ export class WebGPUBackend extends IRenderBackend {
     uData[44] = lighting.fogColor[0];
     uData[45] = lighting.fogColor[1];
     uData[46] = lighting.fogColor[2];
-    uData[47] = 1.0;
 
     const isMatBundle = Boolean(
       texture &&
       typeof texture === 'object' &&
-      ('diffuse' in texture || 'normal' in texture || 'specular' in texture || 'emissive' in texture)
+      ('diffuse' in texture || 'normal' in texture || 'specular' in texture || 'emissive' in texture || 'detail' in texture)
     );
+    // Terrain detail bundle: { diffuse: cover, detail: tex, detailParams: [scaleU, scaleV, projAxis] }
+    const detailTex = isMatBundle ? (texture.detail || null) : null;
+    const detailParams = detailTex ? (texture.detailParams || [0.15, 0.15, 0]) : null;
+    uData[47] = detailParams ? (Math.round(detailParams[2] || 0) * 100 + Math.min(99, Math.max(1e-4, detailParams[0]))) : 0.0;
+
     const diffuseTex = isMatBundle ? (texture.diffuse || null) : texture;
     const normalTex = isMatBundle ? (texture.normal || null) : null;
     const specularTex = isMatBundle ? (texture.specular || null) : null;
-    const emissiveTex = isMatBundle ? (texture.emissive || null) : null;
+    const emissiveTex = detailTex || (isMatBundle ? (texture.emissive || null) : null);
 
     uData[48] = lighting.fogDensity;
     uData[49] = diffuseTex ? 1.0 : 0.0;
@@ -696,19 +718,21 @@ export class WebGPUBackend extends IRenderBackend {
 
     uData[56] = (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85;
     uData[57] = (isMatBundle && Number.isFinite(texture.specularGain)) ? texture.specularGain : 1.8;
-    uData[58] = (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : (lighting.emissiveStrength ?? 0.85);
+    uData[58] = detailParams
+      ? (detailParams[1] || detailParams[0])
+      : ((isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : (lighting.emissiveStrength ?? 0.85));
     uData[59] = Number(lighting.unlitMode || 0.0);
 
     uData[60] = normalTex ? 1.0 : 0.0;
     uData[61] = specularTex ? 1.0 : 0.0;
-    uData[62] = emissiveTex ? 1.0 : 0.0;
+    uData[62] = (emissiveTex && !detailTex) ? 1.0 : 0.0;
     uData[63] = Number.isFinite(lighting.diffuseGain) ? lighting.diffuseGain : 1.0;
 
     const variant = this.shaderVariantManager.getOrCreateVariant({
       shaderName: lighting.shaderName || texture?.shaderName || 'Illum',
       hasNormalMap: Boolean(normalTex),
       hasSpecularMap: Boolean(specularTex),
-      hasEmissiveMap: Boolean(emissiveTex),
+      hasEmissiveMap: Boolean(emissiveTex && !detailTex),
       unlitMode: Number(lighting.unlitMode || 0.0),
       alphaTest: Number(lighting.alphaTest || 0.0),
       transparent: lighting.depthWrite === false || Boolean(lighting.additive)

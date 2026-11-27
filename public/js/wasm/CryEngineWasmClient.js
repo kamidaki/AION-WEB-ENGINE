@@ -921,7 +921,10 @@ export class CryEngineWasmClient {
           detailScaleX: Number(sa.DetailScaleX) || 1,
           detailScaleY: Number(sa.DetailScaleY) || 1,
           offsetU: Number(sa.Offset_U) || 0,
-          offsetV: Number(sa.Offset_V) || 0
+          offsetV: Number(sa.Offset_V) || 0,
+          // CryEngine detail projection: Z = top-down (0), X (1), Y (2) for cliff/vertical layers
+          projAxis: ({ Z: 0, X: 1, Y: 2 })[String(sa.ProjAxis || '').trim().toUpperCase()] ??
+            ({ 2: 0, 0: 1, 1: 2 })[String(sa.ProjectAxis ?? '').trim()] ?? 0
         });
       }
     }

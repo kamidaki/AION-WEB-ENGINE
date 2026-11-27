@@ -63,6 +63,10 @@ export class WorldStreamingManager {
       } catch {}
     }
 
+    // Per-SurfaceType detail layers (leveldata.xml); filled asynchronously, tiles fall back to cover-only until ready.
+    this._detailBundles = null;
+    this._detailLoadPromise = this._loadDetailTextures().catch(() => {});
+
     this._partitionStaticInstances(options.brushScene || null, options.objectsScene || null);
     this._initWaterPlane();
     this._h32Ready = Boolean(
@@ -179,9 +183,13 @@ export class WorldStreamingManager {
   _initCoarseBackdrop() {
     if (!this.wasm?.buildTerrainRegionFromH32FromPak || !this.h32Path || !this.backend?.createBuffer) return;
     try {
+      // Grid cells must align with the 128m detail chunks so the backdrop can be cut out exactly where
+      // detail tiles exist: (mapWorldSize / 32m) + 1 vertices per side (97 for a 3072m map).
+      const coarseCell = this.chunkSize / 4;
+      const coarseVerts = Math.max(2, Math.round(this.mapWorldSize / coarseCell) + 1);
       const mesh = this.wasm.buildTerrainRegionFromH32FromPak(
         this.h32Path,
-        129,
+        coarseVerts,
         this.mapWorldSize,
         0.03125,
         this.mapWorldSize * 0.5,
@@ -191,6 +199,19 @@ export class WorldStreamingManager {
       if (mesh?.vertices && mesh?.indices) {
         const verts = mesh.vertices.slice();
         for (let i = 1; i < verts.length; i += 8) verts[i] -= 0.45; // Avoid Z-fighting beneath detailed 128m tiles
+        // Chunk key of every coarse triangle (by centroid) so loaded detail tiles can hide it.
+        const triCount = Math.floor(mesh.indices.length / 3);
+        const triChunkKeys = new Array(triCount);
+        const v = mesh.vertices, idx = mesh.indices;
+        for (let t = 0; t < triCount; t++) {
+          const a = idx[t * 3] * 8, b = idx[t * 3 + 1] * 8, c = idx[t * 3 + 2] * 8;
+          const cxw = (v[a] + v[b] + v[c]) / 3;
+          const czw = (v[a + 2] + v[b + 2] + v[c + 2]) / 3;
+          triChunkKeys[t] = `${Math.floor(cxw / this.chunkSize)},${Math.floor(czw / this.chunkSize)}`;
+        }
+        this._coarseTriChunkKeys = triChunkKeys;
+        this._coarseAllIndices = mesh.indices;
+        this._coarseBuiltForVersion = -1;
         this.coarseTerrain = {
           mesh,
           modelMatrix: Mat4.create(),
@@ -204,6 +225,93 @@ export class WorldStreamingManager {
         };
       }
     } catch {}
+  }
+
+  /**
+   * Loads each SurfaceType's DetailTexture and builds draw bundles indexed by terrain surface id
+   * (the per-vertex id from land_map.h32 indexes leveldata.xml <SurfaceTypes> in order).
+   * AION detail textures are fully colored; only their luminance pattern is kept (normalized to mean 0.5)
+   * so the shader's cover * detail * 2 keeps the cover map's color and brightness at every distance.
+   */
+  async _loadDetailTextures() {
+    const types = Array.isArray(this.levelInfo?.surfaceTypes) ? this.levelInfo.surfaceTypes : [];
+    if (!types.length || !this.wasm?.loadDdsFromPakAsync || !this.backend?.createRawTexture) return;
+    const paths = [...new Set(types.map((t) => t.detailTexture).filter(Boolean))];
+    try { await this.wasm.locateAndMountMissingPaks?.(paths); } catch {}
+    const byLower = new Map((this.wasm.listEntries?.('.dds') || []).map((e) => [e.toLowerCase(), e]));
+
+    const texByPath = new Map();
+    for (const p of paths) {
+      const entry = byLower.get(p);
+      if (!entry) continue;
+      try {
+        const desc = await this.wasm.loadDdsFromPakAsync(entry);
+        if (!desc?.rgbaData || !desc.width || !desc.height) continue;
+        const rgbaData = WorldStreamingManager.normalizeDetailRgba(desc.rgbaData, desc.width * desc.height);
+        texByPath.set(p, this.backend.createRawTexture({ width: desc.width, height: desc.height, rgbaData, generateMips: true }));
+      } catch {}
+    }
+    if (this._disposed) return;
+    this._detailBundles = types.map((t) => {
+      const tex = texByPath.get(t.detailTexture);
+      if (!tex) return null;
+      return {
+        diffuse: this.terrainTextureGpu || null,
+        detail: tex,
+        detailParams: [Number(t.detailScaleX) || 0.15, Number(t.detailScaleY) || Number(t.detailScaleX) || 0.15, Number(t.projAxis) || 0]
+      };
+    });
+    this.stats.detailLayers = texByPath.size;
+  }
+
+  static normalizeDetailRgba(rgba, pixelCount) {
+    let sum = 0;
+    for (let i = 0; i < pixelCount; i++) {
+      const o = i * 4;
+      sum += rgba[o] * 0.299 + rgba[o + 1] * 0.587 + rgba[o + 2] * 0.114;
+    }
+    const mean = Math.max(8, sum / Math.max(1, pixelCount));
+    const k = 128 / mean;
+    const out = new Uint8Array(pixelCount * 4);
+    for (let i = 0; i < pixelCount; i++) {
+      const o = i * 4;
+      const l = Math.min(255, Math.round((rgba[o] * 0.299 + rgba[o + 1] * 0.587 + rgba[o + 2] * 0.114) * k));
+      out[o] = l; out[o + 1] = l; out[o + 2] = l; out[o + 3] = 255;
+    }
+    return out;
+  }
+
+  /** Reorders tile indices so triangles of the same surface type are contiguous; returns draw ranges. */
+  static groupTrianglesBySurface(indices, surfaceIds) {
+    const triCount = Math.floor(indices.length / 3);
+    if (!surfaceIds || surfaceIds.length === 0 || triCount === 0) {
+      return { indices, ranges: [{ surfaceId: -1, firstIndex: 0, indexCount: indices.length }] };
+    }
+    const triSurface = new Uint8Array(triCount);
+    const counts = new Uint32Array(256);
+    for (let t = 0; t < triCount; t++) {
+      const a = surfaceIds[indices[t * 3]], b = surfaceIds[indices[t * 3 + 1]], c = surfaceIds[indices[t * 3 + 2]];
+      const s = (a === b || a === c) ? a : (b === c ? b : a);
+      triSurface[t] = s;
+      counts[s]++;
+    }
+    const offsets = new Uint32Array(256);
+    const ranges = [];
+    let acc = 0;
+    for (let s = 0; s < 256; s++) {
+      if (!counts[s]) continue;
+      offsets[s] = acc;
+      ranges.push({ surfaceId: s, firstIndex: acc * 3, indexCount: counts[s] * 3 });
+      acc += counts[s];
+    }
+    const out = new Uint32Array(triCount * 3);
+    for (let t = 0; t < triCount; t++) {
+      const dst = offsets[triSurface[t]]++ * 3;
+      out[dst] = indices[t * 3];
+      out[dst + 1] = indices[t * 3 + 1];
+      out[dst + 2] = indices[t * 3 + 2];
+    }
+    return { indices: out, ranges };
   }
 
   _initWaterPlane() {
@@ -290,18 +398,20 @@ export class WorldStreamingManager {
       if (v[i] < minY) minY = v[i];
       if (v[i] > maxY) maxY = v[i];
     }
+    const grouped = WorldStreamingManager.groupTrianglesBySurface(mesh.indices, mesh.surfaceIds);
     return {
       key: `${cx},${cz}`,
       cx,
       cz,
       mesh,
+      surfaceRanges: grouped.ranges,
       bounds: [minCryX, minY, -(minCryY + s), minCryX + s, maxY, -minCryY],
       gpuMesh: {
         vertexCount: mesh.vertexCount,
         indexCount: mesh.indexCount,
         indexType: 32,
         gpuVertexBuffer: this.backend.createBuffer('vertex', mesh.vertices, 'static'),
-        gpuIndexBuffer: this.backend.createBuffer('index', mesh.indices, 'static')
+        gpuIndexBuffer: this.backend.createBuffer('index', grouped.indices, 'static')
       }
     };
   }
@@ -604,6 +714,7 @@ export class WorldStreamingManager {
           if (distCheb > this.evictRadiusChunks) {
             this.backend?.deleteBuffer?.(tile.gpuMesh);
             this.terrainTiles.delete(key);
+            this._terrainTilesVersion = (this._terrainTilesVersion || 0) + 1;
           }
         }
       }
@@ -624,7 +735,10 @@ export class WorldStreamingManager {
       if (task.kind === 'tile') {
         if (this._activeChunkKeys.has(task.key) && !this.terrainTiles.has(task.key)) {
           const built = this._buildSingleTerrainTile(task.cx, task.cz);
-          if (built) this.terrainTiles.set(task.key, built);
+          if (built) {
+            this.terrainTiles.set(task.key, built);
+            this._terrainTilesVersion = (this._terrainTilesVersion || 0) + 1;
+          }
         }
       } else if (task.kind === 'cgf') {
         this._uploadReadyGeom(task.geomPath);
@@ -652,6 +766,38 @@ export class WorldStreamingManager {
     return undefined;
   }
 
+  // The coarse 32m backdrop interpolates over valleys, river beds and banks, so where a detail tile
+  // exists it can sit meters above the real ground and hide props. Rebuild its index buffer without
+  // the triangles of chunks that currently have a detail tile, whenever that set changes.
+  _refreshCoarseCutout() {
+    const coarse = this.coarseTerrain;
+    if (!coarse?.gpuMesh || !this._coarseTriChunkKeys || !this.backend?.createBuffer) return;
+    const version = this._terrainTilesVersion || 0;
+    if (this._coarseBuiltForVersion === version) return;
+    this._coarseBuiltForVersion = version;
+
+    const all = this._coarseAllIndices;
+    const keys = this._coarseTriChunkKeys;
+    const kept = new Uint32Array(all.length);
+    let n = 0;
+    for (let t = 0; t < keys.length; t++) {
+      if (this.terrainTiles.has(keys[t])) continue;
+      kept[n++] = all[t * 3];
+      kept[n++] = all[t * 3 + 1];
+      kept[n++] = all[t * 3 + 2];
+    }
+
+    // Free the buffer replaced last time (not the one just used this frame) to stay safe with in-flight GPU work.
+    if (this._coarseRetiredIndexBuffer) {
+      this.backend.deleteBuffer?.(this._coarseRetiredIndexBuffer);
+    }
+    this._coarseRetiredIndexBuffer = coarse.gpuMesh.gpuIndexBuffer;
+    coarse.gpuMesh.indexCount = n;
+    coarse.gpuMesh.gpuIndexBuffer = n > 0
+      ? this.backend.createBuffer('index', n === kept.length ? kept : kept.slice(0, n), 'static')
+      : null;
+  }
+
   render(backend, viewProjMatrix, lighting, culler) {
     if (!backend || !viewProjMatrix) return 0;
     let drawCalls = 0;
@@ -660,8 +806,9 @@ export class WorldStreamingManager {
       culler.beginFrame(viewProjMatrix, lighting?.cameraPos || [0, 0, 0]);
     }
 
-    // 1. Coarse terrain backdrop (for distant mountain silhouette)
-    if (this.coarseTerrain?.gpuMesh) {
+    // 1. Coarse terrain backdrop (for distant mountain silhouette), cut out under loaded detail tiles
+    this._refreshCoarseCutout();
+    if (this.coarseTerrain?.gpuMesh && this.coarseTerrain.gpuMesh.indexCount > 0) {
       backend.drawIndexed(
         this.coarseTerrain.gpuMesh,
         this.coarseTerrain.modelMatrix,
@@ -696,25 +843,33 @@ export class WorldStreamingManager {
     }
     visibleTiles.sort((a, b) => a._distSq - b._distSq);
 
+    const tileLighting = {
+      ...lighting,
+      specularStrength: 0.08,
+      shininess: 16.0,
+      unlitMode: 0.0,
+      depthWrite: true,
+      alphaTest: 0.0,
+      opacity: 1.0,
+      twoSided: false
+    };
+    const detailBundles = this._detailBundles;
     for (let i = 0; i < visibleTiles.length; i++) {
       const tile = visibleTiles[i];
-      backend.drawIndexed(
-        tile.gpuMesh,
-        Mat4.identity(tile.modelMatrix || (tile.modelMatrix = Mat4.create())),
-        viewProjMatrix,
-        {
-          ...lighting,
-          specularStrength: 0.08,
-          shininess: 16.0,
-          unlitMode: 0.0,
-          depthWrite: true,
-          alphaTest: 0.0,
-          opacity: 1.0,
-          twoSided: false
-        },
-        this.terrainTextureGpu || null
-      );
-      drawCalls++;
+      const tileMatrix = Mat4.identity(tile.modelMatrix || (tile.modelMatrix = Mat4.create()));
+      const ranges = tile.surfaceRanges;
+      // Distant tiles show no detail (it fades out by 140m), so draw them in one call with the cover map only.
+      if (detailBundles && ranges && ranges.length > 0 && tile._distSq <= 256 * 256) {
+        for (let r = 0; r < ranges.length; r++) {
+          const range = ranges[r];
+          const bundle = detailBundles[range.surfaceId] || this.terrainTextureGpu || null;
+          backend.drawIndexed(tile.gpuMesh, tileMatrix, viewProjMatrix, tileLighting, bundle, range);
+          drawCalls++;
+        }
+      } else {
+        backend.drawIndexed(tile.gpuMesh, tileMatrix, viewProjMatrix, tileLighting, this.terrainTextureGpu || null);
+        drawCalls++;
+      }
       if (culler && tile._distSq <= 384 * 384) {
         const b = tile.bounds;
         if ((Number(camPos[1]) || 0) <= b[4] + 120) {
@@ -865,6 +1020,15 @@ export class WorldStreamingManager {
   }
 
   dispose() {
+    this._disposed = true;
+    if (this._detailBundles && this.backend?.deleteTexture) {
+      for (const b of this._detailBundles) if (b?.detail) this.backend.deleteTexture(b.detail);
+    }
+    this._detailBundles = null;
+    if (this._coarseRetiredIndexBuffer) {
+      this.backend?.deleteBuffer?.(this._coarseRetiredIndexBuffer);
+      this._coarseRetiredIndexBuffer = null;
+    }
     if (this.backend?.deleteBuffer) {
       for (const tile of this.terrainTiles.values()) {
         this.backend.deleteBuffer(tile.gpuMesh);

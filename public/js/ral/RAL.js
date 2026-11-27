@@ -8,6 +8,28 @@ export const BackendType = {
   WEBGL2: 'WebGL 2'
 };
 
+/** Full RGBA8 mip chain (level 0 = source) using a 2x2 box filter; odd edges clamp. */
+export function buildRgbaMipChain(rgba, width, height) {
+  const levels = [{ data: rgba, w: width, h: height }];
+  let src = rgba, w = width, h = height;
+  while (w > 1 || h > 1) {
+    const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1);
+    const dst = new Uint8Array(nw * nh * 4);
+    for (let y = 0; y < nh; y++) {
+      const y0 = Math.min(h - 1, y * 2), y1 = Math.min(h - 1, y * 2 + 1);
+      for (let x = 0; x < nw; x++) {
+        const x0 = Math.min(w - 1, x * 2), x1 = Math.min(w - 1, x * 2 + 1);
+        const a = (y0 * w + x0) * 4, b = (y0 * w + x1) * 4, c = (y1 * w + x0) * 4, d = (y1 * w + x1) * 4;
+        const o = (y * nw + x) * 4;
+        for (let k = 0; k < 4; k++) dst[o + k] = (src[a + k] + src[b + k] + src[c + k] + src[d + k] + 2) >> 2;
+      }
+    }
+    levels.push({ data: dst, w: nw, h: nh });
+    src = dst; w = nw; h = nh;
+  }
+  return levels;
+}
+
 export class IRenderBackend {
   constructor(canvas) {
     this.canvas = canvas;
@@ -111,7 +133,7 @@ export class IRenderBackend {
    * Uploads raw decoded or block-compressed (BC1/BC2/BC3 / S3TC) texture bytes from
    * CryEngine WASM memory directly into WebGPU or WebGL 2 without DOM Image encoding.
    */
-  createRawTexture({ width, height, bcFormat = 0, bcBytesPerRow = 0, bcData = null, rgbaData = null, clamp = false }) {
+  createRawTexture({ width, height, bcFormat = 0, bcBytesPerRow = 0, bcData = null, rgbaData = null, clamp = false, generateMips = false }) {
     if (!width || !height) {
       throw new Error('createRawTexture() requires non-zero width and height');
     }
@@ -164,17 +186,23 @@ export class IRenderBackend {
       if (!rgbaData || rgbaData.byteLength < width * height * 4) {
         throw new Error('createRawTexture() missing RGBA8 fallback data');
       }
+      // WebGPU has no generateMipmap(); build the chain on the CPU (2x2 box filter) when asked,
+      // e.g. for tiled terrain detail textures that would otherwise shimmer at distance.
+      const mipLevels = generateMips ? buildRgbaMipChain(rgbaData, width, height) : [{ data: rgbaData, w: width, h: height }];
       const tex = this.device.createTexture({
         size: [width, height, 1],
+        mipLevelCount: mipLevels.length,
         format: 'rgba8unorm',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
       });
-      this.device.queue.writeTexture(
-        { texture: tex },
-        rgbaData,
-        { offset: 0, bytesPerRow: width * 4, rowsPerImage: height },
-        [width, height, 1]
-      );
+      mipLevels.forEach((lvl, mipLevel) => {
+        this.device.queue.writeTexture(
+          { texture: tex, mipLevel },
+          lvl.data,
+          { offset: 0, bytesPerRow: lvl.w * 4, rowsPerImage: lvl.h },
+          [lvl.w, lvl.h, 1]
+        );
+      });
       tex._clampUv = Boolean(clamp);
       tex._cachedView = tex.createView();
       this._trackTextureAlloc(tex, width * height * 4);
