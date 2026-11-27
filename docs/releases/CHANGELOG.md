@@ -3,6 +3,21 @@
 
 ## [1.2.4] — Novembro de 2026
 
+### Fase 13 — Fase 2 de Compatibilidade Nativa: Memória WASM 2 GB, Perfis Gráficos, Shaders, Animações, VFX, Loading DDS, Vídeos .bik e Keepalive
+
+- **Memória WASM 2 GB, Orçamento Inteligente e Rastreamento de GPU/VRAM (`Onda 1`):**
+  - `engine-wasm/CMakeLists.txt`, `WebSystemPal.{h,cpp}`, `CryWasmExports.cpp`: recompilação gerando `public/wasm/aion_cryengine.wasm` (`1.636.787` B) e `aion_cryengine.js` (`83.673` B) com `INITIAL_MEMORY=33554432`, `MAXIMUM_MEMORY=2147483648` (`2048 MB` / `2 GB`), `STACK_SIZE=2097152`, `ABORTING_MALLOC=0`, sem `MEMORY64`, orçamento dinâmico de cache PAK + sonda de pressão OOM.
+  - `RAL.js`, `WebGPUBackend.js`, `WebGL2Backend.js`: contabilização ao vivo de `geometryBytes`, `textureBytes`, `uniformBufferBytes`, `activeBuffers`, `activeTextures`, `loadedResources` e `unloadedResources` + descarte via `deleteBuffer`/`deleteTexture` expostos no overlay `F3`.
+- **Configs Nativas, Perfis Gráficos, Variantes de Shader, Cursor Global e Input Zero-Reflow (`Onda 1`):**
+  - `server/ClientVfsService.js` + `server/server.js`: parsers completos de `system.cfg`, `SystemOptionGraphics.cfg`, `aiongraopdeck.dat` e `sc_renew.dat` em `GET /api/vfs/client-configs`; streaming de vídeos `.bik` convertidos em `.mp4` (`ffmpeg` `libx264`/`aac` cacheado + HTTP `Range 206`) em `GET|HEAD /api/byoc/video`.
+  - `public/js/config/GraphicsProfileManager.js` & `public/js/ral/ShaderVariantManager.js`: presets `LOW`/`MEDIUM`/`HIGH`/`ULTRA`/`CUSTOM` + `PRESET_1..5` persistidos em IndexedDB/`localStorage`, invalidação por `sc_renew.dat` (`sc:13`), uniform stride de `512 B` com `uTime`, `uShaderMode` e 4 luzes pontuais em WGSL/GLSL.
+  - `CursorManager.js`, `style.css` & `AionScene.js`: cursor global `--aion-active-cursor` em toda a interface, cache de `_getCachedCanvasRect` sem reflow síncrono no `mousemove`, hover pick coalescido em `_updateSimulation` e overlay `F3` estendido.
+- **Animações Multi-Estado, VFX, Loading `.dds`, Telas UI XML & Keepalive (`Onda 2` + Ajustes E2E):**
+  - `AnimationController.js` + `CryEngineWasmClient.js`: carregador dedicado `loadSkinnedCharacterAsync` (`objects/pc/{code}/mesh/{code}.cgf` + slots e montagem automática de PAKs de textura), `switchAnimationClipAsync`, poses de criação `CLASS_CREATE_ANIM_GROUP`, transições `IDLE` <-> `RUN` e respiração sutil em entidades remotas.
+  - `VfxParticleSystem.js` + `LoadingScreenManager.js`: renderizador instanciado de `ParticleEffect` (`mission_mission0.xml`) e seleção das 4 luzes `DeferredLight` mais próximas para os shaders; artes originais `.dds` aplicadas no boot (`ci`) e transições de mapa (`loading_<level>.dds`).
+  - `CryUiRenderer.js` & `AionProtocolClient.js`: `UI_Login` sem `Sair` no DOM, `UI_ServerSelect` com duplo clique/`Enter`, `UI_Select` com última seleção persistida e `#cry-ui-char-slot-counter`, `UI_Create` passo 2 unificado para as 13 classes Classic 5.0 com player `.bik` (`Skill 1..3`) e ajuste automático para viewport `1280x800`, keepalive `CM_PING` (`25s`) em `CHAR_SELECT`/`IN_WORLD`, `returnToServerSelect()` e recuperação em socket fechado.
+  - **Validação Completa:** Suíte `npm test` aprovada (**192/192** casos em `6` suites, `0` falhas, `0` skipped, incluindo `phase2_wave1_memory_profiles_shaders_input.test.js` e `phase2_wave2_anim_vfx_loading_ui.test.js` com verificação Zero-Emoji) e duas sessões E2E ao vivo (`http://localhost:3000` -> `:2106`/`:7777`) validando WebGPU, `WASM Heap` até `2048 MB`, `.bik` HTTP `206` em `1280x800`, round-trip `Servidores -> Começar` sem reload, movimento WASD e `0` erros de console/rede.
+
 ### Fase 12 — Reorientação Arquitetural Crítica, Renderização Integral de Mapas, Zero Mock-Data e Playtest E2E
 
 - **Eliminação Definitiva de Mock-Data e Resquícios `LIVE_GAME`:**

@@ -36,6 +36,63 @@ export class IRenderBackend {
       alphaBlending: true,
       unsupportedFeatures: []
     };
+    this.resourceStats = {
+      geometryBytes: 0,
+      textureBytes: 0,
+      uniformBufferBytes: 0,
+      activeBuffers: 0,
+      activeTextures: 0,
+      loadedResources: 0,
+      unloadedResources: 0
+    };
+    this._bufferByteSizes = new WeakMap();
+    this._textureByteSizes = new WeakMap();
+  }
+
+  _trackBufferAlloc(buffer, byteLength) {
+    if (!buffer || this._bufferByteSizes.has(buffer)) return;
+    const sz = Math.max(0, Number(byteLength) || 0);
+    this._bufferByteSizes.set(buffer, sz);
+    this.resourceStats.geometryBytes += sz;
+    this.resourceStats.activeBuffers++;
+    this.resourceStats.loadedResources++;
+  }
+
+  _trackBufferFree(buffer) {
+    if (!buffer || !this._bufferByteSizes.has(buffer)) return;
+    const sz = this._bufferByteSizes.get(buffer) || 0;
+    this._bufferByteSizes.delete(buffer);
+    this.resourceStats.geometryBytes = Math.max(0, this.resourceStats.geometryBytes - sz);
+    this.resourceStats.activeBuffers = Math.max(0, this.resourceStats.activeBuffers - 1);
+    this.resourceStats.unloadedResources++;
+  }
+
+  _trackTextureAlloc(texture, byteLength) {
+    if (!texture || this._textureByteSizes.has(texture)) return;
+    const sz = Math.max(0, Number(byteLength) || 0);
+    this._textureByteSizes.set(texture, sz);
+    this.resourceStats.textureBytes += sz;
+    this.resourceStats.activeTextures++;
+    this.resourceStats.loadedResources++;
+  }
+
+  _trackTextureFree(texture) {
+    if (!texture || !this._textureByteSizes.has(texture)) return;
+    const sz = this._textureByteSizes.get(texture) || 0;
+    this._textureByteSizes.delete(texture);
+    this.resourceStats.textureBytes = Math.max(0, this.resourceStats.textureBytes - sz);
+    this.resourceStats.activeTextures = Math.max(0, this.resourceStats.activeTextures - 1);
+    this.resourceStats.unloadedResources++;
+  }
+
+  getResourceStats() {
+    return {
+      ...this.resourceStats,
+      totalVramBytes: this.resourceStats.geometryBytes + this.resourceStats.textureBytes + this.resourceStats.uniformBufferBytes,
+      shaderStats: typeof this.shaderVariantManager?.getStats === 'function'
+        ? this.shaderVariantManager.getStats()
+        : null
+    };
   }
 
   async initialize() {
@@ -95,6 +152,7 @@ export class IRenderBackend {
             );
             tex._clampUv = Boolean(clamp);
             tex._cachedView = tex.createView();
+            this._trackTextureAlloc(tex, bpr * blocksH);
             if (this.allocatedTextures) this.allocatedTextures.add(tex);
             return tex;
           } catch (bcErr) {
@@ -119,6 +177,7 @@ export class IRenderBackend {
       );
       tex._clampUv = Boolean(clamp);
       tex._cachedView = tex.createView();
+      this._trackTextureAlloc(tex, width * height * 4);
       if (this.allocatedTextures) this.allocatedTextures.add(tex);
       return tex;
     }
@@ -169,6 +228,7 @@ export class IRenderBackend {
         gl.texParameterf(gl.TEXTURE_2D, this.extAnisotropic.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAnisotropy);
       }
       if (this.allocatedTextures) this.allocatedTextures.add(tex);
+      this._trackTextureAlloc(tex, uploaded ? bcData.byteLength : (width * height * 4));
       return tex;
     }
 

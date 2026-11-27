@@ -1,0 +1,200 @@
+// public/js/scene/AnimationController.js
+// AION WEB ENGINE — CryAnimation Skeletal State Machine & Multi-State .caf Selector
+// Coordinates authentic Classic 5.0 PC animation clips across Lobby, Create, Idle, Run, Combat & Attack.
+
+export const AnimState = {
+  IDLE: 'IDLE',
+  LOBBY_IDLE: 'LOBBY_IDLE',
+  CREATE_IDLE: 'CREATE_IDLE',
+  WALK: 'WALK',
+  RUN: 'RUN',
+  COMBAT_IDLE: 'COMBAT_IDLE',
+  ATTACK: 'ATTACK',
+  JUMP: 'JUMP'
+};
+
+export const CLASS_CREATE_ANIM_GROUP = {
+  0: 'warrior',
+  1: 'warrior',
+  2: 'warrior',
+  3: 'scout',
+  4: 'scout',
+  5: 'scout',
+  6: 'mage',
+  7: 'mage',
+  8: 'mage',
+  9: 'cleric',
+  10: 'cleric',
+  11: 'cleric',
+  12: 'monk',
+  13: 'monk',
+  15: 'striker',
+  16: 'striker',
+  17: 'lumines',
+  18: 'lumines',
+  19: 'lumines',
+  20: 'bard',
+  21: 'gunner',
+  22: 'gunner',
+  24: 'warrior',
+  25: 'warrior'
+};
+
+export function resolvePcCode(race = 0, gender = 1) {
+  const racePrefix = Number(race) === 1 ? 'd' : 'l';
+  const genderChar = Number(gender) === 0 ? 'm' : 'f';
+  return `${racePrefix}${genderChar}`;
+}
+
+export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, classId = 1) {
+  const c = String(code || 'lf').toLowerCase();
+  const st = String(animState || AnimState.IDLE).toUpperCase();
+  const clsGroup = CLASS_CREATE_ANIM_GROUP[Number(classId)] || 'warrior';
+  const baseDir = `objects/pc/${c}/animation`;
+
+  if (st === AnimState.CREATE_IDLE || st === AnimState.LOBBY_IDLE) {
+    return [
+      `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`,
+      `${baseDir}/${c}_nidle_${clsGroup}_lobby_001_loop.caf`,
+      `${baseDir}/${c}_nidle_warrior_create_001_loop.caf`,
+      `${baseDir}/${c}_nidle_001_loop.caf`,
+      `${baseDir}/${c}_cidle_1hand_001_loop.caf`
+    ];
+  }
+  if (st === AnimState.RUN || st === AnimState.WALK) {
+    return [
+      `${baseDir}/${c}_nrun_fast_001_loop.caf`,
+      `${baseDir}/${c}_crun_1hand_001_loop.caf`,
+      `${baseDir}/${c}_crun_2hand_001_loop.caf`,
+      `${baseDir}/${c}_crun_hth_001_loop.caf`,
+      `${baseDir}/${c}_nidle_001_loop.caf`
+    ];
+  }
+  if (st === AnimState.COMBAT_IDLE) {
+    return [
+      `${baseDir}/${c}_cidle_1hand_001_loop.caf`,
+      `${baseDir}/${c}_cidle_2hand_001_loop.caf`,
+      `${baseDir}/${c}_nidle_001_loop.caf`
+    ];
+  }
+  if (st === AnimState.ATTACK) {
+    return [
+      `${baseDir}/${c}_cattack_1hand_run_001.caf`,
+      `${baseDir}/${c}_cattack_hth_run_001.caf`,
+      `${baseDir}/${c}_cidle_1hand_001_loop.caf`
+    ];
+  }
+  if (st === AnimState.JUMP) {
+    return [
+      `${baseDir}/${c}_cjump_air_1hand_run_001.caf`,
+      `${baseDir}/${c}_cjump_air_hth_run_001.caf`,
+      `${baseDir}/${c}_nidle_001_loop.caf`
+    ];
+  }
+  return [
+    `${baseDir}/${c}_nidle_001_loop.caf`,
+    `${baseDir}/${c}_cidle_1hand_001_loop.caf`,
+    `${baseDir}/${c}_nidle_warrior_create_001_loop.caf`
+  ];
+}
+
+export class AnimationController {
+  constructor(wasmClient = null) {
+    this.wasmClient = wasmClient;
+    this.state = AnimState.IDLE;
+    this.race = 0;
+    this.gender = 1;
+    this.classId = 1;
+    this.code = 'lf';
+    this.activeCafPath = '';
+    this.timeSec = 0;
+    this.durationSec = 5.0;
+    this.speed = 1.0;
+    this.loop = true;
+    this.switching = false;
+    this._switchToken = 0;
+    this._failedStates = new Set();
+  }
+
+  configure({ race = 0, gender = 1, classId = 1, state = AnimState.IDLE, activeCafPath = '', durationSec = 5.0 } = {}) {
+    const newCode = resolvePcCode(race, gender);
+    if (newCode !== this.code || Number(classId) !== this.classId) {
+      this._failedStates.clear();
+    }
+    this.race = Number(race) || 0;
+    this.gender = Number(gender ?? 1);
+    this.classId = Number(classId) || 1;
+    this.code = newCode;
+    this.state = state;
+    this.activeCafPath = activeCafPath || '';
+    this.durationSec = Math.max(0.1, Number(durationSec) || 5.0);
+    this.timeSec = 0;
+    this.loop = (state !== AnimState.ATTACK && state !== AnimState.JUMP);
+  }
+
+  async setState(newState, { force = false } = {}) {
+    const target = String(newState || AnimState.IDLE).toUpperCase();
+    if (!force && target === this.state) return false;
+    this.state = target;
+    this.loop = (target !== AnimState.ATTACK && target !== AnimState.JUMP);
+    this.timeSec = 0;
+
+    if (!this.wasmClient || typeof this.wasmClient.switchAnimationClipAsync !== 'function') {
+      return false;
+    }
+    if (this._failedStates.has(`${this.code}:${this.classId}:${target}`)) {
+      return false;
+    }
+
+    const token = ++this._switchToken;
+    this.switching = true;
+    try {
+      const candidates = resolvePcCafCandidates(this.code, target, this.classId);
+      const res = await this.wasmClient.switchAnimationClipAsync(candidates);
+      if (token !== this._switchToken) return false;
+      if (res && res.ok) {
+        this.activeCafPath = res.cafPath || candidates[0];
+        this.durationSec = Math.max(0.1, Number(res.duration) || 2.0);
+        this.timeSec = 0;
+        return true;
+      }
+      this._failedStates.add(`${this.code}:${this.classId}:${target}`);
+      return false;
+    } catch {
+      return false;
+    } finally {
+      if (token === this._switchToken) {
+        this.switching = false;
+      }
+    }
+  }
+
+  step(dtSec = 0) {
+    const dt = Math.max(0, Number(dtSec) || 0) * this.speed;
+    const dur = Math.max(0.1, this.durationSec || 5.0);
+    if (this.loop) {
+      this.timeSec = (this.timeSec + dt) % dur;
+    } else {
+      this.timeSec += dt;
+      if (this.timeSec >= dur) {
+        this.timeSec = dur;
+        this.setState(AnimState.IDLE).catch(() => {});
+      }
+    }
+    return this.timeSec;
+  }
+
+  getDiagnostics() {
+    return {
+      state: this.state,
+      code: this.code,
+      classId: this.classId,
+      activeCafPath: this.activeCafPath,
+      timeSec: Number(this.timeSec.toFixed(3)),
+      durationSec: Number(this.durationSec.toFixed(3)),
+      loop: this.loop
+    };
+  }
+}
+
+export default AnimationController;

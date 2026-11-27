@@ -25,28 +25,126 @@ const FORBIDDEN_LOOSE_EXTS = new Set(['.exe', '.dll', '.pdb', '.sys', '.bin', '.
  * Decodes AION's bitwise-NOT (~byte) obfuscated lines in system.cfg while preserving plain comments/lines.
  */
 export function decodeSystemCfgBuffer(buf) {
-  if (!buf || buf.length === 0) return {};
-  const lines = Buffer.from(buf).toString('latin1').split(/\r?\n/);
-  const result = {};
+  return parseSystemCfgBuffer(buf).cvars;
+}
+
+/**
+ * Parses AION's bitwise-NOT (~byte) obfuscated system.cfg into header metadata + CVar map.
+ */
+export function parseSystemCfgBuffer(buf) {
+  if (!buf || buf.length === 0) return { version: '', rawHeader: '', cvars: {} };
+  const rawBuf = Buffer.from(buf);
+  const latin1 = rawBuf.toString('latin1');
+  const lines = latin1.split(/\r?\n/);
+  const cvars = {};
+  const headerLines = [];
+  let version = '';
+
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith('--')) continue;
+    if (!trimmed) continue;
+    if (trimmed.startsWith('--')) {
+      headerLines.push(trimmed);
+      const verMatch = /Ver([\d.]+)/i.exec(trimmed);
+      if (verMatch) version = verMatch[1];
+      continue;
+    }
     let decoded = '';
-    const encodedMarkers = trimmed.includes('\xdf\xc2\xdf\xdd') || /[\x80-\xff]/.test(trimmed);
-    if (encodedMarkers) {
+    const hasHighBytes = trimmed.includes('\xdf\xc2\xdf\xdd') || /[\x80-\xff]/.test(trimmed);
+    if (hasHighBytes) {
       for (let i = 0; i < trimmed.length; i++) {
         decoded += String.fromCharCode(trimmed.charCodeAt(i) ^ 0xff);
       }
     } else {
       decoded = trimmed;
     }
-    const eqIdx = decoded.indexOf('=');
-    if (eqIdx <= 0) continue;
-    const key = decoded.slice(0, eqIdx).trim();
-    const val = decoded.slice(eqIdx + 1).trim().replace(/^"(.*)"$/, '$1');
-    if (key) result[key] = val;
+    for (const subLine of decoded.split(/\r?\n/)) {
+      const cleanSub = subLine.trim();
+      if (!cleanSub || cleanSub.startsWith('--')) continue;
+      const eqIdx = cleanSub.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = cleanSub.slice(0, eqIdx).trim();
+      const val = cleanSub.slice(eqIdx + 1).trim().replace(/^"(.*)"$/, '$1');
+      if (key) cvars[key] = val;
+    }
   }
-  return result;
+  return { version, rawHeader: headerLines.join('\n'), cvars };
+}
+
+/**
+ * Parses SystemOptionGraphics.cfg ([AION] INI section).
+ */
+export function parseSystemOptionGraphicsBuffer(buf) {
+  if (!buf || buf.length === 0) return { section: 'AION', options: {} };
+  const text = Buffer.from(buf).toString('utf-8');
+  const ini = parseSimpleIni(text);
+  const options = ini.AION ? { ...ini.AION } : { ...ini };
+  return { section: 'AION', options };
+}
+
+/**
+ * Parses AION's binary aiongraopdeck.dat (5 graphic preset slots of 396 bytes each when using 12-char UTF-16LE names).
+ * Layout verified in Game.dll & binary inspection:
+ *   uint32 version, uint32 activeSlot, followed by preset records:
+ *   uint32 nameLen, char16_t name[nameLen], uint32 count1 (pairs uint32 id, int32 val), uint32 count2 (pairs uint32 id, int32 val).
+ */
+export function parseAionGraOpDeckBuffer(buf) {
+  if (!buf || buf.length < 8) {
+    return { version: 0, activeSlot: 0, presets: [] };
+  }
+  const b = Buffer.from(buf);
+  const version = b.readUInt32LE(0);
+  const activeSlot = b.readUInt32LE(4);
+  const presets = [];
+
+  let offset = 8;
+  const maxPresets = 8;
+  for (let p = 0; p < maxPresets && offset + 4 <= b.length; p++) {
+    const startOff = offset;
+    const nameLen = b.readUInt32LE(offset);
+    if (nameLen > 128) break;
+    const nameByteLen = nameLen * 2;
+    const c1Off = offset + 4 + nameByteLen;
+    if (c1Off + 4 > b.length) break;
+
+    let name = `Preset No. ${p + 1}`;
+    if (nameByteLen > 0) {
+      name = b.slice(offset + 4, c1Off).toString('utf16le').replace(/\0+$/g, '').trim() || name;
+    }
+
+    const c1 = b.readUInt32LE(c1Off);
+    const c2Off = c1Off + 4 + c1 * 8;
+    if (c1 > 128 || c2Off + 4 > b.length) break;
+
+    const primaryOptions = {};
+    for (let i = 0; i < c1; i++) {
+      const pairOff = c1Off + 4 + i * 8;
+      primaryOptions[b.readUInt32LE(pairOff)] = b.readInt32LE(pairOff + 4);
+    }
+
+    const c2 = b.readUInt32LE(c2Off);
+    const endOff = c2Off + 4 + c2 * 8;
+    if (c2 > 64 || endOff > b.length) break;
+
+    const extraOptions = {};
+    for (let i = 0; i < c2; i++) {
+      const pairOff = c2Off + 4 + i * 8;
+      extraOptions[b.readUInt32LE(pairOff)] = b.readInt32LE(pairOff + 4);
+    }
+
+    presets.push({ index: p, name, primaryOptions, extraOptions, byteLength: endOff - startOff });
+    offset = endOff;
+  }
+
+  return { version, activeSlot, presets };
+}
+
+/**
+ * Parses sc_renew.dat (CryEngine shader cache invalidation stamp).
+ */
+export function parseScRenewBuffer(buf) {
+  if (!buf || buf.length === 0) return { shaderCacheVersion: '' };
+  return { shaderCacheVersion: Buffer.from(buf).toString('utf-8').replace(/\0+$/g, '').trim() };
 }
 
 function parseSimpleIni(text) {
@@ -580,6 +678,150 @@ export class ClientVfsService {
     } catch {
       return null;
     }
+  }
+
+  getClientNativeConfigs(clientRoot, langOverride = null) {
+    const cfg = this.readClientConfiguration(clientRoot);
+    if (!cfg.available || !cfg.clientRoot) {
+      return {
+        available: false,
+        clientRoot: '',
+        activeLanguage: 'BRA',
+        systemCfg: { version: '', rawHeader: '', cvars: {} },
+        systemOptionGraphics: { section: 'AION', options: {} },
+        aionGraOpDeck: { version: 0, activeSlot: 0, presets: [] },
+        scRenew: { shaderCacheVersion: '' }
+      };
+    }
+
+    const resolvedRoot = cfg.clientRoot;
+    const activeLanguage = String(langOverride || cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
+
+    let systemCfg = { version: '', rawHeader: '', cvars: {} };
+    const sysCfgPath = path.join(resolvedRoot, 'system.cfg');
+    if (fs.existsSync(sysCfgPath)) {
+      try {
+        systemCfg = parseSystemCfgBuffer(fs.readFileSync(sysCfgPath));
+      } catch {}
+    }
+
+    let systemOptionGraphics = { section: 'AION', options: {} };
+    const optPath = path.join(resolvedRoot, 'SystemOptionGraphics.cfg');
+    if (fs.existsSync(optPath)) {
+      try {
+        systemOptionGraphics = parseSystemOptionGraphicsBuffer(fs.readFileSync(optPath));
+      } catch {}
+    }
+
+    let aionGraOpDeck = { version: 0, activeSlot: 0, presets: [] };
+    const deckPath = path.join(resolvedRoot, 'aiongraopdeck.dat');
+    if (fs.existsSync(deckPath)) {
+      try {
+        aionGraOpDeck = parseAionGraOpDeckBuffer(fs.readFileSync(deckPath));
+      } catch {}
+    }
+
+    let scRenew = { shaderCacheVersion: '' };
+    const scRenewPath = path.join(resolvedRoot, 'sc_renew.dat');
+    if (fs.existsSync(scRenewPath)) {
+      try {
+        scRenew = parseScRenewBuffer(fs.readFileSync(scRenewPath));
+      } catch {}
+    }
+
+    return {
+      available: true,
+      clientRoot: resolvedRoot,
+      activeLanguage,
+      l10nLanguages: cfg.l10nLanguages,
+      systemCfg,
+      systemOptionGraphics,
+      aionGraOpDeck,
+      scRenew
+    };
+  }
+
+  resolveSafeVideoPath(clientRoot, rawRelPath, langOverride = null) {
+    if (!clientRoot || !fs.existsSync(clientRoot)) return null;
+    const cleanRaw = String(rawRelPath || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!cleanRaw || cleanRaw.includes('..') || cleanRaw.includes('\0') || /^[a-z]:/i.test(cleanRaw)) {
+      return null;
+    }
+    if (!/\.(bik|mp4|webm)$/i.test(cleanRaw)) {
+      return null;
+    }
+    const resolvedRoot = path.resolve(clientRoot);
+    const cfg = this.readClientConfiguration(resolvedRoot);
+    const activeLang = String(langOverride || cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
+    const baseName = cleanRaw.split('/').pop();
+
+    const candidates = [
+      cleanRaw,
+      `L10N/${activeLang}/${cleanRaw}`,
+      `L10N/${activeLang}/Data/${cleanRaw}`,
+      `L10N/${activeLang}/Data/CutScene/${cleanRaw}`,
+      `L10N/${activeLang}/Data/CutScene/skill/${baseName}`,
+      `Data/${cleanRaw}`,
+      `Data/CutScene/${cleanRaw}`,
+      `Data/CutScene/skill/${baseName}`,
+      `CutScene/${cleanRaw}`,
+      `CutScene/skill/${baseName}`
+    ];
+
+    const tried = new Set();
+    for (const relCandidate of candidates) {
+      const norm = relCandidate.replace(/\/+/g, '/').replace(/^\/+/, '');
+      const lower = norm.toLowerCase();
+      if (tried.has(lower) || !this.isAllowedLooseRel(lower)) continue;
+      tried.add(lower);
+
+      const targetAbs = path.resolve(resolvedRoot, ...norm.split('/'));
+      if (!targetAbs.startsWith(resolvedRoot + path.sep)) continue;
+      try {
+        if (fs.existsSync(targetAbs)) {
+          const st = fs.statSync(targetAbs);
+          if (st.isFile()) {
+            return {
+              key: lower,
+              relPath: norm,
+              absPath: targetAbs,
+              sizeBytes: st.size,
+              ext: path.posix.extname(lower)
+            };
+          }
+        }
+      } catch {}
+    }
+
+    // Fallback: case-insensitive scan inside L10N/<lang>/Data/CutScene (or CutScene/skill)
+    const searchDirs = [
+      path.join(resolvedRoot, 'L10N', activeLang, 'Data', 'CutScene', 'skill'),
+      path.join(resolvedRoot, 'L10N', activeLang, 'Data', 'CutScene'),
+      path.join(resolvedRoot, 'Data', 'CutScene', 'skill'),
+      path.join(resolvedRoot, 'Data', 'CutScene')
+    ];
+    const targetLowerBase = baseName.toLowerCase();
+    for (const dir of searchDirs) {
+      if (!fs.existsSync(dir)) continue;
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const ent of entries) {
+          if (ent.isFile() && ent.name.toLowerCase() === targetLowerBase) {
+            const absPath = path.join(dir, ent.name);
+            const relPath = path.relative(resolvedRoot, absPath).replace(/\\/g, '/');
+            const st = fs.statSync(absPath);
+            return {
+              key: relPath.toLowerCase(),
+              relPath,
+              absPath,
+              sizeBytes: st.size,
+              ext: path.posix.extname(ent.name.toLowerCase())
+            };
+          }
+        }
+      } catch {}
+    }
+    return null;
   }
 }
 

@@ -13,15 +13,20 @@
 #include "CryScriptAion.h"
 #include "AionXmlAion.h"
 #include "AionNetAion.h"
+#include <cstdio>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
+#include <emscripten/heap.h>
+#include <malloc.h>
 #define AION_EXPORT extern "C" EMSCRIPTEN_KEEPALIVE
 #else
 #define AION_EXPORT extern "C"
 #endif
 
 namespace {
+
+static std::string g_memStatsJson;
 
 static aion_wasm::LoadedCgfMesh g_lastMesh;
 static aion_wasm::DecodedDdsResult g_lastTex;
@@ -131,6 +136,51 @@ AION_EXPORT int aion_pak_cache_entry_slice(const char* virtualPath, const uint8_
 
 AION_EXPORT int aion_pak_evict_entry(const char* virtualPath) {
   return aion_wasm::GetWebCrySystem()->GetWebPak()->EvictCachedEntry(virtualPath) ? 1 : 0;
+}
+
+AION_EXPORT void aion_pak_set_cache_budget(uint32_t maxBytes) {
+  aion_wasm::GetWebCrySystem()->GetWebPak()->SetCacheBudgetBytes(static_cast<size_t>(maxBytes));
+}
+
+AION_EXPORT const char* aion_memory_get_stats_json() {
+  size_t pakBytes = 0, pakBudget = 0, pakEntries = 0;
+  uint64_t pakLoadedTotal = 0, pakEvictedTotal = 0;
+  uint32_t allocFailures = 0;
+  aion_wasm::GetWebCrySystem()->GetWebPak()->GetPakCacheStats(
+    pakBytes, pakBudget, pakEntries, pakLoadedTotal, pakEvictedTotal, allocFailures
+  );
+  uint64_t committedBytes = 0;
+  uint64_t heapMaxBytes = 2147483648ULL;
+  uint64_t heapUsedBytes = 0;
+  uint64_t heapFreeBytes = 0;
+#ifdef __EMSCRIPTEN__
+  committedBytes = static_cast<uint64_t>(emscripten_get_heap_size());
+  heapMaxBytes = static_cast<uint64_t>(emscripten_get_heap_max());
+  struct mallinfo mi = mallinfo();
+  heapUsedBytes = static_cast<uint64_t>(static_cast<size_t>(mi.uordblks));
+  heapFreeBytes = static_cast<uint64_t>(static_cast<size_t>(mi.fordblks));
+#endif
+  char buf[512];
+  std::snprintf(
+    buf,
+    sizeof(buf),
+    "{\"wasmHeapUsedBytes\":%llu,\"wasmHeapFreeBytes\":%llu,\"wasmCommittedBytes\":%llu,"
+    "\"wasmMaxBytes\":%llu,\"pakCacheBytes\":%llu,\"pakCacheBudgetBytes\":%llu,"
+    "\"pakCachedEntries\":%llu,\"pakLoadedTotal\":%llu,\"pakEvictedTotal\":%llu,"
+    "\"allocFailures\":%u}",
+    static_cast<unsigned long long>(heapUsedBytes),
+    static_cast<unsigned long long>(heapFreeBytes),
+    static_cast<unsigned long long>(committedBytes),
+    static_cast<unsigned long long>(heapMaxBytes),
+    static_cast<unsigned long long>(pakBytes),
+    static_cast<unsigned long long>(pakBudget),
+    static_cast<unsigned long long>(pakEntries),
+    static_cast<unsigned long long>(pakLoadedTotal),
+    static_cast<unsigned long long>(pakEvictedTotal),
+    static_cast<unsigned int>(allocFailures)
+  );
+  g_memStatsJson = buf;
+  return g_memStatsJson.c_str();
 }
 
 AION_EXPORT uint32_t aion_pak_get_entry_layer_count(const char* virtualPath) {

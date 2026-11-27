@@ -3,6 +3,7 @@
 // Dynamic Uniform Ring-Buffer, Material BindGroup Caching, ACES Filmic Tone Mapping & sRGB Gamma.
 
 import { IRenderBackend, BackendType } from './RAL.js';
+import { ShaderVariantManager } from './ShaderVariantManager.js';
 
 const WGSL_SHADER = /* wgsl */ `
 struct Uniforms {
@@ -15,7 +16,10 @@ struct Uniforms {
   params: vec4<f32>,          // x: fogDensity, y: hasTexture, z: specularStrength, w: shininess
   cameraPos: vec4<f32>,       // xyz: cameraPos, w: gamma
   materialParams: vec4<f32>,  // x: normalStrength, y: specularMapGain, z: emissiveStrength, w: unlitMode
-  materialFlags: vec4<f32>    // x: hasNormalMap, y: hasSpecularMap, z: hasEmissiveMap, w: diffuseGain
+  materialFlags: vec4<f32>,   // x: hasNormalMap, y: hasSpecularMap, z: hasEmissiveMap, w: diffuseGain
+  fxParams: vec4<f32>,        // x: timeSec, y: shaderMode, z: pointLightCount, w: reserved
+  pointLightPos: array<vec4<f32>, 4>,
+  pointLightColor: array<vec4<f32>, 4>
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -79,22 +83,30 @@ fn vs_instanced(in: VertexInput, inst: InstanceInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+  let timeSec = u.fxParams.x;
+  let shaderMode = u.fxParams.y;
+  let ptLightCount = i32(clamp(u.fxParams.z, 0.0, 4.0));
+  var sampleUv = in.uv;
+  if (shaderMode > 0.5 && shaderMode < 1.5) {
+    sampleUv = in.uv + vec2<f32>(sin(timeSec * 1.15 + in.worldPos.z * 0.22) * 0.014, timeSec * 0.032);
+  }
+
   let dPdx = dpdx(in.worldPos);
   let dPdy = dpdy(in.worldPos);
-  let dUVdx = dpdx(in.uv);
-  let dUVdy = dpdy(in.uv);
+  let dUVdx = dpdx(sampleUv);
+  let dUVdy = dpdy(sampleUv);
   let baseN = normalize(in.worldNormal);
   let geoN = normalize(cross(dPdx, dPdy));
   var N = normalize(mix(baseN, geoN, 0.08));
 
   let texColor = select(
     vec4<f32>(0.78, 0.75, 0.68, 1.0),
-    textureSample(t_diffuse, s_sampler, in.uv),
+    textureSample(t_diffuse, s_sampler, sampleUv),
     u.params.y > 0.5
   );
-  let normSample = textureSample(t_normal, s_sampler, in.uv).xyz;
-  let specSample = textureSample(t_specular, s_sampler, in.uv).rgb;
-  let illumSample = textureSample(t_emissive, s_sampler, in.uv).rgb;
+  let normSample = textureSample(t_normal, s_sampler, sampleUv).xyz;
+  let specSample = textureSample(t_specular, s_sampler, sampleUv).rgb;
+  let illumSample = textureSample(t_emissive, s_sampler, sampleUv).rgb;
 
   let outAlpha = clamp(texColor.a * u.sunColor.w, 0.0, 1.0);
   if (u.ambientColor.w > 0.0 && outAlpha < u.ambientColor.w) {
@@ -158,10 +170,41 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
   var emissive = vec3<f32>(0.0);
   if (u.materialFlags.z > 0.5) {
-    emissive = pow(max(illumSample, vec3<f32>(0.0)), vec3<f32>(2.2)) * max(u.materialParams.z, 0.65);
+    var pulse = 1.0;
+    if (shaderMode > 2.5 && shaderMode < 3.5) {
+      pulse = 0.85 + 0.15 * sin(timeSec * 3.0);
+    }
+    emissive = pow(max(illumSample, vec3<f32>(0.0)), vec3<f32>(2.2)) * max(u.materialParams.z, 0.65) * pulse;
   }
 
-  var litLinear = (ambient + diffuse) * baseLinear + specular * 0.35 + emissive;
+  var pointDiffuse = vec3<f32>(0.0);
+  var pointSpec = vec3<f32>(0.0);
+  for (var li = 0; li < 4; li = li + 1) {
+    if (li >= ptLightCount) { break; }
+    let lPosRad = u.pointLightPos[li];
+    let lColInt = u.pointLightColor[li];
+    let toLight = lPosRad.xyz - in.worldPos;
+    let lDist = length(toLight);
+    let radius = max(lPosRad.w, 0.1);
+    if (lDist < radius) {
+      let falloff = clamp(1.0 - (lDist / radius), 0.0, 1.0);
+      let atten = falloff * falloff * max(lColInt.w, 0.0);
+      let pL = normalize(toLight + vec3<f32>(1e-5));
+      let pH = normalize(pL + V);
+      let pNdotL = max(dot(N, pL), 0.12);
+      pointDiffuse = pointDiffuse + lColInt.rgb * (pNdotL * atten);
+      let pSpec = pow(max(dot(N, pH), 0.0), shininess) * specStrength * atten;
+      pointSpec = pointSpec + lColInt.rgb * pSpec;
+    }
+  }
+
+  var fresnelTint = vec3<f32>(0.0);
+  if ((shaderMode > 0.5 && shaderMode < 1.5) || (shaderMode > 3.5 && shaderMode < 4.5)) {
+    let fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    fresnelTint = u.sunColor.rgb * (fres * 0.28);
+  }
+
+  var litLinear = (ambient + diffuse + pointDiffuse) * baseLinear + (specular + pointSpec) * 0.35 + emissive + fresnelTint;
   litLinear = mix(fogLinear, litLinear, fogFactor);
 
   let mapped = acesToneMap(litLinear * 1.15);
@@ -172,7 +215,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 `;
 
-const UNIFORM_STRIDE = 256;
+const UNIFORM_STRIDE = 512;
 const INITIAL_DRAW_CAPACITY = 2048;
 const INITIAL_INSTANCE_MATRICES = 16384;
 
@@ -180,6 +223,7 @@ export class WebGPUBackend extends IRenderBackend {
   constructor(canvas) {
     super(canvas);
     this.type = BackendType.WEBGPU;
+    this.shaderVariantManager = new ShaderVariantManager();
     this.context = null;
     this.device = null;
     this.adapter = null;
@@ -202,7 +246,7 @@ export class WebGPUBackend extends IRenderBackend {
     this.uniformBindGroup = null;
     this.maxDrawsCapacity = INITIAL_DRAW_CAPACITY;
     this._growUniformsNextFrame = false;
-    this.uniformStaging = new Float32Array(64);
+    this.uniformStaging = new Float32Array(128);
     this.instanceBuffer = null;
     this.instanceCapacityMatrices = INITIAL_INSTANCE_MATRICES;
     this.instanceOffsetFloats = 0;
@@ -315,10 +359,12 @@ export class WebGPUBackend extends IRenderBackend {
       try { this.uniformBuffer.destroy(); } catch {}
     }
     this.maxDrawsCapacity = capacity;
+    const uSize = UNIFORM_STRIDE * this.maxDrawsCapacity;
     this.uniformBuffer = this.device.createBuffer({
-      size: UNIFORM_STRIDE * this.maxDrawsCapacity,
+      size: uSize,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
+    this.resourceStats.uniformBufferBytes = uSize + (this.instanceCapacityMatrices * 64);
     if (this.uniformBgl) {
       this.uniformBindGroup = this.device.createBindGroup({
         layout: this.uniformBgl,
@@ -338,6 +384,7 @@ export class WebGPUBackend extends IRenderBackend {
       size: matrixCount * 64,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
     });
+    this.resourceStats.uniformBufferBytes = (UNIFORM_STRIDE * this.maxDrawsCapacity) + (matrixCount * 64);
   }
 
   _createDepthTexture() {
@@ -431,6 +478,7 @@ export class WebGPUBackend extends IRenderBackend {
     this.instancedPipeline = buildPipeline({ entryPoint: 'vs_instanced', buffers: [vertexLayout, instanceLayout], blend: alphaBlend, depthWrite: true });
     this.instancedTransparentPipeline = buildPipeline({ entryPoint: 'vs_instanced', buffers: [vertexLayout, instanceLayout], blend: alphaBlend, depthWrite: false });
     this.instancedAdditivePipeline = buildPipeline({ entryPoint: 'vs_instanced', buffers: [vertexLayout, instanceLayout], blend: additiveBlend, depthWrite: false });
+    this.shaderVariantManager.basePipelinesCompiled = 6;
   }
 
   _createDummyTexture() {
@@ -461,8 +509,9 @@ export class WebGPUBackend extends IRenderBackend {
     if (type === 'vertex') gpuUsage |= GPUBufferUsage.VERTEX;
     if (type === 'index') gpuUsage |= GPUBufferUsage.INDEX;
 
+    const allocSize = Math.max(16, (data.byteLength + 3) & ~3);
     const buffer = this.device.createBuffer({
-      size: Math.max(16, (data.byteLength + 3) & ~3),
+      size: allocSize,
       usage: gpuUsage,
       mappedAtCreation: true
     });
@@ -475,6 +524,7 @@ export class WebGPUBackend extends IRenderBackend {
       new Uint32Array(buffer.getMappedRange()).set(data);
     }
     buffer.unmap();
+    this._trackBufferAlloc(buffer, allocSize);
     return buffer;
   }
 
@@ -487,6 +537,7 @@ export class WebGPUBackend extends IRenderBackend {
     if (!bufOrMesh) return;
     const destroyOne = (b) => {
       if (b && typeof b.destroy === 'function') {
+        this._trackBufferFree(b);
         try { b.destroy(); } catch {}
       }
     };
@@ -511,11 +562,13 @@ export class WebGPUBackend extends IRenderBackend {
       [image.width, image.height]
     );
 
+    this._trackTextureAlloc(texture, image.width * image.height * 4);
     return texture;
   }
 
   deleteTexture(texture) {
     if (texture) {
+      this._trackTextureFree(texture);
       try { texture.destroy(); } catch {}
     }
   }
@@ -650,6 +703,42 @@ export class WebGPUBackend extends IRenderBackend {
     uData[61] = specularTex ? 1.0 : 0.0;
     uData[62] = emissiveTex ? 1.0 : 0.0;
     uData[63] = Number.isFinite(lighting.diffuseGain) ? lighting.diffuseGain : 1.0;
+
+    const variant = this.shaderVariantManager.getOrCreateVariant({
+      shaderName: lighting.shaderName || texture?.shaderName || 'Illum',
+      hasNormalMap: Boolean(normalTex),
+      hasSpecularMap: Boolean(specularTex),
+      hasEmissiveMap: Boolean(emissiveTex),
+      unlitMode: Number(lighting.unlitMode || 0.0),
+      alphaTest: Number(lighting.alphaTest || 0.0),
+      transparent: lighting.depthWrite === false || Boolean(lighting.additive)
+    });
+    const ptLights = Array.isArray(lighting.pointLights) ? lighting.pointLights : [];
+    const ptCount = Math.min(4, ptLights.length);
+    uData[64] = Number(lighting.timeSec || 0.0);
+    uData[65] = variant.shaderMode;
+    uData[66] = ptCount;
+    uData[67] = 0.0;
+    for (let li = 0; li < 4; li++) {
+      const pBase = 68 + li * 4;
+      const cBase = 84 + li * 4;
+      const pl = ptLights[li];
+      if (pl && li < ptCount) {
+        const pos = pl.pos || [0, 0, 0];
+        const col = pl.color || [1, 0.85, 0.65];
+        uData[pBase] = Number(pos[0] || 0);
+        uData[pBase + 1] = Number(pos[1] || 0);
+        uData[pBase + 2] = Number(pos[2] || 0);
+        uData[pBase + 3] = Math.max(0.1, Number(pl.radius || 8.0));
+        uData[cBase] = Number(col[0] ?? 1.0);
+        uData[cBase + 1] = Number(col[1] ?? 0.85);
+        uData[cBase + 2] = Number(col[2] ?? 0.65);
+        uData[cBase + 3] = Math.max(0, Number(pl.intensity ?? 1.0));
+      } else {
+        uData[pBase] = uData[pBase + 1] = uData[pBase + 2] = uData[pBase + 3] = 0;
+        uData[cBase] = uData[cBase + 1] = uData[cBase + 2] = uData[cBase + 3] = 0;
+      }
+    }
 
     this.device.queue.writeBuffer(this.uniformBuffer, byteOffset, uData);
     return { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex };

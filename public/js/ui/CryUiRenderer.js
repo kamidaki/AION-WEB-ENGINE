@@ -5,6 +5,48 @@
 
 import { resolveEngineProfile } from '../profiles/EngineProfileRegistry.js';
 
+export const LAST_CHAR_STORAGE_KEY = 'aion_last_selected_char_id';
+
+export const CLASS_SKILL_VIDEO_PREFIX = {
+  0: 'Fight',
+  1: 'Gladiator',
+  2: 'Templar',
+  3: 'Assassin',
+  4: 'Assassin',
+  5: 'Ranger',
+  6: 'Sorcerer',
+  7: 'Sorcerer',
+  8: 'Spiritmaster',
+  9: 'Cleric',
+  10: 'Cleric',
+  11: 'Chanter',
+  12: 'Thunder',
+  13: 'Thunder',
+  15: 'Fight',
+  16: 'Fight',
+  17: 'Lumines',
+  18: 'Lumines',
+  19: 'Lumines',
+  20: 'Lumines',
+  21: 'Gunner',
+  22: 'Gunner',
+  24: 'Runeblade',
+  25: 'Runeblade'
+};
+
+export function getClassSkillVideos(classId) {
+  const prefix = CLASS_SKILL_VIDEO_PREFIX[Number(classId)] || 'Gladiator';
+  return [1, 2, 3].map((idx) => {
+    const filename = `${prefix}_0${idx}.bik`;
+    return {
+      index: idx,
+      filename,
+      relPath: `L10N/BRA/Data/CutScene/skill/${filename}`,
+      url: `/api/byoc/video?path=${encodeURIComponent(filename)}`
+    };
+  });
+}
+
 function parseRect(str, fallback = [0, 0, 0, 0]) {
   if (!str) return fallback;
   const parts = String(str).split(',').map((n) => Number(n.trim()));
@@ -536,6 +578,8 @@ export class CryUiRenderer {
     for (const item of items) {
       if (item.w <= 0 || item.h <= 0) continue;
       if (item.kind === 'container') continue;
+      // Web runtime does not exit to desktop from Login screen
+      if (item.name === 'login_exit' || item.action === 'Quit-Yes') continue;
 
       if (item.kind === 'editbox' || item.kind === 'edit') {
         const input = document.createElement('input');
@@ -1113,7 +1157,7 @@ export class CryUiRenderer {
 
     for (const item of items) {
       if (item.w <= 0 || item.h <= 0) continue;
-      if (item.kind === 'container' && !item.skin && !item.preset) continue;
+      if (item.kind === 'container' && !item.skin && !item.preset && item.name !== 'htmlview_class_detail' && item.name !== 'class_desc') continue;
 
       if (item.kind === 'button' || item.kind === 'tabbutton') {
         const btn = document.createElement('button');
@@ -1357,11 +1401,13 @@ export class CryUiRenderer {
             row.addEventListener('click', (e) => {
               e.stopPropagation();
               selectedId = srv.id;
+              if (startBtn) startBtn.disabled = !srv.online;
               renderRows();
             });
             row.addEventListener('dblclick', (e) => {
               e.stopPropagation();
               if (srv.online) {
+                selectedId = srv.id;
                 if (startBtn) startBtn.disabled = true;
                 this.protocol?.selectServer(srv.id);
               }
@@ -1371,6 +1417,17 @@ export class CryUiRenderer {
         };
         renderRows();
       }
+      wrap.tabIndex = -1;
+      wrap.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && selectedId != null) {
+          const curSrv = this._lastServers.find((s) => s.id === selectedId);
+          if (curSrv?.online) {
+            e.preventDefault();
+            if (startBtn) startBtn.disabled = true;
+            this.protocol?.selectServer(selectedId);
+          }
+        }
+      });
       this.rootEl.innerHTML = '';
       this.rootEl.style.display = 'block';
       this.rootEl.appendChild(wrap);
@@ -1393,7 +1450,19 @@ export class CryUiRenderer {
         row.type = 'button';
         row.className = `cry-ui-server-row${srv.id === selectedId ? ' selected' : ''}`;
         row.textContent = srv.name || this.wasm?.resolveServerDisplayName?.(srv.id) || String(srv.id);
-        row.addEventListener('click', () => { selectedId = srv.id; });
+        row.addEventListener('click', () => {
+          selectedId = srv.id;
+          enterBtn.disabled = !srv.online;
+          listEl.querySelectorAll('.cry-ui-server-row').forEach((r) => r.classList.remove('selected'));
+          row.classList.add('selected');
+        });
+        row.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          if (srv.online) {
+            enterBtn.disabled = true;
+            this.protocol?.selectServer(srv.id);
+          }
+        });
         listEl.appendChild(row);
       }
     }
@@ -1416,8 +1485,26 @@ export class CryUiRenderer {
     this._lastCharacters = Array.isArray(characters) ? characters : [];
     this._lastScreenArgs = { characters: this._lastCharacters };
 
-    const validSelected = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId);
-    this._selectedCharObjectId = validSelected ? validSelected.objectId : (this._lastCharacters[0]?.objectId ?? null);
+    let validSelected = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId);
+    if (!validSelected && typeof localStorage !== 'undefined') {
+      try {
+        const savedId = localStorage.getItem(LAST_CHAR_STORAGE_KEY);
+        if (savedId) {
+          validSelected = this._lastCharacters.find((c) => String(c.objectId) === String(savedId)) || null;
+        }
+      } catch {}
+    }
+    if (!validSelected && this._lastCharacters.length > 0) {
+      validSelected = [...this._lastCharacters].sort(
+        (a, b) => ((Number(b.lastOnline) || 0) - (Number(a.lastOnline) || 0)) || ((Number(b.level) || 0) - (Number(a.level) || 0))
+      )[0];
+    }
+    this._selectedCharObjectId = validSelected ? validSelected.objectId : null;
+    const persistSelectedChar = (objId) => {
+      if (objId == null || typeof localStorage === 'undefined') return;
+      try { localStorage.setItem(LAST_CHAR_STORAGE_KEY, String(objId)); } catch {}
+    };
+    persistSelectedChar(this._selectedCharObjectId);
     const selChar = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId) || null;
 
     if (typeof this.onEnterCharSelect === 'function') {
@@ -1456,8 +1543,10 @@ export class CryUiRenderer {
         onButtonClick: (item, btn) => {
           if (item.name === 'start_button') {
             if (this._selectedCharObjectId == null) return;
+            persistSelectedChar(this._selectedCharObjectId);
             btn.disabled = true;
-            this.protocol?.enterWorld(this._selectedCharObjectId);
+            const sent = this.protocol?.enterWorld(this._selectedCharObjectId);
+            if (sent === false) btn.disabled = false;
           } else if (item.name === 'select_new') {
             this._openCreateCharacterModal();
           } else if (item.name === 'select_delete') {
@@ -1477,7 +1566,20 @@ export class CryUiRenderer {
             this.onOpenOptions?.();
           } else if (item.name === 'lobby_credit') {
             this._showCreditsModal();
-          } else if (item.name === 'quit_button' || item.name === 'select_server') {
+          } else if (item.name === 'select_server') {
+            if (this.protocol?.phase !== 'SERVER_LIST' && this.protocol?.credentials?.username && typeof this.protocol?.returnToServerSelect === 'function') {
+              btn.disabled = true;
+              Promise.resolve(this.protocol.returnToServerSelect())
+                .then((ok) => { if (ok === false) btn.disabled = false; })
+                .catch(() => { btn.disabled = false; });
+            } else if (Array.isArray(this._lastServers) && this._lastServers.length > 0) {
+              this.renderServerSelectScreen(this._lastServers);
+            } else {
+              this.protocol?.disconnect();
+              this.onReturnToLogin?.();
+              if (this._lastScreenTree) this._mountLoginDom(this._lastScreenTree, true);
+            }
+          } else if (item.name === 'quit_button') {
             this.protocol?.disconnect();
             this.onReturnToLogin?.();
             if (this._lastScreenTree) this._mountLoginDom(this._lastScreenTree, true);
@@ -1563,6 +1665,7 @@ export class CryUiRenderer {
               card.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this._selectedCharObjectId = ch.objectId;
+                persistSelectedChar(ch.objectId);
                 if (typeof this.onEnterCharSelect === 'function') {
                   this.onEnterCharSelect(this._lastCharacters, ch);
                 }
@@ -1570,8 +1673,11 @@ export class CryUiRenderer {
               });
               card.addEventListener('dblclick', (e) => {
                 e.stopPropagation();
+                this._selectedCharObjectId = ch.objectId;
+                persistSelectedChar(ch.objectId);
                 if (startBtn) startBtn.disabled = true;
-                this.protocol?.enterWorld(ch.objectId);
+                const sent = this.protocol?.enterWorld(ch.objectId);
+                if (sent === false && startBtn) startBtn.disabled = false;
               });
               listEl.appendChild(card);
             }
@@ -1582,6 +1688,13 @@ export class CryUiRenderer {
       } else {
         syncActionButtons();
       }
+
+      const maxSlots = Number(this.protocol?.maxCharacterSlots) || 8;
+      const slotCounter = document.createElement('div');
+      slotCounter.id = 'cry-ui-char-slot-counter';
+      slotCounter.className = 'cry-ui-slot-counter';
+      slotCounter.textContent = `Personagens: ${this._lastCharacters.length} / ${maxSlots}`;
+      wrap.appendChild(slotCounter);
 
       this.rootEl.innerHTML = '';
       this.rootEl.style.display = 'block';
@@ -1634,7 +1747,8 @@ export class CryUiRenderer {
       race: 0,
       classId: 1,
       gender: 1,
-      charName: ''
+      charName: '',
+      skillVideoIdx: 0
     };
     await this._renderCreateWizardStep(1);
   }
@@ -1643,7 +1757,7 @@ export class CryUiRenderer {
     if (!this.rootEl || typeof document === 'undefined') return;
     this.dismissMessageBox();
     this._currentScreenMode = 'char_create';
-    const state = (this._createWizardState ||= { step: 1, race: 0, classId: 1, gender: 1, charName: '' });
+    const state = (this._createWizardState ||= { step: 1, race: 0, classId: 1, gender: 1, charName: '', skillVideoIdx: 0 });
     state.step = step;
     this._lastScreenArgs = { createStep: step };
 
@@ -1663,6 +1777,7 @@ export class CryUiRenderer {
 
     if (typeof this.onEnterCharSelect === 'function') {
       this.onEnterCharSelect(this._lastCharacters || [], {
+        _isCreate: true,
         race: state.race,
         gender: state.gender,
         classId: state.classId,
@@ -1706,6 +1821,7 @@ export class CryUiRenderer {
       skipNames
     });
 
+    let previewEls = null;
     const syncWizardHighlights = (widgets) => {
       if (step === 1) {
         const lBtn = widgets.get('create_race_light');
@@ -1719,11 +1835,29 @@ export class CryUiRenderer {
         widgets.get('Lobby_men_button')?.classList?.toggle?.('selected', state.gender === 0);
         widgets.get('Lobby_women_button')?.classList?.toggle?.('selected', state.gender === 1);
         const clsTitle = widgets.get('class_name_detail');
+        const resolvedName = this.wasm?.resolveClassDisplayNameSync?.(state.classId) || String(state.classId);
         if (clsTitle) {
-          const resolvedName = this.wasm?.resolveClassDisplayNameSync?.(state.classId) || String(state.classId);
           const lbl = clsTitle.querySelector?.('.cry-ui-widget-text');
           if (lbl) lbl.textContent = resolvedName;
           else clsTitle.textContent = resolvedName;
+        }
+        if (previewEls) {
+          previewEls.titleEl.textContent = resolvedName;
+          const clsInfo = this.wasm?._classInfoMap?.get?.(Number(state.classId));
+          const infoByName = clsInfo?.className ? this.wasm?._classInfoByName?.get?.(String(clsInfo.className).toLowerCase()) : null;
+          const rawDesc = infoByName?.descRaw ? this._cleanDisplayText(this.tr(infoByName.descRaw)) : '';
+          previewEls.descEl.textContent = rawDesc || `Prévia de habilidades da classe ${resolvedName}.`;
+          const videos = getClassSkillVideos(state.classId);
+          const vIdx = Math.max(0, Math.min(videos.length - 1, Number(state.skillVideoIdx) || 0));
+          const activeVid = videos[vIdx];
+          if (activeVid && previewEls.videoEl.dataset.activeFile !== activeVid.filename) {
+            previewEls.videoEl.dataset.activeFile = activeVid.filename;
+            previewEls.videoEl.src = activeVid.url;
+            previewEls.videoEl.play?.().catch(() => {});
+          }
+          previewEls.tabBtns.forEach((tb, idx) => {
+            tb.classList.toggle('active', idx === vIdx);
+          });
         }
       }
     };
@@ -1755,13 +1889,13 @@ export class CryUiRenderer {
           if (item.name === 'create_race_light') {
             state.race = 0;
             syncWizardHighlights(widgets);
-            this.onEnterCharSelect?.(this._lastCharacters || [], { race: 0, gender: state.gender, classId: state.classId });
+            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, race: 0, gender: state.gender, classId: state.classId });
             return;
           }
           if (item.name === 'create_race_dark') {
             state.race = 1;
             syncWizardHighlights(widgets);
-            this.onEnterCharSelect?.(this._lastCharacters || [], { race: 1, gender: state.gender, classId: state.classId });
+            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, race: 1, gender: state.gender, classId: state.classId });
             return;
           }
           if (item.name === 'next_button') {
@@ -1775,13 +1909,15 @@ export class CryUiRenderer {
         } else if (step === 2) {
           if (item.name in CREATE_CLASS_BTN_MAP) {
             state.classId = CREATE_CLASS_BTN_MAP[item.name];
+            state.skillVideoIdx = 0;
             syncWizardHighlights(widgets);
+            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, race: state.race, gender: state.gender, classId: state.classId });
             return;
           }
           if (item.name === 'Lobby_men_button' || item.name === 'Lobby_women_button') {
             state.gender = item.name === 'Lobby_men_button' ? 0 : 1;
             syncWizardHighlights(widgets);
-            this.onEnterCharSelect?.(this._lastCharacters || [], { race: state.race, gender: state.gender, classId: state.classId });
+            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, race: state.race, gender: state.gender, classId: state.classId });
             return;
           }
           if (item.name === 'next_button') {
@@ -1862,6 +1998,83 @@ export class CryUiRenderer {
       const womenBtn = widgets.get('Lobby_women_button');
       if (menBtn) { menBtn.title = 'Masculino'; menBtn.textContent = ''; }
       if (womenBtn) { womenBtn.title = 'Feminino'; womenBtn.textContent = ''; }
+
+      let detailHost = widgets.get('htmlview_class_detail') || widgets.get('class_desc');
+      if (!detailHost && typeof document !== 'undefined') {
+        detailHost = document.createElement('div');
+        detailHost.id = 'cry-ui-htmlview_class_detail';
+        detailHost.style.position = 'absolute';
+        detailHost.style.right = '24px';
+        detailHost.style.top = '160px';
+        detailHost.style.width = '400px';
+        detailHost.style.zIndex = '5';
+        wrap.appendChild(detailHost);
+      }
+      if (detailHost && typeof document !== 'undefined') {
+        const rawW = parseFloat(detailHost.style.width);
+        const boxW = Math.min(Math.max(Number.isFinite(rawW) && rawW > 0 ? rawW : 320, 290), Math.max(260, vw - 24));
+        const rawLeft = parseFloat(detailHost.style.left);
+        if (Number.isFinite(rawLeft)) {
+          const clampedLeft = Math.max(12, Math.min(vw - boxW - 12, rawLeft));
+          detailHost.style.left = `${Math.round(clampedLeft)}px`;
+        }
+        detailHost.style.width = `${Math.round(boxW)}px`;
+        const rawH = parseFloat(detailHost.style.height);
+        const boxH = Math.max(Number.isFinite(rawH) ? rawH : 0, 285);
+        const rawTop = parseFloat(detailHost.style.top);
+        if (Number.isFinite(rawTop)) {
+          const clampedTop = Math.max(12, Math.min(Math.max(12, vh - boxH - 12), rawTop));
+          detailHost.style.top = `${Math.round(clampedTop)}px`;
+          if (!Number.isFinite(rawH) || rawH < boxH) detailHost.style.height = `${Math.round(boxH)}px`;
+        }
+        const previewBox = document.createElement('div');
+        previewBox.id = 'cry-ui-skill-preview-box';
+        previewBox.className = 'cry-ui-skill-preview-box';
+
+        const hdr = document.createElement('div');
+        hdr.className = 'cry-ui-skill-preview-header';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'cry-ui-skill-preview-title';
+        hdr.appendChild(titleEl);
+
+        const descEl = document.createElement('div');
+        descEl.className = 'cry-ui-skill-preview-desc';
+
+        const videoEl = document.createElement('video');
+        videoEl.id = 'cry-ui-class-skill-video';
+        videoEl.className = 'cry-ui-skill-video';
+        videoEl.autoplay = true;
+        videoEl.muted = true;
+        videoEl.loop = true;
+        videoEl.playsInline = true;
+        videoEl.controls = true;
+        videoEl.preload = 'metadata';
+
+        const tabRow = document.createElement('div');
+        tabRow.className = 'cry-ui-skill-tabs';
+        const tabBtns = [0, 1, 2].map((idx) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'cry-ui-skill-tab';
+          b.textContent = `Skill ${idx + 1}`;
+          b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            state.skillVideoIdx = idx;
+            syncWizardHighlights(widgets);
+          });
+          tabRow.appendChild(b);
+          return b;
+        });
+
+        previewBox.appendChild(hdr);
+        previewBox.appendChild(descEl);
+        previewBox.appendChild(videoEl);
+        previewBox.appendChild(tabRow);
+        detailHost.innerHTML = '';
+        detailHost.style.pointerEvents = 'auto';
+        detailHost.appendChild(previewBox);
+        previewEls = { titleEl, descEl, videoEl, tabBtns };
+      }
     } else if (step === 3) {
       const nameInput = widgets.get('char_name');
       if (nameInput) {

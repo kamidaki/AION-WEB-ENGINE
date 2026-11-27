@@ -29,10 +29,16 @@
     <div id="webport-telemetry-overlay" class="webport-telemetry-overlay" style="display: none;">
       <div class="webport-tel-title">AION WEB PORT — DIAGNOSTIC (F3)</div>
       <div class="webport-tel-row"><span>Backend:</span><strong id="wp-tel-backend">WebGPU</strong></div>
+      <div class="webport-tel-row"><span>Perfil:</span><strong id="wp-tel-profile">HIGH (1.0x)</strong></div>
       <div class="webport-tel-row"><span>Render:</span><strong id="wp-tel-fps">0 FPS</strong></div>
       <div class="webport-tel-row"><span>Draw Calls:</span><strong id="wp-tel-draws">0</strong></div>
       <div class="webport-tel-row"><span>Streaming:</span><strong id="wp-tel-chunks">0 chunks</strong></div>
       <div class="webport-tel-row"><span>Culling:</span><strong id="wp-tel-culling">-</strong></div>
+      <div class="webport-tel-row"><span>WASM Heap:</span><strong id="wp-tel-wasm-mem">0 / 2048 MB</strong></div>
+      <div class="webport-tel-row"><span>JS / GPU VRAM:</span><strong id="wp-tel-vram">0 / 0 MB</strong></div>
+      <div class="webport-tel-row"><span>PAK Cache:</span><strong id="wp-tel-pak-cache">0 MB</strong></div>
+      <div class="webport-tel-row"><span>Shaders:</span><strong id="wp-tel-shaders">-</strong></div>
+      <div class="webport-tel-row"><span>Input / RTT:</span><strong id="wp-tel-input">0 ms / - ms</strong></div>
       <div class="webport-tel-row"><span>Coords:</span><strong id="wp-tel-coords">0, 0, 0</strong></div>
       <button id="btn-toggle-freecam" type="button" class="webport-tel-btn">Free Cam: OFF (F4)</button>
     </div>
@@ -91,8 +97,20 @@
             <select id="modal-graphics-select" class="sheikah-select">
               <option value="LOW">Baixo (Economia de Energia)</option>
               <option value="MEDIUM">Médio (Balanceado)</option>
-              <option value="HIGH" selected>Alta Fidelidade (Cinemático)</option>
+              <option value="HIGH" selected>Alta Fidelidade (CryEngine)</option>
+              <option value="ULTRA">Ultra (CryEngine Máximo)</option>
+              <option value="CUSTOM">Personalizado (Custom)</option>
             </select>
+          </div>
+
+          <div class="sheikah-field">
+            <label for="modal-render-scale" class="sheikah-label">Escala de Renderização (<span id="modal-render-scale-val">100%</span>):</label>
+            <input type="range" id="modal-render-scale" class="sheikah-range" min="50" max="150" value="100">
+          </div>
+
+          <div class="sheikah-field">
+            <label for="modal-fog-toggle" class="sheikah-label">Neblina Atmosférica (CryEngine Fog):</label>
+            <input type="checkbox" id="modal-fog-toggle" class="sheikah-checkbox" checked>
           </div>
 
           <div class="sheikah-field">

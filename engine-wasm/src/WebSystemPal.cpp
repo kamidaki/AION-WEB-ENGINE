@@ -5,6 +5,7 @@
 #include <Cry_Camera.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 
 // Static storage for Cry3DEngineBase (defined once across static WASM binary)
@@ -201,6 +202,81 @@ bool CWebCryPak::IsPinnedCachePath(const std::string& lowerPath) {
   return endsWith(".h32", 4) || endsWith(".lst", 4) || endsWith(".ttf", 4) || endsWith(".ogg", 4);
 }
 
+void CWebCryPak::SetCacheBudgetBytes(size_t maxBytes) {
+  constexpr size_t kMinBudget = 16u * 1024u * 1024u;
+  constexpr size_t kMaxBudget = 512u * 1024u * 1024u;
+  m_maxCacheBytes = std::max(kMinBudget, std::min(kMaxBudget, maxBytes));
+  EvictToTargetBytes(m_maxCacheBytes);
+}
+
+size_t CWebCryPak::EvictToTargetBytes(size_t targetBytes) {
+  size_t freedBytes = 0;
+  while (m_cachedDecompressedBytes > targetBytes && !m_cacheFifo.empty()) {
+    const auto oldest = std::move(m_cacheFifo.front());
+    m_cacheFifo.pop_front();
+    if (oldest.first < m_archives.size()) {
+      auto& oldCache = m_archives[oldest.first]->cachedDecompressed;
+      auto itOld = oldCache.find(oldest.second);
+      if (itOld != oldCache.end()) {
+        const size_t sz = itOld->second.size();
+        m_cachedDecompressedBytes = (m_cachedDecompressedBytes >= sz) ? (m_cachedDecompressedBytes - sz) : 0;
+        freedBytes += sz;
+        ++m_evictedEntriesTotal;
+        oldCache.erase(itOld);
+      }
+    }
+  }
+  return freedBytes;
+}
+
+void CWebCryPak::GetPakCacheStats(
+  size_t& outCachedBytes,
+  size_t& outBudgetBytes,
+  size_t& outCachedEntries,
+  uint64_t& outLoadedTotal,
+  uint64_t& outEvictedTotal,
+  uint32_t& outAllocFailures
+) const {
+  outCachedBytes = m_cachedDecompressedBytes;
+  outBudgetBytes = m_maxCacheBytes;
+  size_t entries = 0;
+  for (const auto& arc : m_archives) {
+    if (arc) entries += arc->cachedDecompressed.size();
+  }
+  outCachedEntries = entries;
+  outLoadedTotal = m_loadedEntriesTotal;
+  outEvictedTotal = m_evictedEntriesTotal;
+  outAllocFailures = m_allocFailureCount;
+}
+
+bool CWebCryPak::EnsureAllocationHeadroom(size_t neededBytes) {
+  constexpr size_t kHardEntryMax = 512u * 1024u * 1024u;
+  if (neededBytes > kHardEntryMax) {
+    ++m_allocFailureCount;
+    return false;
+  }
+  const size_t probeSize = neededBytes + (2u * 1024u * 1024u);
+  void* probe = std::malloc(probeSize);
+  if (probe != nullptr) {
+    std::free(probe);
+    return true;
+  }
+  ++m_allocFailureCount;
+  EvictToTargetBytes(m_cachedDecompressedBytes / 2u);
+  probe = std::malloc(probeSize);
+  if (probe != nullptr) {
+    std::free(probe);
+    return true;
+  }
+  EvictToTargetBytes(0u);
+  probe = std::malloc(probeSize);
+  if (probe != nullptr) {
+    std::free(probe);
+    return true;
+  }
+  return false;
+}
+
 void CWebCryPak::StoreDecodedInArchive(size_t archiveIdx, const std::string& lowerPath, std::vector<uint8_t> decoded) {
   if (archiveIdx >= m_archives.size()) return;
   auto& arc = m_archives[archiveIdx];
@@ -210,26 +286,14 @@ void CWebCryPak::StoreDecodedInArchive(size_t archiveIdx, const std::string& low
     m_cachedDecompressedBytes = (m_cachedDecompressedBytes >= prevSz) ? (m_cachedDecompressedBytes - prevSz) : 0;
   }
   m_cachedDecompressedBytes += decoded.size();
+  ++m_loadedEntriesTotal;
   arc->cachedDecompressed[lowerPath] = std::move(decoded);
 
   if (!IsPinnedCachePath(lowerPath)) {
     m_cacheFifo.emplace_back(archiveIdx, lowerPath);
   }
 
-  constexpr size_t kMaxCachedBytes = 48u * 1024u * 1024u;
-  while (m_cachedDecompressedBytes > kMaxCachedBytes && !m_cacheFifo.empty()) {
-    const auto oldest = std::move(m_cacheFifo.front());
-    m_cacheFifo.pop_front();
-    if (oldest.first < m_archives.size()) {
-      auto& oldCache = m_archives[oldest.first]->cachedDecompressed;
-      auto itOld = oldCache.find(oldest.second);
-      if (itOld != oldCache.end()) {
-        const size_t sz = itOld->second.size();
-        m_cachedDecompressedBytes = (m_cachedDecompressedBytes >= sz) ? (m_cachedDecompressedBytes - sz) : 0;
-        oldCache.erase(itOld);
-      }
-    }
-  }
+  EvictToTargetBytes(m_maxCacheBytes);
 }
 
 void CWebCryPak::IndexEntryWithPriority(size_t flatIdx) {
@@ -529,7 +593,20 @@ bool CWebCryPak::InflateZipPayload(
   int zres = Z_OK;
   do {
     if (zs.total_out >= outBytes.size()) {
-      outBytes.resize(outBytes.size() * 2 + 4096);
+      const size_t nextSize = outBytes.size() * 2 + 4096;
+      if (nextSize > (512u * 1024u * 1024u)) {
+        inflateEnd(&zs);
+        outBytes.clear();
+        return false;
+      }
+      void* growProbe = std::malloc(nextSize);
+      if (!growProbe) {
+        inflateEnd(&zs);
+        outBytes.clear();
+        return false;
+      }
+      std::free(growProbe);
+      outBytes.resize(nextSize);
     }
     zs.next_out = reinterpret_cast<Bytef*>(outBytes.data() + zs.total_out);
     zs.avail_out = static_cast<uInt>(outBytes.size() - zs.total_out);
@@ -568,6 +645,10 @@ bool CWebCryPak::CacheEntryLayerFromLocalSlice(const char* virtualPath, size_t l
 
   std::vector<uint8_t> decoded;
   const bool isAion = entry.isAionMagic || (lfh.lSignature == kAionLocalSig);
+  const size_t estBytes = std::max<size_t>(entry.compressedSize, 64u) + std::max<size_t>(entry.uncompressedSize, 256u);
+  if (!EnsureAllocationHeadroom(estBytes)) {
+    return false;
+  }
   if (!InflateZipPayload(sliceData + dataOff, entry.compressedSize, entry.uncompressedSize, entry.method, isAion, decoded)) {
     return false;
   }
@@ -592,6 +673,10 @@ bool CWebCryPak::CacheEntryFromLocalSlice(const char* virtualPath, const uint8_t
 
   std::vector<uint8_t> decoded;
   const bool isAion = entry.isAionMagic || (lfh.lSignature == kAionLocalSig);
+  const size_t estBytes = std::max<size_t>(entry.compressedSize, 64u) + std::max<size_t>(entry.uncompressedSize, 256u);
+  if (!EnsureAllocationHeadroom(estBytes)) {
+    return false;
+  }
   if (!InflateZipPayload(sliceData + dataOff, entry.compressedSize, entry.uncompressedSize, entry.method, isAion, decoded)) {
     return false;
   }
@@ -611,6 +696,7 @@ bool CWebCryPak::EvictCachedEntry(const char* virtualPath) {
     if (it != cache.end()) {
       const size_t sz = it->second.size();
       m_cachedDecompressedBytes = (m_cachedDecompressedBytes >= sz) ? (m_cachedDecompressedBytes - sz) : 0;
+      ++m_evictedEntriesTotal;
       cache.erase(it);
       anyEvicted = true;
     }

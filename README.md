@@ -18,8 +18,8 @@ Runtime WebAssembly + WebGPU/WebGL2 para execucao nativa do cliente AION no nave
 | Diretorio / Arquivo | Responsabilidade Real |
 | :--- | :--- |
 | `engine-wasm/` | Nucleo C/C++ da CryEngine compilado para WebAssembly (`CrySystem/CryPak`, `Cry3DEngine`, `CryAnimation`, `CryPhysics`, `CryEntitySystem`, `CryFont/FreeType2`, `CryInput`, `CrySoundSystem`, `Lua 4.1`, `AionXmlAion`, `AionNetAion`) |
-| `public/` | Cliente Web: `AionScene`, `VisibilityCuller`, `WorldStreamingManager`, `CryEngineWasmClient`, backends `WebGPUBackend` / `WebGL2Backend`, `CryUiRenderer`, `AionProtocolClient`, `WebCompatibilityAdapter`, `EngineProfileRegistry`, `AssetCache`, painel `/admin` |
-| `server/` | Gateway HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), controle de sessao/fila (`SessionManager.js`), segurança (`SecurityShield.js`, `GeoIPService.js`), perfil de cliente (`ClientProfileDetector.js`) e `GitHubUpdater.js` |
+| `public/` | Cliente Web: `AionScene`, `VisibilityCuller`, `WorldStreamingManager`, `GraphicsProfileManager`, `ShaderVariantManager`, `AnimationController`, `VfxParticleSystem`, `LoadingScreenManager`, `CryEngineWasmClient`, backends `WebGPUBackend` / `WebGL2Backend`, `CryUiRenderer`, `AionProtocolClient`, `WebCompatibilityAdapter`, `EngineProfileRegistry`, `AssetCache`, painel `/admin` |
+| `server/` | Gateway HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), VFS/CFGs/videos (`/api/vfs/client-configs`, `/api/byoc/video` em `ClientVfsService.js`), controle de sessao/fila (`SessionManager.js`), segurança (`SecurityShield.js`, `GeoIPService.js`), perfil de cliente (`ClientProfileDetector.js`) e `GitHubUpdater.js` |
 | `launcher/` | Orquestrador desktop em Rust (`eframe/egui`) que gerencia o servidor Node.js, firewall, configuracoes `.env` e webhooks Discord |
 | `scripts/` | Build WASM (`build_wasm.bat`) e empacotamento de release (`build_release.js`, `publish_release.js`) |
 | `docs/` | Documentacao tecnica, auditorias de compatibilidade, guias e matriz de validacao |

@@ -5,6 +5,8 @@ import { Mat4 } from './Math3D.js';
 import { CursorManager, CursorState } from '../ui/CursorManager.js';
 import { WebAudioSoundBridge } from '../audio/WebAudioSoundBridge.js';
 import { VisibilityCuller } from './VisibilityCuller.js';
+import { AnimationController, AnimState } from './AnimationController.js';
+import { VfxParticleSystem } from './VfxParticleSystem.js';
 
 export class AionScene {
   constructor(canvas, backend, assets, options = {}) {
@@ -43,14 +45,18 @@ export class AionScene {
     this.inputQueueDepth = 0;
     this._pendingInputForFrame = false;
     this._lastInputPerfTs = 0;
+    this._cachedCanvasRect = null;
+    this._pendingHoverPick = null;
     this.inputTelemetry = {
       inputEventTimestamp: 0,
       inputProcessingTimestamp: 0,
       inputToActionLatencyMs: 0,
+      localInputLatencyMs: 0,
       inputToFrameLatencyMs: 0,
       inputQueueDepth: 0,
       avgInputToActionMs: 0,
       avgInputToFrameMs: 0,
+      networkRttMs: null,
       totalEventsProcessed: 0
     };
 
@@ -170,6 +176,9 @@ export class AionScene {
     this.renderScale = 1.0;
     this.engineCursorState = CursorState.BASIC;
     this.cursorManager = new CursorManager(this.canvas);
+    this.animationController = new AnimationController(this.wasmClient);
+    this.vfxSystem = null;
+    this._wasmLockedStatePose = false;
     this.setGraphicsQuality(this.graphicsQuality);
     if (Number.isFinite(Number(options.renderScale)) && Number(options.renderScale) > 0) {
       this.renderScale = Math.max(0.25, Math.min(2.0, Number(options.renderScale)));
@@ -298,7 +307,7 @@ export class AionScene {
    */
   pickWorldAtScreen(clientX, clientY) {
     if (!this.canvas) return null;
-    const rect = this.canvas.getBoundingClientRect ? this.canvas.getBoundingClientRect() : { left: 0, top: 0, width: 1280, height: 720 };
+    const rect = this._getCachedCanvasRect();
     const width = Math.max(1, rect.width || this.canvas.width || 1280);
     const height = Math.max(1, rect.height || this.canvas.height || 720);
 
@@ -590,10 +599,33 @@ export class AionScene {
     t.inputEventTimestamp = Number(evtTs.toFixed(3));
     t.inputProcessingTimestamp = Number(procNow.toFixed(3));
     t.inputToActionLatencyMs = Number(inputToAction.toFixed(3));
+    t.localInputLatencyMs = t.inputToActionLatencyMs;
     t.inputQueueDepth = this.inputQueueDepth;
     t.totalEventsProcessed += 1;
     t.avgInputToActionMs = Number(((t.avgInputToActionMs * (t.totalEventsProcessed - 1) + inputToAction) / t.totalEventsProcessed).toFixed(3));
     this.metrics.inputLatencyMs = t.inputToActionLatencyMs;
+  }
+
+  _refreshCanvasRect() {
+    if (!this.canvas || typeof this.canvas.getBoundingClientRect !== 'function') {
+      this._cachedCanvasRect = { left: 0, top: 0, width: 1280, height: 720 };
+      return this._cachedCanvasRect;
+    }
+    const r = this.canvas.getBoundingClientRect();
+    this._cachedCanvasRect = {
+      left: Number(r.left || 0),
+      top: Number(r.top || 0),
+      width: Math.max(1, Number(r.width || this.canvas.clientWidth || this.canvas.width || 1280)),
+      height: Math.max(1, Number(r.height || this.canvas.clientHeight || this.canvas.height || 720))
+    };
+    return this._cachedCanvasRect;
+  }
+
+  _getCachedCanvasRect() {
+    if (this._cachedCanvasRect && this._cachedCanvasRect.width > 0 && this._cachedCanvasRect.height > 0) {
+      return this._cachedCanvasRect;
+    }
+    return this._refreshCanvasRect();
   }
 
   getInputLatencyReport() {
@@ -622,23 +654,37 @@ export class AionScene {
 
   setGraphicsQuality(quality) {
     const q = String(quality || 'HIGH').toUpperCase();
-    this.graphicsQuality = ['LOW', 'MEDIUM', 'HIGH'].includes(q) ? q : 'HIGH';
+    this.graphicsQuality = ['LOW', 'MEDIUM', 'HIGH', 'ULTRA', 'CUSTOM'].includes(q) ? q : 'HIGH';
     if (this.graphicsQuality === 'LOW') {
-      this.renderScale = 0.75;
+      this.renderScale = 0.72;
       this.lighting.fogDensity = 0.0010;
     } else if (this.graphicsQuality === 'MEDIUM') {
-      this.renderScale = 0.90;
+      this.renderScale = 0.88;
       this.lighting.fogDensity = 0.0008;
-    } else {
+    } else if (this.graphicsQuality === 'ULTRA') {
+      this.renderScale = 1.25;
+      this.lighting.fogDensity = 0.0005;
+    } else if (this.graphicsQuality === 'HIGH') {
       this.renderScale = 1.0;
       this.lighting.fogDensity = 0.0006;
     }
     this._syncCanvasResolution(true);
   }
 
+  setRenderScale(scale) {
+    const val = Number(scale);
+    if (Number.isFinite(val) && val > 0) {
+      this.renderScale = Math.max(0.5, Math.min(2.0, val));
+      this._syncCanvasResolution(true);
+    }
+  }
+
   _syncCanvasResolution(force = false) {
     if (!this.canvas) return;
-    const dpr = (typeof window !== 'undefined' && this.graphicsQuality === 'HIGH')
+    if (force) {
+      this._refreshCanvasRect();
+    }
+    const dpr = (typeof window !== 'undefined' && (this.graphicsQuality === 'HIGH' || this.graphicsQuality === 'ULTRA' || this.graphicsQuality === 'CUSTOM'))
       ? Math.min(2.0, window.devicePixelRatio || 1.0)
       : 1.0;
     const winW = (typeof window !== 'undefined' ? (window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || (window.screen && window.screen.width)) : 0) || 0;
@@ -796,18 +842,18 @@ export class AionScene {
         this.cursorManager?.setCursor(CursorState.CAMERA);
       }
 
-      const rect = this.canvas.getBoundingClientRect();
+      const rect = this._getCachedCanvasRect();
       const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
       const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
 
       this._recordInputLatency(e);
     });
 
-    // Immediate, ZERO-THROTTLE MouseMove handler (Requirement 1 & 2 & 6)
+    // Immediate, ZERO-THROTTLE MouseMove handler with zero-reflow rect cache & frame-coalesced hover pick
     window.addEventListener('mousemove', (e) => {
       if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
 
-      const rect = this.canvas.getBoundingClientRect();
+      const rect = this._getCachedCanvasRect();
       const width = Math.max(1, rect.width);
       const height = Math.max(1, rect.height);
       const normX = (e.clientX - rect.left) / width;
@@ -817,18 +863,16 @@ export class AionScene {
       if (this.isDragging) {
         const stepDist = Math.hypot(e.clientX - this.lastMouseX, e.clientY - this.lastMouseY);
         this.dragMovedDistance += stepDist;
+      } else if (isInsideCanvas) {
+        this._pendingHoverPick = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          overUi: this.isEventOverUIElement(e)
+        };
+      } else {
+        this._pendingHoverPick = null;
       }
-
-      // Update authentic Aion cursor context from 3D world picking when hovering viewport
-      if (!this.isDragging && isInsideCanvas && !this.isEventOverUIElement(e)) {
-        const hit = this.pickWorldAtScreen(e.clientX, e.clientY);
-        this.lastPickedHit = hit;
-        if (hit && hit.category !== 'ground') {
-          this.cursorManager?.updateFromWorldContext(hit, false);
-        } else if (this.engineCursorState === CursorState.BASIC) {
-          this.cursorManager?.setCursor(CursorState.BASIC);
-        }
-      }
+      this._recordInputLatency(e);
 
       if (!this.isDragging) {
         this.lastMouseX = e.clientX;
@@ -886,7 +930,7 @@ export class AionScene {
         }
       }
 
-      const rect = this.canvas.getBoundingClientRect();
+      const rect = this._getCachedCanvasRect();
       const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
       const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
 
@@ -1378,7 +1422,15 @@ export class AionScene {
     audioCatalog = null,
     cgfMesh = null,
     texture = null,
-    materialBundle = null
+    materialBundle = null,
+    particleEmitters = null,
+    deferredLights = null,
+    charAnchorPos = null,
+    charAnchorYaw = null,
+    animRace = 0,
+    animGender = 1,
+    animClassId = 1,
+    animState = null
   } = {}) {
     this.wasmSceneItems = [];
     this.wasmSkyboxItems = [];
@@ -1386,6 +1438,7 @@ export class AionScene {
     this.wasmTerrainMesh = terrain || this.wasmTerrainMesh;
     this.wasmAudioCatalog = audioCatalog || this.wasmAudioCatalog;
     this.wasmCameraPreset = cameraPreset || null;
+    this._wasmLockedStatePose = Boolean(cameraPreset && /^(?:camera_login|camera_select)/i.test(cameraPreset.name || ''));
     this._wasmParallaxX = 0;
     this._wasmParallaxY = 0;
 
@@ -1400,12 +1453,19 @@ export class AionScene {
       this.azimuth = 26.0;
       this.elevation = 16.0;
       this.distance = 6.5;
-      this.charPos = [0, 0, 0];
+      this.charPos = Array.isArray(charAnchorPos) ? [...charAnchorPos] : [0, 0, 0];
+      if (Number.isFinite(Number(charAnchorYaw))) this.charRotY = Number(charAnchorYaw);
       this.wasmAutoRotate = !cameraPreset;
       this.wasmCameraInitialized = true;
       this._bindWasmOrbitControls();
     } else if (cameraPreset) {
       this.wasmAutoRotate = false;
+    }
+    if (Array.isArray(charAnchorPos) && charAnchorPos.length >= 3) {
+      this.charPos = [Number(charAnchorPos[0]) || 0, Number(charAnchorPos[1]) || 0, Number(charAnchorPos[2]) || 0];
+    }
+    if (Number.isFinite(Number(charAnchorYaw))) {
+      this.charRotY = Number(charAnchorYaw);
     }
 
     if (Array.isArray(skyboxFaces)) {
@@ -1525,13 +1585,35 @@ export class AionScene {
         });
       }
       this.wasmCharBaseBounds = [minX, minY, minZ, maxX, maxY, maxZ];
-      const charCenterY = Number.isFinite(minY) && Number.isFinite(maxY)
-        ? ((minY + maxY) * 0.5) - 1.17
-        : groundY;
-      this.wasmCharHomeCenterY = charCenterY;
-      this.charPos = [0, charCenterY, 0];
-      this.distance = 6.2;
+      if (Array.isArray(charAnchorPos) && charAnchorPos.length >= 3) {
+        this.wasmCharHomeCenterY = Number.isFinite(minY) ? minY : 0;
+        this.charPos = [Number(charAnchorPos[0]) || 0, Number(charAnchorPos[1]) || 0, Number(charAnchorPos[2]) || 0];
+      } else {
+        const charCenterY = Number.isFinite(minY) && Number.isFinite(maxY)
+          ? ((minY + maxY) * 0.5) - 1.17
+          : groundY;
+        this.wasmCharHomeCenterY = charCenterY;
+        this.charPos = [0, charCenterY, 0];
+        this.distance = 6.2;
+      }
+      this.animationController?.configure?.({
+        race: animRace,
+        gender: animGender,
+        classId: animClassId,
+        state: animState || (this._wasmLockedStatePose ? AnimState.LOBBY_IDLE : AnimState.IDLE),
+        activeCafPath: animationSystem.activeCaf || '',
+        durationSec: animationSystem.duration || 5.0
+      });
     }
+
+    if (!this.vfxSystem) {
+      this.vfxSystem = new VfxParticleSystem({ wasmClient: this.wasmClient, backend: this.backend });
+    }
+    this.vfxSystem.setSceneEffects({
+      emitters: Array.isArray(particleEmitters) ? particleEmitters : [],
+      deferredLights: Array.isArray(deferredLights) ? deferredLights : [],
+      particleDensity: this.graphicsProfile?.particleDensity ?? 1.0
+    });
 
     if (fontNameplateTex && fontNameplateTex.width > 0 && fontNameplateTex.height > 0 && fontNameplateTex.rgbaData) {
       const h = 0.34;
@@ -1604,7 +1686,7 @@ export class AionScene {
 
   pickWasmWorldAtClientXY(clientX, clientY) {
     if (!this.canvas || !this.wasmClient) return null;
-    const rect = this.canvas.getBoundingClientRect ? this.canvas.getBoundingClientRect() : { left: 0, top: 0, width: 1280, height: 720 };
+    const rect = this._getCachedCanvasRect();
     const width = Math.max(1, rect.width || this.canvas.width || 1280);
     const height = Math.max(1, rect.height || this.canvas.height || 720);
     const normX = Math.max(0, Math.min(1, (clientX - (rect.left || 0)) / width));
@@ -1654,7 +1736,7 @@ export class AionScene {
           this._wasmParallaxY = 0;
           return;
         }
-        const r = this.canvas?.getBoundingClientRect ? this.canvas.getBoundingClientRect() : null;
+        const r = this._getCachedCanvasRect();
         if (r && r.width > 0 && r.height > 0) {
           const nx = ((e.clientX - r.left) / r.width) * 2.0 - 1.0;
           const ny = ((e.clientY - r.top) / r.height) * 2.0 - 1.0;
@@ -1773,6 +1855,25 @@ export class AionScene {
     if (dtSec <= 0) return;
     dtSec = Math.min(dtSec, 1.0);
 
+    // Frame-coalesced 3D hover picking (avoids repeated raycasts per mousemove event)
+    if (this._pendingHoverPick && !this.isDragging) {
+      const hp = this._pendingHoverPick;
+      this._pendingHoverPick = null;
+      if (!hp.overUi) {
+        const hit = this.pickWorldAtScreen(hp.clientX, hp.clientY);
+        this.lastPickedHit = hit;
+        if (hit && hit.category !== 'ground') {
+          this.cursorManager?.updateFromWorldContext(hit, false);
+        } else if (this.engineCursorState === CursorState.BASIC) {
+          this.cursorManager?.setCursor(CursorState.BASIC);
+        }
+      }
+    }
+
+    if (this.vfxSystem) {
+      this.vfxSystem.update(dtSec);
+    }
+
     // 0. Poll CryInput + Gamepad state in WASM_CRYENGINE mode
     let wasmInputState = null;
     if (this.engineMode === 'WASM_CRYENGINE' && this.wasmClient && this.wasmClient.initialized) {
@@ -1837,6 +1938,9 @@ export class AionScene {
     }
 
     if (moveX !== 0 || moveZ !== 0) {
+      if (!this._wasmLockedStatePose) {
+        this.animationController?.setState?.(AnimState.RUN);
+      }
       this._wasMovingLocally = true;
       this.wasmAutoRotate = false;
       const azRad = this.azimuth * (Math.PI / 180.0);
@@ -1894,10 +1998,17 @@ export class AionScene {
     if (this._wasMovingLocally) {
       this._wasMovingLocally = false;
       this._lastNetMoveSentMs = 0;
+      if (!this._wasmLockedStatePose) {
+        this.animationController?.setState?.(AnimState.IDLE);
+      }
       if (typeof this.onWasmPlayerMoved === 'function') {
         const aionHeading = Math.round((((this.charRotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
         this.onWasmPlayerMoved(this.charPos[0], -this.charPos[2], this.charPos[1], aionHeading, 0x00);
       }
+    }
+
+    if (!this._wasmLockedStatePose && moveX === 0 && moveZ === 0) {
+      this.animationController?.setState?.(this.moveDestination ? AnimState.RUN : AnimState.IDLE);
     }
 
     // 2. Server-authorized or benchmark destination interpolation
@@ -1931,6 +2042,9 @@ export class AionScene {
     const now = performance.now();
     const dtMs = Math.max(0.1, now - this.lastFrameTime);
     this.lastFrameTime = now;
+    if (this.lighting) {
+      this.lighting.timeSec = now * 0.001;
+    }
 
     // Update Input-to-Frame latency if an input arrived before this frame
     if (this._pendingInputForFrame && this._lastInputPerfTs > 0) {
@@ -2000,6 +2114,23 @@ export class AionScene {
       this.metrics.worldPos = this.freeCameraEnabled && this.freeCameraPos
         ? [Math.round(this.freeCameraPos[0]), Math.round(-this.freeCameraPos[2]), Math.round(this.freeCameraPos[1])]
         : [Math.round(this.charPos[0]), Math.round(-this.charPos[2]), Math.round(this.charPos[1])];
+      this.metrics.gpuStats = typeof this.backend?.getResourceStats === 'function'
+        ? this.backend.getResourceStats()
+        : null;
+      this.metrics.wasmMemory = typeof this.wasmClient?.getMemoryDiagnostics === 'function'
+        ? this.wasmClient.getMemoryDiagnostics()
+        : null;
+      this.metrics.vramMb = this.metrics.gpuStats
+        ? Number(((this.metrics.gpuStats.totalVramBytes || 0) / (1024 * 1024)).toFixed(1))
+        : (this.metrics.vramMb ?? 8.0);
+      this.metrics.graphicsProfile = this.graphicsProfile || {
+        activePreset: this.graphicsQuality,
+        renderScale: this.renderScale
+      };
+      this.metrics.inputLatency = {
+        ...this.inputTelemetry,
+        networkRttMs: this.metrics.networkRttMs ?? null
+      };
       this.onMetrics(this.metrics);
     }
   }
@@ -2020,7 +2151,9 @@ export class AionScene {
       this._lastWasmAnimNow = animNow;
       if (this.wasmClient && this.wasmAnimEnabled && this.wasmSceneItems?.some((it) => it.isSkinned)) {
         const dur = Math.max(0.05, this.wasmAnimDuration || 5.0);
-        this.wasmAnimTimeSec = (this.wasmAnimTimeSec + animDt) % dur;
+        this.wasmAnimTimeSec = this.animationController
+          ? this.animationController.step(animDt)
+          : ((this.wasmAnimTimeSec + animDt) % dur);
         this.wasmClient.updateAnimation(this.wasmAnimTimeSec);
         if (typeof this.backend.updateBuffer === 'function') {
           for (let i = 0; i < this.wasmSceneItems.length; i++) {
@@ -2059,13 +2192,17 @@ export class AionScene {
 
       const opaqueItems = [];
       const transparentItems = [];
-      const dyChar = this.wasmCharHomeCenterY ? (this.charPos[1] - this.wasmCharHomeCenterY) : 0;
+      const dyChar = Number.isFinite(this.wasmCharHomeCenterY) ? (this.charPos[1] - this.wasmCharHomeCenterY) : 0;
       const yawC = Math.cos(this.charRotY || 0);
       const yawS = Math.sin(this.charRotY || 0);
       const eyeCam = this.lighting?.cameraPos || [0, 6, 12];
       const billYaw = Math.atan2(eyeCam[0] - this.charPos[0], eyeCam[2] - this.charPos[2]);
       const bC = Math.cos(billYaw);
       const bS = Math.sin(billYaw);
+      const activePointLights = this.vfxSystem?.getNearestPointLights(eyeCam, 4) || [];
+      if (wasmLighting) {
+        wasmLighting.pointLights = activePointLights;
+      }
 
       let totalDrawCalls = 0;
 
@@ -2156,6 +2293,9 @@ export class AionScene {
             m[4] = 0;     m[5] = 1; m[6] = 0;     m[7] = 0;
             m[8] = yawS;  m[9] = 0; m[10] = yawC; m[11] = 0;
             m[12] = this.charPos[0]; m[13] = dyChar; m[14] = this.charPos[2]; m[15] = 1;
+          } else if (item.isRemoteEntity) {
+            if (!Number.isFinite(item.basePosY)) item.basePosY = item.modelMatrix[13];
+            item.modelMatrix[13] = item.basePosY + Math.sin(animNow * 0.0024 + (item.animPhase || i)) * 0.018;
           } else if (item.isBillboard) {
             const m = item.modelMatrix;
             if (Array.isArray(item.billboardAnchor)) {
@@ -2208,12 +2348,16 @@ export class AionScene {
               additive: Boolean(item.additive),
               alphaTest: Number(item.alphaTest || 0.0),
               opacity: Number.isFinite(item.opacity) ? item.opacity : 1.0,
+              shaderName: item.materialDescs?.shaderName || item.shaderName || 'Illum',
               hasTexture: item.gpuTexture ? 1.0 : 0.0
             },
             item.gpuMaterial || item.gpuTexture || null
           );
           totalDrawCalls++;
         }
+      }
+      if (this.vfxSystem) {
+        totalDrawCalls += this.vfxSystem.render(this.backend, this.viewProjMatrix, wasmLighting, eyeCam);
       }
       this._lastFrameDrawCalls = totalDrawCalls;
       this.metrics.drawCalls = totalDrawCalls;
@@ -2229,6 +2373,7 @@ export class AionScene {
   destroy() {
     this.running = false;
     this.setWorldStreamer(null);
+    this.vfxSystem?.dispose?.();
     if (this.ws) {
       this.ws.close();
     }

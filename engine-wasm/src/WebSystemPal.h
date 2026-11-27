@@ -55,6 +55,17 @@ public:
   bool CacheEntryFromLocalSlice(const char* virtualPath, const uint8_t* sliceData, size_t sliceSize);
   bool CacheEntryLayerFromLocalSlice(const char* virtualPath, size_t layerIdx, const uint8_t* sliceData, size_t sliceSize);
   bool EvictCachedEntry(const char* virtualPath);
+  void SetCacheBudgetBytes(size_t maxBytes);
+  size_t GetCacheBudgetBytes() const { return m_maxCacheBytes; }
+  size_t EvictToTargetBytes(size_t targetBytes);
+  void GetPakCacheStats(
+    size_t& outCachedBytes,
+    size_t& outBudgetBytes,
+    size_t& outCachedEntries,
+    uint64_t& outLoadedTotal,
+    uint64_t& outEvictedTotal,
+    uint32_t& outAllocFailures
+  ) const;
   bool ReadAllEntryLayers(const char* virtualPath, std::vector<std::vector<uint8_t>>& outBuffers);
   void ClearAllPaks();
   int GetTotalEntryCount() const;
@@ -116,8 +127,13 @@ private:
   std::unordered_map<std::string, std::vector<uint8_t>> m_looseFiles;
   std::unordered_map<FILE*, std::unique_ptr<VirtualFileHandle>> m_openHandles;
   size_t m_cachedDecompressedBytes = 0;
+  size_t m_maxCacheBytes = 128u * 1024u * 1024u;
+  uint64_t m_loadedEntriesTotal = 0;
+  uint64_t m_evictedEntriesTotal = 0;
+  uint32_t m_allocFailureCount = 0;
   std::deque<std::pair<size_t, std::string>> m_cacheFifo;
 
+  bool EnsureAllocationHeadroom(size_t neededBytes);
   void IndexEntryWithPriority(size_t flatIdx);
   void StoreDecodedInArchive(size_t archiveIdx, const std::string& lowerPath, std::vector<uint8_t> decoded);
   static bool IsPinnedCachePath(const std::string& lowerPath);

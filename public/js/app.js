@@ -17,6 +17,9 @@ import { AionProtocolClient } from './net/AionProtocolClient.js?v=phase7';
 import { CryUiRenderer } from './ui/CryUiRenderer.js?v=phase8';
 import { resolveEngineProfile } from './profiles/EngineProfileRegistry.js';
 import { WorldStreamingManager } from './scene/WorldStreamingManager.js?v=phase8';
+import { GraphicsProfileManager } from './config/GraphicsProfileManager.js';
+import { LoadingScreenManager } from './ui/LoadingScreenManager.js';
+import { AnimState } from './scene/AnimationController.js';
 
 class AionApp {
   constructor() {
@@ -36,6 +39,11 @@ class AionApp {
     this.loadingScreen = document.getElementById('loading-screen');
     this.loadingStatusText = document.getElementById('loading-status-text');
     this.loadingProgressBar = document.getElementById('loading-progress-bar');
+    this.loadingScreenManager = new LoadingScreenManager({
+      loadingScreenEl: this.loadingScreen,
+      statusEl: this.loadingStatusText,
+      progressBarEl: this.loadingProgressBar
+    });
 
     // Standalone Naked Corner Controls HUD (Requirement 1.1 & 1.4)
     this.btnSettingsCorner = document.getElementById('btn-settings-corner');
@@ -51,7 +59,11 @@ class AionApp {
     this.btnCancelSettings = document.getElementById('btn-cancel-settings');
     this.btnSaveSettings = document.getElementById('btn-save-settings');
     this.modalGraphicsSelect = document.getElementById('modal-graphics-select');
+    this.modalRenderScale = document.getElementById('modal-render-scale');
+    this.modalRenderScaleVal = document.getElementById('modal-render-scale-val');
+    this.modalFogToggle = document.getElementById('modal-fog-toggle');
     this.modalRendererSelect = document.getElementById('modal-renderer-select');
+    this.graphicsProfileManager = new GraphicsProfileManager();
     this.touchscreenSection = document.getElementById('sheikah-touchscreen-section');
     this.modalMobileToggle = document.getElementById('modal-mobile-toggle');
     this.modalMobileOpacity = document.getElementById('modal-mobile-opacity');
@@ -166,6 +178,24 @@ class AionApp {
     }
   }
 
+  _syncGraphicsModalFromProfile() {
+    const snap = this.graphicsProfileManager?.getSnapshot?.();
+    if (!snap) return;
+    if (this.modalGraphicsSelect) {
+      this.modalGraphicsSelect.value = snap.activePreset || 'HIGH';
+    }
+    const pct = Math.max(50, Math.min(150, Math.round(Number(snap.webSettings?.renderScale || 1.0) * 100)));
+    if (this.modalRenderScale) {
+      this.modalRenderScale.value = String(pct);
+    }
+    if (this.modalRenderScaleVal) {
+      this.modalRenderScaleVal.textContent = `${pct}%`;
+    }
+    if (this.modalFogToggle) {
+      this.modalFogToggle.checked = snap.webSettings?.fogEnabled !== false;
+    }
+  }
+
   _loadSavedSettings() {
     this._syncTouchscreenSectionVisibility();
     const hasTouch = this.hasTouchscreenCapability();
@@ -174,10 +204,14 @@ class AionApp {
       const saved = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
       if (saved.graphics && this.modalGraphicsSelect) {
         this.modalGraphicsSelect.value = saved.graphics;
+        if (saved.graphics !== 'CUSTOM') {
+          this.graphicsProfileManager?.selectPreset?.(saved.graphics);
+        }
       }
       if (saved.renderer && this.modalRendererSelect) {
         this.modalRendererSelect.value = saved.renderer;
       }
+      this._syncGraphicsModalFromProfile();
       if (hasTouch) {
         const pointerEnabled = typeof saved.pointer === 'boolean' ? saved.pointer : false;
         if (this.modalPointerToggle) {
@@ -533,7 +567,21 @@ class AionApp {
       ? Math.max(0.2, Math.min(1.0, parseInt(this.modalMobileOpacity.value, 10) / 100))
       : 0.85;
 
-    if (this.scene && typeof this.scene.setGraphicsQuality === 'function') {
+    if (this.graphicsProfileManager) {
+      if (graphics !== 'CUSTOM') {
+        this.graphicsProfileManager.selectPreset(graphics);
+      } else {
+        if (this.modalRenderScale) {
+          this.graphicsProfileManager.setCustomOption('renderScale', Number(this.modalRenderScale.value) / 100);
+        }
+        if (this.modalFogToggle) {
+          this.graphicsProfileManager.setCustomOption('fogEnabled', Boolean(this.modalFogToggle.checked));
+        }
+      }
+      this.graphicsProfileManager.webSettings.backend = renderer;
+      this.graphicsProfileManager.applyToScene(this.scene, this.activeBackend);
+      this._syncGraphicsModalFromProfile();
+    } else if (this.scene && typeof this.scene.setGraphicsQuality === 'function') {
       this.scene.setGraphicsQuality(graphics);
     }
 
@@ -541,6 +589,7 @@ class AionApp {
       try {
         await this._initBackend(renderer);
         await this.scene.switchBackend(this.activeBackend);
+        this.graphicsProfileManager?.applyToScene?.(this.scene, this.activeBackend);
         const wasmBadge = document.getElementById('wasm-hud-backend');
         if (wasmBadge) {
           wasmBadge.textContent = this.activeBackendType || renderer;
@@ -560,6 +609,7 @@ class AionApp {
     }
 
     if (persist) {
+      this.graphicsProfileManager?.savePersisted?.().catch(() => {});
       try {
         const prev = JSON.parse(localStorage.getItem('aion_user_settings') || '{}');
         localStorage.setItem('aion_user_settings', JSON.stringify({
@@ -612,6 +662,29 @@ class AionApp {
     // Real-time interactive listeners for all Sheikah Terminal controls (Phase 6.2 & 6.3)
     if (this.modalGraphicsSelect) {
       this.modalGraphicsSelect.addEventListener('change', () => {
+        const val = this.modalGraphicsSelect.value;
+        if (val !== 'CUSTOM') {
+          this.graphicsProfileManager?.selectPreset?.(val);
+          this._syncGraphicsModalFromProfile();
+        }
+        this._applySettingsLive({ persist: true });
+      });
+    }
+    if (this.modalRenderScale) {
+      const onScale = (persist) => {
+        const pct = Math.max(50, Math.min(150, parseInt(this.modalRenderScale.value, 10) || 100));
+        if (this.modalRenderScaleVal) this.modalRenderScaleVal.textContent = `${pct}%`;
+        this.graphicsProfileManager?.setCustomOption?.('renderScale', pct / 100);
+        if (this.modalGraphicsSelect) this.modalGraphicsSelect.value = 'CUSTOM';
+        this._applySettingsLive({ persist });
+      };
+      this.modalRenderScale.addEventListener('input', () => onScale(false));
+      this.modalRenderScale.addEventListener('change', () => onScale(true));
+    }
+    if (this.modalFogToggle) {
+      this.modalFogToggle.addEventListener('change', () => {
+        this.graphicsProfileManager?.setCustomOption?.('fogEnabled', Boolean(this.modalFogToggle.checked));
+        if (this.modalGraphicsSelect) this.modalGraphicsSelect.value = 'CUSTOM';
         this._applySettingsLive({ persist: true });
       });
     }
@@ -982,6 +1055,13 @@ class AionApp {
       const sceneData = await this.wasmClient.discoverAndMountClientPaks((msg) => {
         this._setProgress(84, msg);
       });
+      this.loadingScreenManager?.applyClientLoadingArtwork?.(this.wasmClient, 'ci').catch(() => {});
+      const nativeConfigs = await this.wasmClient.loadClientNativeConfigs();
+      if (nativeConfigs) {
+        this.graphicsProfileManager.loadFromNativeConfigs(nativeConfigs);
+      }
+      await this.graphicsProfileManager.loadPersisted();
+      this.activeBackend?.shaderVariantManager?.syncScRenewVersion?.(nativeConfigs?.scRenew?.shaderCacheVersion || '');
       let loginScene = {};
       try {
         loginScene = await this.wasmClient.loadLevelSceneAssets('login', (msg) => {
@@ -1013,6 +1093,8 @@ class AionApp {
         onSessionRedirectLogin: (msg) => this.handleSessionRedirectToLogin(msg)
       });
       window.scene = this.scene;
+      this.graphicsProfileManager.applyToScene(this.scene, this.activeBackend);
+      this._syncGraphicsModalFromProfile();
       this.scene.setWasmSceneData(mergedSceneData);
 
       // Unlock WebAudio & queue authentic Login BGM without triggering browser autoplay warnings
@@ -1161,30 +1243,52 @@ class AionApp {
     const isDark = Number(selChar?.race) === 1;
     const camName = isDark ? 'Camera_Select_Dark' : 'Camera_Select_Light';
     const envName = isDark ? 'CH_Select_DF' : 'CH_CL_Select_LF';
+    const animMode = selChar?._isCreate ? AnimState.CREATE_IDLE : AnimState.LOBBY_IDLE;
     const visSig = Array.isArray(selChar?.visibleItems)
       ? selChar.visibleItems.map((v) => Number(v?.itemId) || 0).filter(Boolean).join(',')
       : '';
-    const key = `${camName}:${selChar?.objectId ?? 'preview'}:${selChar?.race ?? 0}:${selChar?.gender ?? 1}:${selChar?.classId ?? 0}:${visSig}`;
+    const key = `${camName}:${animMode}:${selChar?.objectId ?? 'preview'}:${selChar?.race ?? 0}:${selChar?.gender ?? 1}:${selChar?.classId ?? 1}:${visSig}`;
     if (this._lastCharSelectCamKey === key) return;
     this._lastCharSelectCamKey = key;
-    const [selectScene, pcModel] = await Promise.all([
+
+    const loadPcModelForLobby = async () => {
+      if (!selChar) return null;
+      try {
+        const skinned = await this.wasmClient.loadSkinnedCharacterAsync?.({
+          race: selChar.race ?? 0,
+          gender: selChar.gender ?? 1,
+          classId: selChar.classId ?? 1,
+          visibleItems: selChar.visibleItems || [],
+          animState: animMode,
+          scale: 0.01
+        });
+        if (skinned?.ok && skinned.slots?.length > 0) {
+          return { skinned };
+        }
+      } catch {}
+      const fallback = await this.wasmClient.resolveEntityMeshAsync?.({
+        isNpc: false,
+        race: selChar.race ?? 0,
+        gender: selChar.gender ?? 1,
+        visibleItems: selChar.visibleItems || []
+      });
+      return fallback ? { staticModel: fallback } : null;
+    };
+
+    const [selectScene, pcResult] = await Promise.all([
       this.wasmClient.loadLevelSceneAssets('login', () => {}, {
         cameraName: camName,
         timeEnvName: envName
       }),
-      selChar
-        ? (this.wasmClient.resolveEntityMeshAsync?.({
-            isNpc: false,
-            race: selChar.race ?? 0,
-            gender: selChar.gender ?? 1,
-            visibleItems: selChar.visibleItems || []
-          }) || Promise.resolve(null))
-        : Promise.resolve(null)
+      loadPcModelForLobby()
     ]);
     if (this.cryUi?._currentScreenMode !== 'char_select' && this.cryUi?._currentScreenMode !== 'char_create') return;
     const anchor = selectScene?.charSelectAnchors?.[isDark ? 'dark' : 'light'] || null;
     const worldProps = [...(selectScene?.worldProps || [])];
-    if (anchor && pcModel) {
+    let animationSystem = null;
+    if (anchor && pcResult?.skinned) {
+      animationSystem = pcResult.skinned;
+    } else if (anchor && pcResult?.staticModel) {
       const yaw = Number.isFinite(anchor.yawRad) ? anchor.yawRad : Math.PI;
       const c = Math.cos(yaw), s = Math.sin(yaw);
       const charMat = new Float32Array([
@@ -1193,7 +1297,9 @@ class AionApp {
         s, 0,  c, 0,
         anchor.pos[0], anchor.pos[1], anchor.pos[2], 1
       ]);
-      const parts = Array.isArray(pcModel.parts) ? pcModel.parts : (pcModel.mesh ? [pcModel] : []);
+      const parts = Array.isArray(pcResult.staticModel.parts)
+        ? pcResult.staticModel.parts
+        : (pcResult.staticModel.mesh ? [pcResult.staticModel] : []);
       parts.forEach((part, idx) => {
         if (!part?.mesh) return;
         worldProps.push({
@@ -1210,7 +1316,17 @@ class AionApp {
       });
     }
     if (selectScene?.cameraPreset) {
-      this.scene.setWasmSceneData({ ...selectScene, worldProps });
+      this.scene.setWasmSceneData({
+        ...selectScene,
+        worldProps,
+        animationSystem,
+        charAnchorPos: anchor?.pos || null,
+        charAnchorYaw: anchor?.yawRad ?? Math.PI,
+        animRace: selChar?.race ?? 0,
+        animGender: selChar?.gender ?? 1,
+        animClassId: selChar?.classId ?? 1,
+        animState: animMode
+      });
     }
   }
 
@@ -1223,6 +1339,11 @@ class AionApp {
       if (typeof window !== 'undefined') window.__aionWorldTransitionDone = false;
       const worldId = spawnEv.worldId || 0;
       const levelName = await this.wasmClient.resolveWorldLevelName(worldId);
+      this.loadingScreenManager?.showForLevel?.(
+        this.wasmClient,
+        levelName || 'ci',
+        `CARREGANDO ${(levelName || 'MUNDO').toUpperCase()}...`
+      );
       if (!levelName || levelName === 'login') {
         this.scene.setWasmWorldOrigin(spawnEv);
         if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
@@ -1235,6 +1356,7 @@ class AionApp {
         `${prefix}/terrain/land_map.h32`,
         `${prefix}/terrain/cover_low_000.dds`
       ]);
+      this.loadingScreenManager?.setProgress?.(42, `CARREGANDO TERRENO DE ${levelName.toUpperCase()}...`);
       const levelInfo = await this.wasmClient.parseLevelDataXml(levelName);
       const mapWorldSize = levelInfo?.mapWorldSize || 3072.0;
       const spawnCryX = Number(spawnEv.x) || 0;
@@ -1245,17 +1367,37 @@ class AionApp {
       const levelH32 = h32Entries.find((e) => e.toLowerCase().startsWith(prefix + '/')) || null;
       const levelCoverDds = ddsEntries.find((e) => e.toLowerCase().startsWith(prefix + '/terrain/') && /cover.*\.dds$/i.test(e)) || null;
       const selChar = this.protocolClient?.selectedChar || {};
-      const [terrainTexture, worldScene, pcModel] = await Promise.all([
-        levelCoverDds ? this.wasmClient.loadDdsFromPakAsync(levelCoverDds) : Promise.resolve(null),
-        this.wasmClient.loadLevelSceneAssets(levelName, () => {}, { focusPos: [spawnCryX, Number(spawnEv.z) || 0, spawnWz] }),
-        this.wasmClient.resolveEntityMeshAsync?.({
+
+      const loadWorldPc = async () => {
+        try {
+          const skinned = await this.wasmClient.loadSkinnedCharacterAsync?.({
+            race: selChar.race ?? 0,
+            gender: selChar.gender ?? 1,
+            classId: selChar.classId ?? 1,
+            visibleItems: selChar.visibleItems || [],
+            animState: AnimState.IDLE,
+            scale: 0.01
+          });
+          if (skinned?.ok && skinned.slots?.length > 0) {
+            return { skinned };
+          }
+        } catch {}
+        const fallback = await this.wasmClient.resolveEntityMeshAsync?.({
           isNpc: false,
           race: selChar.race ?? 0,
           gender: selChar.gender ?? 1,
           visibleItems: selChar.visibleItems || []
-        }) || Promise.resolve(null),
+        });
+        return fallback ? { staticModel: fallback } : null;
+      };
+
+      const [terrainTexture, worldScene, pcResult] = await Promise.all([
+        levelCoverDds ? this.wasmClient.loadDdsFromPakAsync(levelCoverDds) : Promise.resolve(null),
+        this.wasmClient.loadLevelSceneAssets(levelName, () => {}, { focusPos: [spawnCryX, Number(spawnEv.z) || 0, spawnWz] }),
+        loadWorldPc(),
         levelH32 ? this.wasmClient.ensureEntryAvailable(levelH32) : Promise.resolve(false)
       ]);
+      this.loadingScreenManager?.setProgress?.(78, `INICIALIZANDO OBJETOS E SHADERS (${levelName.toUpperCase()})...`);
 
       const streamer = (levelH32 || worldScene?.rawBrushScene || worldScene?.rawObjectsScene)
         ? new WorldStreamingManager({
@@ -1287,8 +1429,11 @@ class AionApp {
       const filteredProps = (worldScene?.worldProps || []).filter(
         (p) => !/collision_wall|walk_obstacle|occluder/i.test(p?.name || '')
       );
-      if (pcModel) {
-        const yawRad = ((Number(spawnEv.heading) || 0) * (Math.PI * 2.0)) / 120.0;
+      const yawRad = ((Number(spawnEv.heading) || 0) * (Math.PI * 2.0)) / 120.0;
+      let animationSystem = null;
+      if (pcResult?.skinned) {
+        animationSystem = pcResult.skinned;
+      } else if (pcResult?.staticModel) {
         const c = Math.cos(yawRad), s = Math.sin(yawRad);
         const pm = new Float32Array([
           c, 0, -s, 0,
@@ -1296,7 +1441,9 @@ class AionApp {
           s, 0,  c, 0,
           spawnCryX, sampledGroundY, spawnWz, 1
         ]);
-        const parts = Array.isArray(pcModel.parts) ? pcModel.parts : (pcModel.mesh ? [pcModel] : []);
+        const parts = Array.isArray(pcResult.staticModel.parts)
+          ? pcResult.staticModel.parts
+          : (pcResult.staticModel.mesh ? [pcResult.staticModel] : []);
         parts.forEach((part, idx) => {
           if (!part?.mesh) return;
           filteredProps.push({
@@ -1327,7 +1474,14 @@ class AionApp {
           terrain: null,
           terrainTexture: null,
           terrainGroundY: sampledGroundY,
-          cameraPreset: null
+          cameraPreset: null,
+          animationSystem,
+          charAnchorPos: [spawnCryX, sampledGroundY, spawnWz],
+          charAnchorYaw: yawRad,
+          animRace: selChar.race ?? 0,
+          animGender: selChar.gender ?? 1,
+          animClassId: selChar.classId ?? 1,
+          animState: AnimState.IDLE
         });
         if (streamer?.coarseTerrain?.mesh) {
           this.scene.wasmTerrainMesh = streamer.coarseTerrain.mesh;
@@ -1339,10 +1493,12 @@ class AionApp {
         this.scene.distance = 9.0;
         this.scene.azimuth = 250.0;
       }
+      this.loadingScreenManager?.setProgress?.(100, `${levelName.toUpperCase()} PRONTO`);
       this.canvas?.focus?.();
       if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
     } finally {
       this._worldTransitionInProgress = false;
+      this.loadingScreenManager?.hide?.();
       this._resetAfkTimer?.();
     }
   }
@@ -1420,10 +1576,32 @@ class AionApp {
     const wpOverlay = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
     if (wpOverlay && wpOverlay.style.display !== 'none') {
       setEl('wp-tel-backend', metrics.backendType || this.activeBackendType || 'WebGPU');
+      const prof = metrics.graphicsProfile || this.graphicsProfileManager?.getSnapshot?.() || {};
+      const rScale = Number(prof.renderScale ?? this.scene?.renderScale ?? 1.0);
+      setEl('wp-tel-profile', `${prof.activePreset || this.scene?.graphicsQuality || 'HIGH'} (${rScale.toFixed(2)}x)`);
       setEl('wp-tel-fps', `${metrics.fps ?? 0} FPS (${metrics.avgFrameTimeMs ?? 0} ms)`);
       setEl('wp-tel-draws', `${metrics.drawCalls ?? 0} (${metrics.instancedBatches ?? 0} instanced)`);
       setEl('wp-tel-chunks', `${metrics.activeChunks ?? 0} chunks / ${metrics.loadedTerrainTiles ?? 0} tiles`);
       setEl('wp-tel-culling', `Vis:${metrics.renderedInstances ?? 0} Frust:-${metrics.frustumCulled ?? 0} HiZ:-${metrics.occlusionCulled ?? 0} LOD:-${metrics.lodCulled ?? 0}`);
+
+      const wm = metrics.wasmMemory || this.wasmClient?.getMemoryDiagnostics?.() || {};
+      const toMb = (b) => ((Number(b) || 0) / (1024 * 1024)).toFixed(1);
+      setEl('wp-tel-wasm-mem', `${toMb(wm.wasmHeapUsedBytes)} / ${toMb(wm.wasmCommittedBytes)} / ${Math.round((wm.wasmMaxBytes || 2147483648) / (1024 * 1024))} MB`);
+
+      const gs = metrics.gpuStats || this.activeBackend?.getResourceStats?.() || {};
+      const vramMb = toMb(gs.totalVramBytes || ((metrics.vramMb || 0) * 1024 * 1024));
+      setEl('wp-tel-vram', `${metrics.memoryUsageMb ?? 0} MB JS / ${vramMb} MB GPU (${gs.activeBuffers || 0}B/${gs.activeTextures || 0}T)`);
+
+      setEl('wp-tel-pak-cache', `${toMb(wm.pakCacheBytes)} / ${toMb(wm.pakCacheBudgetBytes || 134217728)} MB (${wm.pakCachedEntries || 0} ent, ev:${wm.pakEvictedTotal || 0})`);
+
+      const sh = gs.shaderStats || this.activeBackend?.shaderVariantManager?.getStats?.() || {};
+      setEl('wp-tel-shaders', `${sh.activeVariants || 0} vars / ${sh.basePipelinesCompiled || 0} pipes (sc:${sh.shaderCacheVersion || '-'})`);
+
+      const localInMs = Number(metrics.inputLatency?.localInputLatencyMs ?? metrics.inputLatency?.inputToActionLatencyMs ?? 0).toFixed(2);
+      const rttMs = this.protocolClient?.lastRttMs ?? metrics.inputLatency?.networkRttMs;
+      const rttText = Number.isFinite(Number(rttMs)) ? `${Math.round(Number(rttMs))} ms` : '- ms';
+      setEl('wp-tel-input', `${localInMs} ms local / ${rttText}`);
+
       const wpPos = metrics.worldPos || [0, 0, 0];
       setEl('wp-tel-coords', `${wpPos[0]}, ${wpPos[1]}, ${wpPos[2]}`);
     }

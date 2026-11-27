@@ -4,6 +4,7 @@
 // Derivative Normal Perturbation, Blinn-Phong Specular, ACES Filmic Tone Mapping & sRGB Gamma.
 
 import { IRenderBackend, BackendType } from './RAL.js';
+import { ShaderVariantManager } from './ShaderVariantManager.js';
 
 const VS_GLSL = `#version 300 es
 precision highp float;
@@ -85,6 +86,11 @@ uniform float uUnlitMode;
 uniform float uAlphaTest;
 uniform float uOpacity;
 uniform float uIgnoreFog;
+uniform float uTime;
+uniform float uShaderMode;
+uniform int uPointLightCount;
+uniform vec4 uPointLightPos[4];
+uniform vec4 uPointLightColor[4];
 
 out vec4 fragColor;
 
@@ -98,17 +104,21 @@ vec3 acesToneMap(vec3 x) {
 }
 
 void main() {
+  vec2 sampleUv = vUV;
+  if (uShaderMode > 0.5 && uShaderMode < 1.5) {
+    sampleUv = vUV + vec2(sin(uTime * 1.15 + vWorldPos.z * 0.22) * 0.014, uTime * 0.032);
+  }
   vec3 dPdx = dFdx(vWorldPos);
   vec3 dPdy = dFdy(vWorldPos);
-  vec2 dUVdx = dFdx(vUV);
-  vec2 dUVdy = dFdy(vUV);
+  vec2 dUVdx = dFdx(sampleUv);
+  vec2 dUVdy = dFdy(sampleUv);
   vec3 baseN = normalize(vWorldNormal);
   vec3 geoN = normalize(cross(dPdx, dPdy));
   vec3 N = normalize(mix(baseN, geoN, 0.08));
 
   vec4 texColor = vec4(0.78, 0.75, 0.68, 1.0);
   if (uHasTexture > 0) {
-    texColor = texture(uSampler, vUV);
+    texColor = texture(uSampler, sampleUv);
   }
 
   float outAlpha = clamp(texColor.a * uOpacity, 0.0, 1.0);
@@ -140,7 +150,7 @@ void main() {
     vec3 T = r2perp * dUVdx.x + r1perp * dUVdy.x;
     vec3 B = r2perp * dUVdx.y + r1perp * dUVdy.y;
     float invmax = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-6));
-    vec3 nMap = texture(uNormalMap, vUV).xyz * 2.0 - vec3(1.0);
+    vec3 nMap = texture(uNormalMap, sampleUv).xyz * 2.0 - vec3(1.0);
     N = normalize(baseN + (T * (nMap.x * invmax) + B * (nMap.y * invmax)) * max(uNormalStrength, 0.65));
   }
 
@@ -163,7 +173,7 @@ void main() {
 
   float specStrength = max(uSpecularStrength, 0.22);
   if (uHasSpecularMap > 0) {
-    vec3 spTex = texture(uSpecularMap, vUV).rgb;
+    vec3 spTex = texture(uSpecularMap, sampleUv).rgb;
     float spLuma = dot(spTex, vec3(0.299, 0.587, 0.114));
     specStrength *= (0.25 + spLuma * 1.8);
   }
@@ -173,10 +183,38 @@ void main() {
 
   vec3 emissive = vec3(0.0);
   if (uHasEmissiveMap > 0) {
-    emissive = pow(max(texture(uEmissiveMap, vUV).rgb, vec3(0.0)), vec3(2.2)) * max(uEmissiveStrength, 0.65);
+    float pulse = (uShaderMode > 2.5 && uShaderMode < 3.5) ? (0.85 + 0.15 * sin(uTime * 3.0)) : 1.0;
+    emissive = pow(max(texture(uEmissiveMap, sampleUv).rgb, vec3(0.0)), vec3(2.2)) * max(uEmissiveStrength, 0.65) * pulse;
   }
 
-  vec3 litLinear = (ambient + diffuse) * baseLinear + specular * 0.35 + emissive;
+  vec3 pointDiffuse = vec3(0.0);
+  vec3 pointSpec = vec3(0.0);
+  for (int li = 0; li < 4; li++) {
+    if (li >= uPointLightCount) break;
+    vec4 lPosRad = uPointLightPos[li];
+    vec4 lColInt = uPointLightColor[li];
+    vec3 toLight = lPosRad.xyz - vWorldPos;
+    float lDist = length(toLight);
+    float radius = max(lPosRad.w, 0.1);
+    if (lDist < radius) {
+      float falloff = clamp(1.0 - (lDist / radius), 0.0, 1.0);
+      float atten = falloff * falloff * max(lColInt.w, 0.0);
+      vec3 pL = normalize(toLight + vec3(1e-5));
+      vec3 pH = normalize(pL + V);
+      float pNdotL = max(dot(N, pL), 0.12);
+      pointDiffuse += lColInt.rgb * (pNdotL * atten);
+      float pSpec = pow(max(dot(N, pH), 0.0), shininess) * specStrength * atten;
+      pointSpec += lColInt.rgb * pSpec;
+    }
+  }
+
+  vec3 fresnelTint = vec3(0.0);
+  if ((uShaderMode > 0.5 && uShaderMode < 1.5) || (uShaderMode > 3.5 && uShaderMode < 4.5)) {
+    float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    fresnelTint = uSunColor * (fres * 0.28);
+  }
+
+  vec3 litLinear = (ambient + diffuse + pointDiffuse) * baseLinear + (specular + pointSpec) * 0.35 + emissive + fresnelTint;
   litLinear = mix(fogLinear, litLinear, fogFactor);
 
   vec3 mapped = acesToneMap(litLinear * 1.15);
@@ -191,6 +229,7 @@ export class WebGL2Backend extends IRenderBackend {
   constructor(canvas) {
     super(canvas);
     this.type = BackendType.WEBGL2;
+    this.shaderVariantManager = new ShaderVariantManager();
     this.gl = null;
     this.program = null;
     this.instancedProgram = null;
@@ -321,7 +360,10 @@ export class WebGL2Backend extends IRenderBackend {
       'uFogColor', 'uFogDensity', 'uCameraPos', 'uSpecularStrength', 'uShininess',
       'uGamma', 'uSampler', 'uNormalMap', 'uSpecularMap', 'uEmissiveMap',
       'uHasTexture', 'uHasNormalMap', 'uHasSpecularMap', 'uHasEmissiveMap',
-      'uNormalStrength', 'uEmissiveStrength', 'uUnlitMode', 'uAlphaTest', 'uOpacity', 'uIgnoreFog'
+      'uNormalStrength', 'uEmissiveStrength', 'uUnlitMode', 'uAlphaTest', 'uOpacity', 'uIgnoreFog',
+      'uTime', 'uShaderMode', 'uPointLightCount',
+      'uPointLightPos[0]', 'uPointLightPos[1]', 'uPointLightPos[2]', 'uPointLightPos[3]',
+      'uPointLightColor[0]', 'uPointLightColor[1]', 'uPointLightColor[2]', 'uPointLightColor[3]'
     ];
     const map = {};
     for (const n of names) map[n] = gl.getUniformLocation(prog, n);
@@ -335,6 +377,7 @@ export class WebGL2Backend extends IRenderBackend {
 
     this.instancedProgram = this._linkProgram(VS_INSTANCED_GLSL, FS_GLSL);
     this.instancedUniforms = this._collectUniformLocations(this.instancedProgram);
+    this.shaderVariantManager.basePipelinesCompiled = 2;
 
     this.instanceVbo = gl.createBuffer();
     this.allocatedBuffers.add(this.instanceVbo);
@@ -361,6 +404,7 @@ export class WebGL2Backend extends IRenderBackend {
     gl.bindBuffer(target, buffer);
     gl.bufferData(target, data, usage === 'dynamic' ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
     this.allocatedBuffers.add(buffer);
+    this._trackBufferAlloc(buffer, data?.byteLength || 0);
     return buffer;
   }
 
@@ -377,6 +421,7 @@ export class WebGL2Backend extends IRenderBackend {
     const gl = this.gl;
     const del = (b) => {
       if (b && this.allocatedBuffers.has(b)) {
+        this._trackBufferFree(b);
         gl.deleteBuffer(b);
         this.allocatedBuffers.delete(b);
       }
@@ -403,6 +448,7 @@ export class WebGL2Backend extends IRenderBackend {
       gl.texParameterf(gl.TEXTURE_2D, this.extAnisotropic.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAnisotropy);
     }
     this.allocatedTextures.add(texture);
+    this._trackTextureAlloc(texture, (image.width || 1) * (image.height || 1) * 4);
     return texture;
   }
 
@@ -414,6 +460,7 @@ export class WebGL2Backend extends IRenderBackend {
 
   deleteTexture(texture) {
     if (this.gl && texture) {
+      this._trackTextureFree(texture);
       this.gl.deleteTexture(texture);
       this.allocatedTextures.delete(texture);
     }
@@ -496,6 +543,32 @@ export class WebGL2Backend extends IRenderBackend {
       gl.uniform1i(uLocs.uEmissiveMap, 3);
       gl.uniform1i(uLocs.uHasEmissiveMap, emissiveTex ? 1 : 0);
       gl.uniform1f(uLocs.uEmissiveStrength, (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.85);
+    }
+
+    const variant = this.shaderVariantManager.getOrCreateVariant({
+      shaderName: lighting.shaderName || texture?.shaderName || 'Illum',
+      hasNormalMap: Boolean(normalTex),
+      hasSpecularMap: Boolean(specularTex),
+      hasEmissiveMap: Boolean(emissiveTex),
+      unlitMode: Number(lighting.unlitMode || 0.0),
+      alphaTest: Number(lighting.alphaTest || 0.0),
+      transparent: lighting.depthWrite === false || Boolean(lighting.additive)
+    });
+    if (uLocs.uTime) gl.uniform1f(uLocs.uTime, Number(lighting.timeSec || 0.0));
+    if (uLocs.uShaderMode) gl.uniform1f(uLocs.uShaderMode, variant.shaderMode);
+    const ptLights = Array.isArray(lighting.pointLights) ? lighting.pointLights : [];
+    const ptCount = Math.min(4, ptLights.length);
+    if (uLocs.uPointLightCount) gl.uniform1i(uLocs.uPointLightCount, ptCount);
+    for (let li = 0; li < ptCount; li++) {
+      const pl = ptLights[li];
+      const pos = pl?.pos || [0, 0, 0];
+      const col = pl?.color || [1, 0.85, 0.65];
+      if (uLocs[`uPointLightPos[${li}]`]) {
+        gl.uniform4f(uLocs[`uPointLightPos[${li}]`], Number(pos[0] || 0), Number(pos[1] || 0), Number(pos[2] || 0), Math.max(0.1, Number(pl?.radius || 8.0)));
+      }
+      if (uLocs[`uPointLightColor[${li}]`]) {
+        gl.uniform4f(uLocs[`uPointLightColor[${li}]`], Number(col[0] ?? 1.0), Number(col[1] ?? 0.85), Number(col[2] ?? 0.65), Math.max(0, Number(pl?.intensity ?? 1.0)));
+      }
     }
   }
 

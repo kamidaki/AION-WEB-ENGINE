@@ -204,6 +204,9 @@ export class CursorManager {
     const cssVal = `url('${url}') ${hotX} ${hotY}, auto`;
     if (this.lastAppliedCss !== cssVal) {
       this.canvas.style.cursor = cssVal;
+      if (typeof document !== 'undefined' && document.documentElement?.style?.setProperty) {
+        document.documentElement.style.setProperty('--aion-active-cursor', cssVal);
+      }
       this.lastAppliedCss = cssVal;
     }
 

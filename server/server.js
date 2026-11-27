@@ -8,6 +8,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import dgram from 'node:dgram';
 import os from 'node:os';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SessionManager } from './SessionManager.js';
 import { AionWsTcpProxy } from './AionWsTcpProxy.js';
@@ -782,12 +784,19 @@ const server = http.createServer(async (req, res) => {
     ''
   ).trim();
 
-  const streamLocalFileWithRange = (req, res, match, extraHeaderKey = null, extraHeaderVal = null, { noStore = false } = {}) => {
+  const streamLocalFileWithRange = (
+    req,
+    res,
+    match,
+    extraHeaderKey = null,
+    extraHeaderVal = null,
+    { noStore = false, contentType = 'application/octet-stream' } = {}
+  ) => {
     try {
       const total = match.sizeBytes;
       const rangeHeader = req.headers.range;
       const baseHeaders = {
-        'Content-Type': 'application/octet-stream',
+        'Content-Type': contentType,
         'Accept-Ranges': 'bytes',
         'Cache-Control': noStore ? 'no-store, no-cache, must-revalidate' : 'public, max-age=3600'
       };
@@ -841,6 +850,14 @@ const server = http.createServer(async (req, res) => {
       gamePort: Number.isInteger(forcedGamePort) && forcedGamePort >= 1 && forcedGamePort <= 65535 ? forcedGamePort : null
     };
     sendJson(res, 200, { ok: true, ...cfg, network, profileId: engineProfile.id, engineProfile });
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/vfs/client-configs') {
+    const clientRoot = getClientRootPath();
+    const langParam = String(parsedUrl.searchParams.get('lang') || '').trim() || null;
+    const nativeConfigs = clientVfsService.getClientNativeConfigs(clientRoot, langParam);
+    sendJson(res, 200, { ok: true, ...nativeConfigs });
     return;
   }
 
@@ -941,6 +958,93 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     streamLocalFileWithRange(req, res, match, 'X-Aion-Byoc-Key', match.key);
+    return;
+  }
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/byoc/video') {
+    const rawVideoPath = String(parsedUrl.searchParams.get('path') || parsedUrl.searchParams.get('key') || '').trim();
+    const langParam = String(parsedUrl.searchParams.get('lang') || '').trim() || null;
+    const match = clientVfsService.resolveSafeVideoPath(getClientRootPath(), rawVideoPath, langParam);
+    if (!match) {
+      sendJson(res, 404, { ok: false, error: 'BYOC cutscene video not available.' });
+      return;
+    }
+    if (match.ext === '.mp4' || match.ext === '.webm') {
+      const ct = match.ext === '.webm' ? 'video/webm' : 'video/mp4';
+      streamLocalFileWithRange(req, res, match, 'X-Aion-Byoc-Video', match.key, { contentType: ct });
+      return;
+    }
+
+    try {
+      const videoCacheDir = path.join(appDataManager.paths.cache, 'bik_videos');
+      if (!fs.existsSync(videoCacheDir)) {
+        fs.mkdirSync(videoCacheDir, { recursive: true });
+      }
+      const cacheHash = crypto
+        .createHash('sha1')
+        .update(`${match.key}:${match.sizeBytes}`)
+        .digest('hex');
+      const outMp4Path = path.join(videoCacheDir, `${cacheHash}.mp4`);
+
+      if (!fs.existsSync(outMp4Path) || fs.statSync(outMp4Path).size === 0) {
+        if (!server._inFlightVideoTranscodes) {
+          server._inFlightVideoTranscodes = new Map();
+        }
+        let job = server._inFlightVideoTranscodes.get(cacheHash);
+        if (!job) {
+          job = new Promise((resolve, reject) => {
+            const tmpPath = `${outMp4Path}.tmp_${process.pid}_${Date.now()}.mp4`;
+            execFile(
+              'ffmpeg',
+              [
+                '-y',
+                '-v', 'error',
+                '-i', match.absPath,
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-crf', '23',
+                '-pix_fmt', 'yuv420p',
+                '-c:a', 'aac',
+                '-b:a', '128k',
+                '-movflags', '+faststart',
+                tmpPath
+              ],
+              { timeout: 60000 },
+              (err) => {
+                if (err) {
+                  try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+                  reject(err);
+                  return;
+                }
+                try {
+                  fs.renameSync(tmpPath, outMp4Path);
+                  resolve(outMp4Path);
+                } catch (renameErr) {
+                  try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+                  reject(renameErr);
+                }
+              }
+            );
+          }).finally(() => {
+            server._inFlightVideoTranscodes.delete(cacheHash);
+          });
+          server._inFlightVideoTranscodes.set(cacheHash, job);
+        }
+        await job;
+      }
+
+      const st = fs.statSync(outMp4Path);
+      streamLocalFileWithRange(
+        req,
+        res,
+        { key: match.key, absPath: outMp4Path, sizeBytes: st.size },
+        'X-Aion-Byoc-Video',
+        match.key,
+        { contentType: 'video/mp4' }
+      );
+    } catch (err) {
+      sendJson(res, 502, { ok: false, error: `Video transcode failed: ${err?.message || err}` });
+    }
     return;
   }
 

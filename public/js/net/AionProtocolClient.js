@@ -75,11 +75,31 @@ export class AionProtocolClient {
     return false;
   }
 
+  _sendOrError(frame) {
+    const ok = this._sendFrame(frame);
+    if (!ok) {
+      this.onError('Conexão com o servidor encerrada. Faça login novamente.');
+      return false;
+    }
+    return true;
+  }
+
   _clearTimers() {
     if (this._pingTimer) {
       clearInterval(this._pingTimer);
       this._pingTimer = null;
     }
+  }
+
+  _startPingTimer() {
+    this._clearTimers();
+    this._pingTimer = setInterval(() => {
+      if (this.phase === 'CHAR_SELECT' || this.phase === 'IN_WORLD') {
+        const pingFrame = this.wasm?.gameBuildPing?.();
+        if (pingFrame) this._sendFrame(pingFrame);
+      }
+    }, 25000);
+    if (this._pingTimer.unref) this._pingTimer.unref();
   }
 
   disconnect() {
@@ -215,7 +235,21 @@ export class AionProtocolClient {
 
   selectServer(serverId) {
     if (!this.wasm?.initialized) return false;
-    return this._sendFrame(this.wasm.loginBuildPlay(serverId));
+    return this._sendOrError(this.wasm.loginBuildPlay(serverId));
+  }
+
+  returnToServerSelect() {
+    if (this.credentials?.username && this.credentials?.password) {
+      return this.connectLogin({
+        username: this.credentials.username,
+        password: this.credentials.password,
+        loginHost: this.loginHost,
+        loginPort: this.loginPort,
+        gameHost: this.gameHost,
+        gamePort: this.gamePortOverride
+      });
+    }
+    return Promise.resolve(false);
   }
 
   connectGame({ host = null, port = null } = {}) {
@@ -303,6 +337,7 @@ export class AionProtocolClient {
       if (ev.listType === 1) return;
       this.characters = this._pendingCharacters || [];
       this._setPhase('CHAR_SELECT', `${this.characters.length} personagem(ns)`);
+      this._startPingTimer();
       this.onCharacters(this.characters);
       if (this.autoEnterFirstChar && this.characters.length > 0) {
         this.enterWorld(this.characters[0].objectId);
@@ -354,13 +389,7 @@ export class AionProtocolClient {
     } else if (ev.type === 'SM_PLAYER_SPAWN') {
       this._setPhase('IN_WORLD', `Em jogo (Mapa ${ev.worldId})`);
       this._sendFrame(this.wasm.gameBuildLevelReady());
-      this._clearTimers();
-      this._pingTimer = setInterval(() => {
-        if (this.phase === 'IN_WORLD') {
-          this._sendFrame(this.wasm.gameBuildPing());
-        }
-      }, 30000);
-      if (this._pingTimer.unref) this._pingTimer.unref();
+      this._startPingTimer();
       this.onPlayerSpawn(ev);
     } else if (
       ev.type === 'SM_PLAYER_INFO' ||
@@ -398,12 +427,12 @@ export class AionProtocolClient {
   enterWorld(objectId) {
     if (!this.wasm?.initialized) return false;
     this.selectedChar = this.characters.find((c) => c.objectId === objectId) || { objectId };
-    return this._sendFrame(this.wasm.gameBuildEnterWorld(objectId));
+    return this._sendOrError(this.wasm.gameBuildEnterWorld(objectId));
   }
 
   createCharacter({ charName, gender = 1, race = 0, classId = 1, heightPercent = 100 } = {}) {
     if (!this.wasm?.initialized) return false;
-    return this._sendFrame(
+    return this._sendOrError(
       this.wasm.gameBuildCreateCharacter({
         accountName: this.credentials?.username || '',
         charName,
@@ -417,7 +446,7 @@ export class AionProtocolClient {
 
   deleteCharacter(objectId) {
     if (!this.wasm?.initialized) return false;
-    return this._sendFrame(this.wasm.gameBuildDeleteCharacter(objectId));
+    return this._sendOrError(this.wasm.gameBuildDeleteCharacter(objectId));
   }
 
   sendMove(x, y, z, heading = 0, mask = 0xE0) {

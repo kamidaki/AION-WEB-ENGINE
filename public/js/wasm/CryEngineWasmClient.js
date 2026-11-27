@@ -6,6 +6,8 @@
 //  - Structured AION 0x0747 material parsing (diffuse, _ddn normal, _sp specular, _illum emissive)
 //  - Real H32 heightmap terrain + cover_low_000.dds albedo & OPFS/IndexedDB caching
 
+import { resolvePcCode, resolvePcCafCandidates, AnimState } from '../scene/AnimationController.js';
+
 export class CryEngineWasmClient {
   constructor(options = {}) {
     this.module = null;
@@ -14,10 +16,109 @@ export class CryEngineWasmClient {
     this.mountedPaks = [];
     this.streamSources = new Map(); // pakName -> { kind: 'url'|'file', url?, file?, totalBytes }
     const isBrowser = typeof window !== 'undefined';
-    this._wasmCacheBust = isBrowser ? '?v=phase5' : '';
+    this._wasmCacheBust = isBrowser ? '?v=phase2w1' : '';
     this.wasmUrl = options.wasmUrl || `../../wasm/aion_cryengine.js${this._wasmCacheBust}`;
     this.assetCache = options.assetCache || null;
     this.bytesFetchedOverNetwork = 0;
+    this._probedWasm2Gb = null;
+    this.memoryCapability = {
+      supported2Gb: true,
+      maxSupportedBytes: 2147483648,
+      maxSupportedMb: 2048,
+      memory64: false,
+      deviceMemoryGb: (typeof navigator !== 'undefined' && Number.isFinite(Number(navigator.deviceMemory)))
+        ? Number(navigator.deviceMemory)
+        : null,
+      fallbackReason: null
+    };
+  }
+
+  probeWasmMemoryCapability() {
+    const deviceMemGb = (typeof navigator !== 'undefined' && Number.isFinite(Number(navigator.deviceMemory)))
+      ? Number(navigator.deviceMemory)
+      : null;
+    if (this._probedWasm2Gb === null) {
+      try {
+        if (typeof WebAssembly !== 'undefined' && typeof WebAssembly.Memory === 'function') {
+          new WebAssembly.Memory({ initial: 1, maximum: 32768 });
+          this._probedWasm2Gb = true;
+        } else {
+          this._probedWasm2Gb = false;
+        }
+      } catch {
+        this._probedWasm2Gb = false;
+      }
+    }
+    const supported2Gb = Boolean(this._probedWasm2Gb);
+    let fallbackReason = null;
+    if (!supported2Gb) {
+      fallbackReason = 'wasm_2gb_max_rejected';
+    } else if (deviceMemGb !== null && deviceMemGb <= 2) {
+      fallbackReason = 'low_device_memory_hint';
+    }
+    const pageBytes = 65536;
+    const targetMaxBytes = supported2Gb ? 2147483648 : 1073741824;
+    let committedBytes = 0;
+    if (this.module?.HEAPU8?.buffer) {
+      committedBytes = this.module.HEAPU8.buffer.byteLength;
+    }
+    this.memoryCapability = {
+      supported2Gb,
+      maxSupportedBytes: targetMaxBytes,
+      maxSupportedMb: Math.round(targetMaxBytes / (1024 * 1024)),
+      committedBytes,
+      memory64: false,
+      pageBytes,
+      deviceMemoryGb: deviceMemGb,
+      fallbackReason
+    };
+    return this.memoryCapability;
+  }
+
+  setPakCacheBudget(maxBytes = 134217728) {
+    if (!this.initialized || !this.module || typeof this.module._aion_pak_set_cache_budget !== 'function') {
+      return false;
+    }
+    const clamped = Math.max(16 * 1024 * 1024, Math.min(512 * 1024 * 1024, Number(maxBytes) || (128 * 1024 * 1024)));
+    this.module._aion_pak_set_cache_budget(clamped >>> 0);
+    return true;
+  }
+
+  getMemoryDiagnostics() {
+    const cap = this.probeWasmMemoryCapability();
+    let wasmStats = null;
+    if (this.initialized && this.module && typeof this.module._aion_memory_get_stats_json === 'function') {
+      try {
+        const ptr = this.module._aion_memory_get_stats_json();
+        if (ptr) wasmStats = JSON.parse(this.module.UTF8ToString(ptr));
+      } catch {}
+    }
+    const jsHeap = (typeof performance !== 'undefined' && performance.memory)
+      ? {
+          usedJsHeapBytes: performance.memory.usedJSHeapSize || 0,
+          totalJsHeapBytes: performance.memory.totalJSHeapSize || 0,
+          jsHeapLimitBytes: performance.memory.jsHeapSizeLimit || 0
+        }
+      : null;
+    return {
+      ...cap,
+      ...(wasmStats || {}),
+      jsHeap,
+      bytesFetchedOverNetwork: this.bytesFetchedOverNetwork || 0
+    };
+  }
+
+  async loadClientNativeConfigs() {
+    try {
+      const res = await fetch('/api/vfs/client-configs');
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && data.ok) {
+        this.nativeConfigs = data;
+        return data;
+      }
+    } catch {}
+    return null;
   }
 
   async init() {
@@ -43,6 +144,13 @@ export class CryEngineWasmClient {
     }
     this.version = this.module.UTF8ToString(this.module._aion_wasm_version());
     this.initialized = true;
+    const cap = this.probeWasmMemoryCapability();
+    const budgetBytes = !cap.supported2Gb
+      ? 48 * 1024 * 1024
+      : ((cap.deviceMemoryGb !== null && cap.deviceMemoryGb <= 2)
+          ? 64 * 1024 * 1024
+          : 128 * 1024 * 1024);
+    this.setPakCacheBudget(budgetBytes);
     return this;
   }
 
@@ -50,6 +158,9 @@ export class CryEngineWasmClient {
     const m = this.module;
     const bytes = m.lengthBytesUTF8(String(str || '')) + 1;
     const ptr = m._malloc(bytes);
+    if (!ptr) {
+      throw new Error(`WASM _malloc(${bytes}) failed (OOM headroom exhausted)`);
+    }
     try {
       m.stringToUTF8(String(str || ''), ptr, bytes);
       return fn(ptr);
@@ -74,6 +185,9 @@ export class CryEngineWasmClient {
     const priority = Number(options.priority || 0) | 0;
     const m = this.module;
     const dataPtr = m._malloc(bytes.byteLength);
+    if (!dataPtr) {
+      return { ok: false, error: 'WASM _malloc failed (OOM)', totalEntries: m._aion_pak_get_entry_count(), mode: 'memory' };
+    }
     try {
       m.HEAPU8.set(bytes, dataPtr);
       const ok = this._withCStr(pakName, (namePtr) => {
@@ -113,6 +227,7 @@ export class CryEngineWasmClient {
     const bytes = new Uint8Array(buf instanceof ArrayBuffer ? buf : buf.buffer);
     if (bytes.byteLength === 0) return { ok: false };
     const ptr = m._malloc(bytes.byteLength);
+    if (!ptr) return { ok: false, error: 'WASM _malloc failed (OOM)' };
     try {
       m.HEAPU8.set(bytes, ptr);
       const ok = this._withCStr(virtualPath, (vp) => m._aion_pak_register_loose_file(vp, ptr, bytes.byteLength));
@@ -1007,6 +1122,17 @@ export class CryEngineWasmClient {
       const specularTex = m.UTF8ToString(m._aion_anim_slot_get_texture(s.slot, 2));
       const emissiveTex = m.UTF8ToString(m._aion_anim_slot_get_texture(s.slot, 3));
       const shaderName = m.UTF8ToString(m._aion_anim_slot_get_texture(s.slot, 4));
+      const texLookups = [];
+      for (const tRef of [diffuseTex, normalTex, specularTex, emissiveTex, s.diffuseOverride]) {
+        const clean = String(tRef || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+        if (!clean) continue;
+        texLookups.push(clean);
+        if (clean.includes('/mesh/')) texLookups.push(clean.replace('/mesh/', '/texture/'));
+      }
+      if (texLookups.length > 0) {
+        await this.locateAndMountMissingPaks?.([...new Set(texLookups)]);
+      }
+      const resolvedSlotDds = this.listEntries('.dds');
       const materialBundle = await this.loadMaterialBundleForMesh(
         {
           name: s.path,
@@ -1022,7 +1148,7 @@ export class CryEngineWasmClient {
           }
         },
         s.diffuseOverride || null,
-        allDds
+        resolvedSlotDds
       );
 
       loadedSlots.push({
@@ -1074,6 +1200,130 @@ export class CryEngineWasmClient {
       cafPath: virtualPath,
       controllerCount: m._aion_anim_get_controller_count(),
       duration: m._aion_anim_get_duration()
+    };
+  }
+
+  async switchAnimationClipAsync(cafCandidates) {
+    await this.init();
+    const list = (Array.isArray(cafCandidates) ? cafCandidates : [cafCandidates])
+      .map((s) => String(s || '').trim().replace(/\\/g, '/').toLowerCase())
+      .filter(Boolean);
+    if (list.length === 0) return { ok: false };
+
+    await this.locateAndMountMissingPaks?.(list);
+    const allCafs = this.listEntries('.caf') || [];
+    const byLower = new Map();
+    const byBase = new Map();
+    for (const c of allCafs) {
+      const low = String(c).toLowerCase();
+      byLower.set(low, c);
+      const base = low.split('/').pop();
+      if (base && !byBase.has(base)) byBase.set(base, c);
+    }
+
+    let chosen = null;
+    for (const cand of list) {
+      chosen = byLower.get(cand) || byBase.get(cand.split('/').pop());
+      if (chosen) break;
+    }
+    if (!chosen) return { ok: false };
+    return this.loadCafAnimation(chosen);
+  }
+
+  async loadSkinnedCharacterAsync({
+    race = 0,
+    gender = 1,
+    classId = 1,
+    visibleItems = [],
+    animState = AnimState.IDLE,
+    scale = 0.01
+  } = {}) {
+    await this.init();
+    await this.ensureClientCatalogsAsync?.();
+    const code = resolvePcCode(race, gender);
+    const meshDir = `objects/pc/${code}/mesh`;
+    const skeletonPath = `${meshDir}/${code}.cgf`;
+
+    const slotSpecs = [];
+    const visList = Array.isArray(visibleItems) ? visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
+    const addResolvedPart = (pathCandidate, slotIdx, diffuseOverride = null) => {
+      if (!pathCandidate) return;
+      slotSpecs.push({ slot: slotIdx, path: pathCandidate, scale, rootOffsetY: 0.0, diffuseOverride });
+    };
+
+    addResolvedPart(`${meshDir}/${code}001_head.cgf`, 1);
+    let equipSlotIdx = 2;
+    for (const vis of visList) {
+      const itemDef = this.lookupItemById?.(vis.itemId);
+      const eqSlot = String(itemDef?.equipmentSlots || '').toLowerCase();
+      if (eqSlot && !/torso|leg|glove|foot|shoulder|waist/.test(eqSlot)) continue;
+      const meshName = (itemDef?.meshChange && itemDef.meshChange !== '0') ? itemDef.meshChange : itemDef?.mesh;
+      if (!meshName) continue;
+      const cleanM = meshName.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.cgf$/i, '').toLowerCase();
+      if (!cleanM) continue;
+      const fullPath = cleanM.includes('/')
+        ? `${cleanM}.cgf`
+        : `${meshDir}/${cleanM.startsWith(code) ? cleanM : code + cleanM}.cgf`;
+      const targetSlot = /torso|body/.test(eqSlot) ? 0 : (equipSlotIdx < 5 ? equipSlotIdx++ : 5);
+      addResolvedPart(fullPath, targetSlot);
+    }
+
+    const fallbackStarter = [
+      { slot: 0, paths: [`${meshDir}/${code}ch_a001_body.cgf`] },
+      { slot: 2, paths: [`${meshDir}/${code}ch_a001a_leg.cgf`, `${meshDir}/${code}ch_a001_leg.cgf`] },
+      { slot: 3, paths: [`${meshDir}/${code}ch_a001a_hand.cgf`, `${meshDir}/${code}ch_a001_hand.cgf`] },
+      { slot: 4, paths: [`${meshDir}/${code}ch_a001_foot.cgf`] },
+      { slot: 5, paths: [`${meshDir}/${code}001_hair.cgf`] }
+    ];
+    for (const fb of fallbackStarter) {
+      if (!slotSpecs.some((s) => s.slot === fb.slot)) {
+        for (const p of fb.paths) {
+          addResolvedPart(p, fb.slot);
+        }
+      }
+    }
+
+    const cafCandidates = resolvePcCafCandidates(code, animState, classId);
+    const locateTargets = [
+      skeletonPath,
+      ...slotSpecs.map((s) => s.path),
+      ...cafCandidates
+    ];
+    await this.locateAndMountMissingPaks?.(locateTargets);
+
+    const allEntriesSet = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
+    const dedupSlots = [];
+    const filledSlots = new Set();
+    for (const sp of slotSpecs) {
+      if (filledSlots.has(sp.slot)) continue;
+      if (allEntriesSet.has(sp.path.toLowerCase())) {
+        dedupSlots.push(sp);
+        filledSlots.add(sp.slot);
+      }
+    }
+    if (!allEntriesSet.has(skeletonPath.toLowerCase()) || dedupSlots.length === 0) {
+      return { ok: false, code, slots: [] };
+    }
+
+    const allCafSet = new Set((this.listEntries('.caf') || []).map((e) => e.toLowerCase()));
+    const matchedCaf = cafCandidates.find((c) => allCafSet.has(c.toLowerCase())) || cafCandidates[0];
+
+    const animRes = await this.initAnimationSystem({
+      skeletonPath,
+      cafPath: matchedCaf,
+      slots: dedupSlots
+    });
+    if (!animRes || !animRes.slots?.length) {
+      return { ok: false, code, slots: [] };
+    }
+    return {
+      ok: true,
+      code,
+      race: Number(race) || 0,
+      gender: Number(gender ?? 1),
+      classId: Number(classId) || 1,
+      animState,
+      ...animRes
     };
   }
 
@@ -2784,18 +3034,93 @@ export class CryEngineWasmClient {
       null;
 
     const charSelectAnchors = {};
-    if (isLoginScene && missionXmlText) {
-      for (const m of missionXmlText.matchAll(/<Entity\s+([^>]*Name="Character_Position_(?:LSelect|DSelect)"[^>]*?)\/?>/gi)) {
-        const ea = this._parseXmlAttrMap(m[1]);
-        const p = (ea.Pos || '').split(',').map(Number);
-        const a = (ea.Angles || '0,0,180').split(',').map(Number);
-        if (p.length >= 3 && p.every(Number.isFinite)) {
-          const key = /LSelect/i.test(ea.Name || '') ? 'light' : 'dark';
-          charSelectAnchors[key] = {
-            pos: [p[0], p[2], -p[1]],
-            yawRad: ((Number(a[2]) || 0) * Math.PI) / 180.0
-          };
+    const particleEmitters = [];
+    const deferredLights = [];
+    if (missionXmlText) {
+      if (isLoginScene) {
+        for (const m of missionXmlText.matchAll(/<Entity\s+([^>]*Name="Character_Position_(?:LSelect|DSelect)"[^>]*?)\/?>/gi)) {
+          const ea = this._parseXmlAttrMap(m[1]);
+          const p = (ea.Pos || '').split(',').map(Number);
+          const a = (ea.Angles || '0,0,180').split(',').map(Number);
+          if (p.length >= 3 && p.every(Number.isFinite)) {
+            const key = /LSelect/i.test(ea.Name || '') ? 'light' : 'dark';
+            charSelectAnchors[key] = {
+              pos: [p[0], p[2], -p[1]],
+              yawRad: ((Number(a[2]) || 0) * Math.PI) / 180.0
+            };
+          }
         }
+      }
+
+      const camPos = cameraPreset?.pos || (Array.isArray(options?.focusPos) ? options.focusPos : null);
+      const isSelectMode = Boolean(wantCamName && /^camera_select/i.test(wantCamName));
+      const isLoginCamera = Boolean(isLoginScene && !isSelectMode);
+      const layerMatchesContext = (layerName = '') => {
+        if (!isLoginScene) return true;
+        if (isSelectMode) return /^(?:select_fx|select_\[race\]|select_\[class\]|customization|fx)$/i.test(layerName);
+        if (isLoginCamera) return /^(?:login_screen|fx)$/i.test(layerName) || /login/i.test(layerName);
+        return true;
+      };
+      const withinFocus = (posArr, maxR = 260) => {
+        if (!camPos) return true;
+        const dx = posArr[0] - camPos[0];
+        const dy = posArr[1] - camPos[1];
+        const dz = posArr[2] - camPos[2];
+        return (dx * dx + dy * dy + dz * dz) <= maxR * maxR;
+      };
+
+      for (const m of missionXmlText.matchAll(/<Entity\b([^>]*EntityClass="ParticleEffect"[^>]*)>([\s\S]*?)<\/Entity>/gi)) {
+        const ea = this._parseXmlAttrMap(m[1]);
+        const layer = ea.Layer || '';
+        const p = (ea.Pos || '').split(',').map(Number);
+        if (p.length < 3 || !p.every(Number.isFinite)) continue;
+        const webPos = [p[0], p[2], -p[1]];
+        if (!layerMatchesContext(layer) && !withinFocus(webPos, 160)) continue;
+        if (!withinFocus(webPos, isLoginScene ? 450 : 280)) continue;
+
+        const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
+        const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
+        if (pa.bActive === '0') continue;
+        const eScaleParts = (ea.Scale || '1,1,1').split(',').map(Number);
+        const entScale = Number.isFinite(eScaleParts[0]) ? eScaleParts[0] : 1.0;
+        const propScale = Number(pa.Scale);
+        particleEmitters.push({
+          name: ea.Name || 'ParticleEffect',
+          layer,
+          pos: webPos,
+          scale: entScale * (Number.isFinite(propScale) && propScale > 0 ? propScale : 1.0),
+          effectName: pa.ParticleEffect || ea.Name || 'default'
+        });
+      }
+
+      for (const m of missionXmlText.matchAll(/<Entity\b([^>]*EntityClass="DeferredLight"[^>]*)>([\s\S]*?)<\/Entity>/gi)) {
+        const ea = this._parseXmlAttrMap(m[1]);
+        const layer = ea.Layer || '';
+        const p = (ea.Pos || '').split(',').map(Number);
+        if (p.length < 3 || !p.every(Number.isFinite)) continue;
+        const webPos = [p[0], p[2], -p[1]];
+        if (!layerMatchesContext(layer) && !withinFocus(webPos, 160)) continue;
+        if (!withinFocus(webPos, isLoginScene ? 450 : 280)) continue;
+
+        const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
+        const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
+        if (pa.bActive === '0') continue;
+        const clr = parseRgb255(pa.clrDiffuse || '1,1,1', [1.0, 0.9, 0.75]);
+        // CryEngine clrDiffuse in Mission XML may already be normalized [0..1]
+        const rawParts = (pa.clrDiffuse || '1,1,1').split(',').map(Number);
+        const normColor = (rawParts.length >= 3 && rawParts.every(Number.isFinite) && Math.max(...rawParts) <= 1.0)
+          ? [rawParts[0], rawParts[1], rawParts[2]]
+          : clr;
+        const mult = Number(pa.DiffuseMultiplier);
+        const outerR = Number(pa.OuterRadius);
+        deferredLights.push({
+          name: ea.Name || 'DeferredLight',
+          layer,
+          pos: webPos,
+          color: normColor,
+          intensity: Number.isFinite(mult) && mult > 0 ? mult : 1.0,
+          radius: Number.isFinite(outerR) && outerR > 0 ? outerR : 8.0
+        });
       }
     }
 
@@ -2806,6 +3131,8 @@ export class CryEngineWasmClient {
       rawObjectsScene: objectsScene,
       cameraPreset,
       charSelectAnchors,
+      particleEmitters,
+      deferredLights,
       environmentLighting,
       skyboxFaces,
       skydome,
