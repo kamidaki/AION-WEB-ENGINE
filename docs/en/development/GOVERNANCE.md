@@ -24,23 +24,23 @@
 ```mermaid
 %%{init: {'theme': 'dark', 'themeVariables': { 'primaryColor': '#0f172a', 'primaryTextColor': '#f8fafc', 'primaryBorderColor': '#10b981', 'lineColor': '#38bdf8'}}}%%
 flowchart LR
-    Ext["External Contributor<br/>(Public Fork)"] --> L1["Layer 1: .gitignore<br/>Blocks .pak, .dll, .env, logs & keys"]
+    Ext["External Contributor<br/>(Fork or Branch)"] --> L1["Layer 1: .gitignore<br/>Blocks .pak, .dll, .env, logs & keys"]
     L1 --> L2["Layer 2: Secret Scanning<br/>Blocks Token/Key Pushes"]
-    L2 --> L3["Layer 3: PR Template<br/>Requires 6/6 Tests, Hashes & Discord-User"]
-    L3 --> L4["Layer 4: CODEOWNERS<br/>Requires @kamidaki Approval"]
-    L4 --> L5["Layer 5: Branch Ruleset<br/>Blocks Force-Push & Deletion of main"]
-    L5 --> Main["Protected Default Branch<br/>(main)"]
+    L2 --> L3["Layer 3: Proportional PR Checks<br/>Fast-Track docs-only or npm test"]
+    L3 --> L4["Layer 4: Automated PR Bot<br/>Labels, Feedback & Formal APPROVE"]
+    L4 --> Main["Default Branch<br/>(main)"]
 ```
 
 ---
 
-## 2. Built-In Repository Protection Files
+## 2. Built-In Repository Automation & Protection Files
 
-| Protection File | Status | Security Function |
+| Protection File | Status | Governance & Automation Function |
 | :--- | :---: | :--- |
-| [`.gitignore`](../../../.gitignore) | ![Active](https://img.shields.io/badge/ACTIVE-10b981?style=flat-square) | Prevents accidental staging of `.pak`, `.dll`, `Aion.bin`, `.lib`, `.pdb`, `logs/`, `instances/`, `toolchain/`, and `.env`/`.pem`/`.key` files. |
-| [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) | ![Active](https://img.shields.io/badge/ACTIVE-10b981?style=flat-square) | Defines `* @kamidaki`, requiring explicit approval from the repository owner for any modified file. |
-| [`.github/PULL_REQUEST_TEMPLATE.md`](../../../.github/PULL_REQUEST_TEMPLATE.md) | ![Active](https://img.shields.io/badge/ACTIVE-10b981?style=flat-square) | Enforces declaration of Client version, SHA-256 hashes, Emulator version, `6/6 PASSED` log, bilingual sync (`doc/pt-br/` + `doc/en/`), and `Discord-User`. |
+| [`.gitignore`](../../../.gitignore) | ![Active](https://img.shields.io/badge/ACTIVE-10b981?style=flat-square) | Prevents accidental staging of `.pak`, `.dll`, `Aion.bin`, `.lib`, `.pdb`, `logs/`, and `.env`/`.pem`/`.key` files. |
+| [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) | ![Active](https://img.shields.io/badge/ACTIVE-10b981?style=flat-square) | Notifies `@kamidaki` selectively on core engine, renderer, network, server, and launcher paths without blocking simple documentation PRs. |
+| [`.github/PULL_REQUEST_TEMPLATE.md`](../../../.github/PULL_REQUEST_TEMPLATE.md) | ![Active](https://img.shields.io/badge/ACTIVE-10b981?style=flat-square) | Lightweight proportional template supporting quick `docs-only` edits (even single-word fixes) as well as full code contributions. |
+| [`.github/workflows/pr-bot-reviewer.yml`](../../../.github/workflows/pr-bot-reviewer.yml) | ![Active](https://img.shields.io/badge/ACTIVE-10b981?style=flat-square) | Automated PR Bot reviewing scope, labeling areas/sizes, and submitting formal `APPROVE` reviews when proportional checks pass. |
 
 ---
 

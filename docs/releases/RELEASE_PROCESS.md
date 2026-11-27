@@ -17,10 +17,8 @@ webport-vMAJOR.MINOR.PATCH
 **Exemplos válidos:**
 - `webport-v1.0.0` (Lançamento inicial oficial)
 - `webport-v1.0.1` (Correção de bug / hotfix)
-- `webport-v1.1.0` (Nova funcionalidade compatível)
-- `webport-v1.1.3` (Restauração completa de input nativo, CoreAudio AFK, Sheikah Terminal e otimização Rust)
-- `webport-v1.1.4` (Correção definitiva de hit-testing `r_Fullscreen` em `Game.dll`, hover, cliques e digitação sem sequestro de cursor)
-- `webport-v1.2.0` (AAA+ Directive: input sub-ms, 3D raycast, 120 FPS, WebGPU/WebGL2, multi-sessão 100+ e proteção Version.dll)
+- `webport-v1.1.0` (Nova funcionalidade compatível no motor WebAssembly/WebGPU)
+- `webport-v1.2.4` (Memória WASM 2 GB, perfis gráficos, shaders PBR, animações multi-estado e UI XML nativa)
 - `webport-v2.0.0` (Mudança estrutural incompatível)
 
 ### 1.2 Canais Não Finais e Experimentais (Ignorados pelo Canal Estável)
@@ -86,7 +84,7 @@ Cada nova release deve conter o seguinte template no corpo (*Body*) da release n
 
 **Data de Publicação:** YYYY-MM-DD  
 **Canal:** Estável (Produção)  
-**Compatibilidade:** AION Multi-Version BYOC (Base inicial: Classic 5.0)  
+**Compatibilidade:** AION Multi-Version no Host Web Port (Base inicial: Classic 5.0; BYOC apenas durante o desenvolvimento, evoluindo para Cliente exclusivo no Host e acesso do jogador apenas pela URL)  
 
 ## 1. Resumo Executivo
 [Resumo conciso das alterações principais introduzidas nesta versão]

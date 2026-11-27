@@ -26,26 +26,26 @@
 
 * Aplicáveis a todos os canais, repositórios e ambientes do **AION WEB ENGINE**:
 
-> **Esclarecimento das regras obrigatórias para utilização desta engine (Projeto Experimental, Não Oficial e Estritamente Não Comercial):**
-╰┈ [Termos de Uso (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/TERMS.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/TERMS.md)
+> **Esclarecimento das regras obrigatórias para utilização desta engine (Projeto Experimental, Não Oficial e Estritamente Não Comercial — `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`):**
+- [Termos de Uso (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/TERMS.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/TERMS.md)
 
 > **Informações completas sobre nossa conformidade com todas as leis de proteção de dados dos usuários (LGPD / GDPR — Zero Telemetria Externa):**
-╰┈ [Políticas de Privacidade (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/PRIVACY.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/PRIVACY.md)
+- [Políticas de Privacidade (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/PRIVACY.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/PRIVACY.md)
 
-> **Informações adicionais sobre interoperabilidade, direitos autorais, isenção de responsabilidade e modelo Bring Your Own Client (BYOC):**
-╰┈ [Termos Gerais e Conformidade Jurídica (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/DISCLAIMER.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/DISCLAIMER.md)
+> **Informações adicionais sobre interoperabilidade, direitos autorais, zero ativos no Git e modelo BYOC restrito apenas ao desenvolvimento (evoluindo para Cliente exclusivo no Host e acesso do jogador apenas pela URL):**
+- [Termos Gerais e Conformidade Jurídica (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/DISCLAIMER.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/DISCLAIMER.md)
 
-> **Regras explícitas de Commit, Pull Requests, sincronização bilíngue obrigatória (`docs/` + `doc/en/`), exigência de testes comprovados e critérios de aceitação de código:**
-╰┈ [Guia de Contribuição e Regras de Pull Request (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CONTRIBUTING.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/CONTRIBUTING.md)
+> **Regras proporcionais de Commit e Pull Requests (via rápida Fast-Track para ajustes simples de documentação e revisão automatizada por Bot):**
+- [Guia de Contribuição e Regras de Pull Request (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CONTRIBUTING.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/CONTRIBUTING.md)
 
 > **Normas de postura técnica e convivência na comunidade:**
-╰┈ [Código de Conduta (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CODE_OF_CONDUCT.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/CODE_OF_CONDUCT.md)
+- [Código de Conduta (PT-BR Padrão)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CODE_OF_CONDUCT.md) | [English (Opcional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/CODE_OF_CONDUCT.md)
 
 > **Repositório Oficial de Pesquisa e Código-Fonte:**
-╰┈ [GitHub Oficial — AION WEB ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE)
+- [GitHub Oficial — AION WEB ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE)
 
 > **Ambiente Demonstrativo do Grupo (Versão Web para Jogar Direto no Navegador):**
-╰┈ [Aion Lost Academy — Jogar no Navegador](https://aionlostacademy.com/)
+- [Aion Lost Academy — Jogar no Navegador](https://aionlostacademy.com/)
 
 ---
 
@@ -57,13 +57,13 @@
 
 > [!WARNING]
 > **2. PROIBIÇÃO ABSOLUTA DE USO COMERCIAL:**  
-> O **AION WEB ENGINE** é um estudo experimental e não oficial de portabilidade para WebAssembly / WebGL 2.0. É terminantemente proibido utilizá-lo para fins comerciais, vendas, assinaturas ou monetização.
+> O **AION WEB ENGINE** é um estudo experimental e não oficial de portabilidade para WebAssembly / WebGPU / WebGL 2.0. É terminantemente proibido utilizá-lo para fins comerciais, vendas, assinaturas ou monetização.
 
 > [!IMPORTANT]
-> **3. BLOQUEIO DE CHAT ATÉ CONTRIBUIÇÃO REAL NO REPOSITÓRIO:**  
-> - **Todos os acessos de envio de mensagens nos canais de bate-papo deste Discord são bloqueados por padrão** para novos membros (acesso somente leitura).  
-> - A liberação para digitar no chat de bate-papo do Discord ocorre **exclusivamente após uma contribuição técnica real, testada e aprovada** no repositório oficial do GitHub.  
-> - **Como liberar seu acesso após contribuir:**  
->   1. Envie um Pull Request atendendo a todas as regras de teste e validação descritas no [Guia de Contribuição](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CONTRIBUTING.md) (incluindo versão exata do Client, hashes SHA-256 das DLLs, versão do Emulador, sincronização da documentação em `docs/` e `doc/en/` e logs de execução real `6/6 PASSED`).  
->   2. **Informe obrigatoriamente o seu nome de usuário do Discord na mensagem do commit e no Pull Request** (exemplo: `Discord-User: @seu_usuario`).  
->   3. Após a revisão e aprovação (*merge*) da sua contribuição real no repositório, seu usuário do Discord receberá a permissão autorizada para digitar nos canais de bate-papo.
+> **3. DESBLOQUEIO OPCIONAL DE CHAT POR CONTRIBUIÇÃO NO REPOSITÓRIO:**  
+> - **Os canais de bate-papo deste Discord permanecem em modo somente leitura por padrão** para novos membros.  
+> - A liberação para digitar no chat de bate-papo ocorre após uma contribuição aprovada (*merged*) no repositório oficial do GitHub.  
+> - **Como contribuir e solicitar liberação opcional no Discord:**  
+>   1. Envie um Pull Request seguindo o [Guia de Contribuição](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CONTRIBUTING.md) — contribuições de documentação simples (`docs-only`, até mesmo de uma única palavra) possuem via rápida sem exigência de testes pesados, enquanto alterações de código validam `npm test` com revisão automática do Bot Revisor.  
+>   2. **Informe opcionalmente o seu nome de usuário do Discord no commit ou descrição do Pull Request** (exemplo: `Discord-User: @seu_usuario`) caso queira o desbloqueio no servidor.  
+>   3. Após o *merge* da contribuição no repositório, o usuário informado receberá permissão de escrita nos canais técnicos.

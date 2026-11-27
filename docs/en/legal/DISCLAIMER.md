@@ -13,8 +13,10 @@
 </p>
 
 > [!IMPORTANT]
-> **CLEAN-ROOM INTEROPERABILITY & BYOC LEGAL FRAMEWORK:**  
+> **CLEAN-ROOM INTEROPERABILITY & ZERO-ASSETS-IN-GIT LEGAL FRAMEWORK:**  
 > **AION WEB ENGINE** is an experimental systems interoperability and digital preservation research framework. This repository contains exclusively cross-platform adaptation code, read-only static inspection utilities, and infrastructure orchestration tools, **without ever hosting or redistributing third-party proprietary binaries or game assets**.
+> - **Permanent Directive:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - **BYOC Scope & Official Phases:** BYOC (*Bring Your Own Client*) applies **only during development** (keeping zero proprietary assets in Git). Official project phases: `1 - Fazer a portabilidade web funcionar 100%`; `2 - Modificar para que só o HOST precise do CLIENT`; `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`; `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador`.
 
 <p align="center">
   <img src="../../../assets/svg/divider.svg" alt="Divider" width="100%" />
@@ -31,7 +33,7 @@ flowchart TD
     BR["BRAZIL<br/>Federal Law No. 9.609/1998 (Art. 6, II & III)<br/>Law No. 9.610/1998 (Scientific/Educational Use)"]
     EU["EUROPEAN UNION<br/>Directive 2009/24/EC (Art. 5(3) & Art. 6)<br/>Statutory Interoperability Exception"]
     US["UNITED STATES<br/>17 U.S.C. § 1201(f) (DMCA Interoperability)<br/>17 U.S.C. § 107 (Fair Use — Sega v. Accolade / Sony v. Connectix)"]
-    BYOC["BYOC ARCHITECTURE (BRING YOUR OWN CLIENT)<br/>Zero .pak, .dll, or Aion.bin Files in Public Repository"]
+    BYOC["ZERO ASSETS IN PUBLIC GIT REPO<br/>BYOC only in development; Host-held Client in Phase 2+"]
 
     Root --> BR
     Root --> EU

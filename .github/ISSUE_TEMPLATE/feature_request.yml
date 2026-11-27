@@ -1,0 +1,29 @@
+name: Sugestao de Melhoria
+description: Proponha uma melhoria para a portabilidade 100% Web do AION WEB ENGINE.
+title: "[FEAT]: "
+labels: ["kind/feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Propostas devem contribuir para a execucao nativa 100% no navegador (WebAssembly + WebGPU/WebGL2) e gerenciamento de sessoes pelo Host via URL.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Componente Alvo
+      options:
+        - "Engine WebAssembly (engine-wasm/)"
+        - "Renderizador WebGPU / WebGL2 e Shaders"
+        - "Gameplay / Protocolo Classic 5.0 / UI XML"
+        - "Host Gateway / Sessoes / Servico de Ativos para URL"
+        - "Launcher Desktop Rust"
+        - "Documentacao e Guias"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Descricao da Melhoria
+      description: O que deve ser implementado e qual beneficio traz ao projeto.
+    validations:
+      required: true

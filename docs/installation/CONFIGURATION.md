@@ -1,6 +1,10 @@
 # Referência Completa de Configuração (`.env`) — AION WEB PORT / AION WEB ENGINE
 
-Este documento descreve detalhadamente cada uma das variáveis de configuração suportadas pelo **ConfigManager** e carregadas através do arquivo `.env`.
+Este documento descreve detalhadamente cada uma das variáveis de configuração suportadas pelo **ConfigManager** e carregadas através do arquivo `.env` no **Host Web Port**.
+
+> [!IMPORTANT]
+> - **Diretriz Permanente:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - **BYOC Apenas no Desenvolvimento e Fases Oficiais:** O modelo BYOC local aplica-se **apenas durante o desenvolvimento** (mantendo zero ativos proprietários no Git). Na evolução de produção: `1 - Fazer a portabilidade web funcionar 100%`; `2 - Modificar para que só o HOST precise do CLIENT`; `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`; `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador` (gerenciamento centralizado de sessões pelo Host Web Port para cada navegador remoto).
 
 ---
 
@@ -56,11 +60,11 @@ Este documento descreve detalhadamente cada uma das variáveis de configuração
 
 ---
 
-## 5. Execução do Cliente e Conexão de Jogo (BYOC & `/ws/aion`)
+## 5. Diretório de Cliente no Host e Conexão de Jogo (`AION_CLIENT_PATH` & `/ws/aion`)
 
 | Variável | Tipo | Padrão | Descrição |
 | :--- | :---: | :---: | :--- |
-| `AION_CLIENT_PATH` | Caminho | — | Diretório raiz da instalação do cliente AION BYOC (somente leitura para descoberta dinamica e carregamento progressivo Range `206` de `.pak`). |
+| `AION_CLIENT_PATH` | Caminho | — | Diretório raiz da instalação do cliente AION no Host (BYOC apenas durante o desenvolvimento; a partir da Fase 2, somente o Host precisa do cliente, servindo fatias `.pak` via HTTP `Range 206` para os navegadores remotos que acessam apenas a URL). |
 | `AION_CLIENT_PROFILE` | String | `auto` | Seleciona adaptador de compatibilidade por versão do cliente (`auto`, `classic_5_0`, `aion_4_8`). |
 | `AION_LOGIN_HOST` | String | `127.0.0.1` | Host allowlisted de destino TCP para o LoginServer no proxy `/ws/aion`. |
 | `AION_LOGIN_PORT` | Número | `2106` | Porta TCP do LoginServer (padrão 2106). |

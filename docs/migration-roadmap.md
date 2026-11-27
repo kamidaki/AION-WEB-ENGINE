@@ -1,64 +1,57 @@
-# Roadmap de Reorientacao e Migracao
+# Roadmap de Evolucao e Portabilidade 100% Web
 
-Este roadmap substitui todas as estimativas e cronogramas anteriores baseados em `LIVE_GAME` streaming ou em status ficticios de 12/12 modulos WASM.
+> [!CAUTION]
+> **DIRETRIZ ABSOLUTA DE ENGENHARIA:**  
+> **"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"**
 
 ---
 
-## Fase 0 — Auditoria e Reorientacao Documental (Concluida nesta entrega)
-- Auditar integralmente repositorio, fontes `Códigos bin64` e cliente original `D:\GameForge\aionclassic`.
-- Classificar `LIVE_GAME` / `aion_bridge.exe` / `version.dll -webPort` como `OBSOLETO`.
-- Publicar documentacao baseada estritamente em evidencias (`docs/` + `README.md`).
+## Diretriz Estrategica: BYOC Apenas no Desenvolvimento e As 4 Macro-Fases
 
-## Fase 1 — Toolchain WebAssembly + Prova de Conceito CryEngine WASM + WebGPU (`IMPLEMENTADO` — PoC Concluida)
-- **Etapa A (WASM + CrySystem/CryPak) — `IMPLEMENTADO`:** Emscripten `7.0.1` instalado e compilacao CMake/Ninja gerando `public/wasm/aion_cryengine.wasm` (`84.657` B) a partir de fontes reais `CrySystem/zlib` + `Cry3DEngine` (`Geom.cpp`, `Node.cpp`, `Helper.cpp`, `Light.cpp`, `File.cpp`) e Web PAL (`WebSystemPal`, `CryStaticModelAion`, `DdsDecoder`, `TerrainH32`).
-- **Etapa B (WebGPU 3D Nativo) — `IMPLEMENTADO`:** `RAL.js` (`createRawTexture`), `WebGPUBackend.js` e `WebGL2Backend.js` integrados para receber malhas 32B/vtx (`gpuVertexBuffer`/`gpuIndexBuffer`) e texturas BC1-BC3/RGBA8 diretamente da memoria linear WASM.
-- **Etapa C e D (Ativos Reais AION 5.0 no Navegador) — `IMPLEMENTADO`:** Validado em Chromium real (`WebGPU` e `WebGL 2` com 0 erros de console e 0 chamadas `/api/game/frame`), montando `Mesh_Meshes_000.pak`, `Texture_Textures_001.pak` e `Level.pak` via IndexedDB / BYOC local e renderizando interativamente `lf001_head.cgf` (`943` vtx / `3882` idx, `0x0750`), `lf001_head_d24.dds` (`512x256` BC1) e `land_map.h32`.
+Durante a construcao atual, o modelo **BYOC (*Bring Your Own Client*)** e utilizado **apenas durante o desenvolvimento** (assegurando tambem zero ativos proprietarios dentro do repositorio Git). O ciclo completo ate o produto final segue **4 Macro-Fases**:
 
-## Fase 2 — `Cry3DEngine` Materiais `0x0747`, Cobertura `.h32` e VFS Streaming (`IMPLEMENTADO`)
-- **Decodificador Estrutural `MTL_CHUNK_DESC_0747` (`IMPLEMENTADO`):** Parser binario exato (`2.560` bytes) em `CryStaticModelAion.cpp` extraindo shader em parenteses (`AION_Ch_Face`), diffuse, normal `_ddn`, specular `_sp`, emissive `_illum`, opacity e escalares especulares sem sobrescrita por `DefaultNoUVs.dds`.
-- **Terreno `.h32` + Textura Real `cover_low_000.dds` + Shaders PBR 4-Mapas (`IMPLEMENTADO`):** `WebGPUBackend` e `WebGL2Backend` bindam 4 texturas por material (`D+N+S+E`) com mapeamento normal cotangente e emissivo real, exibindo `land_map.h32` com `terrain/cover_low_000.dds` de `Level.pak`.
-- **VFS Streaming Assincrono Range/OPFS (`IMPLEMENTADO`):** `WebSystemPal` (`_aion_pak_probe_eocd`, `_aion_pak_mount_cd`, `_aion_pak_cache_entry_slice`), `AssetCache` (`OpfsCache` + `IndexedDbCache`), `/api/byoc/pak` (`HTTP 206 Partial Content`) e `File.slice()` montam `.pak` de `59`–`131 MB` em tempo real baixando `< 1 MB` inicial.
-- **Evolucao para Cena (`brush.lst`) (`IMPLEMENTADO` nas Fases 3 e 5):** Leitura de `brush.lst` em C++ implementada (`21` geometrias / `257` instancias no nivel) e parser XML externo `<MaterialsLibrary>` + `0x80` `material.pak` implementado na Fase 5 (`Cry3DEngine.dll` 5.0 nao utiliza `.mtln`).
+1. **Fase 1:** Fazer a portabilidade web funcionar 100%.
+2. **Fase 2:** Modificar para que so o HOST precise do CLIENT (`AION_CLIENT_PATH` centralizado exclusivamente no servidor Host Web Port).
+3. **Fase 3:** Garantir que o jogador final so precisara acessar a URL para jogar (nenhum download ou instalacao do cliente na maquina do jogador).
+4. **Fase 4:** Garantir que o web port esteja funcionando normalmente como MMORPG, igual era no CryEngine Windows, so que 100% no navegador — todos os jogadores abrem apenas a URL e o Host Web Port realiza todo o gerenciamento correto e isolado de sessoes de jogo para cada navegador remoto.
 
-## Fase 3 — Animacao (`CryAnimation`), Fisica (`CryPhysics`) e Entidades (`CryEntitySystem`) (`IMPLEMENTADO` no escopo de personagem/mundo)
-- **`CryAnimation` (`IMPLEMENTADO`):** `cryanimation_wasm` compila `CrySkinBase.cpp`, `CrySkinFull.cpp`, `CrySkinBuilder.cpp`, `CrySkinBuilderBase.cpp` e `CryVertexBinding.cpp` (skinning C++ puro sem `.asm`) integrados a `CryAnimationAion.cpp`: esqueleto `lf.cgf` (`105` ossos), controlador `.caf` (`0x0829` incl. `lf_nidle_001_loop.caf`, `5.00s` e troca dinamica em runtime) e ate `6` slots equipaveis (`body`, `head`, `leg`, `hand`, `foot`) com upload dinamico de vertices em `WebGPUBackend`/`WebGL2Backend`.
-- **`CryPhysics` (`IMPLEMENTADO`):** `cryphysics_wasm` compila `33` `.cpp` originais de `Código Fonte - CryPhysics.dll` (guardas `__EMSCRIPTEN__` e correcao de provenance UB em `Vec3_tpl::permutated`/`Vec2_tpl::operator[]` em `CMakeLists.txt`), integrados a `CryPhysicsSceneAion.cpp` via `CPhysicalWorld::SetHeightfieldData` (terreno nativo `CHeightfield`), entidades caixa estaticas e `RayWorldIntersection` ao clicar no `<canvas>`.
-- **`CryEntitySystem` & Cena Multi-Objeto (`IMPLEMENTADO`):** `cryentity_wasm` compila `IDGenerator.cpp` autentico para alocacao de `EntityId`, combinado a `brush.lst` e posicionamento de props reais (`login_c50_select_01a.cgf`, `testbox_01a.cgf`, `pr_r_loginplatform_04d.cgf`).
+*(Para o Plano Diretor detalhado em 8 etapas tecnicas de engenharia, consulte [DOC/08_PLANO_DIRETOR_ETAPAS_E_METODOS_100_WEB.md](../DOC/08_PLANO_DIRETOR_ETAPAS_E_METODOS_100_WEB.md)).*
 
-## Fase 4 — Entrada, Fontes, Audio e Scripts (`CryInput`, `CryFont`, `CrySoundSystem`, `CryScriptSystem`) (`IMPLEMENTADO`)
-- **`CryInput` (`IMPLEMENTADO`):** `CWebInput : public IInput` (`CryInputAion.cpp` + `CryInputAion.h`) mapeia DOM Keyboard (`WASD`/setas/espaco/modifiers), Pointer Lock/Mouse e Gamepad API para CryEngine `XKEY_*` + bitmask ActionMap (`FWD`, `BACK`, `LEFT`, `RIGHT`, `JUMP`, `ATK`, `USE`, `SIT`) acionando movimentacao 3D da personagem sobre altura do terreno e colisor `CryPhysics`.
-- **`CryFont` (`IMPLEMENTADO`):** `freetype2_wasm` (`FreeType 2` autentico com correcao de ponteiros de funcao `call_indirect` em staging) + `CryFontAion.cpp` decodificam `AIONAtreia.ttf` (`fonts.pak`, `12.263` glifos) via Range `206` e rasterizam RGBA8 com sombra para billboard 3D (`Daeva [Lv.50]`) em `WebGPUBackend`/`WebGL2Backend`.
-- **`CrySoundSystem` (`IMPLEMENTADO`):** Substituicao completa de `fmodex64.dll` por `CrySoundAion.cpp` (parser de headers `OggS`/Vorbis sobre `Sounds.pak`/`UI.pak`/`Music_Pak_001.pak` + fila 2D/3D/BGM + listener espacial) drenada no browser por [WebAudioSoundBridge.js](../public/js/audio/WebAudioSoundBridge.js) (`AudioContext`, `PannerNode`, `AudioListener`).
-- **`CryScriptSystem` (`IMPLEMENTADO`):** `lua41_wasm` compila os fontes originais de **Lua 4.1 (alpha)** (`26` `.c` incl. `vectorlib.c`) integrados em `CryScriptAion.cpp` com hooks `ICryPak` (`CryPakOpen`/`CryPakFRead`/`CryPakFGets`), CVars e binds C++ (`aion_pak_count`, `aion_anim_info`, `aion_phys_raycast`, `aion_font_measure`, `aion_input_key`, `aion_sound_play`, `aion_cvar_*`).
+---
 
-## Fase 5 — Rede, Autenticacao e Protocolo Base (`IMPLEMENTADO` em transporte/criptografia/XML; `PARCIAL` em gameplay avancado de `Game.dll`)
-- **Decoder XML `0x80` + Materiais + `TextEngine::FixupText` (`IMPLEMENTADO`):** `AionXmlAion.cpp` decodifica `52/52` XMLs de `Data/ui/ui.pak`, `Levels/login/Level.pak` (`<MaterialsLibrary>`), `Data/material/material.pak` e `Data/Strings/Strings.pak`.
-- **Criptografia Nativa + Protocolo (`/ws/aion`) (`IMPLEMENTADO`):** `AionNetAion.cpp` implementa `LoginCrypt` (`Blowfish` PI, `XORPass`, checksum e RSA-1024 `'WEBP'` `0x57454250`), `GameCrypt` (`SM_KEY`, `EncryptionKeyPair` XOR + `SM_QUNA_BALANCE` `0x11B`/`0x10B`) e entidades mundiais mapeadas via `CIDGenerator`.
-- **Proxy WebSocket <-> TCP (`/ws/aion`) + Cena Real (`IMPLEMENTADO`):** [AionWsTcpProxy.js](../server/AionWsTcpProxy.js) com allowlist TCP e framing 16-bit LE, [AionProtocolClient.js](../public/js/net/AionProtocolClient.js), cena real `Levels/login/` (`Camera_Login_07`, SkyBox/SkyDome/clouds, 6 billboards, `login_bgm-main.ogg`) e remoção integral de streaming e mock data em [AionScene.js](../public/js/scene/AionScene.js).
+## Historico de Entregas Tecnicas Concluidas na Base Atual
 
-## Fases 6–8 — Interface `UI_Login.xml`, Auditoria `Version.dll` e Perfis Multi-Versao (`IMPLEMENTADO`)
-- **UI Nativa `UI_Login.xml` (`IMPLEMENTADO`):** [CryUiRenderer.js](../public/js/ui/CryUiRenderer.js) decodifica skins/presets, carrega atlas DDS reais (`v4_lobby_*`), fonte `AIONAtreia.ttf` e strings PT-BR (`Strings.pak`/`BRA`), tratando erros de LoginServer offline via modal CryEngine autentico.
-- **Adaptadores Web `Version.dll` (`IMPLEMENTADO`):** Auditoria REA de `Version.dll` com adaptação nativa de redirecionamento `ip_fix`, roteamento multi-GS exato `multiserver_fix`, Quna `0x11B`, trade fracionado e flags Classic/4.8 em [WebCompatibilityAdapter.js](../public/js/net/WebCompatibilityAdapter.js).
-- **Arquitetura Multi-Versao por Perfis (`IMPLEMENTADO`):** Perfis desacoplados em [EngineProfileRegistry.js](../public/js/profiles/EngineProfileRegistry.js), [ClientProfileDetector.js](../server/ClientProfileDetector.js) e `launcher/src/client_profiles.rs` (`aion-classic-5.0` como primeira base + `aion-4.8-lostacademy`, `aion-classic-legacy`, `aion-generic`).
+### Etapa 1 — Toolchain WebAssembly + CryEngine WASM + WebGPU (`IMPLEMENTADO`)
+- Emscripten + CMake/Ninja gerando `public/wasm/aion_cryengine.wasm` a partir de fontes reais `CrySystem/zlib` + `Cry3DEngine` (`Geom.cpp`, `Node.cpp`, `Helper.cpp`, `Light.cpp`, `File.cpp`) e Web PAL (`WebSystemPal`, `CryStaticModelAion`, `DdsDecoder`, `TerrainH32`).
+- `RAL.js`, `WebGPUBackend.js` e `WebGL2Backend.js` integrados diretamente a memoria linear WASM.
 
-## Fases 9–11 — Fluxo Autenticado ao Vivo, Terreno H32 Real e Mundo In-Game (`IMPLEMENTADO` — Base Navegavel)
-- **Login & Fullscreen Web (`IMPLEMENTADO`):** `UI_Login.xml` expandido em viewport cheia (`alwaysFitToScreen`) sobre cena animada de `Levels/login/`, botao de tela cheia funcional (`#btn-fullscreen-toggle`) e remocao dos botoes inferiores desktop sem funcao web; erros de conexao reportados via modal autentico.
-- **Telas XML Reais Pos-Login (`IMPLEMENTADO`):** [CryUiRenderer.js](../public/js/ui/CryUiRenderer.js) renderiza selecao de servidor (`data/ui/ui_serverselect.xml`), selecao de personagem (`data/ui/ui_select.xml`) no santuario 3D (`login_c50_select_01a.cgf`, `Camera_Select_Light`, `CH_CL_Select_LF`), criacao de personagem (`data/ui/ui_create.xml`), HUD inferior (`UI_GameHUD_s1.xml`) e chat (`ui/game/chat_dialog.xml`).
-- **Terreno `.h32` Real & Autenticidade de Mundo (`IMPLEMENTADO`):** [TerrainH32.cpp](../engine-wasm/src/TerrainH32.cpp) (`aion_build_h32_region_from_pak` com layout column-major `ix * hmapDim + iy` e fator `0.03125f`) validado em `Poeta` (`lf1`), com leitura dinamica de catálogos (`worldid.xml`, `Strings`), estruturas `.cgf` locais e plano de recorte distante ajustado (`0.5` a `6000.0`/`8000.0`); particulas/prismas sinteticos e tabelas fixas eliminados.
+### Etapa 2 — `Cry3DEngine` Materiais `0x0747`, Sub-Materiais, Terreno `.h32` + Detalhe e VFS HTTP `206` (`IMPLEMENTADO`)
+- **Decodificador `MTL_CHUNK_DESC_0747` e Sub-Materiais Globais (`PR #1` — `7d15a24`):** Resolucao exata de `CryFace::MatID` pelo indice global de folhas de material em modelos multi-material `MTL_MULTI`, eliminando troncos/paredes brancos e filtrando faces `NoDraw`/colisao pura.
+- **Terreno `.h32` Sem Sobreposicao + Camadas de Detalhe por `SurfaceType` (`PR #1` — `7d15a24`):** Malha coarse de fundo alinhada ao grid de `32m` removendo dinamicamente os triangulos de chunks ja cobertos por tiles de detalhe `128m`; carregamento das `DetailTexture` do `leveldata.xml` agrupadas pelo `surfaceId` por vertice com projecao world-space (`ProjAxis` Z/X/Y) e mip chain em CPU.
+- **VFS Range `206` + OPFS/IndexedDB:** Montagem CD-only de arquivos `.pak` de multiplos GB baixando apenas os metadados necessarios sob demanda.
 
-## Fase 12 — Reorientacao Arquitetural Critica, Renderizacao Integral de Mapas e Playtest E2E (`IMPLEMENTADO`)
-- **Zero Mock-Data e Separacao Estrita de Responsabilidades (`IMPLEMENTADO`):** Eliminacao de estado fabricado em [SessionManager.js](../server/SessionManager.js), fallback forcado da porta `7777` em `/api/vfs/config` / [WebCompatibilityAdapter.js](../public/js/net/WebCompatibilityAdapter.js), strings inventadas `"NPC #%u (Lv.%u)"` em `SM_NPC_INFO` e tabela fixa de classes Retail 4.8 em [CryEngineWasmClient.js](../public/js/wasm/CryEngineWasmClient.js) (substituida por `pc/client_character_class_info.xml` Classic 5.0 e `visibleItems` `340B`); remocao definitiva dos resquicios de `LIVE_GAME` (`updateLiveTexture`, `uHasTexture == 2`).
-- **Renderizacao Integral de Mapas, Culling e Streaming Espacial (`IMPLEMENTADO`):** Parsers nativos em C++ WASM (`brush.lst` com `isCollisionOnly` + `eventMask` separada para ocultar `3.143` props sazonais sobrepostos no patio de Sanctum, `objects.lst` `0x10` vegetacao, submeshes `MTL_MULTI` `0x0747` em `offset + 2560` no [CryStaticModelAion.cpp](../engine-wasm/src/CryStaticModelAion.cpp) e tiles H32 sem costura `65x65` em [TerrainH32.cpp](../engine-wasm/src/TerrainH32.cpp)); GPU instancing (`vs_instanced` / `drawMeshInstanced`, `INITIAL_DRAW_CAPACITY = 2048` com crescimento dinamico, `deleteBuffer`, transparencia `OpacityShiftLayer`) integrados a [VisibilityCuller.js](../public/js/scene/VisibilityCuller.js) (frustum 6 planos, LOD, Hi-Z 64x36) e [WorldStreamingManager.js](../public/js/scene/WorldStreamingManager.js) (chunks `128m`, orcamento `4 ms/frame`, `preloadNear` center-first, filtro `eventMask !== 0` e `bu_id_transform_shadow`).
-- **UI XML Fonte Unica, L10N Multi-Camada & Estabilidade WASM (`IMPLEMENTADO`):** Interpretacao de `UI_Preload.xml`, `ui_colortable.xml`, HUD completo (`basic_status_dialog`, `exp_bar_dialog`, `quickbar_dialog`, `radar_dialog`, `start_dialog`, `target_dialog`, `chat_dialog`), hot-reload dinamico de XML solto, eviccao FIFO de `48 MB` no cache PAK (`EvictCachedEntry`) + `MAXIMUM_MEMORY=1073741824` (`1 GB`), mesclagem L10N multi-camada (`data.pak` + `z_patch001.pak`) com fallback case-insensitive `g_stringsLower`, bloco de criacao `76B` (`WriteZeros(49)`) + `SM_STATS_INFO` EXP em [AionNetAion.cpp](../engine-wasm/src/AionNetAion.cpp), overlay externo `F3` WebGPU + `F4` Free Cam desacoplada e validacao E2E ao vivo (`obelisk` em `:2106`/`:7777` ate Santuario com `0` erros de console/WASM).
+### Etapa 3 — Animacao (`CryAnimation`), Aparencia `76B`, Fisica (`CryPhysics`) e Entidades (`IMPLEMENTADO` na Base do Jogador Local)
+- **Animacoes sem Lag, `10` Slots, Remapeamento `Bip01 Head`, Tintura `_mask.dds` e Anti-Flicker (`PR #2` — `b28af59`):**
+  - Clips autenticos por arquetipo (`<code>_nidle_<archetype>_001_loop.caf` para Elyos e Asmodians + `<code>_nrun_001_loop.caf`), cache de resolucao e `prewarm()` eliminando o atraso de ~55ms na troca `IDLE <-> RUN`.
+  - Leitura real dos `76` bytes de `PlayerAppearance` em `SM_CHARACTER_LIST` (`skinRGB`, `hairRGB`, `eyeRGB`, `lipRGB`, `face`, `hair`, `height`), expansao para `10` slots fixos em `CryAnimationRuntime` (preservando o cabelo mesmo com set completo de armadura) e `RemapSlotLinksToSkeleton` ancorando `Hair_Root` no espaco de `Bip01 Head`.
+  - Tintura fiel em WGSL e GLSL via `<diffuse>_mask.dds` (`R = pele`, `G = cabelo`, `B = dyeColor` do item), `alphaTest >= 0.5` para recortes DXT1, `cullMode: 'back'` em partes single-sided (`twoSided` de `0x0747`) eliminando z-fighting de tecidos e mip chain RGBA para nitidez de armaduras em movimento.
+- **`CryPhysics` (`33` `.cpp` compilados) + `CryEntitySystem` (`IDGenerator.cpp`):** Terreno heightfield nativo e `RayWorldIntersection` ativos (proximos passos: conectar `PE_LIVING`, `CTriMesh` e `TimeStep` conforme `DOC/08`).
 
-## Fase 13 — Fase 2 de Compatibilidade Nativa: Memoria WASM 2 GB, Perfis Graficos, Shaders, Animacoes, VFX, Loading DDS e Telas XML (`IMPLEMENTADO`)
-- **Onda 1 — Memoria 2 GB, CFGs Nativas, Perfis, Shaders, Cursor Global & Input Zero-Reflow (`IMPLEMENTADO`):**
-  - Build Emscripten expandida para `MAXIMUM_MEMORY=2147483648` (`2048 MB`, `INITIAL_MEMORY=33554432`, `STACK_SIZE=2097152`, `ABORTING_MALLOC=0`, sem `MEMORY64`) com orcamento dinamico de cache PAK + sonda OOM em `WebSystemPal` e contadores ao vivo em `RAL`/`WebGPUBackend`/`WebGL2Backend` (`geometryBytes`, `textureBytes`, `uniformBufferBytes`, `activeBuffers`, `activeTextures`).
-  - Parsers de `system.cfg`, `SystemOptionGraphics.cfg`, `aiongraopdeck.dat` e `sc_renew.dat` em [ClientVfsService.js](../server/ClientVfsService.js) via `/api/vfs/client-configs`, [GraphicsProfileManager.js](../public/js/config/GraphicsProfileManager.js) (`LOW`/`MEDIUM`/`HIGH`/`ULTRA`/`CUSTOM` + `PRESET_1..5` persistidos em IDB/`localStorage`) e [ShaderVariantManager.js](../public/js/ral/ShaderVariantManager.js) com uniform buffer `512 B` e invalidacao por `sc_renew.dat`.
-  - Cursor nativo global (`--aion-active-cursor` em [CursorManager.js](../public/js/ui/CursorManager.js) + [style.css](../public/css/style.css)), cache de bounding rect (`_getCachedCanvasRect`) + coalescencia de hover pick em `_updateSimulation` no [AionScene.js](../public/js/scene/AionScene.js) e overlay `F3` estendido (`wp-tel-*`).
-- **Onda 2 & Ajustes E2E — Animacoes, VFX, Loading `.dds`, Vídeos `.bik`, Telas XML & Keepalive (`IMPLEMENTADO`):**
-  - [AnimationController.js](../public/js/scene/AnimationController.js) + `loadSkinnedCharacterAsync` / `switchAnimationClipAsync` (transicoes `IDLE` <-> `RUN`, poses de criacao `CLASS_CREATE_ANIM_GROUP`, respiracao sutil em entidades remotas), [VfxParticleSystem.js](../public/js/scene/VfxParticleSystem.js) (`ParticleEffect` + selecao das 4 luzes `DeferredLight` mais proximas para WGSL/GLSL) e [LoadingScreenManager.js](../public/js/ui/LoadingScreenManager.js) aplicando telas `.dds` nativas no boot e trocas de mapa.
-  - [CryUiRenderer.js](../public/js/ui/CryUiRenderer.js) e `/api/byoc/video` (ffmpeg `libx264`/`aac` `.bik -> .mp4` com HTTP `Range 206`): `UI_Login` sem `Sair`, `UI_ServerSelect` com duplo clique/`Enter`, `UI_Select` com slot persistido e contador real, `UI_Create` passo 2 unificado para as 13 classes Classic 5.0 com previa em video `.bik` e ajuste de viewport em `1280x800`; [AionProtocolClient.js](../public/js/net/AionProtocolClient.js) com keepalive `CM_PING` (`25s` em `CHAR_SELECT` + `IN_WORLD`), `returnToServerSelect()` e recuperacao limpa em socket desconectado (`192/192` testes em `npm test` + E2E ao vivo sem erros).
+### Etapa 4 — Fontes (`FreeType 2`), Entrada (`CryInput`), Audio (`WebAudio`) e Lua 4.1 (`IMPLEMENTADO` na Base)
+- `AIONAtreia.ttf` via FreeType 2 em WASM, `CWebInput`, `WebAudioSoundBridge.js` e VM Lua 4.1 integrados.
 
-## Horizonte Futuro — Combate, Habilidades, Inventario, NPCs `.cga` e Sombras Avancadas (`NÃO IMPLEMENTADO`)
-- Combate, habilidades em tempo real, buffs/debuffs (`SM_ATTACK`/`SM_CASTSPELL`/`SM_ABNORMAL_*`), inventario, quests (`squest\event_quest.xml` / `ScriptDLL64.dll`), animacao completa `.cga` para NPCs em massa e shadow maps dedicados.
+### Etapa 5 — Criptografia AION, Proxy `/ws/aion`, UI XML `0x80`, Heap WASM `2 GB` e Perfis Multi-Versao (`IMPLEMENTADO`)
+- `AionNetAion.cpp` (`LoginCrypt` RSA/Blowfish + `GameCrypt` XOR + Quna `0x11B`), `AionWsTcpProxy.js`, `WebCompatibilityAdapter.js`, `EngineProfileRegistry.js`, `GraphicsProfileManager.js`, videos `.bik -> .mp4` HTTP `206`, `LoadingScreenManager.js` `.dds` e `CryUiRenderer.js` (`UI_Login`, `UI_ServerSelect`, `UI_Select`, `UI_Create`, HUD base).
+
+---
+
+## Proximas Etapas Rumo aos 100% Jogavel via URL (Detalhadas em `DOC/`)
+
+1. **Fisica `PE_LIVING` + `CTriMesh` + Furos de Cavernas `.h32` + Colisao de Camera + Eviccao LRU de `geomCache`**.
+2. **Mipmaps DDS Completos no Mundo (`BC1-BC5` + Cubemaps) + Cascaded Shadow Maps + HDR Bloom + `VisAreas` Indoor**.
+3. **Pool Multi-Entidade de Animacao + GPU Skinning + Controladores TCB/BSpline + `.cal`/`.cga` + `BoneAttachments` (Armas/Asas)**.
+4. **Paridade 100% de Lobby (Cards de Servidor Ilustrados, 8 Slots, Customizacao Interativa 76B, Passkey PIN)**.
+5. **Buffer Binario Zero-Copy de Entidades + Heartbeats Classic 5.0 (`CM_TIME_CHECK`/`CM_CLIENT_PING_STATE`) + Indexador de Catalogos XML**.
+6. **Combate Completo, Auto-Attack, Skills/Chains, Castbar, Buffs, SCT GPU, Voo/Glide/Windstream e `MusicSystem`**.
+7. **Inventario/Cubo `I`, Perfil `P`, Motor Clean-Room XHTML de Quests (`ScriptDLL64`), Loot, Lojas, Radar `.dds` e Mapa `M`**.
+8. **Consolidacao Host-Only Client -> Acesso Puro via URL, Sistemas Sociais (Party/Legion/Broker/Abyss), `ChatServer` e `CryMovie`**.

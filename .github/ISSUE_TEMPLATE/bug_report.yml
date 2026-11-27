@@ -1,0 +1,45 @@
+name: Relato de Bug Tecnico
+description: Relate uma falha tecnica reproduzivel no AION WEB PORT / AION WEB ENGINE.
+title: "[BUG]: "
+labels: ["kind/bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por contribuir com o **AION WEB PORT — AION WEB ENGINE**.
+        Descreva de forma objetiva o problema observado no navegador, no motor WebAssembly/WebGPU ou no gateway Host.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Componente Afetado
+      description: Selecione o subsistema onde o problema ocorre.
+      options:
+        - "Engine WebAssembly (engine-wasm / .cgf / .caf / .h32 / .dds)"
+        - "Renderizador WebGPU / WebGL2 (public/js/ral / AionScene)"
+        - "Interface UI XML / Audio / Input (CryUiRenderer / WebAudio)"
+        - "Protocolo de Rede / Proxy /ws/aion (AionNetAion / Server)"
+        - "Gerenciamento de Sessoes / VFS do Host (server/)"
+        - "Launcher Desktop em Rust (launcher/)"
+        - "Documentacao (docs/ ou DOC/)"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Descricao do Problema
+      description: Explicacao clara do comportamento incorreto vs. comportamento esperado.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Passos para Reproduzir
+      description: Etapas objetivas para reproduzir o cenario.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs do Console / Servidor (higienizados)
+      description: Opcional. Remova credenciais, IPs privados ou caminhos pessoais.
+      render: shell

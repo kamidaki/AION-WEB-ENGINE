@@ -15,6 +15,8 @@
 > [!IMPORTANT]
 > **ENQUADRAMENTO JURÍDICO DE INTEROPERABILIDADE E SALA LIMPA (*CLEAN-ROOM*):**  
 > O **AION WEB ENGINE** é uma plataforma experimental de pesquisa em interoperabilidade de sistemas e preservação digital. Este repositório contém exclusivamente código de adaptação multi-plataforma, ferramentas de inspeção estática somente leitura e gerenciadores de infraestrutura, **sem jamais hospedar ou redistribuir binários ou ativos proprietários de terceiros**.
+> - **Diretriz Permanente:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - **Escopo do BYOC e Fases Oficiais:** O modelo BYOC (*Bring Your Own Client*) aplica-se **apenas durante o desenvolvimento** (mantendo zero arquivos proprietários no repositório Git). O ciclo de evolução do projeto compreende: `1 - Fazer a portabilidade web funcionar 100%`; `2 - Modificar para que só o HOST precise do CLIENT`; `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`; `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador` (todos os jogadores abrem apenas a URL para jogar, e o Host Web Port realiza o gerenciamento de sessões para cada navegador remoto).
 
 <p align="center">
   <img src="../../assets/svg/divider.svg" alt="Divider" width="100%" />
@@ -31,7 +33,7 @@ flowchart TD
     BR["BRASIL<br/>Lei Federal nº 9.609/1998 (Art. 6º, II e III)<br/>Lei nº 9.610/1998 (Uso Científico/Educacional)"]
     EU["UNIÃO EUROPEIA<br/>Diretiva 2009/24/CE (Art. 5º, nº 3 e Art. 6º)<br/>Exceção Legal para Interoperabilidade"]
     US["ESTADOS UNIDOS<br/>17 U.S.C. § 1201(f) (DMCA Interoperability)<br/>17 U.S.C. § 107 (Fair Use — Sega v. Accolade / Sony v. Connectix)"]
-    BYOC["ARQUITETURA BYOC (BRING YOUR OWN CLIENT)<br/>Zero arquivos .pak, .dll ou Aion.bin no Repositório Público"]
+    BYOC["ZERO ATIVOS NO REPOSITÓRIO GIT<br/>BYOC apenas no desenvolvimento; Cliente exclusivo no Host na Fase 2+"]
 
     Root --> BR
     Root --> EU

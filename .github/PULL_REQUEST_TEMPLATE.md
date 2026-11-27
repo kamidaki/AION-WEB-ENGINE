@@ -1,69 +1,41 @@
-# Formulário Obrigatório de Submissão de Pull Request — AION WEB ENGINE
+## Resumo das Alteracoes
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Pull_Request-Auditoria_T%C3%A9cnica_Obrigat%C3%B3ria-0ea5e9?style=for-the-badge&logo=github&logoColor=white" alt="Auditoria Técnica" />
-  <img src="https://img.shields.io/badge/Suite_de_Testes-100%25_PASSED_Exigido-10b981?style=for-the-badge&logo=node.js&logoColor=white" alt="Tests Passed" />
-  <img src="https://img.shields.io/badge/Idioma_Obrigat%C3%B3rio-Portugu%C3%AAs_Brasil-6366f1?style=for-the-badge&logo=markdown&logoColor=white" alt="PT-BR Obrigatório" />
-</p>
+<!-- Descreva de forma simples e direta o que este Pull Request corrige, melhora ou documenta. -->
 
-> [!CAUTION]
-> **AVISO OBRIGATÓRIO ANTES DE SUBMETER ESTE PULL REQUEST:**  
-> **1. NENHUM SUPORTE TÉCNICO SERÁ CONCEDIDO. O PROJETO É FORNECIDO "COMO É" (*AS-IS*).**  
-> **2. IDIOMA EXCLUSIVO: TODAS AS INTERAÇÕES, COMMITS E PRS DEVEM SER EM PORTUGUÊS (BRASIL).**  
-> **3. O PORT É A REFERÊNCIA: É ESTRITAMENTE PROIBIDO MODIFICAR A ARQUITETURA PRINCIPAL DO BROWSER PORT PARA ADAPTÁ-LO A EMULADORES PARTICULARES. EMULADORES EXTERNOS DEVEM SE ADAPTAR AO PORT.**  
-> Pull Requests enviados sem testes reais comprovados (`npm test`), sem identificação de ambiente, com emojis/arte ASCII, ou contendo arquivos proprietários serão **FECHADOS E REJEITADOS IMEDIATAMENTE**.  
-> Leia obrigatoriamente: **[Guia de Contribuição](../CONTRIBUTING.md)**.
+Fixes #(issue)
 
 ---
 
-## [01] Identificação do Colaborador (Acesso ao Discord)
-
-- **Usuário do Discord (ex.: `@seu_usuario`):** ``
-- **O usuário do Discord foi incluído no rodapé da mensagem do commit (`Discord-User: @seu_usuario`)?**
-  - [ ] Sim, consta na mensagem do commit.
+> [!TIP]
+> **Contribuicao simples ou apenas de Documentacao (`.md`, correcao de texto, diagramas, `README`, `docs/`, `DOC/`)?**
+> Voce esta na **Via Rapida (`docs-only`)**! **NAO** e necessario executar `npm test`, compilar C++/WASM nem compilar o Launcher em Rust (`cargo build`) — o Bot Revisor classifica, aplica labels e aprova automaticamente o seu Pull Request assim que as verificacoes leves passarem.
 
 ---
 
-## [02] Especificações do Ambiente Testado (Modelo BYOC)
+## Componente Afetado
 
-| Parâmetro de Validação | Valor Utilizado nos Testes |
-| :--- | :--- |
-| **Versão do Cliente Aion Testado** | Ex.: `Aion Classic 5.0 — 5.0.0.x` |
-| **Arquitetura do Cliente** | `bin64` (x86_64) |
-| **Versão / Revisão do Emulador Utilizado** | Ex.: `Aion Classic 5.0 — Java 21 / 25 LTS` |
-| **Parâmetros de Teste Utilizados** | Ex.: `-lang:BRA -cc:2 -webPort` |
-
-- **Validação de Ciclo de Vida:**
-  - [ ] **Modo Desktop Normal:** Janela convencional e saída padrão do Windows preservadas.
-  - [ ] **Modo WebPort (`-webPort`):** Janela offscreen e intercepção de encerramento do hospedeiro compartilhada validadas.
+- [ ] **Documentacao (`.md` / Guias / Diagramas / Correcoes Textuais — Via Rapida `docs-only`)**
+- [ ] `Engine WebAssembly` (`engine-wasm/` — CryEngine C/C++ -> `.wasm`)
+- [ ] `Renderizador WebGPU / WebGL2` (`public/js/ral/`, `public/js/scene/`)
+- [ ] `Interface XML / Audio / Input` (`public/js/ui/`, `public/js/audio/`)
+- [ ] `Rede & Gateway Host` (`public/js/net/`, `server/` — `/ws/aion`, sessoes e VFS do Host)
+- [ ] `Launcher Desktop Rust` (`launcher/`)
+- [ ] `Automacao / CI` (`.github/`, `scripts/`, `tests/`)
 
 ---
 
-## [03] Descrição Técnica das Alterações
+## Checklist Proporcional ao Tipo de Mudanca
 
-- **Escopo afetado (`server/`, `launcher/`, `public/`, `tests/`, `docs/`):**
-- **Resumo técnico da implementação ou correção:**
+### Aplicavel a qualquer PR
+- [ ] Nenhuma credencial real, token privado, IP interno ou caminho pessoal local do PC foi incluido.
+- [ ] O idioma padrao do projeto (**Portugues / PT-BR**) foi preservado.
 
----
-
-## [04] Comprovação de Testes Automatizados (`npm test`)
-
-> [!IMPORTANT]
-> Cole abaixo a saída completa da execução de `npm test` comprovando 100% dos testes aprovados:
-
-```powershell
-# Cole aqui a saída completa de npm test
-```
+### Aplicavel apenas se voce alterou codigo (`engine-wasm/`, `public/`, `server/`, `launcher/`) *(contribuidores de `.md` podem ignorar)*
+- [ ] **Diretriz Web Nativa:** A implementacao executa o motor 100% no navegador (WASM + WebGPU/WebGL2), respeitando a regra absoluta de arquitetura do projeto.
+- [ ] **Validacao Proporcional:** Executado `npm test` (se alterou JS/WASM/Server) ou `cargo test` (se alterou `launcher/`).
 
 ---
 
-## [05] Checklist de Conformidade Arquitetural
+## Observacoes ou Evidencias *(opcional para PRs simples e de documentacao)*
 
-- [ ] **Regra 1 (Testes Reais):** Executei `npm test` e todos os testes passaram sem erros.
-- [ ] **Regra 2 (Idioma Oficial):** Mensagem de commit, descrição do PR e documentação estão em Português Brasil.
-- [ ] **Regra 3 (O Port é a Referência):** A alteração não introduz dependências ou quebras para acomodar emuladores particulares de terceiros.
-- [ ] **Regra 4 (Identificação Discord):** Incluí `Discord-User: @seu_usuario` na mensagem do commit.
-- [ ] **Regra 5 (Zero Caminhos Hardcoded / Segredos):** Não incluí caminhos locais (`C:\`, `D:\`), tokens, chaves ou senhas no código. Todas as configurações usam `.env.example`.
-- [ ] **Regra 6 (Zero Emojis e Zero Arte ASCII):** Nenhum emoji ou caractere visual foi incluído no código ou nos commits.
-- [ ] **Regra 7 (Documentação Sincronizada):** Documentações técnicas foram atualizadas em suas respectivas pastas dentro de `docs/`.
-- [ ] **Regra 8 (Zero Ativos Proprietários):** Nenhum arquivo `.pak`, `.dll` privada, `Aion.bin` ou binário proprietário do jogo foi incluído no commit.
+<!-- Para mudancas de codigo, adicione um breve resumo ou log se desejar. Para documentacao ou ajustes simples, nenhuma acao extra e necessaria. -->

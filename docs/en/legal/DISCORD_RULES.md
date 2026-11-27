@@ -26,26 +26,26 @@
 
 * Applicable to all channels, repositories, and environments of **AION WEB ENGINE**:
 
-> **Clarification of mandatory rules for using this engine (Experimental, Unofficial, and Strictly Non-Commercial Project):**
-╰┈ [Terms of Use (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/TERMS.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/TERMS.md)
+> **Clarification of mandatory rules for using this engine (Experimental, Unofficial, and Strictly Non-Commercial Project — `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`):**
+- [Terms of Use (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/TERMS.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/TERMS.md)
 
 > **Complete information regarding our compliance with user data protection laws (LGPD / GDPR — Zero External Telemetry):**
-╰┈ [Privacy Policy (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/PRIVACY.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/PRIVACY.md)
+- [Privacy Policy (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/PRIVACY.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/PRIVACY.md)
 
-> **Additional information regarding clean-room interoperability, copyright compliance, disclaimers, and the Bring Your Own Client (BYOC) model:**
-╰┈ [General Legal & Compliance Terms (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/DISCLAIMER.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/DISCLAIMER.md)
+> **Additional information regarding clean-room interoperability, copyright compliance, zero assets in Git, and BYOC restricted only to development (transitioning to Host-only Client and URL-only player access):**
+- [General Legal & Compliance Terms (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/legal/DISCLAIMER.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/legal/DISCLAIMER.md)
 
-> **Explicit Commit and Pull Request rules, mandatory bilingual synchronization (`docs/` + `doc/en/`), verified test requirements, and code acceptance criteria:**
-╰┈ [Contribution Guide & Pull Request Rules (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CONTRIBUTING.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/CONTRIBUTING.md)
+> **Proportional Commit and Pull Request flow (Fast-Track for simple documentation edits and automated PR Bot review):**
+- [Contribution Guide & Pull Request Rules (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CONTRIBUTING.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/CONTRIBUTING.md)
 
 > **Technical conduct standards and community governance:**
-╰┈ [Code of Conduct (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CODE_OF_CONDUCT.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/CODE_OF_CONDUCT.md)
+- [Code of Conduct (PT-BR Default)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CODE_OF_CONDUCT.md) | [English (Optional)](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/en/CODE_OF_CONDUCT.md)
 
 > **Official Research & Source Code Repository:**
-╰┈ [Official GitHub — AION WEB ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE)
+- [Official GitHub — AION WEB ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE)
 
 > **Group Browser Demonstration Environment (Play Directly in Browser):**
-╰┈ [Aion Lost Academy — Play in Browser](https://aionlostacademy.com/)
+- [Aion Lost Academy — Play in Browser](https://aionlostacademy.com/)
 
 ---
 
@@ -57,13 +57,13 @@
 
 > [!WARNING]
 > **2. STRICT PROHIBITION OF COMMERCIAL USE:**  
-> **AION WEB ENGINE** is an experimental, unofficial WebAssembly / WebGL 2.0 portability study. Using it for commercial purposes, sales, subscriptions, or monetization is strictly prohibited.
+> **AION WEB ENGINE** is an experimental, unofficial WebAssembly / WebGPU / WebGL 2.0 portability study. Using it for commercial purposes, sales, subscriptions, or monetization is strictly prohibited.
 
 > [!IMPORTANT]
-> **3. CHAT LOCKED UNTIL REAL REPOSITORY CONTRIBUTION:**  
-> - **All message posting permissions in the chat channels of this Discord server are locked by default** for new members (read-only access).  
-> - Permission to type in the Discord chat is granted **exclusively after a real, tested, and merged technical contribution** to the official GitHub repository.  
-> - **How to unlock your chat access after contributing:**  
->   1. Submit a Pull Request complying with all testing and validation rules in the [Contribution Guide](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/docs/CONTRIBUTING.md) (including exact Client version, SHA-256 DLL hashes, Emulator version, bilingual documentation sync across `docs/` and `doc/en/`, and `6/6 PASSED` execution logs).  
->   2. **Explicitly include your Discord username in the commit message and Pull Request description** (e.g., `Discord-User: @your_username`).  
->   3. Once your contribution is reviewed and merged into the repository, your Discord account will be authorized to post in the chat channels.
+> **3. OPTIONAL DISCORD CHAT UNLOCK VIA REPOSITORY CONTRIBUTION:**  
+> - **Chat channels in this Discord server start in read-only mode by default** for new members.  
+> - Write permission in technical channels can be unlocked after merging a contribution to the official GitHub repository.  
+> - **How to contribute and request optional unlock:**  
+>   1. Submit a Pull Request following the [Contribution Guide](https://github.com/kamidaki/AION-WEB-ENGINE/blob/main/CONTRIBUTING.md) — simple `docs-only` edits (even single-word fixes) follow a Fast-Track without heavy test suites, while code changes run `npm test` with automated PR Bot review.  
+>   2. **Optionally include your Discord username in the commit or PR description** (`Discord-User: @your_username`) if you wish to unlock Discord chat write access.  
+>   3. Once merged, your Discord account will be authorized in the technical channels.

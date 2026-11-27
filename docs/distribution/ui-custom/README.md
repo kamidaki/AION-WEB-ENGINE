@@ -20,26 +20,12 @@ O arquivo `z_UI_WebPort.pak` adapta layouts XML da interface para a experiência
 
 O pacote foi compactado no formato padrão DEFLATE reconhecido nativamente pelo subsistema de carregamento de recursos do CryEngine. Sua estrutura interna é composta estritamente por:
 
-```text
-z_UI_WebPort.pak
-│
-├── fonts/          # Fontes TrueType e definições tipográficas para a UI
-├── strings/        # Tabelas de strings e mensagens traduzidas em PT-BR
-└── ui/             # Arquivos descritivos de layout XML
-    ├── UI_Login.xml
-    ├── UI_Select.xml
-    ├── UI_Create.xml
-    ├── ui_serverselect.xml
-    ├── ui_customizing.xml
-    ├── UI_UserAgreement.xml
-    └── game/
-        ├── global_option_dialog.xml
-        ├── select_char_dialog.xml
-        ├── select_char_dialog_new.xml
-        ├── system_menu_dialog.xml
-        ├── v3_player_info_dialog.xml
-        └── who_dialog.xml
-```
+| Caminho Interno no `.pak` | Conteúdo |
+| :--- | :--- |
+| `fonts/` | Fontes TrueType e definições tipográficas para a UI |
+| `strings/` | Tabelas de strings e mensagens traduzidas em PT-BR |
+| `ui/UI_Login.xml`, `UI_Select.xml`, `UI_Create.xml`, `ui_serverselect.xml`, `ui_customizing.xml`, `UI_UserAgreement.xml` | Layouts XML do fluxo de entrada e criação de personagens |
+| `ui/game/global_option_dialog.xml`, `select_char_dialog.xml`, `select_char_dialog_new.xml`, `system_menu_dialog.xml`, `v3_player_info_dialog.xml`, `who_dialog.xml` | Diálogos internos adaptados para viewport web |
 
 > [!NOTE]
 > Todos os arquivos XML contidos no pacote utilizam estritamente a codificação **UTF-16LE com BOM (Byte Order Mark)**, formato mandatório exigido pelo interpretador de XML do CryEngine.

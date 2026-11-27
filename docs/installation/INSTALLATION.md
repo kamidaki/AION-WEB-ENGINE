@@ -10,9 +10,15 @@ Este guia orienta a instalação e configuração inicial do **AION WEB PORT** e
 - **Node.js:** Versão 20 LTS ou superior (testado com `v26.12.1`).
 - **Emscripten SDK (`emcc 7.0.1`) + CMake + Ninja (Opcional):** Necessário apenas caso deseje recompilar `engine-wasm/` via `scripts\build_wasm.bat` (`public/wasm/aion_cryengine.wasm` já acompanha o repositório).
 - **Python 3.10+ (Opcional):** Para o script offline [PakExtractor.py](../../server/PakExtractor.py).
-- **Cliente AION BYOC:** Pasta local de cliente suportado pelo adaptador de versão (ex.: AION Classic 5.0, acesso somente leitura por HTTP `Range 206` ou seleção/arraste local de `.pak` no navegador).
+- **Cliente AION no Host (`AION_CLIENT_PATH`):** Pasta de cliente suportado pelo adaptador de versão (ex.: AION Classic 5.0, acesso somente leitura por HTTP `Range 206`). O modelo **BYOC** aplica-se **apenas durante o desenvolvimento** (mantendo zero ativos proprietários no repositório Git); nas fases subsequentes, **somente o Host precisará do cliente** e o jogador final precisará apenas abrir a URL no navegador.
 
-*(Nota: O runtime executa localmente no navegador em WebAssembly/WebGPU sem qualquer streaming de vídeo remoto.)*
+> [!IMPORTANT]
+> - **Diretriz Permanente:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - **Fases Oficiais do Projeto:**
+>   1. `1 - Fazer a portabilidade web funcionar 100%`
+>   2. `2 - Modificar para que só o HOST precise do CLIENT`
+>   3. `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`
+>   4. `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador` (com o Host Web Port gerenciando as sessões de jogo individuais para cada navegador remoto).
 
 ---
 

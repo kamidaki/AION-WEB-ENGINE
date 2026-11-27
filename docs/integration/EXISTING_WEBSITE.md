@@ -7,23 +7,27 @@ Este guia ensina, passo a passo, como integrar o **AION WEB ENGINE** a uma infra
 
 ## 1. Visão Geral da Arquitetura
 
-Neste cenário de produção, o operador possui um domínio próprio (ex: `exemplo.com`) gerenciado na Cloudflare e deseja disponibilizar o jogo diretamente no navegador, sem exigir que os jogadores instalem executáveis locais ou o Launcher portátil.
+Neste cenário de produção, o operador possui um domínio próprio (ex: `exemplo.com`) gerenciado na Cloudflare e disponibiliza o MMORPG diretamente no navegador: **somente o Host precisa da instalação do cliente (`AION_CLIENT_PATH`)**, enquanto **todos os jogadores finais precisam apenas abrir a URL (`https://game.exemplo.com`) para jogar**, cabendo ao Host Web Port todo o gerenciamento isolado de sessões de jogo para cada navegador remoto.
+
+> [!IMPORTANT]
+> - **Diretriz Permanente:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - **Escopo do BYOC e Fases Oficiais:** O modelo BYOC aplica-se **apenas durante o desenvolvimento** (mantendo zero arquivos proprietários no repositório Git). O ciclo de evolução segue: `1 - Fazer a portabilidade web funcionar 100%`; `2 - Modificar para que só o HOST precise do CLIENT`; `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`; `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador`.
 
 A arquitetura adota a **segregação completa de subdomínios**:
-1. **URL do Jogador (`https://game.exemplo.com`)**: Servida publicamente para acesso ao viewport WebGPU/WebGL2, assets BYOC (`Range 206`) e proxy `/ws/aion`.
+1. **URL do Jogador (`https://game.exemplo.com`)**: Servida publicamente para acesso imediato pela URL ao motor WebAssembly + WebGPU/WebGL2, fatias sob demanda do Host VFS (`Range 206`) e proxy `/ws/aion`.
 2. **URL Administrativa (`https://admin-game.exemplo.com`)**: Painel de orquestração técnica, telemetria de CPU/RAM, gerenciamento de sessões e fila de espera, estritamente protegido por autenticação e regras de firewall Cloudflare.
 
 ```mermaid
 flowchart TD
     subgraph Internet ["Rede Externa (Jogadores & Admins)"]
-        Player["Jogador Web"] -->|"HTTPS / WSS"| CF_Player["Cloudflare Proxy<br/>game.exemplo.com"]
+        Player["Jogador Final (Apenas URL)"] -->|"HTTPS / WSS"| CF_Player["Cloudflare Proxy<br/>game.exemplo.com"]
         Admin["Administrador"] -->|"HTTPS / WSS + WAF Rules"| CF_Admin["Cloudflare Proxy<br/>admin-game.exemplo.com"]
     end
 
-    subgraph Origin ["Servidor de Aplicação (Origem Dedicada)"]
+    subgraph Origin ["Servidor de Aplicação (Host Web Port)"]
         Nginx["Reverse Proxy (Nginx)"]
-        NodeServer["Aion Web Engine + Relay /ws/aion (Node.js :3000)"]
-        ByocStore["Ativos BYOC Somente Leitura (/api/byoc/pak Range 206)"]
+        NodeServer["Host Web Port + Sessões + Relay /ws/aion (Node.js :3000)"]
+        ByocStore["Cliente Somente no Host (VFS Range 206)"]
         
         CF_Player --> Nginx
         CF_Admin --> Nginx

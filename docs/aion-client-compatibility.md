@@ -1,7 +1,9 @@
 # Compatibilidade Multi-Versão e Perfis de Cliente (AION WEB PORT)
 
 > [!NOTE]
-> **Arquitetura Independente de Versão:** O **AION WEB PORT / AION WEB ENGINE** utiliza o cliente **AION Classic 5.0** como **primeira base ativa de desenvolvimento e compatibilidade**, sem vincular a arquitetura a uma única versão. Diferenças de VFS, formatos binários (`.cgf`/`.mtl`), dialetos XML de interface e revisões de protocolo são isoladas em [EngineProfileRegistry.js](../public/js/profiles/EngineProfileRegistry.js), [ClientProfileDetector.js](../server/ClientProfileDetector.js) e `launcher/src/client_profiles.rs`.
+> **Arquitetura Independente de Versão e Diretriz Permanente:** O **AION WEB PORT / AION WEB ENGINE** utiliza o cliente **AION Classic 5.0** como **primeira base ativa de desenvolvimento e compatibilidade**, sem vincular a arquitetura a uma única versão. Diferenças de VFS, formatos binários (`.cgf`/`.mtl`), dialetos XML de interface e revisões de protocolo são isoladas em [EngineProfileRegistry.js](../public/js/profiles/EngineProfileRegistry.js), [ClientProfileDetector.js](../server/ClientProfileDetector.js) e `launcher/src/client_profiles.rs`.
+> - **Regra Absoluta:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - **Escopo do BYOC:** O uso de BYOC (*Bring Your Own Client*) local pelo usuário aplica-se **apenas durante o desenvolvimento** (mantendo zero ativos proprietários no Git). As fases oficiais do projeto são: `1 - Fazer a portabilidade web funcionar 100%`; `2 - Modificar para que só o HOST precise do CLIENT`; `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`; `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador` (gerenciamento central de sessões pelo Host Web Port para cada navegador remoto).
 
 **Diretorio de Referencia de Baseline (Somente Leitura):** `D:\GameForge\aionclassic`
 
@@ -43,7 +45,7 @@ Este documento compara os requisitos binarios, bibliotecas e formatos de dados d
 | `TextEngine.dll` | 78.848 B | `c967552a52992dc6a44e51bf1ce79365add151b7e237e5ddc8ca1fb43858abf8` | Nao (`TextEngine.pdb`) | `FixupText` (`0x18000115e`) | Formatacao/fixup de texto XML/UI em C++ (`KERNEL32`, `VCRUNTIME140`) | Sem fonte reconstruido |
 | `beecrypt64.dll` | 155.136 B | `4b46ed036f999f09a457651c96e814d6520c6ee2962694bf921a4715b3cdd1d9` | Nao | 386 exports (RSA, AES, Blowfish, SHA1/256/512, DH) | Criptografia auxiliar | Substituivel por Web Crypto API / criptografia open-source em C |
 | `bb64.dll` | 7.025.360 B | `24e5fb34c31daa38c9667113a2c4e3dae7bac56c45f94b086225dbb148c3b859` | Nao (`New_Build_NCGuardBB`) | Anti-cheat NCGuard BlackBox | `WS2_32`, `bcrypt`, `Win` internals | **Nao aplicavel ao navegador** (anti-cheat proprietario Win32) |
-| `version.dll` | 335.872 B | `1325a5fafcccd1e470b6b18c0cf18dfd70b310464b121ea403192ce757834da2` | Proxy custom | 25 exports (`VerQueryValue*`, `SetWebPortMode`, etc.) | Hooks do modo desktop/stream `-webPort` | Match SHA-256 exato com `Código Fonte - Version.dll` (`OBSOLETO` para WASM) |
+| `version.dll` | 335.872 B | `1325a5fafcccd1e470b6b18c0cf18dfd70b310464b121ea403192ce757834da2` | Proxy custom | 25 exports (`VerQueryValue*`, etc.) | Hooks Win32 legados de compatibilidade de cliente | Match SHA-256 exato com `Código Fonte - Version.dll` (regras de protocolo adaptadas em `WebCompatibilityAdapter.js`) |
 
 ---
 
@@ -53,7 +55,7 @@ Inspecoes binarias diretas realizadas nos arquivos originais `.pak` comprovaram 
 
 ### 2.1 Arquivos `.pak` (ZIP Ofuscado NCSOFT)
 - **Signatures customizadas no lugar de `PK` (`0x504B`):** Local File Header usa `\xaf\xb4\xfc\xfb`, Central Directory usa `\xaf\xb4\xfe\xfd` e End of Central Directory usa `\xaf\xb4\xfa\xf9`. *(Excecao observada: `bin32\bin32.pak` usa `PK\x03\x04` padrao).*
-- **Tabela XOR nos primeiros 32 bytes comprimidos:** Antes do stream deflate bruto (`zlib` sem header, `-MAX_WBITS`), os primeiros `min(32, compressed_size)` bytes recebem XOR contra a `AION_XOR_TABLE` indexada por `(compressed_size & 0x3FF) + i` (ja validado em `server/PakExtractor.py`).
+- **Tabela XOR nos primeiros 32 bytes comprimidos:** Antes do fluxo deflate bruto (`zlib` sem header, `-MAX_WBITS`), os primeiros `min(32, compressed_size)` bytes recebem XOR contra a `AION_XOR_TABLE` indexada por `(compressed_size & 0x3FF) + i` (ja validado em `server/PakExtractor.py`).
 - **Implicacao para `CryPak` em C++:** O modulo `ZipDirStructures.cpp` / `ZipDirCacheFactory.cpp` original de `CrySystem` busca apenas `0x06054b50` (`CDREnd`). Na compilacao WASM, `ZipDir` recebe suporte direto aos magics NCSOFT + tabela XOR de 32 bytes.
 
 ### 2.2 Modelos `.cgf` e Animacoes `.caf`

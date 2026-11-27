@@ -85,9 +85,9 @@ O launcher do **Aion Classic Web Port** adota uma estética **Dark Cinematic Obs
 - **Duplo Clique**: Alterna entre maximização e restauração do tamanho original da janela, sem interferência de jitter de ponteiro.
 - **Logo Oficial**: Exibição do emblema oficial prateado do Aion Classic (`public/assets/logo.png`) em proporção 18x18px, seguido pelo texto estilizado `AION CLASSIC / WEB PORT`.
 - **Controles de Janela**:
-  - Minimizar (`—`): linha vetorial de 1.3px de espessura, ação de minimizar para a barra de tarefas.
-  - Maximizar/Restaurar (`□`): quadrado vetorial de 1.2px de espessura, alterna estado maximizado.
-  - Fechar (`✕`): cruz vetorial de 1.3px, exibe modal de confirmação de encerramento seguro.
+  - Minimizar (`-`): linha vetorial de 1.3px de espessura, ação de minimizar para a barra de tarefas.
+  - Maximizar/Restaurar (`[ ]`): quadrado vetorial de 1.2px de espessura, alterna estado maximizado.
+  - Fechar (`X`): cruz vetorial de 1.3px, exibe modal de confirmação de encerramento seguro.
   - Hover: Minimizar e Maximizar recebem realce translúcido escuro; Fechar recebe realce vermelho suave (`#b91c1c`).
 
 ### 5.2 Barra Lateral de Navegação
@@ -98,7 +98,7 @@ O launcher do **Aion Classic Web Port** adota uma estética **Dark Cinematic Obs
   - **Visão Geral**: Duas janelas/camadas sobrepostas (*layers/dashboard*).
   - **Jogadores**: Silhueta humana com cabeça circular e arco de ombros aberto descendente.
   - **Rede**: Globo terrestre esférico aramado com linha do equador e elipse de meridiano.
-  - **Segurança**: Escudo clássico com marca de verificação (*checkmark* `✓`) interna.
+  - **Segurança**: Escudo clássico com marca de verificação vetorial interna.
   - **Configurações**: Engrenagem mecânica com furo central e 6 dentes radiais.
 - **Rodapé da Barra Lateral**: Unidade servidora de 3 gavetas com LED de status e identificação empilhada: `Node` / `produção` e `Porta` / `3000`.
 
@@ -107,9 +107,9 @@ O launcher do **Aion Classic Web Port** adota uma estética **Dark Cinematic Obs
 - Borda sutil de 1px com canto arredondado de 12px.
 - Título em caixa alta com serifa clássica `AION CLASSIC`.
 - Botão primário estilizado de vidro escuro translúcido com ícone de energia vetorial ciano/verde (arco com abertura no topo e barra vertical centrada):
-  - Estado Parado: `[ (⏻) Iniciar servidor ]`
-  - Estado Transição: `[ (⏻) Iniciando... ]`
-  - Estado Ativo: `[ (⏻) Parar servidor ]`
+  - Estado Parado: `[ Iniciar servidor ]`
+  - Estado Transição: `[ Iniciando... ]`
+  - Estado Ativo: `[ Parar servidor ]`
 - Texto de suporte operacional inferior: `O servidor está parado no momento` ou `O servidor está ativo e operacional`.
 
 ### 5.4 Grid de Métricas 2x2
@@ -131,7 +131,7 @@ O launcher do **Aion Classic Web Port** adota uma estética **Dark Cinematic Obs
 3. **É PROIBIDO o uso de caixas de formulário HTML retangulares cinzas genéricas**: Controles de entrada devem ter fundos escuros translúcidos, cantos arredondados sutis e bordas refinadas.
 4. **É PROIBIDO manter textos de interface em inglês**: Qualquer texto visível ao usuário deve estar 100% em Português do Brasil natural e correto.
 5. **É PROIBIDO alterar proporções ou composição**: A relação espacial entre sidebar, hero card, grade de métricas e console é fixa e autorizada.
-6. **É PROIBIDO exibir métricas globais do sistema operacional ou dados forçados artificialmente**: CPU e RAM apresentados devem refletir rigorosamente o consumo do aplicativo Aion Classic Web Port (Launcher + processos filhos Node.js e Aion.bin), sendo expressamente proibido qualquer mascaramento artificial por clamp (`.min()` ou `.max()`).
+6. **É PROIBIDO exibir métricas globais do sistema operacional ou dados forçados artificialmente**: CPU e RAM apresentados devem refletir rigorosamente o consumo do aplicativo Aion Classic Web Port (Launcher `Aion Web Port.exe` + processo servidor `node.exe`), sendo expressamente proibido qualquer mascaramento artificial por clamp (`.min()` ou `.max()`).
 
 ---
 

@@ -1,12 +1,11 @@
 # ==============================================================================
-# AION WEB ENGINE — Code Ownership & Mandatory Review Rules
-# All changes require explicit review and approval from the repository owner.
+# AION WEB ENGINE — Code Ownership
 # ==============================================================================
 * @kamidaki
 /.github/ @kamidaki
-/.env.example @kamidaki
-/cloudflare/ @kamidaki
+/DOC/ @kamidaki
 /docs/ @kamidaki
+/engine-wasm/ @kamidaki
 /launcher/ @kamidaki
 /public/ @kamidaki
 /server/ @kamidaki

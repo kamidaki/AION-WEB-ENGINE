@@ -81,7 +81,7 @@ Todas as mensagens enviadas ao Discord utilizam embeds formatados com a identida
 - **Campos**:
   - `Aplicação`: AION WEB ENGINE
   - `Versão`: 1.2.4
-  - `Cliente Aion Detectado`: Classic 5.0 (BYOC)
+  - `Cliente Aion Detectado`: Classic 5.0 (Host VFS; BYOC apenas em desenvolvimento)
   - `Status`: ONLINE
   - `Horário`: Horário do host
 
@@ -109,7 +109,7 @@ Todas as mensagens enviadas ao Discord utilizam embeds formatados com a identida
   - `Recurso`: CPU ou Memória RAM
   - `Utilização Atual`: Porcentagem registrada
   - `Duração da Sobrecarga`: Segundos contínuos em alerta (>120s)
-  - `Processo Alvo`: Binário monitorado (`Aion.bin` ou `LostAcademy.bin`)
+  - `Processo Alvo`: Serviço monitorado (`node.exe` / `Aion Web Port.exe`)
 
 ### 4.5. Normalização de Recursos (`RESOURCE_RECOVERED`)
 - **Cor**: Verde Sucesso (`0x22C55E`)
@@ -146,8 +146,8 @@ Durante o encerramento seguro acionado pelo operador, o sistema executa rigorosa
    - Rejeição imediata de novos ingressos na fila e bloqueio de novas conexões HTTP/WebSocket.
 2. **Etapa 2 — Desconexão Segura de Jogadores**:
    - Transmissão de pacotes de persistência e logout seguro ao GameServer para cada jogador ativo.
-3. **Etapa 3 — Término Limpo do Motor de Jogo**:
-   - Encerramento dos processos gráficos nativos (`aion.bin` e `lostacademy.bin`).
+3. **Etapa 3 — Drenagem Limpa de Canais `/ws/aion` e Sessões**:
+   - Fechamento ordenado dos túneis TCP/WebSocket e liberação de leases de sessão no Host Web Port.
 4. **Etapa 4 — Transmissão Síncrona do Webhook Discord**:
    - Envio do relatório com resumo final via `dispatch_sync` com timeout de segurança.
 5. **Etapa 5 — Finalização do Servidor e Interface**:

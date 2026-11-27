@@ -28,7 +28,7 @@ flowchart LR
     User["User / Researcher"] --> Ask{"What is the purpose<br/>of your inquiry?"}
     Ask -->|"Asking for help installing, configuring<br/>emulator, client, or tunnel"| Close1["CLOSED IMMEDIATELY<br/>Zero support is provided (AS-IS)"]
     Ask -->|"Requesting .pak, .dll<br/>or game client files"| Close2["IMMEDIATE BAN<br/>BYOC / Copyright Policy Violation"]
-    Ask -->|"Submitting tested Pull Request (npm test)<br/>preserving core architecture"| Review["TECHNICAL AUDIT<br/>Maintainer Review + Discord Unlock"]
+    Ask -->|"Submitting Pull Request (Fast-Track docs<br/>or code passing proportional CI)"| Review["AUTOMATED PR BOT REVIEW<br/>Auto-Approval + Optional Discord Unlock"]
 ```
 
 ---
@@ -37,9 +37,9 @@ flowchart LR
 
 Do not open Issues, Pull Requests, or messages asking for assistance with:
 1. **Local Installation & Configuration:** Questions on installing Node.js, Python, Rust, Cloudflare, or editing `.env`.
-2. **Acquiring or Configuring Clients & Emulators:** We never supply Aion client files (`.pak`, `bin64`, `.dll`) and provide zero support for compiling, starting, or configuring third-party emulators.
-3. **Third-Party Environment Errors:** Firewall port blocks, WebGL 2.0 graphics driver issues, or modified client incompatibilities.
-4. **Feature Requests or Specific Emulator Forks:** We do not adapt the Browser Port architecture to single-user emulators.
+2. **Acquiring or Configuring Clients & Emulators:** We never supply Aion client files (`.pak`, `bin64`, `.dll`) and provide zero support for compiling, starting, or configuring third-party emulators. Note that BYOC is used **only during development** (transitioning in Phases 2–4 so only the Host holds the client and players simply open the URL). Permanent directive: `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+3. **Third-Party Environment Errors:** Firewall port blocks, WebGPU/WebGL 2.0 graphics driver issues, or modified client incompatibilities.
+4. **Feature Requests for Private Emulator Forks:** We do not alter the Browser Port core architecture for single-user emulators.
 
 ---
 
@@ -49,19 +49,19 @@ All architecture and operational procedures are thoroughly documented for indepe
 
 | Research Topic | Português Brasil (Padrão) | English (Optional) |
 | :--- | :---: | :---: |
-| **System Architecture** | [`docs/architecture/ARCHITECTURE.md`](../architecture/ARCHITECTURE.md) | [`docs/en/development/ARCHITECTURE.md`](./development/ARCHITECTURE.md) |
-| **Local Deployment Guide** | [`docs/installation/INSTALLATION.md`](../installation/INSTALLATION.md) | [`docs/en/installation/INSTALLATION.md`](./installation/INSTALLATION.md) |
-| **Configuration (`.env` & Cloudflare)** | [`docs/installation/CONFIGURATION.md`](../installation/CONFIGURATION.md) | [`docs/en/installation/CONFIGURATION.md`](./installation/CONFIGURATION.md) |
-| **Development & E2E Tests** | [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md) | [`docs/en/development/DEVELOPMENT.md`](./development/DEVELOPMENT.md) |
-| **Explicit Contribution & PR Rules** | [`CONTRIBUTING.md`](../../CONTRIBUTING.md) | [`docs/en/CONTRIBUTING.md`](./CONTRIBUTING.md) |
+| **System Architecture** | [`docs/architecture.md`](../architecture.md) | [`docs/en/README.md`](./README.md) |
+| **Local Deployment Guide** | [`docs/installation/INSTALLATION.md`](../installation/INSTALLATION.md) | [`docs/en/README.md`](./README.md) |
+| **Configuration (`.env` & Cloudflare)** | [`docs/installation/CONFIGURATION.md`](../installation/CONFIGURATION.md) | [`docs/en/README.md`](./README.md) |
+| **Development & E2E Tests** | [`docs/development/DEVELOPMENT.md`](../development/DEVELOPMENT.md) | [`docs/en/README.md`](./README.md) |
+| **Proportional Contribution & PR Flow** | [`CONTRIBUTING.md`](../../CONTRIBUTING.md) | [`docs/en/CONTRIBUTING.md`](./CONTRIBUTING.md) |
 
 ---
 
-## 4. Discord Community & Unlock Rule
+## 4. Discord Community & Optional Unlock Rule
 
 <p align="center">
   <img src="../../public/assets/svg/discord-gate.svg" alt="Discord Access Governance" width="100%" />
 </p>
 
 > [!IMPORTANT]
-> The official Discord server (**[https://discord.gg/Sjdrsg3gcb](https://discord.gg/Sjdrsg3gcb)**) **is not a support channel**. All chat channels remain locked in read-only mode until a contributor has at least **one real technical Pull Request merged** in this repository containing `Discord-User: @your_username` in the commit.
+> The official Discord server (**[https://discord.gg/Sjdrsg3gcb](https://discord.gg/Sjdrsg3gcb)**) **is not a support channel**. Chat channels start in read-only mode; contributors who want write access unlocked after merging a PR may optionally include `Discord-User: @your_username` in their commit or PR description.

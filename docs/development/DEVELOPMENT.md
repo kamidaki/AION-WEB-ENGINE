@@ -1,14 +1,16 @@
 # Guia de Desenvolvimento — AION WEB PORT / AION WEB ENGINE
 
 > [!NOTE]
-> Este guia reflete a arquitetura nativa em navegador (**AION WEB ENGINE** em CryEngine C/C++ WebAssembly + WebGPU/WebGL2, sem streaming de video). Para detalhes completos de toolchain e modulos nativos, consulte [build-system.md](../build-system.md) e [cryengine-source-audit.md](../cryengine-source-audit.md).
+> Este guia reflete a arquitetura 100% nativa em navegador (**AION WEB ENGINE** em CryEngine C/C++ WebAssembly + WebGPU/WebGL2). Para detalhes completos de toolchain e modulos nativos, consulte [build-system.md](../build-system.md) e [cryengine-source-audit.md](../cryengine-source-audit.md).
+> - **Diretriz Permanente:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - **BYOC Apenas Durante o Desenvolvimento:** O uso de BYOC (*Bring Your Own Client*) ocorre apenas durante o desenvolvimento (zero ativos proprietarios no Git). As 4 fases oficiais sao: `1 - Fazer a portabilidade web funcionar 100%`; `2 - Modificar para que só o HOST precise do CLIENT`; `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`; `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador`.
 
 ## 1. Estrutura Real do Repositorio
 
 - `engine-wasm/`: runtime C/C++ WebAssembly (`AION WEB ENGINE`, Emscripten/Clang via `CMakeLists.txt` + PAL Web) gerando `public/wasm/aion_cryengine.wasm` e `aion_cryengine.js`.
 - `public/`: cliente Web (`AION WEB PORT` — HTML, JS ESM, `js/wasm/CryEngineWasmClient.js`, `js/ral/WebGPUBackend.js`, `js/ral/WebGL2Backend.js`, `js/net/AionProtocolClient.js`, `js/net/WebCompatibilityAdapter.js`, `js/profiles/EngineProfileRegistry.js`, `js/ui/CryUiRenderer.js`, `js/audio/WebAudioSoundBridge.js`, `js/storage/AssetCache.js`, `js/scene/AionScene.js`).
-- `server/`: servidor Node.js HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), VFS e configs reais do cliente (`ClientVfsService.js`), seguranca e fila (`SessionManager.js`, `SecurityShield.js`, `GeoIPService.js`), detector de perfil multi-versao (`ClientProfileDetector.js`) e `GitHubUpdater.js`.
-- `launcher/`: orquestrador desktop (`Aion Web Port.exe`) em Rust (`eframe/egui`) para controle do servidor Node, firewall e `.env` (sem captura de video ou spawn de `Aion.bin`).
+- `server/`: Host Web Port Node.js HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), VFS e configs reais do cliente no Host (`ClientVfsService.js`), gerenciamento isolado de sessoes e fila (`SessionManager.js`, `SecurityShield.js`, `GeoIPService.js`), detector de perfil multi-versao (`ClientProfileDetector.js`) e `GitHubUpdater.js`.
+- `launcher/`: orquestrador desktop (`Aion Web Port.exe`) em Rust (`eframe/egui`) para controle do servidor Host Node.js, firewall e `.env`.
 - `tests/`: suite Node.js (`node --test --test-concurrency=1 tests` / `npm test`) e testes unitarios Rust (`cargo test --manifest-path launcher/Cargo.toml`).
 - `docs/`: documentacao canonica reorientada baseada em evidencias.
 

@@ -22,7 +22,7 @@
 
 ## 1. Conformidade Legal Internacional
 
-Esta Política de Privacidade estabelece de forma transparente como os dados técnicos são processados durante o uso do código-fonte do **AION WEB ENGINE**, do painel **Aion Cloud Manager** e dos canais comunitários associados, em estrita observância à:
+Esta Política de Privacidade estabelece de forma transparente como os dados técnicos são processados durante o uso do código-fonte do **AION WEB ENGINE**, do painel **Aion Web Port** e dos canais comunitários associados, em estrita observância à:
 - **LGPD (Lei Geral de Proteção de Dados Pessoais — Lei Federal nº 13.709/2018 — Brasil)**;
 - **GDPR (Regulamento Geral sobre a Proteção de Dados — Regulamento UE 2016/679 — União Europeia)**;
 - **CCPA (California Consumer Privacy Act — Estados Unidos)**.
@@ -34,13 +34,13 @@ Esta Política de Privacidade estabelece de forma transparente como os dados té
 ```mermaid
 %%{init: {'theme': 'dark', 'themeVariables': { 'primaryColor': '#0f172a', 'primaryTextColor': '#f8fafc', 'primaryBorderColor': '#10b981', 'lineColor': '#38bdf8'}}}%%
 flowchart TB
-    subgraph LocalUser["AMBIENTE DO NAVEGADOR DO USUÁRIO (ARMAZENAMENTO LOCAL)"]
+    subgraph LocalUser["AMBIENTE DO NAVEGADOR DO JOGADOR (ACESSO PELA URL)"]
         IDB["IndexedDB / OPFS<br/>Cache de Fatias .pak e Shaders Validados (SHA-256)"]
-        Session["Memória Volátil de Sessão<br/>Estado WebGL 2.0 + Buffer de Entrada"]
+        Session["Memória Volátil de Sessão<br/>Estado WebGPU / WebGL 2.0 + Buffer de Entrada"]
     end
 
-    subgraph LocalHost["AMBIENTE DO OPERADOR LOCAL (AION CLOUD MANAGER)"]
-        Metrics["Telemetria Operacional Local (127.0.0.1)<br/>CPU, RAM, Latência de Rede e Saúde de Instância"]
+    subgraph LocalHost["AMBIENTE DO HOST WEB PORT (GERENCIADOR DE SESSÕES)"]
+        Metrics["Telemetria Operacional Local (127.0.0.1)<br/>CPU, RAM, Latência de Rede e Saúde de Sessões"]
         Logs["Logs Operacionais Locais<br/>logs/ (Ignorados pelo .gitignore)"]
     end
 
@@ -60,21 +60,21 @@ flowchart TB
 | Categoria de Dado | Onde é Processado | Retenção | Compartilhamento Externo | Finalidade Técnica |
 | :--- | :--- | :--- | :---: | :--- |
 | **Cache de Ativos (`.pak` / `.wasm`)** | `IndexedDB` / `OPFS` do navegador do próprio usuário | Até limpeza manual pelo usuário no navegador | **Nenhum** | Evitar retransferência de pacotes e validar integridade via SHA-256. |
-| **Métricas de Hardware (`CPU`, `RAM`, `I/O`)** | Loopback local (`127.0.0.1`) no `Aion Cloud Manager` | Efêmera em memória (`60` amostras) | **Nenhum** | Exibir gráficos de saúde operacional para o administrador local. |
+| **Métricas de Hardware (`CPU`, `RAM`, `I/O`)** | Loopback local (`127.0.0.1`) no `Aion Web Port` | Efêmera em memória (`60` amostras) | **Nenhum** | Exibir gráficos de saúde operacional para o administrador local. |
 | **Pacotes de Autenticação do Jogo** | Memória volátil entre o navegador e o emulador configurado pelo operador | Efêmera (durante a sessão TCP/WS ativa) | **Nenhum** | Permitir o *handshake* padrão `LoginServer (2106)` / `GameServer (7777)`. |
-| **Metadados Públicos de Commit e PR** | Repositório público do GitHub (`kamidaki/AION-WEB-ENGINE`) | Permanente no histórico Git público | Público no GitHub | Auditoria de contribuições técnicas e liberação do usuário no Discord (`Discord-User`). |
+| **Metadados Públicos de Commit e PR** | Repositório público do GitHub (`kamidaki/AION-WEB-ENGINE`) | Permanente no histórico Git público | Público no GitHub | Auditoria de contribuições técnicas e liberação opcional no Discord (`Discord-User`). |
 
 ---
 
-## 4. Armazenamento Local no Navegador (`IndexedDB`, `OPFS` e `Service Worker`)
+## 4. Armazenamento Local no Navegador (`IndexedDB`, `OPFS` e `CacheStorage`)
 
 > [!NOTE]
-> O cliente web utiliza exclusivamente tecnologias nativas de armazenamento do navegador (`IndexedDB`, *Origin Private File System* e `CacheStorage`) para guardar fatias de arquivos `.pak` validadas por hash `SHA-256`. Nenhum *cookie* de rastreamento publicitário ou *fingerprinting* comportamental é utilizado.
+> O cliente web utiliza exclusivamente tecnologias nativas de armazenamento do navegador (`IndexedDB`, *Origin Private File System* e `CacheStorage`) para guardar fatias de arquivos `.pak` validadas por hash `SHA-256`. Nenhum *cookie* de rastreamento publicitário ou *fingerprinting* comportamental externo é utilizado. Diretriz permanente: `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
 
 O usuário pode remover integralmente todos os dados armazenados localmente a qualquer instante limpando os dados do site nas configurações do navegador ou executando no console de desenvolvedor:
 
 ```javascript
-indexedDB.deleteDatabase('AionCloudCache_classic-5.0-eu');
+indexedDB.deleteDatabase('aion_asset_cache_v1');
 ```
 
 ---

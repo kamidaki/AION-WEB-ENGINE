@@ -6,9 +6,10 @@ Este documento estabelece o contrato técnico oficial de compatibilidade entre o
 ---
 
 > [!IMPORTANT]
-> **REGRA DE OURO DA ARQUITETURA:**  
-> **O AION WEB ENGINE é a arquitetura de referência.**  
-> Qualquer emulador ou servidor de terceiros que deseje interoperar com este motor web deve se adaptar ao protocolo e comportamento aqui definidos. É expressamente vedada a submissão de Pull Requests que modifiquem a arquitetura do Web Port para acomodar particularidades de emuladores proprietários ou modificações não padronizadas.
+> **REGRA DE OURO DA ARQUITETURA E DIRETRIZ PERMANENTE:**  
+> - **O AION WEB ENGINE é a arquitetura de referência.** Qualquer emulador ou servidor de terceiros que deseje interoperar com este motor web deve se adaptar ao protocolo e comportamento aqui definidos.
+> - `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - Todos os jogadores acessam o jogo diretamente pela URL em seus navegadores (com BYOC restrito apenas à fase de desenvolvimento e cliente mantido exclusivamente no Host a partir da Fase 2), cabendo ao Host Web Port o gerenciamento isolado de sessões de jogo para cada navegador remoto.
 
 ---
 
@@ -25,7 +26,7 @@ sequenceDiagram
     participant GS as GameServer (TCP :7777)
 
     Player->>Proxy: WebSocket /ws/aion?target=login
-    Proxy->>LS: Conexão TCP 2106 (stream LE 16-bit)
+    Proxy->>LS: Conexão TCP 2106 (pacotes LE 16-bit)
     LS-->>Player: SM_INIT (Blowfish+XORPass+RSA Scrambled)
     Player->>LS: CM_AUTH_GG + CM_LOGIN (RSA 'WEBP' 0x57454250)
     LS-->>Player: SM_LOGIN_OK + SM_SERVER_LIST + SM_PLAY_OK
@@ -36,14 +37,12 @@ sequenceDiagram
     GS-->>Player: SM_PLAYER_SPAWN + SM_PLAYER_INFO + SM_NPC_INFO + SM_MOVE + SM_MESSAGE
 ```
 
-*(Nota Histórica `[LEGADO OBSOLETO]`: No modo descontinuado `?mode=legacy`, o host Windows iniciava `Aion.bin -webPort` com `version.dll` e `AionHostEngine.js`. Esse fluxo não é utilizado no cliente WASM/WebGPU padrão.)*
-
 ---
 
 ## 2. Requisitos Mandatórios para Emuladores Java
 
 Para que um emulador seja compatível com clientes executando sob o AION WEB ENGINE, dois componentes devem ser adaptados:
-1. **Rastreamento de Conexão WebPort (`LoginConnection.java` e `AionConnection.java`)**: Identificar se a conexão do cliente foi originada em modo `-webPort`.
+1. **Rastreamento de Conexão WebPort (`LoginConnection.java` e `AionConnection.java`)**: Identificar se a conexão do cliente foi originada pelo cliente web (`WEBP` `0x57454250`).
 2. **Recepção de Pacote de Login (`CM_LOGIN.java`)**: Ler o marcador de cliente web durante o handshake de credenciais.
 3. **Tratamento de Desconexão / Logout Individual**: Ao receber encerramento de sessão de um cliente em modo web, fechar o socket lógico sem acionar rotinas destrutivas que assumam fechamento total de janela.
 
@@ -166,7 +165,7 @@ public class AionConnection extends AConnection {
 
 ## 4. Marcador `ncotp = 0x57454250` (`WEBP`) e Compatibilidade com Protocolo
 
-- **AION WEB ENGINE (`AionNetAion.cpp`):** Grava explicitamente `ncotp = 0x57454250` (`"WEBP"` em ASCII) no bloco RSA-1024 de `CM_LOGIN`, compatível diretamente com `CM_LOGIN.java` sem requerer executáveis Win32 em servidor ou proxy de captura de vídeo.
+- **AION WEB ENGINE (`AionNetAion.cpp`):** Grava explicitamente `ncotp = 0x57454250` (`"WEBP"` em ASCII) no bloco RSA-1024 de `CM_LOGIN`, compatível diretamente com `CM_LOGIN.java` sem requerer executáveis Win32 em servidor.
 - **Adaptadores de Versão:** As regras legítimas originalmente injetadas por `version.dll` (multi-servidor, redirecionamento de IP/domínio oficial, Quna `0x11B`, trade fracionado, Bardo/Harpa e UI) foram auditadas via REA em [VERSION_DLL.md](./VERSION_DLL.md) e encapsuladas em adaptadores Web nativos em [WebCompatibilityAdapter.js](../../public/js/net/WebCompatibilityAdapter.js).
 
 ### Recomendações de Idioma:

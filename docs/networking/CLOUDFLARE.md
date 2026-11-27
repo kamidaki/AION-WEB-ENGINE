@@ -1,35 +1,20 @@
 # AION WEB ENGINE — Manual de Segurança e Ingress com Cloudflare
 ## Arquitetura de Túneis Argo, Proteção de Borda e Mitigação de Ameaças L7
 
-Este documento orienta sobre a arquitetura de borda utilizada pelo AION WEB ENGINE para expor com segurança o motor web sem abrir portas no roteador/firewall local.
+Este documento orienta sobre a arquitetura de borda utilizada pelo AION WEB ENGINE para expor com segurança o motor web sem abrir portas no roteador/firewall local, permitindo que todos os jogadores acessem o jogo diretamente pela URL enquanto o Host Web Port gerencia as sessões individuais de cada navegador remoto.
+
+> [!IMPORTANT]
+> - **Diretriz Permanente:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
+> - **Escopo do BYOC e Fases Oficiais:** O modelo BYOC (*Bring Your Own Client*) aplica-se **apenas durante o desenvolvimento** (mantendo zero ativos proprietários no Git). As fases oficiais são: `1 - Fazer a portabilidade web funcionar 100%`; `2 - Modificar para que só o HOST precise do CLIENT`; `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`; `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador`.
 
 ---
 
 ## 1. Topologia de Ingress e Tunelamento
 
-```text
-[ Navegador do Jogador ]
-            │  HTTPS / WSS (Porta 443)
-            ▼
-┌────────────────────────────────────────────────────────┐
-│            Infraestrutura Cloudflare Edge              │
-│  - Cloudflare Edge Worker Shield (worker.js)           │
-│  - Mitigação de DDoS L7 & Anycast Routing              │
-│  - Rate Limiting de Borda (Janela Deslizante)          │
-│  - Inspeção WAF (Anti-SQLi, Anti-XSS, Path Traversal)  │
-│  - Bloqueio de Scanners / Bad Bots Automatizados       │
-│  - Gateway de Upgrade WebSocket (/ws/aion)             │
-└────────────────────────────────────────────────────────┘
-            │  Túnel Criptografado Argo (QUIC / HTTP2)
-            ▼
-┌────────────────────────────────────────────────────────┐
-│             Ambiente Hospedeiro (Host)                 │
-│  - cloudflared (Ingress Daemon)                        │
-│  - Servidor Node.js (AION WEB PORT :3000)              │
-│  - Relay Binário WS->TCP (/ws/aion -> :2106 e :7777)   │
-│  - Descoberta VFS / HTTP Range 206 (/api/byoc/*)       │
-│  - Políticas Estritas .htaccess em Pastas Sensíveis    │
-└────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    Browser["Navegador do Jogador (Apenas URL)"] -->|"HTTPS / WSS (Porta 443)"| CF["Infraestrutura Cloudflare Edge<br/>Worker Shield, Anti-DDoS L7, WAF, Rate Limit e Upgrade /ws/aion"]
+    CF -->|"Túnel Criptografado Argo (QUIC / HTTP2)"| Host["Ambiente Hospedeiro (Host Web Port)<br/>cloudflared + Node.js (:3000) + Gerenciamento de Sessões + Relay /ws/aion + VFS Host Range 206"]
 ```
 
 ---
