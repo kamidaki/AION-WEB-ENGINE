@@ -73,7 +73,7 @@ jobs:
 
       - name: Checkout do Branch do PR
         if: steps.precheck.outputs.allowed == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.precheck.outputs.head_ref }}
           token: ${{ secrets.BOT_PAT || secrets.GITHUB_TOKEN }}

@@ -78,7 +78,7 @@ jobs:
 
       - name: Checkout Source Code
         if: needs.scope.outputs.needs_node_tests == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
         if: needs.scope.outputs.needs_node_tests == 'true'
@@ -118,7 +118,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
