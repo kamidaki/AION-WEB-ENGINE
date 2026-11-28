@@ -155,10 +155,12 @@ test('AAA Reconstruction: GeoIP, Waiting Queue, Security & Admin Suite', async (
     assert.ok(resHtml.body.includes('AION WEB PORT'));
     assert.ok(resHtml.body.includes('dock-nav'));
 
-    // 2. GET /admin/admin.css and /admin/admin.js are served
+    // 2. GET /admin/admin.css, its modular styles, and /admin/admin.js are served
     const resCss = await testReq('/admin/admin.css');
     assert.equal(resCss.status, 200);
-    assert.ok(resCss.body.includes('--bg-glass'));
+    const resBaseCss = await testReq('/admin/styles/base.css');
+    assert.equal(resBaseCss.status, 200);
+    assert.ok(resCss.body.includes('--bg-glass') || resBaseCss.body.includes('--bg-glass'));
 
     const resJs = await testReq('/admin/admin.js');
     assert.equal(resJs.status, 200);

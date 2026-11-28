@@ -130,7 +130,10 @@ test('Phase 2 Wave 2: Animations, VFX, Loading DDS & Faithful CryEngine UI', asy
     assert.equal(resolvePcCode(1, 0), 'dm');
 
     const gladiatorCreate = resolvePcCafCandidates('df', AnimState.CREATE_IDLE, 1);
-    assert.ok(gladiatorCreate[0].endsWith('df_nidle_warrior_create_001_loop.caf'));
+    assert.ok(
+      gladiatorCreate[0].endsWith('df_nidle_custom_001_loop.caf') &&
+      gladiatorCreate.some((p) => p.endsWith('df_nidle_warrior_create_001_loop.caf'))
+    );
     const gunnerRun = resolvePcCafCandidates('dm', AnimState.RUN, 22);
     assert.ok(gunnerRun.some((p) => p.endsWith('dm_nrun_fast_001_loop.caf')));
 

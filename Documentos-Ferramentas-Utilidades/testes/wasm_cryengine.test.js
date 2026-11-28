@@ -234,7 +234,9 @@ test('CryEngine WASM & WebGPU/WebGL2 RAL Pipeline', async (t) => {
     const bundle = await client.loadMaterialBundleForMesh(headMesh, 'lf001_head_d24.dds');
     assert.ok(bundle.diffuse, 'Must decode diffuse lf001_head_d24.dds');
     assert.ok(bundle.normal, 'Must decode normal lf001_head_d24_ddn.dds');
-    assert.ok(bundle.emissive, 'Must decode emissive lf001_head_d24_illum.dds');
+    assert.equal(bundle.emissive, null, 'AION_Ch_Face must NOT bind character *_illum.dds mask to additive emissive');
+    const rawIllumMask = await client.loadDdsFromPakAsync('lf001_head_d24_illum.dds');
+    assert.ok(rawIllumMask, 'WASM must still decode raw lf001_head_d24_illum.dds when requested directly');
 
     const coverTex = await client.loadDdsFromPakAsync('terrain/cover_low_000.dds');
     assert.ok(coverTex, 'Must decode Level.pak terrain/cover_low_000.dds');

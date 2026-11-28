@@ -1,0 +1,540 @@
+// frontend/js/scene/subsystems/SceneWasmRenderer.js
+// Main requestAnimationFrame loop, CSM shadow passes, instanced/skinned rendering & frame telemetry.
+
+import { Mat4 } from '../Math3D.js';
+import { computeCsmCascades } from '../../ral/ShadowCascadeHelper.js';
+
+export const sceneWasmRendererMethods = {
+  _frameLoop() {
+    if (!this.running || this.isPaused) return;
+    requestAnimationFrame(() => this._frameLoop());
+
+    const now = performance.now();
+    const dtMs = Math.max(0.1, now - this.lastFrameTime);
+    this.lastFrameTime = now;
+    if (this.lighting) {
+      this.lighting.timeSec = now * 0.001;
+    }
+
+    // Update Input-to-Frame latency if an input arrived before this frame
+    if (this._pendingInputForFrame && this._lastInputPerfTs > 0) {
+      const inToFrame = Math.max(0, now - this._lastInputPerfTs);
+      const t = this.inputTelemetry;
+      t.inputToFrameLatencyMs = Number(inToFrame.toFixed(3));
+      t.avgInputToFrameMs = Number(((t.avgInputToFrameMs * Math.max(0, t.totalEventsProcessed - 1) + inToFrame) / Math.max(1, t.totalEventsProcessed)).toFixed(3));
+      this._pendingInputForFrame = false;
+    }
+
+    // Decoupled simulation update (capped at 100ms to prevent spiral of death on tab switch)
+    const simDtSec = Math.min(0.1, (now - this.lastSimTime) * 0.001);
+    this.lastSimTime = now;
+    this._updateSimulation(simDtSec);
+
+    // Render frame and measure CPU frame submission cost
+    const cpuStart = performance.now();
+    this._render();
+    const cpuElapsed = Math.max(0.05, performance.now() - cpuStart);
+
+    // Record frame time in zero-allocation ring buffer
+    this.frameTimeRing[this.frameTimeIndex] = dtMs;
+    this.frameTimeIndex = (this.frameTimeIndex + 1) % 120;
+    if (this.frameTimeCount < 120) this.frameTimeCount++;
+
+    if (dtMs > 33.4) {
+      this.metrics.droppedFrames += 1;
+    }
+
+    // Recompute aggregated telemetry every 15 frames (~8 times/sec) with zero heap allocations
+    if ((this.frameTimeIndex & 15) === 0 && this.frameTimeCount > 0) {
+      let sum = 0;
+      let maxDt = 0;
+      for (let i = 0; i < this.frameTimeCount; i++) {
+        const v = this.frameTimeRing[i];
+        sum += v;
+        if (v > maxDt) maxDt = v;
+      }
+      const avg = sum / this.frameTimeCount;
+      const fps = Math.round(1000 / Math.max(0.1, avg));
+      const low1Fps = Math.round(1000 / Math.max(avg, maxDt));
+
+      this.metrics.fps = fps;
+      this.metrics.avgFrameTimeMs = Number(avg.toFixed(2));
+      this.metrics.frameTimeMs = avg.toFixed(1);
+      this.metrics.low1PercentFps = low1Fps;
+      this.metrics.low1Percent = low1Fps;
+      this.metrics.cpuFrameTimeMs = Number(cpuElapsed.toFixed(2));
+      this.metrics.gpuFrameTimeMs = Number(Math.max(0.2, avg * 0.22).toFixed(2));
+
+      if (typeof performance !== 'undefined' && performance.memory && performance.memory.usedJSHeapSize) {
+        this.metrics.memoryUsageMb = Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1));
+      }
+
+      const streamStats = this.worldStreamer?.getStats?.() || {};
+      const cullStats = this.visibilityCuller?.getStats?.() || {};
+      this.metrics.drawCalls = this._lastFrameDrawCalls || 1;
+      this.metrics.instancedBatches = streamStats.instancedBatches || 0;
+      this.metrics.activeChunks = streamStats.activeChunks || 0;
+      this.metrics.loadedTerrainTiles = streamStats.loadedTerrainTiles || 0;
+      this.metrics.renderedInstances = streamStats.renderedInstances || 0;
+      this.metrics.frustumCulled = cullStats.frustumCulled || 0;
+      this.metrics.occlusionCulled = cullStats.occlusionCulled || 0;
+      this.metrics.lodCulled = cullStats.lodCulled || 0;
+      this.metrics.backendType = this.backend?.type || 'WebGPU';
+      this.metrics.freeCamera = Boolean(this.freeCameraEnabled);
+      this.metrics.worldPos = this.freeCameraEnabled && this.freeCameraPos
+        ? [Math.round(this.freeCameraPos[0]), Math.round(-this.freeCameraPos[2]), Math.round(this.freeCameraPos[1])]
+        : [Math.round(this.charPos[0]), Math.round(-this.charPos[2]), Math.round(this.charPos[1])];
+      this.metrics.gpuStats = typeof this.backend?.getResourceStats === 'function'
+        ? this.backend.getResourceStats()
+        : null;
+      this.metrics.wasmMemory = typeof this.wasmClient?.getMemoryDiagnostics === 'function'
+        ? this.wasmClient.getMemoryDiagnostics()
+        : null;
+      this.metrics.vramMb = this.metrics.gpuStats
+        ? Number(((this.metrics.gpuStats.totalVramBytes || 0) / (1024 * 1024)).toFixed(1))
+        : (this.metrics.vramMb ?? 8.0);
+      this.metrics.graphicsProfile = this.graphicsProfile || {
+        activePreset: this.graphicsQuality,
+        renderScale: this.renderScale
+      };
+      this.metrics.inputLatency = {
+        ...this.inputTelemetry,
+        networkRttMs: this.metrics.networkRttMs ?? null
+      };
+      this.onMetrics(this.metrics);
+    }
+  },
+
+  _render() {
+    if (!this.backend || this.backend.disposed) return;
+
+    this._syncCanvasResolution(false);
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+
+    if (this.engineMode === 'WASM_CRYENGINE') {
+      if (this.wasmAutoRotate) {
+        this.azimuth = (this.azimuth + 0.14) % 360.0;
+      }
+      const animNow = performance.now();
+      const animDt = this._lastWasmAnimNow > 0 ? Math.min(0.1, (animNow - this._lastWasmAnimNow) * 0.001) : 0.0;
+      const animNowSec = animNow * 0.001;
+      this._lastWasmAnimNow = animNow;
+      if (this.activeCutscene && !this.activeCutscene.isMovie && this.wasmClient?.movieStep) {
+        const stillPlaying = this.wasmClient.movieStep(animDt);
+        const csState = this.wasmClient.movieGetState?.() || null;
+        this._activeCutsceneState = csState;
+        if (csState) {
+          for (const cue of (csState.audioCues || [])) {
+            if (cue?.filename) this.wasmClient.playSound2D?.(cue.filename, cue.volume ?? 1.0, false);
+          }
+          if (typeof this.onCutsceneFrame === 'function') this.onCutsceneFrame(csState);
+        }
+        if (!stillPlaying || csState?.finished) {
+          this.stopCryMovieCutscene(true);
+        }
+      }
+      const localHandle = this.wasmLocalAnimHandle || 0;
+      const hasLocalGpuSkin = this.wasmSceneItems?.some((it) => it.isLocalSkinnedCharacter && it.gpuMesh?.vertexStride === 64);
+      const hasLocalCpuSkin = this.wasmSceneItems?.some((it) => it.isSkinned && !it.isCga && !it.entityObjectId && it.gpuMesh?.gpuVertexBuffer && it.gpuMesh.vertexStride !== 64);
+      if (this.wasmClient && this.wasmAnimEnabled && (hasLocalGpuSkin || hasLocalCpuSkin)) {
+        const dur = Math.max(0.05, this.wasmAnimDuration || 5.0);
+        this.wasmAnimTimeSec = this.animationController
+          ? this.animationController.step(animDt)
+          : ((this.wasmAnimTimeSec + animDt) % dur);
+        this.wasmClient.updateAnimation(animDt > 0 ? animDt : this.wasmAnimTimeSec, {
+          instanceHandle: localHandle,
+          advance: animDt > 0,
+          cpuSkin: Boolean(hasLocalCpuSkin)
+        });
+        if (hasLocalGpuSkin && typeof this.wasmClient.getInstanceBonePalette === 'function') {
+          const pal = this.wasmClient.getInstanceBonePalette(localHandle, false);
+          if (pal) this.wasmLocalBonePalette = pal;
+        }
+        for (let i = 0; i < this.wasmSceneItems.length; i++) {
+          const it = this.wasmSceneItems[i];
+          if (!it.isLocalSkinnedCharacter && (!it.isSkinned || it.isCga || it.entityObjectId)) continue;
+          if (it.gpuMesh?.vertexStride === 64) {
+            it.bonePalette = this.wasmLocalBonePalette;
+          } else if (typeof this.backend.updateBuffer === 'function' && it.gpuMesh?.gpuVertexBuffer) {
+            const vView = this.wasmClient.getSlotVerticesView(it.slotIndex, localHandle);
+            if (vView) {
+              this.backend.updateBuffer(it.gpuMesh.gpuVertexBuffer, vView, 0, 'vertex');
+            }
+          }
+        }
+      }
+      this._updateCameraMatrices(width, height);
+      if (this.wasmClient && this.soundBridge) {
+        const eye = this.lighting?.cameraPos || [0, 6, 12];
+        const fx = this.target[0] - eye[0];
+        const fy = this.target[1] - eye[1];
+        const fz = this.target[2] - eye[2];
+        const fLen = Math.hypot(fx, fy, fz) || 1.0;
+        this.wasmClient.setAudioListener(eye, [fx / fLen, fy / fLen, fz / fLen], [0, 1, 0]);
+        this.soundBridge.drainWasmCommands();
+        this.soundBridge.updateMusicSystem?.(animDt);
+      }
+      if (this.decalManager) {
+        if (this.selectedTargetObjectId) {
+          const tgtSt = this._remoteSnapshotState?.get(this.selectedTargetObjectId);
+          if (tgtSt) {
+            this.decalManager.upsertDecal('target_ring', {
+              x: tgtSt.wx,
+              y: tgtSt.wy,
+              z: tgtSt.wz,
+              sampleHeight: (x, z) => this._sampleRemoteGroundY(x, z, tgtSt.wy, false)
+            });
+          }
+        }
+        this.decalManager.update(animDt, (x, z) => this._sampleRemoteGroundY(x, z, this.charPos[1], false));
+      }
+      if (this.combatTextManager) {
+        const eye = this.lighting?.cameraPos || [0, 6, 12];
+        this.combatTextManager.update(animDt, eye);
+      }
+      const wasmLighting = this.lighting || {
+        sunDir: [0.45, 0.78, 0.42],
+        sunColor: [1.18, 1.12, 1.02],
+        ambientColor: [0.36, 0.42, 0.54],
+        fogColor: [0.05, 0.09, 0.16],
+        fogDensity: 0.0022,
+        cameraPos: [0, 6, 12],
+        specularStrength: 0.35,
+        shininess: 48.0,
+        gamma: 2.2
+      };
+      wasmLighting.shadows = this.shadowsEnabled !== false;
+      wasmLighting.envCubemap = this.envCubemapTex || null;
+
+      const opaqueItems = [];
+      const transparentItems = [];
+      const dyChar = Number.isFinite(this.wasmCharHomeCenterY) ? (this.charPos[1] - this.wasmCharHomeCenterY) : 0;
+      const yawC = Math.cos(this.charRotY || 0);
+      const yawS = Math.sin(this.charRotY || 0);
+      const eyeCam = this.lighting?.cameraPos || [0, 6, 12];
+      const billYaw = Math.atan2(eyeCam[0] - this.charPos[0], eyeCam[2] - this.charPos[2]);
+      const bC = Math.cos(billYaw);
+      const bS = Math.sin(billYaw);
+      const activePointLights = this.vfxSystem?.getNearestPointLights(eyeCam, 4) || [];
+      if (wasmLighting) {
+        wasmLighting.pointLights = activePointLights;
+      }
+
+      // Evaluate animated .cga props & remote skeletons using CharacterLODManager distance cadence
+      if (this.wasmClient && this.wasmAnimEnabled && this.charLodManager) {
+        for (let i = 0; i < (this.wasmSceneItems?.length || 0); i++) {
+          const item = this.wasmSceneItems[i];
+          if (!item.isCga || !item.animHandle) continue;
+          const dist = Math.hypot(
+            (item.modelMatrix?.[12] || 0) - eyeCam[0],
+            (item.modelMatrix?.[13] || 0) - eyeCam[1],
+            (item.modelMatrix?.[14] || 0) - eyeCam[2]
+          );
+          const lod = this.charLodManager.evaluateEntityLod(dist, { isLocalPlayer: false });
+          item._lodVisible = lod.visible;
+          item._lodCastShadow = lod.castShadow;
+          if (lod.visible && (animNowSec - (item.lastAnimEvalSec || 0)) >= lod.animIntervalSec) {
+            const dtEval = item.lastAnimEvalSec > 0 ? Math.min(0.25, animNowSec - item.lastAnimEvalSec) : animDt;
+            this.wasmClient.updateAnimation(dtEval, { instanceHandle: item.animHandle, advance: true, cpuSkin: false });
+            item.bonePalette = this.wasmClient.getInstanceBonePalette?.(item.animHandle, true) || item.bonePalette;
+            item.lastAnimEvalSec = animNowSec;
+          }
+        }
+        if (this._remoteSnapshotState || this.wasmClient?.initialized) {
+          this.updateRemoteDeadReckoning(animNow);
+        }
+        if (this._remoteAnimInstances && this._remoteAnimInstances.size > 0) {
+          for (const rAnim of this._remoteAnimInstances.values()) {
+            const wp = rAnim.entityWorldPos || [0, 0, 0];
+            const dist = Math.hypot(wp[0] - eyeCam[0], wp[1] - eyeCam[1], wp[2] - eyeCam[2]);
+            const lod = this.charLodManager.evaluateEntityLod(dist, { isLocalPlayer: false });
+            rAnim.lod = lod;
+            if (rAnim.handle > 0 && lod.visible && (animNowSec - (rAnim.lastEvalSec || 0)) >= lod.animIntervalSec) {
+              const dtEval = rAnim.lastEvalSec > 0 ? Math.min(0.25, animNowSec - rAnim.lastEvalSec) : animDt;
+              this.wasmClient.updateAnimation(dtEval, { instanceHandle: rAnim.handle, advance: true, cpuSkin: false });
+              rAnim.bonePalette = this.wasmClient.getInstanceBonePalette?.(rAnim.handle, true) || rAnim.bonePalette;
+              rAnim.lastEvalSec = animNowSec;
+            }
+          }
+        }
+      }
+
+      let localCharWorldMatrix = null;
+      // Prepare scene item transforms first so CSM shadow passes see accurate character & prop transforms
+      const renderLists = [this.wasmSceneItems || [], this.wasmRemoteItems || []];
+      for (const items of renderLists) {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (!item.gpuMesh) continue;
+          const rAnim = (item.entityObjectId != null && this._remoteAnimInstances)
+            ? this._remoteAnimInstances.get(item.entityObjectId)
+            : null;
+          if (rAnim?.lod) {
+            if (!rAnim.lod.visible) continue;
+            if (item.isAttachment && !rAnim.lod.renderAttachments) continue;
+          }
+          if (item.isCga && item._lodVisible === false) continue;
+
+          if (item.isLocalPlayer) {
+            const m = item.modelMatrix;
+            m[0] = yawC;  m[1] = 0; m[2] = -yawS; m[3] = 0;
+            m[4] = 0;     m[5] = 1; m[6] = 0;     m[7] = 0;
+            m[8] = yawS;  m[9] = 0; m[10] = yawC; m[11] = 0;
+            m[12] = this.charPos[0]; m[13] = this.charPos[1]; m[14] = this.charPos[2]; m[15] = 1;
+          } else if (item.isLocalPlayerNameplate) {
+            const m = item.modelMatrix;
+            m[0] = bC;  m[1] = 0; m[2] = -bS; m[3] = 0;
+            m[4] = 0;   m[5] = 1; m[6] = 0;   m[7] = 0;
+            m[8] = bS;  m[9] = 0; m[10] = bC; m[11] = 0;
+            m[12] = this.charPos[0]; m[13] = this.charPos[1] + 2.15; m[14] = this.charPos[2]; m[15] = 1;
+          } else if (item.isAttachment) {
+            const parentMat = item.isLocalAttachment ? localCharWorldMatrix : item.parentModelMatrix;
+            if (parentMat) {
+              const targetBone = item.attachBone || item.activeBone || 'Rhand_bone';
+              const bm = (item.animHandle >= 0 && this.wasmClient?.getInstanceBoneMatrix)
+                ? this.wasmClient.getInstanceBoneMatrix(item.animHandle, targetBone, this._attachmentTmpBoneMat)
+                : null;
+              if (bm) {
+                Mat4.multiply(item.modelMatrix, parentMat, bm);
+              } else {
+                item.modelMatrix.set(parentMat);
+              }
+            }
+          } else if (item.isSkinned && !item.isCga && !item.entityObjectId) {
+            const sMul = this.wasmLocalCharScaleMul || 1.0;
+            const m = item.modelMatrix;
+            m[0] = yawC * sMul; m[1] = 0;    m[2] = -yawS * sMul; m[3] = 0;
+            m[4] = 0;           m[5] = sMul; m[6] = 0;            m[7] = 0;
+            m[8] = yawS * sMul; m[9] = 0;    m[10] = yawC * sMul; m[11] = 0;
+            m[12] = this.charPos[0]; m[13] = dyChar; m[14] = this.charPos[2]; m[15] = 1;
+            if (!localCharWorldMatrix) localCharWorldMatrix = m;
+          } else if (item.isSkinned && rAnim) {
+            item.bonePalette = rAnim.bonePalette;
+          } else if (item.isRemoteEntity) {
+            if (!Number.isFinite(item.basePosY)) item.basePosY = item.modelMatrix[13];
+            item.modelMatrix[13] = item._isMoving
+              ? item.basePosY
+              : item.basePosY + Math.sin(animNow * 0.0024 + (item.animPhase || i)) * 0.018;
+          } else if (item.isBillboard) {
+            const m = item.modelMatrix;
+            if (Array.isArray(item.billboardAnchor)) {
+              const ax = item.billboardAnchor[0], ay = item.billboardAnchor[1], az = item.billboardAnchor[2];
+              const rYaw = Math.atan2(eyeCam[0] - ax, eyeCam[2] - az);
+              const rc = Math.cos(rYaw), rs = Math.sin(rYaw);
+              m[0] = rc;  m[1] = 0; m[2] = -rs; m[3] = 0;
+              m[4] = 0;   m[5] = 1; m[6] = 0;   m[7] = 0;
+              m[8] = rs;  m[9] = 0; m[10] = rc; m[11] = 0;
+              m[12] = ax; m[13] = ay; m[14] = az; m[15] = 1;
+            } else {
+              m[0] = bC;  m[1] = 0; m[2] = -bS; m[3] = 0;
+              m[4] = 0;   m[5] = 1; m[6] = 0;   m[7] = 0;
+              m[8] = bS;  m[9] = 0; m[10] = bC; m[11] = 0;
+              m[12] = this.charPos[0];
+              m[13] = (this.wasmCharBaseBounds ? this.wasmCharBaseBounds[4] : 2.0) + dyChar + 0.34;
+              m[14] = this.charPos[2];
+              m[15] = 1;
+            }
+          }
+          if (item.isTransparent || item.depthWrite === false) {
+            const dx = item.modelMatrix[12] - eyeCam[0];
+            const dy = item.modelMatrix[13] - eyeCam[1];
+            const dz = item.modelMatrix[14] - eyeCam[2];
+            item._sortDistSq = dx * dx + dy * dy + dz * dz;
+            transparentItems.push(item);
+          } else {
+            opaqueItems.push(item);
+          }
+        }
+      }
+
+      if (this.worldStreamer) {
+        this.worldStreamer.update(eyeCam);
+      }
+
+      // 0. 2-Cascade CSM Shadow Passes (0..28m near, 28..160m far)
+      if (this.shadowsEnabled !== false && typeof this.backend.beginShadowPass === 'function') {
+        const focusVec = [
+          (this.target?.[0] ?? 0) - eyeCam[0],
+          0,
+          (this.target?.[2] ?? 0) - eyeCam[2]
+        ];
+        const csm = computeCsmCascades({
+          cameraPos: eyeCam,
+          focusDir: focusVec,
+          sunDir: wasmLighting.sunDir,
+          splits: [28.0, 160.0],
+          shadowResolution: 2048,
+          zeroToOneDepth: this.backend.type === 'WebGPU'
+        });
+        for (let ci = 0; ci < 2; ci++) {
+          if (this.backend.beginShadowPass(ci, csm.matrices[ci], csm.splits[ci])) {
+            this.worldStreamer?.renderShadowCasters?.(this.backend, csm.matrices[ci], wasmLighting, ci === 0 ? 32.0 : 165.0);
+            for (let i = 0; i < opaqueItems.length; i++) {
+              const item = opaqueItems[i];
+              if (item.unlit || item.isBillboard || item.isLocalPlayerNameplate) continue;
+              if (item.isCga && item._lodCastShadow === false) continue;
+              const rAnim = item.entityObjectId != null ? this._remoteAnimInstances?.get(item.entityObjectId) : null;
+              if (rAnim?.lod && !rAnim.lod.castShadow) continue;
+              const shadowLighting = item.bonePalette
+                ? { ...wasmLighting, bonePalette: item.bonePalette }
+                : wasmLighting;
+              this.backend.drawIndexed(item.gpuMesh, item.modelMatrix, csm.matrices[ci], shadowLighting, null);
+            }
+            this.backend.endShadowPass?.();
+          }
+        }
+      }
+
+      const wantHdrPost = this.postProcessEnabled !== false && this.postProcessMode !== 'minimal' && this.postProcessMode !== 'standard';
+      this.backend.beginFrame([0.04, 0.07, 0.12, 1.0], 1.0, { postProcess: wantHdrPost });
+
+      let totalDrawCalls = 0;
+
+      // 1. Render SkyBox (centered on eye, depthWrite=false, unlit)
+      for (let i = 0; i < (this.wasmSkyboxItems?.length || 0); i++) {
+        const sb = this.wasmSkyboxItems[i];
+        if (!sb.gpuMesh) continue;
+        sb.modelMatrix[12] = eyeCam[0];
+        sb.modelMatrix[13] = eyeCam[1];
+        sb.modelMatrix[14] = eyeCam[2];
+        this.backend.drawIndexed(
+          sb.gpuMesh,
+          sb.modelMatrix,
+          this.viewProjMatrix,
+          {
+            ...wasmLighting,
+            fogDensity: 0.0,
+            ignoreFog: 1.0,
+            unlitMode: 2.0,
+            depthWrite: false,
+            opacity: 1.0,
+            alphaTest: 0.0,
+            hasTexture: sb.gpuTexture ? 1.0 : 0.0
+          },
+          sb.gpuMaterial || sb.gpuTexture || null
+        );
+        totalDrawCalls++;
+      }
+
+      // 2. Render SkyDome (gently rotating horizon clouds around eye, depthWrite=false, unlit)
+      const skyAngle = animNow * 0.000012;
+      const sc = Math.cos(skyAngle);
+      const ss = Math.sin(skyAngle);
+      for (let i = 0; i < (this.wasmSkydomeItems?.length || 0); i++) {
+        const sd = this.wasmSkydomeItems[i];
+        if (!sd.gpuMesh) continue;
+        const m = sd.modelMatrix;
+        m[0] = sc;  m[2] = -ss;
+        m[8] = ss;  m[10] = sc;
+        m[12] = eyeCam[0];
+        m[13] = eyeCam[1] - 45.0;
+        m[14] = eyeCam[2];
+        this.backend.drawIndexed(
+          sd.gpuMesh,
+          m,
+          this.viewProjMatrix,
+          {
+            ...wasmLighting,
+            ignoreFog: 0.75,
+            unlitMode: 2.0,
+            depthWrite: false,
+            opacity: sd.opacity ?? 0.92,
+            alphaTest: 0.0,
+            hasTexture: sd.gpuTexture ? 1.0 : 0.0
+          },
+          sd.gpuMaterial || sd.gpuTexture || null
+        );
+        totalDrawCalls++;
+      }
+
+      // 2b. Full-map spatial streaming, terrain tiles, GPU instancing & Frustum/LOD/Hi-Z culling
+      if (this.worldStreamer) {
+        const visArea = this.worldStreamer.activeVisArea || this.worldStreamer.getActiveVisArea?.(eyeCam);
+        const streamerLighting = visArea && Array.isArray(visArea.ambientColor)
+          ? {
+              ...wasmLighting,
+              ambientColor: visArea.ambientColor,
+              sunColor: visArea.affectedBySun === false ? [0.15, 0.15, 0.15] : wasmLighting.sunColor
+            }
+          : wasmLighting;
+        totalDrawCalls += this.worldStreamer.render(this.backend, this.viewProjMatrix, streamerLighting, this.visibilityCuller);
+      }
+
+      if (this.decalManager) {
+        const dItems = this.decalManager.getRenderItems();
+        for (let di = 0; di < dItems.length; di++) transparentItems.push(dItems[di]);
+      }
+      if (this.combatTextManager) {
+        const sItems = this.combatTextManager.getRenderItems();
+        for (let si = 0; si < sItems.length; si++) transparentItems.push(sItems[si]);
+      }
+      transparentItems.sort((a, b) => (b._sortDistSq || 0) - (a._sortDistSq || 0));
+
+      for (const bucket of [opaqueItems, transparentItems]) {
+        for (let i = 0; i < bucket.length; i++) {
+          const item = bucket[i];
+          const baseLighting = {
+            ...wasmLighting,
+            specularStrength: item.specLevel ?? wasmLighting.specularStrength ?? 0.32,
+            shininess: item.specShininess ?? wasmLighting.shininess ?? 36.0,
+            emissiveStrength: item.selfIllum ?? 0.75,
+            ignoreFog: Number.isFinite(item.ignoreFog) ? item.ignoreFog : (item.unlit ? 1.0 : 0.0),
+            unlitMode: item.unlit ? 2.0 : 0.0,
+            depthWrite: item.depthWrite !== false,
+            additive: Boolean(item.additive),
+            alphaTest: Number(item.alphaTest || 0.0),
+            opacity: Number.isFinite(item.opacity) ? item.opacity : 1.0,
+            // only skinned character parts carry a reliable flag; everything else stays double-sided
+            twoSided: item.isSkinned ? item.twoSided !== false : true,
+            shaderName: item.materialDescs?.shaderName || item.shaderName || 'Illum',
+            hasTexture: item.gpuTexture ? 1.0 : 0.0,
+            bonePalette: item.bonePalette || null
+          };
+          if (Array.isArray(item.gpuSubmeshes) && item.gpuSubmeshes.length > 0) {
+            for (const sm of item.gpuSubmeshes) {
+              this.backend.drawIndexed(
+                item.gpuMesh,
+                item.modelMatrix,
+                this.viewProjMatrix,
+                {
+                  ...baseLighting,
+                  twoSided: sm.twoSided ?? baseLighting.twoSided,
+                  additive: Boolean(sm.additive ?? baseLighting.additive),
+                  opacity: Number.isFinite(sm.opacity) ? sm.opacity : baseLighting.opacity,
+                  alphaTest: Number.isFinite(sm.alphaTest) ? sm.alphaTest : baseLighting.alphaTest,
+                  hasTexture: sm.gpuTexture ? 1.0 : baseLighting.hasTexture
+                },
+                sm.gpuMaterial || sm.gpuTexture || item.gpuMaterial || item.gpuTexture || null,
+                sm
+              );
+              totalDrawCalls++;
+            }
+          } else {
+            this.backend.drawIndexed(
+              item.gpuMesh,
+              item.modelMatrix,
+              this.viewProjMatrix,
+              baseLighting,
+              item.gpuMaterial || item.gpuTexture || null
+            );
+            totalDrawCalls++;
+          }
+        }
+      }
+      if (this.vfxSystem) {
+        totalDrawCalls += this.vfxSystem.render(this.backend, this.viewProjMatrix, wasmLighting, eyeCam);
+      }
+      this._lastFrameDrawCalls = totalDrawCalls;
+      this.metrics.drawCalls = totalDrawCalls;
+      this.backend.endFrame();
+      this._flushPendingPortraits();
+      return;
+    }
+
+    this.backend.beginFrame([0.04, 0.05, 0.08, 1.0]);
+    this.metrics.drawCalls = 0;
+    this.backend.endFrame();
+  }
+
+};

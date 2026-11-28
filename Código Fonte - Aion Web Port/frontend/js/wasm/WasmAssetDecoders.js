@@ -1,0 +1,633 @@
+// frontend/js/wasm/WasmAssetDecoders.js
+// Binary CGF mesh, DDS texture, H32 terrain heightmap, LevelData XML & 0x0747 material bundle decoders.
+
+export const wasmAssetDecoderMethods = {
+  loadCgfFromPak(virtualPath, scale = 0.04) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const ok = this._withCStr(virtualPath, (p) => this.module._aion_load_cgf_from_pak(p, scale));
+    if (!ok) return null;
+    return this._extractLastMesh(virtualPath);
+  },
+
+  async loadCgfFromPakAsync(virtualPath, scale = 0.04) {
+    const ready = await this.ensureEntryAvailable(virtualPath);
+    if (!ready) return null;
+    const mesh = this.loadCgfFromPak(virtualPath, scale);
+    this.evictCachedEntry(virtualPath);
+    return mesh;
+  },
+
+  loadCgfBytes(debugName, arrayBuffer, scale = 0.04) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+    const ptr = this.module._malloc(bytes.byteLength);
+    try {
+      this.module.HEAPU8.set(bytes, ptr);
+      const ok = this._withCStr(debugName, (namePtr) => {
+        return this.module._aion_load_cgf_bytes(namePtr, ptr, bytes.byteLength, scale);
+      });
+      if (!ok) return null;
+      return this._extractLastMesh(debugName);
+    } finally {
+      this.module._free(ptr);
+    }
+  },
+
+  _extractLastMesh(name) {
+    const m = this.module;
+    const vertexCount = m._aion_mesh_get_vertex_count();
+    const indexCount = m._aion_mesh_get_index_count();
+    const cgfVersion = m._aion_mesh_get_cgf_version();
+    const chunkCount = m._aion_mesh_get_chunk_count();
+    const primaryTexture = m.UTF8ToString(m._aion_mesh_get_primary_texture());
+    const normalTexture = m.UTF8ToString(m._aion_mesh_get_mtl_normal_texture());
+    const specularTexture = m.UTF8ToString(m._aion_mesh_get_mtl_specular_texture());
+    const emissiveTexture = m.UTF8ToString(m._aion_mesh_get_mtl_emissive_texture());
+    const shaderName = m.UTF8ToString(m._aion_mesh_get_mtl_shader());
+    const bounds = [0, 1, 2, 3, 4, 5].map((i) => m._aion_mesh_get_bound(i));
+
+    const vtxPtr = m._aion_mesh_get_vertices_ptr();
+    const idxPtr = m._aion_mesh_get_indices_ptr();
+    const collisionVertexCount = typeof m._aion_mesh_get_collision_vertex_count === 'function'
+      ? m._aion_mesh_get_collision_vertex_count()
+      : 0;
+    const collisionIndexCount = typeof m._aion_mesh_get_collision_index_count === 'function'
+      ? m._aion_mesh_get_collision_index_count()
+      : 0;
+    const colVtxPtr = collisionVertexCount > 0 && typeof m._aion_mesh_get_collision_vertices_ptr === 'function'
+      ? m._aion_mesh_get_collision_vertices_ptr()
+      : 0;
+    const colIdxPtr = collisionIndexCount > 0 && typeof m._aion_mesh_get_collision_indices_ptr === 'function'
+      ? m._aion_mesh_get_collision_indices_ptr()
+      : 0;
+
+    const hasVisual = Boolean(vtxPtr && idxPtr && vertexCount > 0 && indexCount > 0);
+    const hasCollision = Boolean(colVtxPtr && colIdxPtr && collisionVertexCount > 0 && collisionIndexCount > 0);
+    if (!hasVisual && !hasCollision) {
+      return null;
+    }
+
+    const vertices = hasVisual
+      ? new Float32Array(m.HEAPF32.buffer, vtxPtr, vertexCount * 8).slice()
+      : new Float32Array(0);
+    const vtx48Bytes = (hasVisual && typeof m._aion_mesh_get_vertices48_bytes === 'function')
+      ? m._aion_mesh_get_vertices48_bytes()
+      : 0;
+    const vtx48Ptr = (vtx48Bytes > 0 && typeof m._aion_mesh_get_vertices48_ptr === 'function')
+      ? m._aion_mesh_get_vertices48_ptr()
+      : 0;
+    const vertices48 = (vtx48Ptr && vtx48Bytes === vertexCount * 48)
+      ? new Uint8Array(m.HEAPU8.buffer, vtx48Ptr, vtx48Bytes).slice()
+      : null;
+    const indices = hasVisual
+      ? new Uint32Array(m.HEAPU32.buffer, idxPtr, indexCount).slice()
+      : new Uint32Array(0);
+    const collisionVertices = hasCollision
+      ? new Float32Array(m.HEAPF32.buffer, colVtxPtr, collisionVertexCount * 3).slice()
+      : null;
+    const collisionIndices = hasCollision
+      ? new Uint32Array(m.HEAPU32.buffer, colIdxPtr, collisionIndexCount).slice()
+      : null;
+    const submeshes = [];
+    const smCount = typeof m._aion_mesh_get_submesh_count === 'function' ? m._aion_mesh_get_submesh_count() : 0;
+    for (let i = 0; i < smCount; i++) {
+      submeshes.push({
+        firstIndex: m._aion_mesh_get_submesh_first_index(i),
+        indexCount: m._aion_mesh_get_submesh_index_count(i),
+        material: {
+          shaderName: m.UTF8ToString(m._aion_mesh_get_submesh_shader(i)),
+          diffuseTex: m.UTF8ToString(m._aion_mesh_get_submesh_diffuse_tex(i)),
+          normalTex: m.UTF8ToString(m._aion_mesh_get_submesh_normal_tex(i)),
+          specularTex: m.UTF8ToString(m._aion_mesh_get_submesh_specular_tex(i)),
+          emissiveTex: m.UTF8ToString(m._aion_mesh_get_submesh_emissive_tex(i)),
+          specLevel: m._aion_mesh_get_submesh_param(i, 0),
+          specShininess: m._aion_mesh_get_submesh_param(i, 1),
+          selfIllum: m._aion_mesh_get_submesh_param(i, 2),
+          opacity: m._aion_mesh_get_submesh_param(i, 3),
+          alphaTest: m._aion_mesh_get_submesh_param(i, 4),
+          twoSided: m._aion_mesh_get_submesh_param(i, 5) > 0.5,
+          additive: m._aion_mesh_get_submesh_param(i, 6) > 0.5
+        }
+      });
+    }
+
+    return {
+      name,
+      vertexCount,
+      indexCount,
+      cgfVersion,
+      chunkCount,
+      primaryTexture,
+      material: {
+        shaderName,
+        diffuseTex: primaryTexture,
+        normalTex: normalTexture,
+        specularTex: specularTexture,
+        emissiveTex: emissiveTexture,
+        specLevel: m._aion_mesh_get_mtl_param(0),
+        specShininess: m._aion_mesh_get_mtl_param(1),
+        selfIllum: m._aion_mesh_get_mtl_param(2),
+        opacity: m._aion_mesh_get_mtl_param(3),
+        alphaTest: m._aion_mesh_get_mtl_param(4),
+        diffuseColor: [
+          m._aion_mesh_get_mtl_param(5),
+          m._aion_mesh_get_mtl_param(6),
+          m._aion_mesh_get_mtl_param(7)
+        ]
+      },
+      submeshes,
+      bounds,
+      vertices,
+      vertices48,
+      indices,
+      isCollisionOnly: !hasVisual && hasCollision,
+      collisionVertexCount,
+      collisionIndexCount,
+      collisionVertices,
+      collisionIndices
+    };
+  },
+
+  loadDdsFromPak(virtualPath, options = {}) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const wantRgba = options.wantRgbaFallback !== false ? 1 : 0;
+    const ok = this._withCStr(virtualPath, (p) =>
+      typeof this.module._aion_load_dds_from_pak_ex === 'function'
+        ? this.module._aion_load_dds_from_pak_ex(p, wantRgba)
+        : this.module._aion_load_dds_from_pak(p)
+    );
+    if (!ok) return null;
+    return this._extractLastTexture(virtualPath);
+  },
+
+  async loadDdsFromPakAsync(virtualPath, options = {}) {
+    if (!virtualPath) return null;
+    const ready = await this.ensureEntryAvailable(virtualPath);
+    if (!ready) return null;
+    const tex = this.loadDdsFromPak(virtualPath, options);
+    this.evictCachedEntry(virtualPath);
+    return tex;
+  },
+
+  loadDdsBytes(arrayBuffer, name = 'memory.dds', options = {}) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const wantRgba = options.wantRgbaFallback !== false ? 1 : 0;
+    const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+    const ptr = this.module._malloc(bytes.byteLength);
+    try {
+      this.module.HEAPU8.set(bytes, ptr);
+      const ok = this._withCStr(name, () =>
+        typeof this.module._aion_load_dds_bytes_ex === 'function'
+          ? this.module._aion_load_dds_bytes_ex(ptr, bytes.byteLength, wantRgba)
+          : this.module._aion_load_dds_bytes(ptr, bytes.byteLength)
+      );
+      if (!ok) return null;
+      return this._extractLastTexture(name);
+    } finally {
+      this.module._free(ptr);
+    }
+  },
+
+  _extractLastTexture(name) {
+    const m = this.module;
+    const width = m._aion_tex_get_width();
+    const height = m._aion_tex_get_height();
+    const mipCount = m._aion_tex_get_mip_count();
+    const validMipCount = typeof m._aion_tex_get_valid_mip_count === 'function'
+      ? Math.max(1, m._aion_tex_get_valid_mip_count())
+      : 1;
+    const isCubemap = typeof m._aion_tex_get_is_cubemap === 'function'
+      ? Boolean(m._aion_tex_get_is_cubemap())
+      : false;
+    const faceCount = typeof m._aion_tex_get_face_count === 'function'
+      ? Math.max(1, m._aion_tex_get_face_count())
+      : 1;
+    const bcFormat = m._aion_tex_get_bc_format();
+    const bcBytesPerRow = m._aion_tex_get_bc_bytes_per_row();
+    const bcSize = m._aion_tex_get_bc_size();
+    const bcPtr = m._aion_tex_get_bc_ptr();
+    const bcTotalSize = typeof m._aion_tex_get_bc_total_size === 'function' ? m._aion_tex_get_bc_total_size() : bcSize;
+    const bcTotalPtr = typeof m._aion_tex_get_bc_total_ptr === 'function' ? m._aion_tex_get_bc_total_ptr() : bcPtr;
+    const rgbaSize = m._aion_tex_get_rgba_size();
+    const rgbaPtr = m._aion_tex_get_rgba_ptr();
+    const rgbaTotalSize = typeof m._aion_tex_get_rgba_total_size === 'function' ? m._aion_tex_get_rgba_total_size() : rgbaSize;
+    const rgbaTotalPtr = typeof m._aion_tex_get_rgba_total_ptr === 'function' ? m._aion_tex_get_rgba_total_ptr() : rgbaPtr;
+
+    const bcAllData = (bcTotalPtr && bcTotalSize > 0)
+      ? new Uint8Array(m.HEAPU8.buffer, bcTotalPtr, bcTotalSize).slice()
+      : null;
+    const bcData = bcAllData
+      ? (bcSize > 0 && bcSize <= bcAllData.byteLength ? bcAllData.subarray(0, bcSize) : bcAllData)
+      : null;
+
+    const rgbaAllData = (rgbaTotalPtr && rgbaTotalSize > 0)
+      ? new Uint8Array(m.HEAPU8.buffer, rgbaTotalPtr, rgbaTotalSize).slice()
+      : null;
+    const rgbaData = rgbaAllData
+      ? (rgbaSize > 0 && rgbaSize <= rgbaAllData.byteLength ? rgbaAllData.subarray(0, rgbaSize) : rgbaAllData)
+      : null;
+
+    let levels = null;
+    if (typeof m._aion_tex_get_mip_param === 'function') {
+      const totalLevels = faceCount * validMipCount;
+      levels = [];
+      for (let i = 0; i < totalLevels; i++) {
+        levels.push({
+          face: m._aion_tex_get_mip_param(i, 0),
+          mip: m._aion_tex_get_mip_param(i, 1),
+          width: m._aion_tex_get_mip_param(i, 2),
+          height: m._aion_tex_get_mip_param(i, 3),
+          offset: m._aion_tex_get_mip_param(i, 4),
+          byteSize: m._aion_tex_get_mip_param(i, 5),
+          bytesPerRow: m._aion_tex_get_mip_param(i, 6),
+          rgbaOffset: m._aion_tex_get_mip_param(i, 7),
+          rgbaByteSize: m._aion_tex_get_mip_param(i, 8)
+        });
+      }
+    }
+
+    return {
+      name,
+      width,
+      height,
+      mipCount,
+      validMipCount,
+      isCubemap,
+      faceCount,
+      bcFormat,
+      bcBytesPerRow,
+      bcData,
+      bcAllData,
+      rgbaData,
+      rgbaAllData,
+      levels
+    };
+  },
+
+  buildTerrainH32FromPak(virtualPath, gridRes = 96, worldSize = 180.0, heightScale = 0.008) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const ok = this._withCStr(virtualPath, (p) => {
+      return this.module._aion_build_h32_from_pak(p, gridRes, worldSize, heightScale);
+    });
+    if (!ok) return null;
+
+    const m = this.module;
+    const sourceDim = m._aion_terrain_get_source_dim();
+    const vertexCount = m._aion_terrain_get_vertex_count();
+    const indexCount = m._aion_terrain_get_index_count();
+    const vtxPtr = m._aion_terrain_get_vertices_ptr();
+    const idxPtr = m._aion_terrain_get_indices_ptr();
+    if (!vtxPtr || !idxPtr || vertexCount === 0 || indexCount === 0) {
+      return null;
+    }
+
+    return {
+      name: virtualPath,
+      sourceDim,
+      vertexCount,
+      indexCount,
+      vertices: new Float32Array(m.HEAPF32.buffer, vtxPtr, vertexCount * 8).slice(),
+      indices: new Uint32Array(m.HEAPU32.buffer, idxPtr, indexCount).slice()
+    };
+  },
+
+  async buildTerrainH32FromPakAsync(virtualPath, gridRes = 96, worldSize = 180.0, heightScale = 0.008) {
+    const ready = await this.ensureEntryAvailable(virtualPath);
+    if (!ready) return null;
+    return this.buildTerrainH32FromPak(virtualPath, gridRes, worldSize, heightScale);
+  },
+
+  buildTerrainRegionFromH32FromPak(
+    virtualPath,
+    gridRes = 192,
+    mapWorldSize = 3072.0,
+    heightScale = 0.03125,
+    centerCryX = 0.0,
+    centerCryY = 0.0,
+    regionSpan = 1024.0
+  ) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const ok = this._withCStr(virtualPath, (p) => {
+      return this.module._aion_build_h32_region_from_pak(
+        p,
+        gridRes,
+        mapWorldSize,
+        heightScale,
+        centerCryX,
+        centerCryY,
+        regionSpan
+      );
+    });
+    if (!ok) return null;
+
+    const m = this.module;
+    const sourceDim = m._aion_terrain_get_source_dim();
+    const vertexCount = m._aion_terrain_get_vertex_count();
+    const indexCount = m._aion_terrain_get_index_count();
+    const vtxPtr = m._aion_terrain_get_vertices_ptr();
+    const idxPtr = m._aion_terrain_get_indices_ptr();
+    if (!vtxPtr || !idxPtr || vertexCount === 0 || indexCount === 0) {
+      return null;
+    }
+
+    return {
+      name: virtualPath,
+      sourceDim,
+      mapWorldSize,
+      centerCryX,
+      centerCryY,
+      regionSpan,
+      vertexCount,
+      indexCount,
+      vertices: new Float32Array(m.HEAPF32.buffer, vtxPtr, vertexCount * 8).slice(),
+      indices: new Uint32Array(m.HEAPU32.buffer, idxPtr, indexCount).slice()
+    };
+  },
+
+  async buildTerrainRegionFromH32FromPakAsync(
+    virtualPath,
+    gridRes = 192,
+    mapWorldSize = 3072.0,
+    heightScale = 0.03125,
+    centerCryX = 0.0,
+    centerCryY = 0.0,
+    regionSpan = 1024.0
+  ) {
+    const ready = await this.ensureEntryAvailable(virtualPath);
+    if (!ready) return null;
+    return this.buildTerrainRegionFromH32FromPak(
+      virtualPath,
+      gridRes,
+      mapWorldSize,
+      heightScale,
+      centerCryX,
+      centerCryY,
+      regionSpan
+    );
+  },
+
+  buildTerrainTileFromH32FromPak(
+    virtualPath,
+    tileVerts = 65,
+    mapWorldSize = 3072.0,
+    heightScale = 0.03125,
+    minCryX = 0.0,
+    minCryY = 0.0,
+    tileSpan = 128.0
+  ) {
+    if (!this.initialized) throw new Error('WASM not initialized');
+    const m = this.module;
+    if (typeof m._aion_build_h32_tile_from_pak !== 'function') {
+      return this.buildTerrainRegionFromH32FromPak(virtualPath, tileVerts, mapWorldSize, heightScale, minCryX + tileSpan * 0.5, minCryY + tileSpan * 0.5, tileSpan);
+    }
+    const ok = this._withCStr(virtualPath, (p) =>
+      m._aion_build_h32_tile_from_pak(p, tileVerts, mapWorldSize, heightScale, minCryX, minCryY, tileSpan)
+    );
+    if (!ok) return null;
+    const sourceDim = m._aion_terrain_get_source_dim();
+    const vertexCount = m._aion_terrain_get_vertex_count();
+    const indexCount = m._aion_terrain_get_index_count();
+    const vtxPtr = m._aion_terrain_get_vertices_ptr();
+    const idxPtr = m._aion_terrain_get_indices_ptr();
+    const surfPtr = typeof m._aion_terrain_get_surface_ids_ptr === 'function' ? m._aion_terrain_get_surface_ids_ptr() : 0;
+    if (!vtxPtr || !idxPtr || vertexCount === 0 || indexCount === 0) return null;
+    return {
+      name: virtualPath,
+      sourceDim,
+      mapWorldSize,
+      minCryX,
+      minCryY,
+      tileSpan,
+      vertexCount,
+      indexCount,
+      vertices: new Float32Array(m.HEAPF32.buffer, vtxPtr, vertexCount * 8).slice(),
+      indices: new Uint32Array(m.HEAPU32.buffer, idxPtr, indexCount).slice(),
+      surfaceIds: surfPtr ? new Uint8Array(m.HEAPU8.buffer, surfPtr, vertexCount).slice() : new Uint8Array(vertexCount)
+    };
+  },
+
+  async buildTerrainTileFromH32FromPakAsync(virtualPath, tileVerts = 65, mapWorldSize = 3072.0, heightScale = 0.03125, minCryX = 0.0, minCryY = 0.0, tileSpan = 128.0) {
+    const ready = await this.ensureEntryAvailable(virtualPath);
+    if (!ready) return null;
+    return this.buildTerrainTileFromH32FromPak(virtualPath, tileVerts, mapWorldSize, heightScale, minCryX, minCryY, tileSpan);
+  },
+
+  async parseLevelDataXml(levelName = 'lf1') {
+    const clean = String(levelName || '').trim().toLowerCase();
+    if (!clean) return null;
+    const relPath = `levels/${clean}/leveldata.xml`;
+    await this.locateAndMountMissingPaks?.([relPath]);
+    const bytes = await this.readEntryBytesAsync(relPath);
+    if (!bytes || bytes.byteLength === 0) return null;
+    const text = new TextDecoder('utf-8').decode(bytes);
+    const m = text.match(/<LevelInfo\s+([^>]+?)\/?>/i);
+    if (!m) return null;
+    const attrs = this._parseXmlAttrMap(m[1]);
+    const unitSize = Number(attrs.HeightmapUnitSize) || 2;
+    const xSize = Number(attrs.HeightmapXSize) || 1536;
+    const ySize = Number(attrs.HeightmapYSize) || xSize;
+
+    const vegetationFiles = [];
+    const vegBlockMatch = text.match(/<Vegetation>([\s\S]*?)<\/Vegetation>/i);
+    if (vegBlockMatch) {
+      for (const om of vegBlockMatch[1].matchAll(/<Object\s+([^>]+?)\/?>/gi)) {
+        const oa = this._parseXmlAttrMap(om[1]);
+        if (oa.FileName) {
+          vegetationFiles.push(oa.FileName.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase());
+        }
+      }
+    }
+
+    const surfaceTypes = [];
+    const surfBlockMatch = text.match(/<SurfaceTypes>([\s\S]*?)<\/SurfaceTypes>/i);
+    if (surfBlockMatch) {
+      for (const sm of surfBlockMatch[1].matchAll(/<SurfaceType\s+([^>]+?)\/?>/gi)) {
+        const sa = this._parseXmlAttrMap(sm[1]);
+        surfaceTypes.push({
+          name: sa.Name || '',
+          detailTexture: (sa.DetailTexture || '').replace(/\\/g, '/').toLowerCase(),
+          detailScaleX: Number(sa.DetailScaleX) || 1,
+          detailScaleY: Number(sa.DetailScaleY) || 1,
+          offsetU: Number(sa.Offset_U) || 0,
+          offsetV: Number(sa.Offset_V) || 0,
+          // CryEngine detail projection: Z = top-down (0), X (1), Y (2) for cliff/vertical layers
+          projAxis: ({ Z: 0, X: 1, Y: 2 })[String(sa.ProjAxis || '').trim().toUpperCase()] ??
+            ({ 2: 0, 0: 1, 1: 2 })[String(sa.ProjectAxis ?? '').trim()] ?? 0
+        });
+      }
+    }
+
+    return {
+      name: attrs.Name || clean,
+      unitSize,
+      xSize,
+      ySize,
+      mapWorldSize: xSize * unitSize,
+      waterLevel: Number(attrs.WaterLevel) || 0,
+      vegetationFiles,
+      surfaceTypes
+    };
+  },
+
+  /**
+   * Resolves diffuse + companion AION maps (_ddn normal, _sp specular, _illum emissive)
+   * from CGF 0x0747 material descriptors and mounted PAK entries.
+   */
+  async loadMaterialBundleForMesh(cgfMesh, diffuseOverride = null, ddsEntries = null, skipLocate = false) {
+    const expandTexCandidates = (rawTex) => {
+      const clean = String(rawTex || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (!clean) return [];
+      const list = [clean];
+      if (clean.includes('/mesh/')) list.push(clean.replace('/mesh/', '/texture/'));
+      return list;
+    };
+    const mtlRaw = cgfMesh?.material || {};
+    if (!skipLocate) {
+      const locateMissing = [];
+      for (const ref of [diffuseOverride, mtlRaw.diffuseTex, mtlRaw.normalTex, mtlRaw.specularTex, mtlRaw.emissiveTex]) {
+        for (const cand of expandTexCandidates(ref)) locateMissing.push(cand);
+      }
+      if (locateMissing.length > 0) {
+        await this.locateAndMountMissingPaks?.(locateMissing);
+      }
+    }
+    const allDds = ddsEntries || this.listEntries('.dds');
+    const findMatch = (candidate) => {
+      if (!candidate) return null;
+      const cleanFull = String(candidate).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      const exactFull = allDds.find((e) => e.toLowerCase() === cleanFull);
+      if (exactFull) return exactFull;
+      const texAlt = cleanFull.includes('/mesh/') ? cleanFull.replace('/mesh/', '/texture/') : null;
+      if (texAlt) {
+        const altMatch = allDds.find((e) => e.toLowerCase() === texAlt);
+        if (altMatch) return altMatch;
+      }
+      const base = cleanFull.split('/').pop();
+      return allDds.find((e) => e.replace(/\\/g, '/').split('/').pop().toLowerCase() === base) || null;
+    };
+
+    const mtl = cgfMesh?.material || {};
+    let diffPath = diffuseOverride
+      ? (findMatch(diffuseOverride) || diffuseOverride)
+      : findMatch(mtl.diffuseTex);
+
+    if (!diffPath && cgfMesh?.name) {
+      const stem = cgfMesh.name.replace(/\.cgf$/i, '').replace(/_lod\d+$/i, '').toLowerCase();
+      const baseStem = stem.replace(/(\d)a_/, '$1_');
+      const stemOnly = stem.split('/').pop();
+      const baseStemOnly = baseStem.split('/').pop();
+      diffPath =
+        findMatch(`${stemOnly}.dds`) ||
+        findMatch(`${baseStemOnly}.dds`) ||
+        allDds.find((e) => {
+          const b = e.toLowerCase();
+          return (b.includes(stemOnly) || b.includes(baseStemOnly)) && !/_ddn\.dds$|_sp\.dds$|_illum\.dds$|_ilum\.dds$|_mask\.dds$|_matid\.dds$/i.test(b);
+        }) ||
+        null;
+    }
+
+    const diffBase = diffPath ? diffPath.replace(/\.dds$/i, '').replace(/\\/g, '/').split('/').pop().toLowerCase() : '';
+    const stemBase = diffBase.replace(/_d\d+$/i, '');
+
+    const normPath =
+      (diffBase && findMatch(diffBase + '_ddn.dds')) ||
+      findMatch(mtl.normalTex) ||
+      (stemBase ? allDds.find((e) => e.toLowerCase().startsWith(stemBase) && e.toLowerCase().endsWith('_ddn.dds')) : null) ||
+      null;
+
+    let specPath =
+      (diffBase && findMatch(diffBase + '_sp.dds')) ||
+      findMatch(mtl.specularTex) ||
+      (stemBase ? allDds.find((e) => e.toLowerCase().startsWith(stemBase) && e.toLowerCase().endsWith('_sp.dds')) : null) ||
+      null;
+
+    let illumPath =
+      (diffBase && findMatch(diffBase + '_illum.dds')) ||
+      findMatch(mtl.emissiveTex) ||
+      (stemBase ? allDds.find((e) => e.toLowerCase().startsWith(stemBase) && e.toLowerCase().endsWith('_illum.dds')) : null) ||
+      null;
+
+    // AION Classic 5.0 character/armor shaders (aion_ch_face / aion_char_lux / aion_ch_overlay / objects/pc/)
+    // store eye/lip/skin/specular masks in *_i.dds and *_illum.dds rather than additive emissive glow;
+    // never feed character skin/face/hair/body masks into t_emissive.
+    const shaderLow = String(mtl.shaderName || '').toLowerCase();
+    const meshRefLow = String(diffPath || cgfMesh?.path || cgfMesh?.name || '').toLowerCase();
+    const isCharMaterial = /aion_char|aion_ch_|aiondiffuse/i.test(shaderLow) || /(?:^|\/)objects\/pc\//i.test(meshRefLow);
+    if (illumPath && isCharMaterial && (/_i\.dds$/i.test(illumPath) || /_illum\.dds$/i.test(illumPath) || /_ilum\.dds$/i.test(illumPath))) {
+      if (!specPath && /_i\.dds$/i.test(illumPath)) specPath = illumPath;
+      illumPath = null;
+    }
+
+    // AION character tint mask (<diffuse>_mask.dds): R = skin, G = hair, B = dye area.
+    const maskPath = (diffBase && findMatch(diffBase + '_mask.dds')) || null;
+
+    const ddsOpts = { wantRgbaFallback: this.preferBcNative ? false : true };
+    const [diffuse, normal, specular, emissive, tintMask] = await Promise.all([
+      diffPath ? this.loadDdsFromPakAsync(diffPath, ddsOpts) : Promise.resolve(null),
+      normPath ? this.loadDdsFromPakAsync(normPath, ddsOpts) : Promise.resolve(null),
+      specPath ? this.loadDdsFromPakAsync(specPath, ddsOpts) : Promise.resolve(null),
+      illumPath ? this.loadDdsFromPakAsync(illumPath, ddsOpts) : Promise.resolve(null),
+      maskPath ? this.loadDdsFromPakAsync(maskPath, ddsOpts) : Promise.resolve(null)
+    ]);
+
+    return {
+      diffuse,
+      normal,
+      specular,
+      emissive,
+      tintMask,
+      shaderName: mtl.shaderName || '',
+      opacity: mtl.opacity ?? 1.0,
+      alphaTest: mtl.alphaTest ?? 0.0,
+      diffuseColor: mtl.diffuseColor || [1, 1, 1],
+      specLevel: mtl.specLevel ?? 0.28,
+      specShininess: mtl.specShininess ?? 36.0,
+      selfIllum: mtl.selfIllum ?? 0.0
+    };
+  },
+
+  async loadSubmeshMaterialsForMesh(cgfMesh, ddsEntries = null) {
+    const subs = Array.isArray(cgfMesh?.submeshes) ? cgfMesh.submeshes : [];
+    if (subs.length <= 1) {
+      const bundle = await this.loadMaterialBundleForMesh(cgfMesh, null, ddsEntries, Boolean(ddsEntries));
+      return [bundle];
+    }
+    if (!ddsEntries) {
+      const batchRefs = new Set();
+      const pushRef = (r) => {
+        const clean = String(r || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+        if (!clean) return;
+        batchRefs.add(clean);
+        if (clean.includes('/mesh/')) batchRefs.add(clean.replace('/mesh/', '/texture/'));
+      };
+      for (const r of [cgfMesh.material?.diffuseTex, cgfMesh.material?.normalTex, cgfMesh.material?.specularTex, cgfMesh.material?.emissiveTex]) {
+        pushRef(r);
+      }
+      for (const sm of subs) {
+        const m = sm.material || {};
+        pushRef(m.diffuseTex);
+        pushRef(m.normalTex);
+        pushRef(m.specularTex);
+        pushRef(m.emissiveTex);
+      }
+      if (batchRefs.size > 0) {
+        await this.locateAndMountMissingPaks?.([...batchRefs]);
+      }
+    }
+    const resolvedDds = ddsEntries || this.listEntries('.dds');
+    const bundles = [];
+    for (const sm of subs) {
+      const pseudoMesh = {
+        name: cgfMesh.name,
+        material: { ...(cgfMesh.material || {}), ...(sm.material || {}) }
+      };
+      const bundle = await this.loadMaterialBundleForMesh(pseudoMesh, sm.material?.diffuseTex || null, resolvedDds, true);
+      bundle.twoSided = sm.material?.twoSided;
+      bundle.additive = sm.material?.additive;
+      bundles.push(bundle);
+    }
+    return bundles;
+  }
+
+  // ---------- Etapa 3: CryAnimation Multi-Entity Pool + .cal + .caf (0x0826..0x0829) + .cga + GPU Skinning + BoneAttachments ----------
+};

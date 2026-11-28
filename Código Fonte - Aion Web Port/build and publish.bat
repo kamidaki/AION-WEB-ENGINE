@@ -91,7 +91,7 @@ echo.
 REM ------------------------------------------------------------------------------
 echo [ETAPA 3/9] Validando sintaxe do Backend e Frontend...
 REM ------------------------------------------------------------------------------
-node -e "const fs=require('fs'),path=require('path'),cp=require('child_process');const srcRoot=process.argv[1];const dirs=[path.join(srcRoot,'backend'),path.join(srcRoot,'frontend')];const files=[];function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){if(e.name==='node_modules'||e.name==='wasm')continue;const f=path.join(d,e.name);if(e.isDirectory())walk(f);else if(e.isFile()&&f.endsWith('.js'))files.push(f);}}dirs.forEach(walk);for(const f of files){cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});}console.log('[OK] Sintaxe JS validada em '+files.length+' arquivos.');" "%SRC_ROOT%"
+node -e "const fs=require('fs'),path=require('path'),cp=require('child_process');const srcRoot=process.argv[1];const dirs=[path.join(srcRoot,'backend'),path.join(srcRoot,'frontend')];const files=[];function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){if(e.name==='node_modules'||(e.name==='wasm'&&path.basename(d)==='frontend'))continue;const f=path.join(d,e.name);if(e.isDirectory())walk(f);else if(e.isFile()&&f.endsWith('.js'))files.push(f);}}dirs.forEach(walk);for(const f of files){cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});}console.log('[OK] Sintaxe JS validada em '+files.length+' arquivos.');" "%SRC_ROOT%"
 if errorlevel 1 (
     echo [ERRO] Falha de sintaxe JavaScript no backend ou frontend.
     goto :fail
@@ -181,7 +181,7 @@ if not exist "%STAGE_DIR%\frontend\js\wasm\CryEngineWasmClient.js" (
     echo [ERRO] Modulo frontend/js/wasm/CryEngineWasmClient.js ausente no staging.
     goto :fail
 )
-node -e "const fs=require('fs'),p=require('path'),root=p.resolve(process.argv[1],'frontend'),v=new Set(),bad=[],re=/(?:import\s+(?:[A-Za-z0-9_*{},$\s]+\s+from\s+)?|export\s+[A-Za-z0-9_*{},$\s]+\s+from\s+|import\s*\(\s*)([\x27\x22])([./][A-Za-z0-9_./?=@-]+)\1/g;function walk(r){let c=r.split('?')[0].split('#')[0];while(c.startsWith('/'))c=c.slice(1);const a=p.resolve(root,c);if(v.has(a))return;v.add(a);if(fs.existsSync(a)===false){bad.push(c);return;}const s=fs.readFileSync(a,'utf8'),d=p.dirname(a),rx=new RegExp(re.source,'g');let m;while((m=rx.exec(s))){const sp=m[2],cl=sp.split('?')[0].split('#')[0],nx=cl.startsWith('/')?p.resolve(root,cl.slice(1)):p.resolve(d,cl);if(fs.existsSync(nx)===false)bad.push(c+' requires '+sp);else walk(p.relative(root,nx).split(p.sep).join('/'));}}walk('js/app.js');if(bad.length){console.error('[ERRO] Imports ESM ausentes no staging:',bad);process.exit(1);}console.log('[OK] Grafo ESM do frontend validado no staging ('+v.size+' modulos).');" "%STAGE_DIR%"
+node -e "const fs=require('fs'),p=require('path'),root=p.resolve(process.argv[1],'frontend'),v=new Set(),bad=[],re=/(?:import\s+(?:[A-Za-z0-9_*{},$\s]+\s+from\s+)?|export\s+[A-Za-z0-9_*{},$\s]+\s+from\s+|import\s*\(\s*)([\x27\x22])([./][A-Za-z0-9_./?=@-]+)\1/g;function walk(r){let c=r.split('?')[0].split('#')[0];while(c.startsWith('/'))c=c.slice(1);const a=p.resolve(root,c);if(v.has(a))return;v.add(a);if(fs.existsSync(a)===false){bad.push(c);return;}const s=fs.readFileSync(a,'utf8'),d=p.dirname(a),rx=new RegExp(re.source,'g');let m;while((m=rx.exec(s))){const sp=m[2],cl=sp.split('?')[0].split('#')[0],nx=cl.startsWith('/')?p.resolve(root,cl.slice(1)):p.resolve(d,cl);if(fs.existsSync(nx)===false)bad.push(c+' requires '+sp);else walk(p.relative(root,nx).split(p.sep).join('/'));}}walk('js/app.js');walk('admin/admin.js');if(bad.length){console.error('[ERRO] Imports ESM ausentes no staging:',bad);process.exit(1);}console.log('[OK] Grafo ESM do frontend validado no staging ('+v.size+' modulos).');" "%STAGE_DIR%"
 if errorlevel 1 (
     echo [ERRO] Falha na validacao do grafo de modulos ESM do frontend no staging.
     goto :fail
@@ -212,18 +212,33 @@ echo.
 REM ------------------------------------------------------------------------------
 echo [ETAPA 8/9] Promovendo staging transacionalmente e validando todas as suites...
 REM ------------------------------------------------------------------------------
+set "USED_MIRROR_PROMOTE=0"
 if exist "%FINAL_DIR%" (
-    move /y "%FINAL_DIR%" "%BACKUP_DIR%" >nul
+    move /y "%FINAL_DIR%" "%BACKUP_DIR%" >nul 2>&1
     if errorlevel 1 (
-        echo [ERRO] Nao foi possivel mover compilacao anterior para backup temporario ^(verifique arquivos em uso^).
-        goto :fail
+        echo [AVISO] Diretorio Compilacao Final em observacao pelo Explorer/IDE; usando promocao espelhada segura...
+        set "USED_MIRROR_PROMOTE=1"
+        robocopy "%FINAL_DIR%" "%BACKUP_DIR%" /MIR /NFL /NDL /NJH /NJS /NC /NS >nul
+        if !ERRORLEVEL! GEQ 8 (
+            echo [ERRO] Nao foi possivel fazer backup espelhado de Compilacao Final ^(verifique arquivos em uso^).
+            goto :fail
+        )
+        robocopy "%STAGE_DIR%" "%FINAL_DIR%" /MIR /NFL /NDL /NJH /NJS /NC /NS >nul
+        if !ERRORLEVEL! GEQ 8 (
+            echo [ERRO] Falha ao atualizar Compilacao Final via espelhamento ^(verifique Aion Web Engine.exe em uso^).
+            robocopy "%BACKUP_DIR%" "%FINAL_DIR%" /MIR /NFL /NDL /NJH /NJS /NC /NS >nul
+            goto :fail
+        )
+        rmdir /s /q "%STAGE_DIR%" >nul 2>&1
     )
 )
-move /y "%STAGE_DIR%" "%FINAL_DIR%" >nul
-if errorlevel 1 (
-    echo [ERRO] Falha ao promover staging para Compilacao Final.
-    if exist "%BACKUP_DIR%" move /y "%BACKUP_DIR%" "%FINAL_DIR%" >nul
-    goto :fail
+if "!USED_MIRROR_PROMOTE!"=="0" (
+    move /y "%STAGE_DIR%" "%FINAL_DIR%" >nul
+    if errorlevel 1 (
+        echo [ERRO] Falha ao promover staging para Compilacao Final.
+        if exist "%BACKUP_DIR%" move /y "%BACKUP_DIR%" "%FINAL_DIR%" >nul
+        goto :fail
+    )
 )
 
 echo [TESTE] Executando suite Rust ^(cargo test^)...
@@ -272,8 +287,13 @@ endlocal
 exit /b 0
 
 :rollback_final
-if exist "%FINAL_DIR%" rmdir /s /q "%FINAL_DIR%"
-if exist "%BACKUP_DIR%" move /y "%BACKUP_DIR%" "%FINAL_DIR%" >nul
+if "!USED_MIRROR_PROMOTE!"=="1" (
+    if exist "%BACKUP_DIR%" robocopy "%BACKUP_DIR%" "%FINAL_DIR%" /MIR /NFL /NDL /NJH /NJS /NC /NS >nul
+    if exist "%BACKUP_DIR%" rmdir /s /q "%BACKUP_DIR%" >nul 2>&1
+) else (
+    if exist "%FINAL_DIR%" rmdir /s /q "%FINAL_DIR%"
+    if exist "%BACKUP_DIR%" move /y "%BACKUP_DIR%" "%FINAL_DIR%" >nul
+)
 
 :fail
 if exist "%STAGE_DIR%" rmdir /s /q "%STAGE_DIR%"

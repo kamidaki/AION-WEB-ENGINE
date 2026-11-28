@@ -70,13 +70,24 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
     `${baseDir}/${c}_nidle_warrior_001_loop.caf`
   ];
 
-  if (st === AnimState.CREATE_IDLE || st === AnimState.LOBBY_IDLE) {
+  if (st === AnimState.LOBBY_IDLE) {
     return [
-      `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`,
       `${baseDir}/${c}_nidle_${clsGroup}_lobby_001_loop.caf`,
       `${baseDir}/${c}_nidle_${idleGroup}_lobby_001_loop.caf`,
-      `${baseDir}/${c}_nidle_warrior_create_001_loop.caf`,
-      ...peacefulIdle
+      `${baseDir}/${c}_nidle_001_loop.caf`,
+      `${baseDir}/${c}_nidle_custom_001_loop.caf`,
+      ...peacefulIdle,
+      `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`
+    ];
+  }
+  if (st === AnimState.CREATE_IDLE) {
+    return [
+      `${baseDir}/${c}_nidle_custom_001_loop.caf`,
+      `${baseDir}/${c}_nidle_001_loop.caf`,
+      `${baseDir}/${c}_nidle_${idleGroup}_001_loop.caf`,
+      `${baseDir}/${c}_nidle_${clsGroup}_lobby_001_loop.caf`,
+      ...peacefulIdle,
+      `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`
     ];
   }
   if (st === AnimState.RUN || st === AnimState.WALK) {

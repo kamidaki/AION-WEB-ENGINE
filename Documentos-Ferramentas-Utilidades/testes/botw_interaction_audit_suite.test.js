@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ConnectionMonitor, ConnectionState } from '../../Código Fonte - Aion Web Port/frontend/js/net/ConnectionMonitor.js';
 import { CursorManager, CursorState } from '../../Código Fonte - Aion Web Port/frontend/js/ui/CursorManager.js';
+import { readCssBundle, readJsModuleTree } from './_modular_source_helper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,7 +54,7 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
 
     // Verify CSS guarantees pointer-events isolation
     const cssPath = path.join(ROOT_DIR, 'frontend', 'css', 'style.css');
-    const css = fs.readFileSync(cssPath, 'utf-8');
+    const css = readCssBundle(cssPath);
 
     assert.ok(css.includes('.corner-controls-bar'), 'CSS must define .corner-controls-bar');
     assert.ok(css.includes('pointer-events: none'), 'HUD container must pass through pointer events to game');
@@ -66,7 +67,7 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
   // =========================================================================
   await t.test('2. Input Routing: No auto-fullscreen on canvas click and safe system key handling', () => {
     const sceneCodePath = path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js');
-    const sceneCode = fs.readFileSync(sceneCodePath, 'utf-8');
+    const sceneCode = readJsModuleTree(sceneCodePath);
 
     // Verify click on canvas does NOT trigger automatic pointerLock or fullscreen
     assert.ok(!sceneCode.includes('this.canvas.addEventListener(\'click\', () => this.enterFullscreenAndLock())'),
@@ -130,7 +131,7 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
     assert.ok(!emojiRegex.test(html), 'index.html must contain ZERO emojis');
 
     const cssPath = path.join(ROOT_DIR, 'frontend', 'css', 'style.css');
-    const css = fs.readFileSync(cssPath, 'utf-8');
+    const css = readCssBundle(cssPath);
     assert.ok(!emojiRegex.test(css), 'style.css must contain ZERO emojis');
 
     // Verify Sheikah slate styling constants
@@ -145,7 +146,7 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
   // =========================================================================
   await t.test('5. Mobile Virtual Gamepad: Joystick polar coordinates, deadzone and key mapping', () => {
     const mobileJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'ui', 'MobileControls.js');
-    const mobileJs = fs.readFileSync(mobileJsPath, 'utf-8');
+    const mobileJs = readJsModuleTree(mobileJsPath);
 
     // Verify key bindings exist
     assert.ok(mobileJs.includes('KeyW') && mobileJs.includes('KeyS'), 'Must support WASD directional dispatch');
@@ -222,7 +223,7 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
   // =========================================================================
   await t.test('9. Multitouch Mobile Camera: Handles touch camera orbit deltas and pinch zoom locally', () => {
     const mobileJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'ui', 'MobileControls.js');
-    const mobileJs = fs.readFileSync(mobileJsPath, 'utf-8');
+    const mobileJs = readJsModuleTree(mobileJsPath);
 
     assert.ok(mobileJs.includes('pinchInitialDist'), 'Must track pinch gesture distance');
     assert.ok(mobileJs.includes('_pendingOrbitDeltaAzimuth'), 'Must track coalesced camera orbit delta azimuth');
@@ -234,7 +235,7 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
   // =========================================================================
   await t.test('10. Dynamic Cursor Synchronization & Escape Fullscreen Protection', () => {
     const sceneCodePath = path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js');
-    const sceneCode = fs.readFileSync(sceneCodePath, 'utf-8');
+    const sceneCode = readJsModuleTree(sceneCodePath);
 
     // Verify Escape lock in fullscreen
     assert.ok(sceneCode.includes("navigator.keyboard.lock(['Escape'])"), 'Must lock Escape key during fullscreen to prevent involuntary exit');
@@ -256,7 +257,7 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
   // =========================================================================
   await t.test('11. Visual Refinements: White fullscreen SVG, translucent Sheikah Terminal, and unified white/green AFK pulse', () => {
     const cssPath = path.join(ROOT_DIR, 'frontend', 'css', 'style.css');
-    const css = fs.readFileSync(cssPath, 'utf-8');
+    const css = readCssBundle(cssPath);
 
     // Phase 2.1: Fullscreen icon white color and states
     const hudIconMatch = css.match(/\.hud-svg-icon\s*\{([\s\S]*?)\}/);
@@ -295,7 +296,7 @@ test('BOTW Interaction, Reconnection & Architectural Audit Suite', async (t) => 
     assert.strictEqual(launcherRs.includes('/api/game/frame'), false, 'Launcher must not poll video frames');
 
     const html = fs.readFileSync(path.join(ROOT_DIR, 'frontend', 'index.html'), 'utf-8');
-    const appJs = fs.readFileSync(path.join(ROOT_DIR, 'frontend', 'js', 'app.js'), 'utf-8');
+    const appJs = readJsModuleTree(path.join(ROOT_DIR, 'frontend', 'js', 'app.js'));
 
     assert.ok(html.includes('id="sheikah-touchscreen-section"'), 'index.html must wrap touchscreen options in #sheikah-touchscreen-section');
     assert.ok(appJs.includes('_syncTouchscreenSectionVisibility'), 'app.js must dynamically hide touchscreen options on non-touch desktops');

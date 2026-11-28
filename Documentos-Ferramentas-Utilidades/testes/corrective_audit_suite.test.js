@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { appDataManager } from '../../Código Fonte - Aion Web Port/backend/AppDataManager.js';
 import { ConfigManager, configManager } from '../../Código Fonte - Aion Web Port/backend/ConfigManager.js';
 import { GitHubUpdater, gitHubUpdater } from '../../Código Fonte - Aion Web Port/backend/GitHubUpdater.js';
+import { readJsModuleTree } from './_modular_source_helper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -240,7 +241,7 @@ describe('Corrective Audit: Zero Streaming & Browser WASM Execution Integrity', 
   });
 
   test('2. ConfigManager resolves relative AION_CLIENT_PATH and environment safely', () => {
-    const serverSrc = fs.readFileSync(path.join(ROOT_DIR, 'backend', 'server.js'), 'utf-8');
+    const serverSrc = readJsModuleTree(path.join(ROOT_DIR, 'backend', 'server.js'));
     assert.strictEqual(serverSrc.includes("executionMode: 'BROWSER_WASM_WEBGPU'"), true, 'server.js must report BROWSER_WASM_WEBGPU executionMode');
     assert.strictEqual(serverSrc.includes('/api/game/frame'), false, 'server.js must not serve frame streaming endpoints');
   });

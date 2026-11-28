@@ -22,6 +22,7 @@ import { GraphicsProfileManager, GRAPHICS_PRESETS } from '../../Código Fonte - 
 import { ShaderVariantManager, ShaderMode } from '../../Código Fonte - Aion Web Port/frontend/js/ral/ShaderVariantManager.js';
 import { IRenderBackend } from '../../Código Fonte - Aion Web Port/frontend/js/ral/RAL.js';
 import { CursorManager, CursorState } from '../../Código Fonte - Aion Web Port/frontend/js/ui/CursorManager.js';
+import { readCssBundle, readJsModuleTree } from './_modular_source_helper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -253,7 +254,7 @@ test('Phase 2 Wave 1: 2 GB WASM Memory, Profiles, Shaders & Zero-Reflow Input', 
     gpuBackend.capabilities.textureCompressionBC = true;
     gpuBackend.device = {
       createTexture: (desc) => ({ ...desc, createView: () => ({ view: true }) }),
-      queue: { writeTexture: () => {} }
+      queue: { writeTexture: () => { } }
     };
 
     const bufToken = { id: 'vb0' };
@@ -299,16 +300,16 @@ test('Phase 2 Wave 1: 2 GB WASM Memory, Profiles, Shaders & Zero-Reflow Input', 
       RGBA: 7,
       UNSIGNED_BYTE: 8,
       createTexture: () => ({ id: 'gltex' }),
-      bindTexture: () => {},
-      texParameteri: () => {},
-      texImage2D: () => {}
+      bindTexture: () => { },
+      texParameteri: () => { },
+      texImage2D: () => { }
     };
     glBackend.createRawTexture({ width: 4, height: 4, rgbaData: new Uint8Array(64) });
     assert.equal(glBackend.getResourceStats().textureBytes, 64);
   });
 
   await t.test('6. Native cursor CSS applies globally & AionScene caches canvas rect without per-mousemove reflows', () => {
-    const css = fs.readFileSync(path.join(ROOT_DIR, 'frontend', 'css', 'style.css'), 'utf-8');
+    const css = readCssBundle(path.join(ROOT_DIR, 'frontend', 'css', 'style.css'));
     assert.ok(css.includes('--aion-active-cursor:'), 'CSS must define --aion-active-cursor');
     assert.ok(css.includes('cursor: var(--aion-active-cursor) !important;'), 'Global controls & CryUI must use --aion-active-cursor');
     assert.ok(!css.includes('/* Ensure UI controls never inherit the game cursor */'), 'Old OS cursor override comment must be replaced');
@@ -334,7 +335,7 @@ test('Phase 2 Wave 1: 2 GB WASM Memory, Profiles, Shaders & Zero-Reflow Input', 
       globalThis.document = prevDocument;
     }
 
-    const sceneSrc = fs.readFileSync(path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js'), 'utf-8');
+    const sceneSrc = readJsModuleTree(path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js'));
     assert.ok(sceneSrc.includes('_getCachedCanvasRect()'), 'AionScene must cache canvas bounding rect');
     assert.ok(sceneSrc.includes('this._pendingHoverPick ='), 'mousemove must defer hover raycast to per-frame simulation');
     assert.ok(sceneSrc.includes('this.lighting.timeSec = now * 0.001;'), 'Render loop must advance shader uTime cleanly');

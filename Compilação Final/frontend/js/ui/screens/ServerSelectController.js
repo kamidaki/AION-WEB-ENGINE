@@ -1,0 +1,297 @@
+// frontend/js/ui/screens/ServerSelectController.js
+// UI_ServerSelect.xml server cards, population status skins, availability modal & realm selection.
+
+import { resolveServerStatusSkinName } from '../assets/CryUiHelpers.js';
+
+export const serverSelectMethods = {
+  renderServerSelectOverlay(servers = [], meta = null) {
+    return this.renderServerSelectScreen(servers, meta);
+  },
+
+
+  handlePlayFail(ev = null) {
+    if (typeof document !== 'undefined') {
+      for (const id of ['cry-ui-btn-server-enter', 'cry-ui-start_button', 'cry-ui-prev_button']) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = false;
+      }
+    }
+    this._showServerUnavailableModal(ev?.reason ? `Falha ao conectar ao servidor do jogo (código ${ev.reason}).` : null);
+  },
+
+  _showServerUnavailableModal(customMsg = null) {
+    const rawMsg = customMsg
+      || this._cleanDisplayText(this.tr('STR_MSG_CANT_CONNECT_GAMESERVER'))
+      || this._cleanDisplayText(this.tr('STR_LOGIN_ERROR_CONNECTION_FAIL'))
+      || 'Falha ao conectar ao servidor do jogo.';
+    this.showMessageBox({
+      title: this._cleanDisplayText(this.tr('STR_LOBBY_SELECT__SERVER_LIST')) || 'Servidores',
+      message: rawMsg
+    });
+  },
+
+  _resolveServerDescription(srv) {
+    const bits = Number(srv?.bits || 0);
+    const isSpecial = (bits & 0x0800) !== 0;
+    const key = isSpecial ? 'STR_DIALOG_SERVER_LIST_TITLE_SPECIAL_01_DESC' : 'STR_DIALOG_SERVER_LIST_TITLE_DESC';
+    const localized = this._cleanDisplayText(this.tr(key));
+    if (localized && localized !== key && !/^STR_/i.test(localized)) return localized;
+    return isSpecial
+      ? 'Um servidor cuja moeda principal é Kinah.'
+      : 'Um servidor onde vários conteúdos podem ser reproduzidos.';
+  },
+
+  async renderServerSelectScreen(servers = [], meta = null) {
+    if (!this.rootEl || typeof document === 'undefined') return;
+    this.closeAllGameplayWindows();
+    this._bindInWorldHotkeys();
+    this._currentScreenMode = 'server_select';
+    this._lastServers = Array.isArray(servers) ? servers : [];
+    if (meta && meta.lastServerId !== undefined) {
+      this._lastServerMeta = { ...(this._lastServerMeta || {}), ...meta };
+    }
+    const lastServerId = Number(meta?.lastServerId ?? this._lastServerMeta?.lastServerId ?? this.protocol?.lastServerId ?? 0);
+    this._lastScreenArgs = { servers: this._lastServers, meta: { lastServerId } };
+
+    await this.wasm?.ensureClientCatalogsAsync?.();
+    const screenTree = await this._ensureDialogTree('serverSelect', 'ui/ui_serverselect.xml');
+    if (screenTree) await this.prepareUiAssets(screenTree);
+
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
+    const srvDlg = screenTree?.children?.find((d) => d.attrs?.name === 'server_select_dialog') || null;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'cry-ui-server-select';
+    wrap.className = 'cry-ui-dialog-layer';
+
+    const preferredLast = lastServerId > 0 ? this._lastServers.find((s) => Number(s.id) === lastServerId && s.online) : null;
+    let selectedId = (preferredLast || this._lastServers.find((s) => s.online) || this._lastServers[0])?.id ?? null;
+
+    const tryEnterServer = (srv, triggerBtn = null) => {
+      if (!srv) return;
+      if (!srv.online) {
+        this._showServerUnavailableModal();
+        return;
+      }
+      if (triggerBtn) triggerBtn.disabled = true;
+      this.protocol?.selectServer(srv.id);
+    };
+
+    if (srvDlg) {
+      const { items } = this.resolveDialogLayout(srvDlg, vw, vh, {
+        refScreenW: 1920,
+        refScreenH: 1080,
+        skipNames: new Set(['serverList_origin', 'security_button'])
+      });
+      const widgets = this._mountResolvedDialogItems(wrap, items, {
+        onButtonClick: (item, btn) => {
+          if (item.name === 'quit_button') {
+            this.protocol?.disconnect();
+            this.onReturnToLogin?.();
+            if (this._lastScreenTree) this._mountLoginDom(this._lastScreenTree, true);
+          } else if (item.name === 'prev_button') {
+            const lastSrv = this._lastServers.find((s) => Number(s.id) === lastServerId) || this._lastServers.find((s) => s.online) || null;
+            if (!lastSrv) {
+              this.protocol?.disconnect();
+              this.onReturnToLogin?.();
+              if (this._lastScreenTree) this._mountLoginDom(this._lastScreenTree, true);
+              return;
+            }
+            selectedId = lastSrv.id;
+            tryEnterServer(lastSrv, btn);
+          } else if (item.name === 'start_button' || item.action === 'next_step') {
+            const curSrv = this._lastServers.find((s) => s.id === selectedId) || null;
+            tryEnterServer(curSrv, btn);
+          }
+        }
+      });
+
+      const gridEl = widgets.get('main_grid') || widgets.get('server_grid');
+      const startBtn = widgets.get('start_button');
+      if (startBtn) {
+        startBtn.id = 'cry-ui-btn-server-enter';
+        if (selectedId == null) startBtn.disabled = true;
+      }
+      const prevTxt = widgets.get('create_prev_txt');
+      if (prevTxt && lastServerId > 0) {
+        const lbl = prevTxt.querySelector?.('.cry-ui-widget-text') || prevTxt;
+        lbl.textContent = this._cleanDisplayText(this.tr('STR_LOBBY_SERVER__LAST_SERVER')) || 'Último servidor';
+      }
+
+      const cardUpSkin = this._resolvePresetSkin('origin_server_dialog', 'up', '0') || 'origin_server_up';
+      const cardOverSkin = this._resolvePresetSkin('origin_server_dialog', 'over', '1') || 'origin_server_over';
+      const cardSelSkin = this._resolvePresetSkin('server_seleted', 'up', '0') || 'server_seleted';
+      const charInfoSkin = this._resolvePresetSkin('Server_character_info', 'up', '0') || 'v2_Server_character_info_01';
+      const lastLoginText = this._cleanDisplayText(this.tr('STR_LOBBY_SERVER__LAST_LOGIN')) || 'Último login';
+
+      if (gridEl) {
+        gridEl.classList.add('cry-ui-xml-server-grid');
+        const renderRows = () => {
+          gridEl.innerHTML = '';
+          if (this._lastServers.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'cry-ui-empty-hint';
+            empty.textContent = this.tr('STR_SERVER_LIST_EMPTY') || 'Nenhum servidor informado pelo LoginServer.';
+            gridEl.appendChild(empty);
+            return;
+          }
+          for (const srv of this._lastServers) {
+            const isSelected = srv.id === selectedId;
+            const isLastLogin = lastServerId > 0 && Number(srv.id) === lastServerId;
+            const cardMeta = this.wasm?.resolveServerCardMeta?.(srv.id);
+            const srvBgPreset = cardMeta?.bgImg || 'origin_server_dialog';
+            const cardSkin = this._resolvePresetSkin(srvBgPreset, 'up', '0') || cardUpSkin;
+            const hoverSkin = this._resolvePresetSkin(srvBgPreset, 'over', '1') || cardOverSkin;
+
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = `cry-ui-server-card cry-ui-server-row${isSelected ? ' selected' : ''}${srv.online ? '' : ' offline'}`;
+            card.dataset.serverId = String(srv.id);
+
+            const bgUrl = cardSkin ? this.renderSkinDataUrl(cardSkin, 497, 112) : null;
+            const overUrl = hoverSkin ? this.renderSkinDataUrl(hoverSkin, 497, 112) : bgUrl;
+            const selFrameUrl = isSelected && cardSelSkin ? this.renderSkinDataUrl(cardSelSkin, 497, 116) : null;
+            if (selFrameUrl) {
+              card.style.backgroundImage = `url("${selFrameUrl}")${bgUrl ? `, url("${bgUrl}")` : ''}`;
+            } else if (bgUrl) {
+              card.style.backgroundImage = `url("${bgUrl}")`;
+            }
+            if (!isSelected && overUrl && bgUrl) {
+              card.addEventListener('mouseenter', () => { card.style.backgroundImage = `url("${overUrl}")`; });
+              card.addEventListener('mouseleave', () => { card.style.backgroundImage = `url("${bgUrl}")`; });
+            }
+
+            const topRow = document.createElement('div');
+            topRow.className = 'cry-ui-server-card-top';
+            const lastEl = document.createElement('span');
+            lastEl.className = 'cry-ui-server-card-lastlogin';
+            lastEl.textContent = isLastLogin ? lastLoginText : '';
+            topRow.appendChild(lastEl);
+
+            if ((Number(srv.bits) & 0x0400) !== 0) {
+              const badge = document.createElement('span');
+              badge.className = 'cry-ui-server-card-badge';
+              badge.textContent = 'Classic 5.0';
+              topRow.appendChild(badge);
+            }
+
+            const nameCol = document.createElement('div');
+            nameCol.className = 'cry-ui-server-card-name';
+            nameCol.textContent = srv.name || cardMeta?.name || this.wasm?.resolveServerDisplayName?.(srv.id) || String(srv.id);
+
+            const footerRow = document.createElement('div');
+            footerRow.className = 'cry-ui-server-card-footer';
+
+            const dot = document.createElement('span');
+            dot.className = `cry-ui-server-dot ${srv.online ? 'online' : 'offline'}`;
+            const dotSkin = resolveServerStatusSkinName(srv);
+            const dotUrl = this.renderSkinDataUrl(dotSkin, 18, 18);
+            if (dotUrl) {
+              dot.style.backgroundImage = `url("${dotUrl}")`;
+            } else {
+              dot.style.backgroundColor = !srv.online ? '#7f8791' : Number(srv.loadLevel) >= 3 ? '#d84545' : Number(srv.loadLevel) === 2 ? '#e68c32' : Number(srv.loadLevel) === 1 ? '#e2cb4b' : '#43d16f';
+            }
+
+            const descEl = document.createElement('span');
+            descEl.className = 'cry-ui-server-desc';
+            descEl.textContent = this._resolveServerDescription(srv);
+
+            const charCol = document.createElement('span');
+            charCol.className = 'cry-ui-server-charcount';
+            const charIconUrl = charInfoSkin ? this.renderSkinDataUrl(charInfoSkin, 18, 18) : null;
+            if (charIconUrl) {
+              const img = document.createElement('span');
+              img.style.display = 'inline-block';
+              img.style.width = '16px';
+              img.style.height = '16px';
+              img.style.backgroundImage = `url("${charIconUrl}")`;
+              img.style.backgroundSize = '100% 100%';
+              charCol.appendChild(img);
+            }
+            const cntSpan = document.createElement('span');
+            cntSpan.textContent = String(srv.charCount ?? 0);
+            charCol.appendChild(cntSpan);
+
+            footerRow.appendChild(dot);
+            footerRow.appendChild(descEl);
+            footerRow.appendChild(charCol);
+
+            card.appendChild(topRow);
+            card.appendChild(nameCol);
+            card.appendChild(footerRow);
+
+            card.addEventListener('click', (e) => {
+              e.stopPropagation();
+              selectedId = srv.id;
+              if (startBtn) startBtn.disabled = false;
+              renderRows();
+            });
+            card.addEventListener('dblclick', (e) => {
+              e.stopPropagation();
+              selectedId = srv.id;
+              tryEnterServer(srv, startBtn);
+            });
+            gridEl.appendChild(card);
+          }
+        };
+        renderRows();
+      }
+      wrap.tabIndex = -1;
+      wrap.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && selectedId != null) {
+          const curSrv = this._lastServers.find((s) => s.id === selectedId);
+          e.preventDefault();
+          tryEnterServer(curSrv, startBtn);
+        }
+      });
+      this.rootEl.innerHTML = '';
+      this.rootEl.style.display = 'block';
+      this.rootEl.appendChild(wrap);
+      return;
+    }
+
+    const panel = document.createElement('div');
+    panel.className = 'cry-ui-panel cry-ui-server-panel';
+    const listEl = document.createElement('div');
+    listEl.id = 'cry-ui-server-list';
+    listEl.className = 'cry-ui-server-list';
+    if (this._lastServers.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'cry-ui-empty-hint';
+      empty.textContent = this.tr('STR_SERVER_LIST_EMPTY') || 'Nenhum servidor disponível.';
+      listEl.appendChild(empty);
+    } else {
+      for (const srv of this._lastServers) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `cry-ui-server-card cry-ui-server-row${srv.id === selectedId ? ' selected' : ''}${srv.online ? '' : ' offline'}`;
+        card.dataset.serverId = String(srv.id);
+        const lastBadge = (lastServerId > 0 && Number(srv.id) === lastServerId) ? 'Último login · ' : '';
+        card.textContent = `${lastBadge}${srv.name || this.wasm?.resolveServerDisplayName?.(srv.id) || String(srv.id)} (${srv.charCount ?? 0})`;
+        card.addEventListener('click', () => {
+          selectedId = srv.id;
+          listEl.querySelectorAll('.cry-ui-server-card').forEach((r) => r.classList.remove('selected'));
+          card.classList.add('selected');
+        });
+        card.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          tryEnterServer(srv, enterBtn);
+        });
+        listEl.appendChild(card);
+      }
+    }
+    const enterBtn = this._makeSkinnedButton('cry-ui-btn-server-enter', this.tr('STR_LOBBY_SERVER__START') || 'OK', 140, 28, () => {
+      const curSrv = this._lastServers.find((s) => s.id === selectedId) || null;
+      tryEnterServer(curSrv, enterBtn);
+    });
+    if (selectedId == null) enterBtn.disabled = true;
+    panel.appendChild(listEl);
+    panel.appendChild(enterBtn);
+    wrap.appendChild(panel);
+    this.rootEl.innerHTML = '';
+    this.rootEl.style.display = 'block';
+    this.rootEl.appendChild(wrap);
+  }
+
+};

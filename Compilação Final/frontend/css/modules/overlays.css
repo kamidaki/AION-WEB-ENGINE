@@ -1,0 +1,300 @@
+/* ========================================================================= */
+/* MINIMAL AUTHENTIC LOADING SCREEN & CINZEL STATUS (Requirement 1)          */
+/* ========================================================================= */
+
+.loading-screen-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-color: #000000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 3000;
+  transition: opacity 1.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.loading-screen-overlay.fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-logo-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 60px;
+}
+
+.splash-logo {
+  width: 130px;
+  height: 130px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 24px rgba(0, 229, 255, 0.35));
+  margin-bottom: 22px;
+}
+
+.splash-branding {
+  font-family: var(--font-cinzel);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 4px;
+  color: #ffd700;
+  text-shadow: 0 0 14px rgba(255, 215, 0, 0.4);
+  margin-bottom: 6px;
+}
+
+.splash-subbranding {
+  font-family: var(--font-cinzel);
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: var(--text-muted);
+}
+
+.minimal-footer-loader {
+  position: absolute;
+  bottom: 48px;
+  width: 380px;
+  max-width: 85vw;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.cinzel-status-text {
+  font-family: var(--font-cinzel);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 2.5px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.minimal-progress-track {
+  width: 100%;
+  height: 2px;
+  background-color: rgba(255, 255, 255, 0.12);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.minimal-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #00e5ff 0%, #ffffff 100%);
+  box-shadow: 0 0 10px #00e5ff;
+  transition: width 0.25s ease-out;
+}
+
+/* ========================================================================= */
+/* AFK IDLE & MOBILE ORIENTATION OVERLAYS                                    */
+/* ========================================================================= */
+
+.afk-idle-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.8);
+  z-index: 1500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.afk-idle-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.afk-pulse-ring {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 16px;
+}
+
+.afk-pulse-svg {
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes afkUnifiedPulse {
+
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.afk-circle-pulse, .afk-circle-core {
+  transform-origin: 50px 50px;
+  animation: afkUnifiedPulse 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.afk-circle-pulse {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.2;
+}
+
+.afk-circle-core {
+  fill: rgba(255, 255, 255, 0.28);
+  stroke: #ffffff;
+  stroke-width: 1.8;
+}
+
+.afk-play-symbol {
+  fill: var(--sheikah-green);
+  stroke: #16a34a;
+  stroke-width: 0.8;
+  filter: drop-shadow(0 0 6px rgba(34, 197, 94, 0.65));
+}
+
+.afk-idle-text {
+  font-family: var(--font-cinzel);
+  font-size: 15px;
+  color: #ffffff;
+  letter-spacing: 1.5px;
+  margin-bottom: 6px;
+}
+
+.afk-idle-subtext {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Mobile Orientation Blocker */
+.orientation-blocker {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: #04080e;
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.orientation-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 30px;
+}
+
+.rotating-phone-wrap {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 24px;
+}
+
+.rotating-phone-svg {
+  width: 100%;
+  height: 100%;
+  stroke: var(--sheikah-cyan);
+}
+
+.rotateClockwise {
+  animation: rotateLandscape 2.5s infinite ease-in-out;
+}
+
+@keyframes rotateLandscape {
+
+  0%,
+  20% {
+    transform: rotate(0deg);
+  }
+
+  60%,
+  80% {
+    transform: rotate(90deg);
+  }
+
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.orientation-text {
+  font-family: var(--font-cinzel);
+  font-size: 15px;
+  color: var(--text-primary);
+  max-width: 320px;
+  line-height: 1.6;
+}
+
+/* Diagnostic items styling */
+.diagnostic-box {
+  width: 520px;
+  padding: 24px;
+}
+
+.diagnostic-title {
+  font-family: var(--font-cinzel);
+  font-size: 14px;
+  letter-spacing: 2px;
+  color: var(--sheikah-cyan);
+}
+
+.diagnostic-desc {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin: 12px 0 16px 0;
+}
+
+.diagnostic-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.diag-item {
+  display: flex;
+  justify-content: space-between;
+  background: rgba(14, 24, 38, 0.6);
+  padding: 8px 12px;
+  border-radius: 3px;
+  border: 1px solid var(--sheikah-border);
+}
+
+.diag-item-label {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.diag-item-status {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.diag-status-ok {
+  color: var(--sheikah-green);
+}
+
+.diag-status-warn {
+  color: var(--sheikah-amber);
+}
+
+.diagnostic-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+

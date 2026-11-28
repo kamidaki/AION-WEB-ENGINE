@@ -14,16 +14,23 @@ export const Mat4 = {
     return out;
   },
 
-  perspective(out, fovYRad, aspect, near, far) {
+  perspective(out, fovYRad, aspect, near, far, zeroToOneDepth = false) {
     const f = 1.0 / Math.tan(fovYRad / 2.0);
     const rangeInv = 1.0 / (near - far);
 
     out.fill(0);
     out[0] = f / aspect;
     out[5] = f;
-    out[10] = (near + far) * rangeInv;
     out[11] = -1.0;
-    out[14] = near * far * rangeInv * 2.0;
+    if (zeroToOneDepth) {
+      // Right-handed [0, +1] NDC Z matching WebGPU & Direct3D9 D3DXMatrixPerspectiveFovRH
+      out[10] = far * rangeInv;
+      out[14] = near * far * rangeInv;
+    } else {
+      // Right-handed [-1, +1] NDC Z matching OpenGL / WebGL 2.0
+      out[10] = (near + far) * rangeInv;
+      out[14] = near * far * rangeInv * 2.0;
+    }
     return out;
   },
 
@@ -172,18 +179,30 @@ export const Mat4 = {
    * Unprojects 2D screen coordinates or NDC coordinates into a 3D world-space ray
    * matching Game.dll's CCamera::Unproject / 3D world picking routine (0x18016e5d0 -> 0x180182950).
    */
-  unprojectRay(arg0, arg1, arg2, arg3, arg4, arg5) {
-    let ndcX, ndcY, viewProjMatrix, cameraEye;
-    if (arguments.length <= 4 && arg2 && typeof arg2 === 'object' && arg2.length === 16) {
+  unprojectRay(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+    let ndcX, ndcY, viewProjMatrix, cameraEye, zeroToOneDepth = false;
+    if (arg2 && typeof arg2 === 'object' && arg2.length === 16) {
       ndcX = arg0;
       ndcY = arg1;
       viewProjMatrix = arg2;
-      cameraEye = arg3;
+      if (typeof arg3 === 'boolean') {
+        cameraEye = null;
+        zeroToOneDepth = arg3;
+      } else {
+        cameraEye = arg3;
+        zeroToOneDepth = Boolean(arg4);
+      }
     } else {
       ndcX = (2.0 * arg0) / Math.max(1, arg2) - 1.0;
       ndcY = 1.0 - (2.0 * arg1) / Math.max(1, arg3);
       viewProjMatrix = arg4;
-      cameraEye = arg5;
+      if (typeof arg5 === 'boolean') {
+        cameraEye = null;
+        zeroToOneDepth = arg5;
+      } else {
+        cameraEye = arg5;
+        zeroToOneDepth = Boolean(arg6);
+      }
     }
 
     if (!viewProjMatrix) return null;
@@ -194,7 +213,8 @@ export const Mat4 = {
 
     const nearVec = new Float32Array(4);
     const farVec = new Float32Array(4);
-    Mat4.transformVec4(nearVec, invVP, ndcX, ndcY, -1.0, 1.0);
+    const nearNdcZ = zeroToOneDepth ? 0.0 : -1.0;
+    Mat4.transformVec4(nearVec, invVP, ndcX, ndcY, nearNdcZ, 1.0);
     Mat4.transformVec4(farVec, invVP, ndcX, ndcY, 1.0, 1.0);
 
     const invNearW = nearVec[3] !== 0 ? 1.0 / nearVec[3] : 1.0;

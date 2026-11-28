@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ConfigManager } from '../../Código Fonte - Aion Web Port/backend/ConfigManager.js';
+import { readCssBundle, readJsModuleTree } from './_modular_source_helper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -142,7 +143,7 @@ describe('Multi-Session Isolation & Telemetry Suite', () => {
   });
 
   test('5. Remote admin/update/global-stop endpoints enforce 403 auth gate and app.js guards pre-session audio_mute', async () => {
-    const appJs = fs.readFileSync(path.join(ROOT_DIR, 'frontend/js/app.js'), 'utf-8');
+    const appJs = readJsModuleTree(path.join(ROOT_DIR, 'frontend/js/app.js'));
     const muteFnStart = appJs.indexOf('_syncHostAudioMute(shouldMute)');
     assert.ok(muteFnStart !== -1);
     const muteSnippet = appJs.slice(muteFnStart, muteFnStart + 180);
@@ -355,11 +356,11 @@ describe('Multi-Session Isolation & Telemetry Suite', () => {
   });
 
   test('7. Admin dock 1280px layout, AFK session-scoped mute, and zero emojis across updated code & docs', () => {
-    const adminCss = fs.readFileSync(path.join(ROOT_DIR, 'frontend/admin/admin.css'), 'utf-8');
+    const adminCss = readCssBundle(path.join(ROOT_DIR, 'frontend/admin/admin.css'));
     assert.ok(adminCss.includes('@media (max-width: 1340px)'), 'Missing 1280px range media query in admin.css');
     assert.ok(adminCss.includes('.dock-actions') && adminCss.includes('flex-shrink: 0'), 'dock-actions must not shrink/clip');
 
-    const adminJs = fs.readFileSync(path.join(ROOT_DIR, 'frontend/admin/admin.js'), 'utf-8');
+    const adminJs = readJsModuleTree(path.join(ROOT_DIR, 'frontend/admin/admin.js'));
     for (const id of [
       'net-blocked-countries',
       'net-allow-unknown',
@@ -372,10 +373,10 @@ describe('Multi-Session Isolation & Telemetry Suite', () => {
       assert.ok(adminJs.includes(id), `admin.js must populate #${id}`);
     }
 
-    const appJs = fs.readFileSync(path.join(ROOT_DIR, 'frontend/js/app.js'), 'utf-8');
+    const appJs = readJsModuleTree(path.join(ROOT_DIR, 'frontend/js/app.js'));
     assert.ok(appJs.includes('/api/config/graphics'), 'app.js must query /api/config/graphics for default backend/quality');
 
-    const aionSceneJs = fs.readFileSync(path.join(ROOT_DIR, 'frontend/js/scene/AionScene.js'), 'utf-8');
+    const aionSceneJs = readJsModuleTree(path.join(ROOT_DIR, 'frontend/js/scene/AionScene.js'));
     assert.ok(
       aionSceneJs.includes('this.soundBridge') || aionSceneJs.includes('WebAudioSoundBridge'),
       'AionScene must integrate client-side WebAudioSoundBridge without server streaming'

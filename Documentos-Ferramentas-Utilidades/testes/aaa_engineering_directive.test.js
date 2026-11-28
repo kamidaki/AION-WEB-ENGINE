@@ -15,6 +15,7 @@ import { IRenderBackend, BackendType, detectCapabilities } from '../../Código F
 import { WebGPUBackend } from '../../Código Fonte - Aion Web Port/frontend/js/ral/WebGPUBackend.js';
 import { WebGL2Backend } from '../../Código Fonte - Aion Web Port/frontend/js/ral/WebGL2Backend.js';
 import { CursorManager, CursorState } from '../../Código Fonte - Aion Web Port/frontend/js/ui/CursorManager.js';
+import { readJsModuleTree } from './_modular_source_helper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -366,8 +367,8 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     const statusData = JSON.parse(statusRes.body);
     assert.deepEqual(statusData.renderBackends, ['WebGPU', 'WebGL 2'], 'Server status must list exclusively WebGPU and WebGL 2');
 
-    const wgpuSrc = fs.readFileSync(path.join(ROOT_DIR, 'frontend', 'js', 'ral', 'WebGPUBackend.js'), 'utf-8');
-    const wgl2Src = fs.readFileSync(path.join(ROOT_DIR, 'frontend', 'js', 'ral', 'WebGL2Backend.js'), 'utf-8');
+    const wgpuSrc = readJsModuleTree(path.join(ROOT_DIR, 'frontend', 'js', 'ral', 'WebGPUBackend.js'));
+    const wgl2Src = readJsModuleTree(path.join(ROOT_DIR, 'frontend', 'js', 'ral', 'WebGL2Backend.js'));
 
     // Verify both shaders implement ACES Filmic Tone Mapping, Derivative Normal Perturbation, Specular, AO, Shadow, Fog, and sRGB Gamma
     for (const [name, src] of [['WebGPU', wgpuSrc], ['WebGL2', wgl2Src]]) {

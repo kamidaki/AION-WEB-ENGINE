@@ -1,0 +1,415 @@
+// frontend/js/ui/hud/InWorldCombatHud.js
+// Skill list, castbar, cooldowns, abnormal buffs/debuffs, chain-skill procs, revive dialog, stats & chat stream.
+
+import { buildXmlDialogWindow, renderItemViewSlot } from '../CryPakDialogChrome.js';
+
+export const inWorldCombatHudMethods = {
+  setSkillList(evOrSkills) {
+    this._initQuickbarsState();
+    const list = Array.isArray(evOrSkills) ? evOrSkills : (evOrSkills?.skills || []);
+    const assigned = new Set();
+    for (const row of this._quickbars) {
+      for (const s of row) {
+        if (s?.skillId) assigned.add(Number(s.skillId));
+      }
+    }
+
+    let nextIdx = 1;
+    for (const sk of list) {
+      const sid = Number(sk.skillId || 0);
+      if (!sid || assigned.has(sid)) continue;
+      const tpl = this.wasm?.lookupSkillById?.(sid) || null;
+      const isPassive = tpl && /passive/i.test(String(tpl.activationAttribute || ''));
+      if (isPassive) continue;
+
+      const labelRaw = (tpl?.desc && this.wasm?.lookupString?.(tpl.desc)) || tpl?.name || `Skill ${sid}`;
+      const cleanLabel = this._cleanDisplayText(labelRaw) || `Skill ${sid}`;
+      const entry = {
+        type: 'skill',
+        skillId: sid,
+        level: Number(sk.level || 1),
+        label: cleanLabel,
+        shortLabel: cleanLabel.slice(0, 6),
+        range: Number(tpl?.firstTargetValidDistance || 25) || 25,
+        targetType: /point/i.test(String(tpl?.firstTarget || '')) ? 1 : 0,
+        chainCategory: tpl?.chainCategory || ''
+      };
+      while (nextIdx < 36) {
+        const b = Math.floor(nextIdx / 12);
+        const s = nextIdx % 12;
+        if (!this._quickbars[b][s]) {
+          this._quickbars[b][s] = entry;
+          assigned.add(sid);
+          break;
+        }
+        nextIdx++;
+      }
+    }
+    this._refreshQuickbarSlots();
+  },
+
+  handleSkillCooldowns(evOrList) {
+    this._initQuickbarsState();
+    const list = Array.isArray(evOrList) ? evOrList : (evOrList?.cooldowns || []);
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    for (const cd of list) {
+      const sid = Number(cd.skillId || 0);
+      if (!sid) continue;
+      const remMs = (Number(cd.remainingSec || 0) * 1000) || Number(cd.cooldownMs || 0);
+      if (remMs > 0) {
+        this._skillCooldowns.set(sid, { endMs: now + remMs, totalMs: remMs });
+      } else {
+        this._skillCooldowns.delete(sid);
+      }
+    }
+    this._refreshQuickbarSlots();
+  },
+
+  handleCastSpell(ev) {
+    if (!ev) return;
+    const dur = Math.max(0, Number(ev.castDurationMs || 0));
+    const myId = this.protocol?.selectedChar?.objectId;
+    if (myId && ev.effectorId && ev.effectorId !== myId) return;
+    if (dur <= 0) return;
+
+    const tpl = this.wasm?.lookupSkillById?.(ev.spellId) || null;
+    const rawName = (tpl?.desc && this.wasm?.lookupString?.(tpl.desc)) || tpl?.name || `Skill #${ev.spellId}`;
+    this._activeCastState = {
+      spellId: ev.spellId,
+      startMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+      durationMs: dur
+    };
+    if (this._combatHud?.castWrap) {
+      this._combatHud.castWrap.style.display = 'block';
+      const cleanCastName = this._cleanDisplayText(rawName) || `Skill #${ev.spellId}`;
+      if (this._combatHud.castNameEl) {
+        const inner = this._combatHud.castNameEl.querySelector?.('.cry-ui-widget-text') || this._combatHud.castNameEl;
+        inner.textContent = cleanCastName;
+      }
+      if (this._combatHud.castGaugeEl) {
+        this.setGaugeValue(this._combatHud.castGaugeEl, 0, `${(dur / 1000).toFixed(1)}s`);
+      } else if (this._combatHud.castFillEl) {
+        this._combatHud.castFillEl.style.width = '0%';
+      }
+      if (this._combatHud.castTimeEl) this._combatHud.castTimeEl.textContent = `${(dur / 1000).toFixed(1)}s`;
+    }
+  },
+
+  handleCastSpellResult(ev) {
+    if (!ev) return;
+    this._activeCastState = null;
+    if (this._combatHud?.castWrap) this._combatHud.castWrap.style.display = 'none';
+    const myId = this.protocol?.selectedChar?.objectId;
+    if (!myId || ev.effectorId === myId) {
+      if (ev.cooldownMs > 0) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this._skillCooldowns.set(Number(ev.spellId), { endMs: now + ev.cooldownMs, totalMs: ev.cooldownMs });
+      }
+      const tpl = this.wasm?.lookupSkillById?.(ev.spellId);
+      const triggerCat = tpl?.chainCategory || tpl?.name || '';
+      if (triggerCat && this.wasm?.chainQueryNext) {
+        const chains = this.wasm.chainQueryNext(triggerCat, this.protocol?.selectedChar?.classId || 0, 0);
+        if (chains && chains.length > 0) {
+          this.showChainSkillProc(chains, chains[0].timeWindowMs || 5000);
+        }
+      }
+    }
+    this._refreshQuickbarSlots();
+  },
+
+  handleSkillCancel(ev) {
+    this._activeCastState = null;
+    if (this._combatHud?.castWrap) this._combatHud.castWrap.style.display = 'none';
+  },
+
+  updateAbnormalEffects(ev) {
+    if (!ev) return;
+    const isSelf = ev.type === 'SM_ABNORMAL_STATE' ||
+      (this.protocol?.selectedChar?.objectId && ev.objectId === this.protocol.selectedChar.objectId);
+    const list = Array.isArray(ev.effects) ? ev.effects : [];
+    if (isSelf) this._playerBuffs = list;
+    else this._targetBuffs = list;
+
+    const slotWidgets = isSelf ? this._combatHud?.buffSlotWidgets : this._combatHud?.targetBuffSlotWidgets;
+    if (Array.isArray(slotWidgets) && slotWidgets.length > 0) {
+      for (let i = 0; i < slotWidgets.length; i++) {
+        const slot = slotWidgets[i];
+        const ef = list[i] || null;
+        if (!ef) {
+          slot.style.display = 'none';
+          slot.innerHTML = '';
+          continue;
+        }
+        slot.style.display = '';
+        const tpl = this.wasm?.lookupSkillById?.(ef.skillId) || null;
+        const sec = Math.max(0, Math.ceil((Number(ef.remainingMs) || 0) / 1000));
+        renderItemViewSlot(this, slot, {
+          label: tpl?.name || `#${ef.skillId}`,
+          shortLabel: sec > 0 ? `${sec}s` : `#${ef.skillId}`,
+          iconName: tpl?.iconName || '',
+          preset: 'v4_buff_slot',
+          filled: true
+        });
+      }
+      return;
+    }
+
+    const host = isSelf ? this._combatHud?.buffStrip : this._combatHud?.targetBuffStrip;
+    if (!host) return;
+    host.innerHTML = '';
+    for (let i = 0; i < Math.min(12, list.length); i++) {
+      const ef = list[i];
+      const badge = document.createElement('div');
+      badge.className = 'cry-ui-buff-badge';
+      const sec = Math.max(0, Math.ceil((Number(ef.remainingMs) || 0) / 1000));
+      badge.textContent = sec > 0 ? `#${ef.skillId}\n${sec}s` : `#${ef.skillId}`;
+      host.appendChild(badge);
+    }
+  },
+
+  showChainSkillProc(chains = [], timeWindowMs = 5000) {
+    this._initQuickbarsState();
+    this._activeChainProcs = Array.isArray(chains) ? chains : [];
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this._chainProcExpiresAt = now + Math.max(1000, Number(timeWindowMs) || 5000);
+    const box = this._combatHud?.chainPopup;
+    if (box) {
+      box.innerHTML = '';
+      if (this._activeChainProcs.length > 0) {
+        box.style.display = 'flex';
+        this._activeChainProcs.slice(0, 3).forEach((ch, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'cry-ui-chain-btn';
+          const lbl = ch.name || `Chain #${ch.skillId}`;
+          btn.textContent = idx === 0 ? `[Q] ${lbl}` : lbl;
+          btn.addEventListener('click', () => this.triggerChainProc(idx));
+          box.appendChild(btn);
+        });
+      } else {
+        box.style.display = 'none';
+      }
+    }
+    this._refreshQuickbarSlots();
+  },
+
+  clearChainSkillProc() {
+    this._activeChainProcs = [];
+    this._chainProcExpiresAt = 0;
+    if (this._combatHud?.chainPopup) {
+      this._combatHud.chainPopup.style.display = 'none';
+      this._combatHud.chainPopup.innerHTML = '';
+    }
+    this._refreshQuickbarSlots();
+  },
+
+  triggerChainProc(index = 0) {
+    const ch = this._activeChainProcs?.[index];
+    if (!ch) return false;
+    const tgtId = Number(this.protocol?.selectedTarget?.objectId || this.scene?.selectedTargetObjectId || 0);
+    const ok = this.protocol?.sendCastSpell?.({
+      spellId: ch.skillId,
+      level: ch.reqLevel || 1,
+      targetType: 0,
+      targetObjectId: tgtId
+    }) ?? false;
+    this.clearChainSkillProc();
+    return ok;
+  },
+
+
+  handleDieEvent(ev = {}) {
+    if (typeof document === 'undefined' || !this.rootEl) return;
+    this.dismissReviveDialog();
+    const bd = document.createElement('div');
+    bd.id = 'cry-ui-revive-backdrop';
+    bd.className = 'cry-ui-passkey-backdrop';
+
+    const tree = this.wasm?.uiScreens?.resurrectDialog?.tree || null;
+    const dlgNode = tree?.tag === 'Dialog' ? tree : (tree?.children?.find((c) => c.tag === 'Dialog') || null);
+    const vw = typeof window !== 'undefined' ? (window.innerWidth || 1280) : 1280;
+    const vh = typeof window !== 'undefined' ? (window.innerHeight || 720) : 720;
+
+    let selectedReviveType = 1;
+    const rec = buildXmlDialogWindow(this, {
+      id: 'cry-ui-revive-window',
+      dialogNode: dlgNode,
+      titleText: this._cleanDisplayText(this.tr('STR_RESURRECT_DIALOG__TITLE')) || 'Ressuscitacao',
+      fallbackWidth: 440,
+      fallbackHeight: 320,
+      viewportW: vw,
+      viewportH: vh,
+      draggable: true,
+      zIndex: 4250,
+      onClose: () => this.dismissReviveDialog(),
+      onButtonClick: (item) => {
+        if (item.name === 'ok') {
+          this.protocol?.sendRevive?.(selectedReviveType);
+          this.dismissReviveDialog();
+        }
+      }
+    });
+
+    const infoHost = rec.widgets.get('resurrect_info') || rec.bodyHost;
+    const listHost = rec.widgets.get('resurrect_list') || rec.footer || rec.bodyHost;
+    const infoEl = document.createElement('div');
+    infoEl.className = 'cry-pak-prose';
+    infoEl.textContent = this._cleanDisplayText(this.tr('STR_RESURRECT_MESSAGE')) || 'Seu personagem foi derrotado. Escolha onde ressuscitar:';
+    infoHost.appendChild(infoEl);
+
+    const actionsTarget = rec.isPakXml ? document.createElement('div') : listHost;
+    if (rec.isPakXml) actionsTarget.className = 'cry-pak-list-stack';
+    const addOption = (label, reviveType) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cry-pak-action-btn cry-ui-chain-btn';
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        selectedReviveType = reviveType;
+        this.protocol?.sendRevive?.(reviveType);
+        this.dismissReviveDialog();
+      });
+      actionsTarget.appendChild(btn);
+    };
+
+    addOption('Ressuscitar no Obelisco', 1);
+    if (ev.allowReviveByItem) addOption('Pedra de Ressurreicao', 3);
+    if (ev.allowReviveBySkill) addOption('Habilidade de Ressurreicao', 4);
+    if (ev.remainingKiskSeconds > 0) addOption('Ressuscitar no Kisk', 5);
+    if (ev.allowInstanceRevive) addOption('Entrada da Instancia', 7);
+    if (rec.isPakXml) listHost.appendChild(actionsTarget);
+
+    bd.appendChild(rec.el);
+    document.body.appendChild(bd);
+  },
+
+  dismissReviveDialog() {
+    if (typeof document === 'undefined') return;
+    document.getElementById('cry-ui-revive-backdrop')?.remove?.();
+  },
+
+  updatePlayerStats(stats) {
+    if (!stats || !this._hudWidgets) return;
+    this._lastStats = stats;
+    const { lvlEl, hpGaugeEl, mpGaugeEl, dpGauge1El, dpGauge2El, dpGauge3El, dpTextEl, expGaugeEl, flyGaugeEl } = this._hudWidgets;
+    if (lvlEl && stats.level) {
+      const txt = lvlEl.querySelector?.('.cry-ui-widget-text');
+      if (txt) txt.textContent = String(stats.level);
+      else lvlEl.textContent = String(stats.level);
+    }
+    const maxHp = Math.max(1, Number(stats.maxHp || 1));
+    const curHp = Math.max(0, Number(stats.hp ?? maxHp));
+    if (hpGaugeEl) this.setGaugeValue(hpGaugeEl, curHp / maxHp, `${curHp} / ${maxHp}`);
+
+    const maxMp = Math.max(1, Number(stats.maxMp || 1));
+    const curMp = Math.max(0, Number(stats.mp ?? maxMp));
+    if (mpGaugeEl) this.setGaugeValue(mpGaugeEl, curMp / maxMp, `${curMp} / ${maxMp}`);
+
+    const maxDp = Math.max(1, Number(stats.maxDp || 4000));
+    const curDp = Math.max(0, Number(stats.dp ?? 0));
+    if (dpGauge1El) this.setGaugeValue(dpGauge1El, Math.max(0, Math.min(1, curDp / 2000)), null);
+    if (dpGauge2El) this.setGaugeValue(dpGauge2El, Math.max(0, Math.min(1, (curDp - 2000) / 2000)), null);
+    if (dpGauge3El) this.setGaugeValue(dpGauge3El, Math.max(0, Math.min(1, (curDp - 4000) / 2000)), null);
+    if (dpTextEl) {
+      const dpTxt = dpTextEl.querySelector?.('.cry-ui-widget-text');
+      if (dpTxt) {
+        dpTxt.textContent = `${curDp} / ${maxDp}`;
+        dpTxt.style.justifyContent = 'center';
+        dpTxt.style.color = '#ffe9a6';
+        dpTxt.style.fontWeight = '700';
+        dpTxt.style.textShadow = '0 1px 2px #000, 0 0 4px #000';
+      } else {
+        dpTextEl.textContent = `${curDp} / ${maxDp}`;
+        dpTextEl.style.color = '#ffe9a6';
+        dpTextEl.style.fontSize = '10px';
+        dpTextEl.style.fontWeight = '700';
+        dpTextEl.style.textShadow = '0 1px 2px #000, 0 0 4px #000';
+      }
+    }
+
+    if (expGaugeEl && Number.isFinite(Number(stats.exp)) && Number(stats.maxExp) > 0) {
+      this.setGaugeValue(expGaugeEl, Number(stats.exp) / Number(stats.maxExp), null);
+    }
+    if (flyGaugeEl && Number(stats.maxFp) > 0) {
+      this.setGaugeValue(flyGaugeEl, Math.max(0, Math.min(1, Number(stats.fp ?? stats.maxFp) / Number(stats.maxFp))), null);
+    }
+  },
+
+  updateTargetFrame(target = null, ev = null) {
+    if (!this._hudWidgets?.targetWrap) return;
+    const { targetWrap, targetNameEl, targetLvlEl, targetHpGaugeEl, targetDistEl } = this._hudWidgets;
+    const objectId = Number(target?.objectId || ev?.targetObjectId || 0);
+    if (!target && !objectId) {
+      targetWrap.style.display = 'none';
+      return;
+    }
+    targetWrap.style.display = 'block';
+    const nameStr = target?.name || (target?.templateId ? this.wasm?.resolveNpcDisplayName?.(target) : '') || (objectId ? `#${objectId}` : '');
+    if (targetNameEl) {
+      const lbl = targetNameEl.querySelector?.('.cry-ui-widget-text');
+      if (lbl) lbl.textContent = nameStr;
+      else {
+        targetNameEl.textContent = nameStr;
+        targetNameEl.style.color = '#f4f0e0';
+        targetNameEl.style.fontSize = '12px';
+        targetNameEl.style.display = 'flex';
+        targetNameEl.style.alignItems = 'center';
+      }
+    }
+    if (targetLvlEl) {
+      const lvStr = target?.level ? String(target.level) : '';
+      const lbl = targetLvlEl.querySelector?.('.cry-ui-widget-text');
+      if (lbl) lbl.textContent = lvStr;
+      else {
+        targetLvlEl.textContent = lvStr;
+        targetLvlEl.style.color = '#f2cf72';
+        targetLvlEl.style.fontSize = '11px';
+        targetLvlEl.style.display = 'flex';
+        targetLvlEl.style.alignItems = 'center';
+        targetLvlEl.style.justifyContent = 'center';
+      }
+    }
+    if (targetHpGaugeEl) {
+      const hpPct = Number.isFinite(Number(ev?.hpPercent))
+        ? Math.max(0, Math.min(1, Number(ev.hpPercent) / 100))
+        : (Number.isFinite(Number(target?.hpPercent)) ? Math.max(0, Math.min(1, Number(target.hpPercent) / 100)) : 1.0);
+      this.setGaugeValue(targetHpGaugeEl, hpPct, null);
+    }
+    if (targetDistEl && target && this.scene?.charPos) {
+      const tx = Number(target.x) || 0;
+      const ty = Number(target.y) || 0;
+      const px = Number(this.scene.charPos[0]) || 0;
+      const py = -(Number(this.scene.charPos[2]) || 0);
+      const dist = Math.hypot(tx - px, ty - py);
+      targetDistEl.textContent = `${dist.toFixed(1)}m`;
+      targetDistEl.style.color = '#d9e7ef';
+      targetDistEl.style.fontSize = '10px';
+    }
+  },
+
+  updateWorldCoords(x, y, z) {
+    if (!this._hudWidgets) return;
+    if (this._hudWidgets.timeTextEl && Number.isFinite(Number(x))) {
+      this._hudWidgets.timeTextEl.textContent = `${Math.round(x)},${Math.round(y)}`;
+      this._hudWidgets.timeTextEl.style.color = '#dde9f0';
+      this._hudWidgets.timeTextEl.style.fontSize = '10px';
+    }
+  },
+
+  appendChatMessage(ev) {
+    const log = this._hudWidgets?.chatLog;
+    if (!log || !ev?.message) return;
+    const cleanBody = String(ev.message).replace(/[\x00-\x1f\x7f\uE000-\uF8FF]/g, '').trim();
+    if (!cleanBody) return;
+    const row = document.createElement('div');
+    row.className = 'cry-ui-chat-row';
+    const prefix = ev.senderName ? `[${ev.senderName}]: ` : '';
+    row.textContent = `${prefix}${cleanBody}`;
+    log.appendChild(row);
+    while (log.children.length > 60) {
+      log.removeChild(log.firstChild);
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+
+};

@@ -17,6 +17,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readCssBundle, readJsModuleTree } from './_modular_source_helper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -73,7 +74,7 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
   // =========================================================================
   await t.test('4. Input Conflation: Eliminates pipe congestion and queue lag on orbit/touch moves', () => {
     const aionScenePath = path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js');
-    const aionScene = fs.readFileSync(aionScenePath, 'utf-8');
+    const aionScene = readJsModuleTree(aionScenePath);
 
     assert.ok(aionScene.includes('_dispatchCoalescedOrbit'), 'AionScene must define _dispatchCoalescedOrbit');
     assert.ok(aionScene.includes('requestAnimationFrame'), 'AionScene must coalesce orbit deltas with requestAnimationFrame');
@@ -84,14 +85,14 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
   // =========================================================================
   await t.test('5. Mobile Orientation: Portrait to landscape transition smoothly resumes rendering without freeze', () => {
     const appJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'app.js');
-    const appJs = fs.readFileSync(appJsPath, 'utf-8');
+    const appJs = readJsModuleTree(appJsPath);
 
     assert.ok(appJs.includes('this.scene.pauseRendering()'), 'App must pause rendering when in portrait');
     assert.ok(appJs.includes('this.scene.resumeRendering()'), 'App must resume rendering when rotating to landscape');
     assert.ok(appJs.includes('this.scene._syncCanvasResolution(true)'), 'App must resync canvas resolution upon orientation change');
 
     const aionScenePath = path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js');
-    const aionScene = fs.readFileSync(aionScenePath, 'utf-8');
+    const aionScene = readJsModuleTree(aionScenePath);
     assert.ok(aionScene.includes('this.isPaused = false;') && aionScene.includes('requestAnimationFrame(() => this._frameLoop())'), 'AionScene resumeRendering must reset isPaused and schedule frameLoop');
   });
 
@@ -107,7 +108,7 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
     assert.ok(html.includes('background-color: #000000'), 'HTML must set inline black background on html and body');
 
     const cssPath = path.join(ROOT_DIR, 'frontend', 'css', 'style.css');
-    const css = fs.readFileSync(cssPath, 'utf-8');
+    const css = readCssBundle(cssPath);
     assert.ok(css.includes('100dvh'), 'CSS must specify 100dvh for dynamic mobile viewports');
     assert.ok(css.includes('100dvw'), 'CSS must specify 100dvw for mobile viewports');
   });
@@ -135,7 +136,7 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
     assert.ok(html.includes('mobile-skills-tier2') && html.includes('btn-mobile-skill10'), 'HTML must contain sequence quickbar 6 to 10');
 
     const mobileJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'ui', 'MobileControls.js');
-    const mobileJs = fs.readFileSync(mobileJsPath, 'utf-8');
+    const mobileJs = readJsModuleTree(mobileJsPath);
     assert.ok(mobileJs.includes('_bindDragUpSkillButton'), 'MobileControls must define _bindDragUpSkillButton');
     assert.ok(mobileJs.includes('dy > 22'), 'MobileControls must trigger tier 2 on upward drag > 22px');
     assert.ok(mobileJs.includes('_toggleSkillTier2(false)'), 'MobileControls must hide tier 2 on quick tap or selection');
@@ -146,7 +147,7 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
   // =========================================================================
   await t.test('8. Viewport Touch Gestures: Double-tap jump, SW-NE attack, center vertical sit/stand', () => {
     const mobileJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'ui', 'MobileControls.js');
-    const mobileJs = fs.readFileSync(mobileJsPath, 'utf-8');
+    const mobileJs = readJsModuleTree(mobileJsPath);
 
     // Double tap -> Space
     assert.ok(mobileJs.includes('lastTapTime') && mobileJs.includes('Space'), 'MobileControls must implement double-tap jump');
@@ -165,7 +166,7 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
   // =========================================================================
   await t.test('9. Mobile Voice Commands: 5 distinct voice commands mapped to game actions', () => {
     const mobileJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'ui', 'MobileControls.js');
-    const mobileJs = fs.readFileSync(mobileJsPath, 'utf-8');
+    const mobileJs = readJsModuleTree(mobileJsPath);
 
     assert.ok(mobileJs.includes('_processVoiceCommand'), 'MobileControls must implement _processVoiceCommand');
     assert.ok(mobileJs.includes('pode\\s+atacar') || mobileJs.includes('ataca'), 'Must match attack phrases');
@@ -181,11 +182,11 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
   // =========================================================================
   await t.test('10. Mobile WebAudio Unlock: Resumes AudioContext on first touch gesture', () => {
     const mobileJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'ui', 'MobileControls.js');
-    const mobileJs = fs.readFileSync(mobileJsPath, 'utf-8');
+    const mobileJs = readJsModuleTree(mobileJsPath);
     assert.ok(mobileJs.includes('_unlockAudioOnFirstGesture'), 'MobileControls must define _unlockAudioOnFirstGesture');
 
     const appJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'app.js');
-    const appJs = fs.readFileSync(appJsPath, 'utf-8');
+    const appJs = readJsModuleTree(appJsPath);
     assert.ok(appJs.includes('unlockAudio'), 'App must register unlockAudio listener on user gesture');
   });
 
@@ -194,20 +195,20 @@ test('Multi-Session & Zelda BOTW Mobile HUD Audit Suite', async (t) => {
   // =========================================================================
   await t.test('11. Advanced Viewport Isolation: 100% gesture zone, orbit rAF coalescing, and WASM mode', () => {
     const cssPath = path.join(ROOT_DIR, 'frontend', 'css', 'style.css');
-    const css = fs.readFileSync(cssPath, 'utf-8');
+    const css = readCssBundle(cssPath);
 
     assert.ok(css.includes('.mobile-camera-zone') && css.includes('width: 100%') && css.includes('height: 100%'),
       'mobile-camera-zone must span 100% of viewport width and height to capture full gestures');
     assert.ok(css.includes('z-index: 10'), 'Joystick and action buttons must have elevated z-index 10 above camera zone');
 
     const scenePath = path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js');
-    const scene = fs.readFileSync(scenePath, 'utf-8');
+    const scene = readJsModuleTree(scenePath);
     assert.strictEqual(scene.includes('LIVE_GAME'), false, 'AionScene must NOT reference LIVE_GAME');
     assert.ok(scene.includes('WASM_CRYENGINE'), 'AionScene must support WASM_CRYENGINE mode');
     assert.ok(scene.includes('_dispatchCoalescedOrbit'), 'AionScene must define _dispatchCoalescedOrbit');
 
     const appPath = path.join(ROOT_DIR, 'frontend', 'js', 'app.js');
-    const app = fs.readFileSync(appPath, 'utf-8');
+    const app = readJsModuleTree(appPath);
     assert.ok(app.includes('resumeAudio()'), 'App must define public resumeAudio method');
     assert.ok(app.includes('this._startupCompleted'), 'App must track startup completion state');
   });

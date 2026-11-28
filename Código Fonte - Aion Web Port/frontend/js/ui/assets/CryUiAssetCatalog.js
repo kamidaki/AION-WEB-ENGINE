@@ -1,0 +1,364 @@
+// frontend/js/ui/assets/CryUiAssetCatalog.js
+// LRU caches, PAK skin/atlas indexing, DDS icon hydration, font loading, L10N string lookup & UI click SFX.
+
+import { parseRect, parseColorRgba, renderTiledNineSlice } from '../pak/PakStylePrimitives.js';
+
+export const cryUiAssetCatalogMethods = {
+  _lruGet(map, key) {
+    if (!map.has(key)) return undefined;
+    const val = map.get(key);
+    map.delete(key);
+    map.set(key, val);
+    return val;
+  },
+
+  _lruSet(map, key, val, maxSize) {
+    if (map.has(key)) {
+      map.delete(key);
+    } else if (map.size >= maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+    map.set(key, val);
+  },
+
+  async resolveIconDataUrlAsync(iconName) {
+    const clean = String(iconName || '').trim().replace(/\\/g, '/').replace(/\.dds$/i, '').toLowerCase();
+    if (!clean || typeof document === 'undefined') return null;
+    const cached = this._lruGet(this._iconDataUrls, clean);
+    if (cached !== undefined) return cached;
+
+    const candidates = [
+      `textures/ui/icons/${clean}.dds`,
+      `textures/ui/itemicon/${clean}.dds`,
+      `textures/ui/skillicon/${clean}.dds`,
+      `textures/ui/${clean}.dds`,
+      `${clean}.dds`
+    ];
+    try {
+      await this.wasm?.locateAndMountMissingPaks?.(candidates);
+    } catch { }
+    const ddsEntries = this.wasm?.listEntries?.('.dds') || [];
+    const base = `${clean.split('/').pop()}.dds`;
+    const matched = candidates.find((c) => ddsEntries.some((e) => e.replace(/\\/g, '/').toLowerCase() === c))
+      || ddsEntries.find((e) => {
+        const low = e.replace(/\\/g, '/').toLowerCase();
+        return low.endsWith(`/${base}`) || low === base;
+      })
+      || null;
+    if (!matched) {
+      this._lruSet(this._iconDataUrls, clean, null, this._maxIconDataUrls);
+      return null;
+    }
+    const cv = await this._ensureDdsTextureCanvas(matched);
+    if (!cv || typeof cv.toDataURL !== 'function') {
+      this._lruSet(this._iconDataUrls, clean, null, this._maxIconDataUrls);
+      return null;
+    }
+    const url = cv.toDataURL('image/png');
+    this._lruSet(this._iconDataUrls, clean, url, this._maxIconDataUrls);
+    return url;
+  },
+
+  tr(keyOrText) {
+    const raw = String(keyOrText || '').trim();
+    if (!raw) return '';
+    if (this.wasm?.lookupString && /^STR_[A-Z0-9_]+$/i.test(raw)) {
+      const serverNewMatch = /^STR_SERVER_(FREE|NORMAL|CROWDED|FULL|DOWN)(?:_NEW)?$/i.exec(raw);
+      if (serverNewMatch) {
+        const tier = serverNewMatch[1].toUpperCase();
+        const baseKey = `STR_SERVER_${tier}`;
+        const resolvedBase = this.wasm.lookupString(baseKey);
+        if (resolvedBase && resolvedBase !== baseKey) return resolvedBase;
+        if (tier === 'FULL') {
+          const crowded = this.wasm.lookupString('STR_SERVER_CROWDED');
+          if (crowded && crowded !== 'STR_SERVER_CROWDED') return crowded;
+        }
+        if (tier === 'NORMAL') {
+          const freeStr = this.wasm.lookupString('STR_SERVER_FREE');
+          if (freeStr && freeStr !== 'STR_SERVER_FREE') return freeStr;
+        }
+        return '';
+      }
+      const key = raw === 'STR_LOBBY_CHARACTER__TITLE' ? 'STR_LOBBY_SELECT__TITLE' : raw;
+      const resolved = this.wasm.lookupString(key);
+      if (resolved && resolved !== key) return resolved;
+    }
+    return raw;
+  },
+
+  _cleanDisplayText(txt) {
+    const clean = String(txt || '').trim();
+    if (!clean || /^STR_[A-Z0-9_]+$/i.test(clean)) return '';
+    return clean;
+  },
+
+  _collectColorTable(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.tag === 'color' && node.attrs?.desc && node.attrs?.value) {
+      const css = parseColorRgba(node.attrs.value, null, null, true);
+      if (css) this.colorTable.set(String(node.attrs.desc).trim().toLowerCase(), css);
+    }
+    if (Array.isArray(node.children)) {
+      for (const ch of node.children) this._collectColorTable(ch);
+    }
+  },
+
+  async loadSkinCatalog() {
+    if (!this.wasm?.initialized) return { skinCount: 0, presetCount: 0 };
+    const xmlEntries = this.wasm.listEntries('.xml') || [];
+
+    // 1. Parse official ui_colortable.xml if mounted
+    const colorEntry = xmlEntries.find((e) => /(?:^|\/)ui_colortable\.xml$/i.test(e));
+    if (colorEntry) {
+      const colorDec = await this.wasm.decodeXmlFromPakAsync(colorEntry);
+      if (colorDec?.ok && colorDec.tree) {
+        this._collectColorTable(colorDec.tree);
+      }
+    }
+
+    // 2. Follow official UI_Preload.xml <Preload name="..."/> load order first
+    const preloadEntry = xmlEntries.find((e) => /(?:^|\/)ui_preload\.xml$/i.test(e));
+    const preloadOrder = [];
+    if (preloadEntry) {
+      const pDec = await this.wasm.decodeXmlFromPakAsync(preloadEntry);
+      if (pDec?.ok && pDec.tree) {
+        const collectNames = (n) => {
+          if (!n || typeof n !== 'object') return;
+          if (/^preload$/i.test(n.tag || '') && n.attrs?.name) {
+            preloadOrder.push(String(n.attrs.name).trim().toLowerCase());
+          }
+          if (Array.isArray(n.children)) {
+            for (const c of n.children) collectNames(c);
+          }
+        };
+        collectNames(pDec.tree);
+      }
+    }
+
+    const preloadFiles = xmlEntries.filter((e) =>
+      /(?:^|\/)preload\/[^/]+\.xml$/i.test(e) ||
+      /(?:^|\/)(?:v3_lobby|v4_lobby|hud_s1|hud_s2|hud_s3|login|ver4|ver5|version3|version4|version5)\.xml$/i.test(e)
+    );
+    const seenFiles = new Set();
+    const ordered = [];
+
+    for (const name of preloadOrder) {
+      const matches = preloadFiles.filter((f) => {
+        const lf = f.toLowerCase();
+        return lf.endsWith(`/preload/${name}.xml`) || lf.endsWith(`/${name}.xml`) || lf === `${name}.xml`;
+      });
+      for (const m of matches) {
+        if (!seenFiles.has(m)) {
+          seenFiles.add(m);
+          ordered.push(m);
+        }
+      }
+    }
+
+    const weight = (p) => {
+      const l = p.toLowerCase();
+      if (l.includes('version3') || l.includes('v3_lobby')) return 10;
+      if (l.includes('ver4') || l.includes('version4') || l.includes('v4_lobby')) return 20;
+      if (l.includes('hud_s')) return 30;
+      if (l.includes('ver5') || l.includes('version5') || l.includes('login.xml')) return 40;
+      return 15;
+    };
+    const remaining = preloadFiles
+      .filter((f) => !seenFiles.has(f))
+      .sort((a, b) => (weight(a) - weight(b)) || a.localeCompare(b));
+    ordered.push(...remaining);
+
+    for (const file of ordered) {
+      const dec = await this.wasm.decodeXmlFromPakAsync(file);
+      if (!dec?.ok || !dec.tree) continue;
+      this._indexSkinTree(dec.tree);
+    }
+    return { skinCount: this.skins.size, presetCount: this.presets.size, colorCount: this.colorTable.size };
+  },
+
+  _indexSkinTree(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.tag === 'Skin' && node.attrs?.name) {
+      this.skins.set(node.attrs.name, { attrs: node.attrs, children: node.children || [] });
+    } else if (node.tag === 'Preset' && node.attrs?.name) {
+      const states = {};
+      const statesByMain = {};
+      for (const ch of (node.children || [])) {
+        if (ch.tag === 'SkinRef' && ch.attrs?.name) {
+          const stKey = String(ch.attrs.sub_state || ch.attrs.state || 'default').toLowerCase();
+          const mainState = String(ch.attrs.main_state ?? ch.attrs.state ?? '0');
+          statesByMain[`${mainState}:${stKey}`] = ch.attrs.name;
+          if (mainState === '0' || !(stKey in states)) {
+            states[stKey] = ch.attrs.name;
+          }
+        }
+      }
+      this.presets.set(node.attrs.name, { attrs: node.attrs, states, statesByMain });
+    }
+    if (Array.isArray(node.children)) {
+      for (const c of node.children) this._indexSkinTree(c);
+    }
+  },
+
+  async ensureAtreiaFontLoaded() {
+    if (this.fontLoaded || typeof document === 'undefined' || typeof FontFace === 'undefined') return false;
+    try {
+      const ttfEntries = this.wasm.listEntries('.ttf');
+      const target = ttfEntries.find((e) => /aionatreia\.ttf$/i.test(e)) || ttfEntries[0];
+      if (!target) return false;
+      const bytes = await this.wasm.readEntryBytesAsync(target);
+      if (!bytes || bytes.byteLength < 1024) return false;
+      const fontFace = new FontFace(this.fontFamilyName, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      await fontFace.load();
+      document.fonts.add(fontFace);
+      this.fontLoaded = true;
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async _ensureDdsTextureCanvas(texPathRaw, skipMountLookup = false) {
+    const clean = String(texPathRaw || '').trim().replace(/\\/g, '/').toLowerCase();
+    if (!clean) return null;
+    const normDds = clean.endsWith('.dds') ? clean : `${clean}.dds`;
+    const cached = this._lruGet(this.textureCanvases, normDds);
+    if (cached !== undefined) return cached;
+
+    if (!skipMountLookup) {
+      await this.wasm.locateAndMountMissingPaks?.([normDds]);
+    }
+    const tex = await this.wasm.loadDdsFromPakAsync(normDds);
+    if (!tex || !tex.rgbaData || !tex.width || !tex.height) {
+      this._lruSet(this.textureCanvases, normDds, null, this._maxTextureCanvases);
+      return null;
+    }
+
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      const stub = { width: tex.width, height: tex.height, rgbaData: tex.rgbaData };
+      this._lruSet(this.textureCanvases, normDds, stub, this._maxTextureCanvases);
+      return stub;
+    }
+
+    const cv = document.createElement('canvas');
+    cv.width = tex.width;
+    cv.height = tex.height;
+    const ctx = cv.getContext('2d');
+    const imgData = new ImageData(new Uint8ClampedArray(tex.rgbaData), tex.width, tex.height);
+    ctx.putImageData(imgData, 0, 0);
+    this._lruSet(this.textureCanvases, normDds, cv, this._maxTextureCanvases);
+    return cv;
+  },
+
+  _collectRequiredTexturesFromTree(node, texSet = new Set()) {
+    if (!node || typeof node !== 'object') return texSet;
+    const flags = String(node.attrs?.flag || '').toLowerCase();
+    if (flags.includes('not_visible')) return texSet;
+
+    const addSkinTex = (skinName) => {
+      const sk = this.skins.get(skinName);
+      if (sk?.attrs?.texture) texSet.add(sk.attrs.texture);
+    };
+    const addPresetTex = (presetName) => {
+      if (!presetName) return;
+      const pr = this.presets.get(presetName);
+      if (pr?.states) {
+        for (const skName of Object.values(pr.states)) addSkinTex(skName);
+      }
+      if (pr?.statesByMain) {
+        for (const skName of Object.values(pr.statesByMain)) addSkinTex(skName);
+      }
+      addSkinTex(presetName);
+    };
+
+    if (node.tag === 'Skin' && node.attrs?.name) {
+      addSkinTex(node.attrs.name);
+    }
+    if (node.attrs?.preset) addPresetTex(node.attrs.preset);
+    if (node.attrs?.close_preset) addPresetTex(node.attrs.close_preset);
+    if (Array.isArray(node.children)) {
+      for (const ch of node.children) this._collectRequiredTexturesFromTree(ch, texSet);
+    }
+    return texSet;
+  },
+
+  renderSkinDataUrl(skinName, targetW, targetH) {
+    if (!skinName || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const sk = this.skins.get(skinName);
+    if (!sk) return null;
+    const a = sk.attrs;
+    const w = Math.max(1, Math.round(targetW));
+    const h = Math.max(1, Math.round(targetH));
+    const cacheKey = `${skinName}:${w}x${h}`;
+    const cachedUrl = this._lruGet(this.spriteDataUrls, cacheKey);
+    if (cachedUrl !== undefined) return cachedUrl;
+
+    const texKey = String(a.texture || '').trim().replace(/\\/g, '/').toLowerCase();
+    const normDds = texKey.endsWith('.dds') ? texKey : `${texKey}.dds`;
+    const atlas = this._lruGet(this.textureCanvases, normDds);
+    if (!atlas || typeof atlas.getContext !== 'function') return null;
+
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+
+    if (a.type === 'tiled' || a.src_middle_middle || a.src_left_middle) {
+      renderTiledNineSlice(ctx, atlas, a, w, h);
+    } else if (a.src_image) {
+      const [sx, sy, sw, sh] = parseRect(a.src_image);
+      if (sw > 0 && sh > 0) {
+        ctx.drawImage(atlas, sx, sy, sw, sh, 0, 0, w, h);
+      }
+    }
+
+    const url = out.toDataURL('image/png');
+    this._lruSet(this.spriteDataUrls, cacheKey, url, this._maxSpriteDataUrls);
+    return url;
+  },
+
+  async prepareUiAssets(screenTreeOrTrees) {
+    if (this.skins.size === 0) await this.loadSkinCatalog();
+    await this.ensureAtreiaFontLoaded();
+    const trees = Array.isArray(screenTreeOrTrees) ? screenTreeOrTrees : [screenTreeOrTrees];
+    const requiredTex = new Set();
+    for (const t of trees) {
+      if (t) this._collectRequiredTexturesFromTree(t, requiredTex);
+    }
+    const coreSkins = [
+      'lobby_dialog_frame', 'lobby_button_default_up', 'v3_hud_char', 'v4_hud_char_s1',
+      'v3_dialog02', 'v4_dialog', 'v3_msgbox', 'v3_close3_up', 'v3_tab01_button_up',
+      'v4_check_uncheck', 'v3_quickbar_slot_bg', 'v3_slot_bg'
+    ];
+    for (const skName of coreSkins) {
+      const sk = this.skins.get(skName);
+      if (sk?.attrs?.texture) requiredTex.add(sk.attrs.texture);
+    }
+    const missingPaths = [];
+    for (const t of requiredTex) {
+      const clean = String(t || '').trim().replace(/\\/g, '/').toLowerCase();
+      if (!clean) continue;
+      const normDds = clean.endsWith('.dds') ? clean : `${clean}.dds`;
+      if (!this.textureCanvases.has(normDds)) missingPaths.push(normDds);
+    }
+    if (missingPaths.length > 0) {
+      await this.wasm?.locateAndMountMissingPaks?.(missingPaths);
+      await Promise.all(missingPaths.map((p) => this._ensureDdsTextureCanvas(p, true)));
+    }
+    return { texturesLoaded: requiredTex.size };
+  },
+
+
+  _playUiClickSound() {
+    try {
+      const uiSnd = this.scene?.wasmAudioCatalog?.uiClick;
+      if (uiSnd && this.wasm?.playSound2D && this.scene?.soundBridge?.ctx?.state === 'running') {
+        this.wasm.playSound2D(uiSnd, 0.72, false);
+        this.scene.soundBridge.drainWasmCommands();
+      }
+    } catch { }
+  }
+
+};

@@ -28,6 +28,7 @@ import { WebGL2Backend } from '../../Código Fonte - Aion Web Port/frontend/js/r
 import { Mat4 } from '../../Código Fonte - Aion Web Port/frontend/js/scene/Math3D.js';
 import { VisibilityCuller } from '../../Código Fonte - Aion Web Port/frontend/js/scene/VisibilityCuller.js';
 import { WorldStreamingManager } from '../../Código Fonte - Aion Web Port/frontend/js/scene/WorldStreamingManager.js';
+import { readJsModuleTree } from './_modular_source_helper.js';
 import { AionScene } from '../../Código Fonte - Aion Web Port/frontend/js/scene/AionScene.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -393,7 +394,7 @@ test('AION Classic 5.0 Architectural Reorientation — Tests A to F', async (t) 
     assert.equal(typeof WebGL2Backend.prototype.drawMeshInstanced, 'function');
     assert.equal(typeof WebGL2Backend.prototype.deleteBuffer, 'function');
 
-    const wgpuSrc = fs.readFileSync(path.join(ROOT_DIR, 'frontend/js/ral/WebGPUBackend.js'), 'utf8');
+    const wgpuSrc = readJsModuleTree(path.join(ROOT_DIR, 'frontend/js/ral/WebGPUBackend.js'));
     assert.equal(wgpuSrc.includes('MAX_DRAWS_PER_FRAME = 256'), false, 'Old 256 draw cap must be removed');
     assert.ok(wgpuSrc.includes('vs_instanced'), 'WebGPU WGSL must support GPU instancing');
 

@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { generateUUID, sha256Hex } from '../../Código Fonte - Aion Web Port/frontend/js/utils/crypto-compat.js';
 import { AionWsTcpProxy } from '../../Código Fonte - Aion Web Port/backend/AionWsTcpProxy.js';
 import server from '../../Código Fonte - Aion Web Port/backend/server.js';
+import { readCssBundle, readJsModuleTree } from './_modular_source_helper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -296,7 +297,7 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
     const cacheJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'storage', 'AssetCache.js');
 
     const html = fs.readFileSync(htmlPath, 'utf-8');
-    const css = fs.readFileSync(cssPath, 'utf-8');
+    const css = readCssBundle(cssPath);
 
     // 1. Topbar is completely eliminated
     assert.equal(html.includes('id="topbar"'), false, 'Topbar element must not exist in index.html');
@@ -333,7 +334,7 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
     assert.ok(html.includes('id="btn-diag-continue"'), 'Must have continue button for diagnostics');
 
     // 8. Browser WASM Input Capture (CWebInput + DOM listeners)
-    const sceneContent = fs.readFileSync(sceneJsPath, 'utf-8');
+    const sceneContent = readJsModuleTree(sceneJsPath);
     const cryInputSrc = fs.readFileSync(path.join(ROOT_DIR, 'engine', 'src', 'CryInputAion.cpp'), 'utf-8');
     assert.ok(cryInputSrc.includes('CWebInput'), 'CryInputAion.cpp must implement CWebInput');
     assert.ok(sceneContent.includes('keydown'), 'AionScene must attach DOM keyboard capture');

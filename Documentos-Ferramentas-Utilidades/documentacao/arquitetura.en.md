@@ -45,11 +45,13 @@ flowchart TB
 
 ---
 
-## 2. Repository Directory Boundaries
+## 2. Repository Directory Boundaries & Modular Layout
 
-- **[`Código Fonte - Aion Web Port/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/)**: Pure source tree with zero compiled runtime executables or `.wasm` outputs.
+- **[`Código Fonte - Aion Web Port/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/)**: Pure source tree with zero compiled runtime executables or `.wasm` outputs, structured across **132 domain modules** (119 JS + 13 CSS), zero files exceeding 1,000 lines, and zero circular dependencies:
+  - `backend/` (**27 JS modules**): Thin facade `server.js` backed by `runtime/` (`ServerState`, `TelemetryCollector`, `NetworkBootstrap`), `http/` (`HttpHelpers`, `SecurityMiddleware`, `StaticFileServer`), `routes/` (`AuthSessionRoutes`, `SetupConfigRoutes`, `UpdateRoutes`, `VfsByocRoutes`, `AdminRoutes`), `session/` (`QueueManager`, `AdminSessionOps`), `vfs/` (`ClientConfigParsers`, `PakDirectoryScanner`), `updater/` (`UpdateTransfer`), and core services (`ConfigManager`, `SessionManager`, `ClientVfsService`, `AionWsTcpProxy`, `SecurityShield`, `GeoIPService`, `ClientProfileDetector`, `AppDataManager`, `GitHubUpdater`, `Logger`).
+  - `frontend/` (**92 JS modules + 13 CSS modules**): Facade entrypoints delegating to domain submodules across `js/app/`, `js/ral/{shaders,webgpu,webgl2}/`, `js/wasm/` (10 domain bridges), `js/scene/{subsystems,streaming}/`, `js/net/protocol/`, `js/ui/{assets,pak,screens,hud,dialogs,mobile}/`, `css/modules/`, and `admin/{modules,styles}/`.
 - **[`Compilação Final/`](../../Compilação%20Final/)**: Standalone deployable bundle containing `Aion Web Engine.exe`, `backend/`, `frontend/` (including compiled `frontend/wasm/aion_cryengine.wasm` & `.js`), production `node_modules/`, `.env.example`, `release_manifest.json`, and `SHA256SUMS`. Runs cleanly without depending on source or utility directories.
-- **[`Documentos-Ferramentas-Utilidades/`](../../Documentos-Ferramentas-Utilidades/)**: Technical bilingual docs, visual assets/diagrams, automated tests, extraction/packaging tools, and release packaging helpers.
+- **[`Documentos-Ferramentas-Utilidades/`](../../Documentos-Ferramentas-Utilidades/)**: Technical bilingual docs, visual assets/diagrams, automated tests (including `architecture_modularity.test.js`), extraction/packaging tools, and release packaging helpers.
 
 ---
 

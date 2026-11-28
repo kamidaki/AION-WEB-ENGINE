@@ -9,12 +9,15 @@ Versão em inglês: [English version](./backends-renderizacao.en.md)
 
 ## 1. Camada de Abstração de Renderização (RAL)
 
+A camada gráfica está modularizada em [`frontend/js/ral/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/js/ral/) com fachadas `WebGPUBackend.js` e `WebGL2Backend.js`, fontes de shaders desacoplados (`shaders/WebGPUShaders.js` e `shaders/WebGL2Shaders.js`), gestão de pipelines (`webgpu/WebGPUPipelines.js`) e alocadores de recursos/VRAM (`webgpu/WebGPUResources.js` e `webgl2/WebGL2Resources.js`).
+
 | Capacidade Gráfica | Implementação WebGPU (`WebGPUBackend.js`) | Implementação WebGL 2.0 (`WebGL2Backend.js`) |
 | :--- | :--- | :--- |
+| **Projeção e Picking (`Math3D.js`)** | Matriz perspectiva NDC `[0, 1]` + `unprojectRay` polimórfico | Matriz perspectiva NDC `[-1, 1]` + `unprojectRay` polimórfico |
 | **Mipmaps BCn Nativos (`DdsDecoder.cpp`)** | `bc1`–`bc5` (`EXT` nativa WebGPU) com cadeia `0..mipCount-1` | `WEBGL_compressed_texture_s3tc` + `EXT_texture_compression_rgtc` (`ATI1`/`ATI2` `3Dc`) |
 | **Cubemaps IBL e Water** | `texture_cube<f32>` + shader `AION_Bg_Water` com Fresnel e onda | `TEXTURE_CUBE_MAP` + reflexão de ambiente metálico e água Fresnel |
 | **Layout de Vértices Estáticos** | Stride `48B` (`pos3`, `normal3`, `uv2`, `tangent snorm16x4`, `vcolor rgba8`) | Atributos equivalentes `48B` + normal mapping com reconstrução `N.z` |
-| **GPU Vertex Skinning** | Layout `64B` com paleta `mat3x4[128]` via uniform/storage offset dinâmico | Textura de paleta `RGBA32F` amostrada por índice de osso por vértice |
+| **GPU Vertex Skinning** | Layout `64B` com paleta `mat3x4[128]` via uniform/storage offset dinâmico e neutralização de `vcolor` escuro | Textura de paleta `RGBA32F` amostrada por índice de osso por vértice e neutralização de `vcolor` |
 | **Sombras (CSM)** | 2 cascatas `2048x2048` (`PCF 3x3`, snapping por texel em `ShadowCascadeHelper.js`) | Shadow sampler `2048x2048` x 2 cascatas com pass sombreado `vs_shadow_skinned_64` |
 | **Pós-Processamento HDR** | Target `rgba16float` MSAA 4x + **Dual-Kawase Bloom** + ACES Tone Mapping | Render target HDR `RGBA16F` + passes Bloom multi-nível + ACES Tone Mapping |
 | **Texto Flutuante de Combate (SCT)** | Atlas dinâmico FreeType `1024x1024` (`CryFontAion.cpp`) instanciado (`CombatTextManager.js`) | Batch instanciado sobre atlas dinâmico compartilhado em GPU |

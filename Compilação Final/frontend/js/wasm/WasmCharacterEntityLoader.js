@@ -1,0 +1,735 @@
+// frontend/js/wasm/WasmCharacterEntityLoader.js
+// Skinned PC/NPC mesh resolution, equipment attachment assembly, creation presets & voice previews.
+
+import { resolvePcCode, resolvePcCafCandidates, AnimState } from '../scene/AnimationController.js';
+import { aionColorToRgb, rgbToAionColor, decodeCustomPresetDetailHex } from './WasmAppearanceCodec.js';
+
+export const wasmCharacterEntityMethods = {
+  async resolveCharacterAttachmentsAsync({
+    code = 'lf',
+    visibleItems = [],
+    race = 0,
+    gender = 1,
+    classId = 1,
+    scale = 0.01,
+    animState = AnimState.IDLE
+  } = {}) {
+    await this.init();
+    await this.ensureClientCatalogsAsync?.();
+    const visList = Array.isArray(visibleItems) ? visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
+    const attachments = [];
+    const racePrefix = Number(race) === 1 ? 'd' : 'l';
+    const genderChar = Number(gender) === 0 ? 'm' : 'f';
+    const effectiveCode = code || `${racePrefix}${genderChar}`;
+
+    for (const vis of visList) {
+      const itemDef = this.lookupItemById?.(vis.itemId);
+      if (!itemDef) continue;
+      const eqSlot = String(itemDef.equipmentSlots || '').toLowerCase();
+      const wType = String(itemDef.weaponType || '').toLowerCase();
+      const visSlot = Number(vis.slot) || 0;
+      const rawMesh = (itemDef.meshChange && itemDef.meshChange !== '0') ? itemDef.meshChange : itemDef.mesh;
+      const cleanM = String(rawMesh || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.cgf$/i, '').toLowerCase();
+      if (!cleanM) continue;
+
+      if (eqSlot.includes('wing') || visSlot === 32768) {
+        const wingCands = [
+          cleanM.includes('/') ? `${cleanM}.cgf` : `objects/pc/wing/${effectiveCode}${cleanM}.cgf`,
+          `objects/pc/wing/${racePrefix}f${cleanM}.cgf`,
+          `objects/pc/wing/df${cleanM}.cgf`,
+          `objects/pc/wing/${cleanM}.cgf`
+        ];
+        await this.locateAndMountMissingPaks?.(wingCands);
+        const wingEntries = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
+        const matchedWing = wingCands.find((c) => wingEntries.has(c.toLowerCase()));
+        if (matchedWing) {
+          const wingMesh = await this.loadCgfFromPakAsync(matchedWing, scale);
+          if (wingMesh && wingMesh.vertexCount > 0) {
+            const mtl = wingMesh.material || {};
+            await this.locateAndMountMissingPaks?.([mtl.diffuseTex, mtl.normalTex, mtl.specularTex, mtl.emissiveTex].filter(Boolean));
+            const materialBundle = await this.loadMaterialBundleForMesh(wingMesh, null, this.listEntries('.dds'), true);
+            materialBundle.twoSided = true;
+            attachments.push({
+              kind: 'wing',
+              boneName: 'Wing_bone',
+              activeBone: 'Wing_bone',
+              sheathedBone: 'Wing_bone',
+              itemId: vis.itemId,
+              meshPath: matchedWing,
+              mesh: wingMesh,
+              materialBundle,
+              dyeColor: vis.color || 0
+            });
+          }
+        }
+        continue;
+      }
+
+      const isWeaponOrShield = Boolean(wType) || /main|sub|shield/.test(eqSlot) || visSlot === 1 || visSlot === 2;
+      if (!isWeaponOrShield) continue;
+
+      const isShield = wType.includes('shield') || cleanM.startsWith('sh_');
+      const isOffhand = visSlot === 2 || eqSlot === 'sub' || (eqSlot === 'main_or_sub' && attachments.some((a) => a.activeBone === 'Rhand_bone'));
+      const activeBone = isShield ? 'Shield_bone' : (isOffhand ? 'Lhand_bone' : 'Rhand_bone');
+      const sheathedBone = (isShield || isOffhand) ? 'Lback_bone' : 'Rback_bone';
+
+      const wpnCands = cleanM.includes('/')
+        ? [`${cleanM}.cgf`]
+        : [`objects/items/${cleanM}.cgf`, `${cleanM}.cgf`];
+      await this.locateAndMountMissingPaks?.(wpnCands);
+      const wpnEntries = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
+      const matchedWpn = wpnCands.find((c) => wpnEntries.has(c.toLowerCase()));
+      if (matchedWpn) {
+        const wpnMesh = await this.loadCgfFromPakAsync(matchedWpn, scale);
+        if (wpnMesh && wpnMesh.vertexCount > 0) {
+          const mtl = wpnMesh.material || {};
+          await this.locateAndMountMissingPaks?.([mtl.diffuseTex, mtl.normalTex, mtl.specularTex, mtl.emissiveTex].filter(Boolean));
+          const materialBundle = await this.loadMaterialBundleForMesh(wpnMesh, null, this.listEntries('.dds'), true);
+          attachments.push({
+            kind: isShield ? 'shield' : 'weapon',
+            weaponType: wType,
+            boneName: (animState === AnimState.ATTACK || animState === AnimState.RUN) ? activeBone : activeBone,
+            activeBone,
+            sheathedBone,
+            itemId: vis.itemId,
+            meshPath: matchedWpn,
+            mesh: wpnMesh,
+            materialBundle,
+            dyeColor: vis.color || 0
+          });
+        }
+      }
+    }
+    return attachments;
+  },
+
+  async loadSkinnedCharacterAsync({
+    race = 0,
+    gender = 1,
+    classId = 1,
+    visibleItems = [],
+    animState = AnimState.IDLE,
+    scale = 0.01,
+    appearance = null,
+    instanceHandle = 0,
+    useNewInstance = false,
+    useGpuSkinning = true
+  } = {}) {
+    await this.init();
+    await this.ensureClientCatalogsAsync?.();
+    const code = resolvePcCode(race, gender);
+    const meshDir = `objects/pc/${code}/mesh`;
+    const skeletonPath = `${meshDir}/${code}.cgf`;
+    const calPath = `${meshDir}/${code}.cal`;
+
+    const heightNum = Number(appearance?.height);
+    const heightMul = (Number.isFinite(heightNum) && heightNum >= 0.7 && heightNum <= 1.3) ? heightNum : 1.0;
+    const effScale = scale * heightMul;
+    const SLOT = { body: 0, head: 1, leg: 2, hand: 3, foot: 4, shoulder: 5, hair: 6, waist: 7 };
+    const skinTint = aionColorToRgb(appearance?.skinRGB);
+    const hairTint = aionColorToRgb(appearance?.hairRGB);
+    const eyeTint = aionColorToRgb(appearance?.eyeRGB);
+    const lipTint = aionColorToRgb(appearance?.lipRGB);
+    const pad3 = (n) => String(Math.max(1, Number(n) || 1)).padStart(3, '0');
+
+    const slotSpecs = [];
+    const visList = Array.isArray(visibleItems) ? visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
+    const addResolvedPart = (pathCandidate, slotIdx, dyeColor = 0) => {
+      if (!pathCandidate) return;
+      slotSpecs.push({
+        slot: slotIdx,
+        path: pathCandidate,
+        scale: effScale,
+        rootOffsetY: 0.0,
+        diffuseOverride: null,
+        tint: { skin: skinTint, hair: hairTint, eye: eyeTint, lip: lipTint, dye: aionColorToRgb(dyeColor) }
+      });
+    };
+
+    addResolvedPart(`${meshDir}/${code}${pad3(appearance?.face)}_head.cgf`, SLOT.head);
+    addResolvedPart(`${meshDir}/${code}001_head.cgf`, SLOT.head);
+    addResolvedPart(`${meshDir}/${code}${pad3(appearance?.hair)}_hair.cgf`, SLOT.hair);
+    addResolvedPart(`${meshDir}/${code}001_hair.cgf`, SLOT.hair);
+    for (const vis of visList) {
+      const itemDef = this.lookupItemById?.(vis.itemId);
+      const eqSlot = String(itemDef?.equipmentSlots || '').toLowerCase();
+      if (eqSlot && !/torso|leg|glove|foot|shoulder|waist/.test(eqSlot)) continue;
+      const meshName = (itemDef?.meshChange && itemDef.meshChange !== '0') ? itemDef.meshChange : itemDef?.mesh;
+      if (!meshName) continue;
+      const cleanM = meshName.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.cgf$/i, '').toLowerCase();
+      if (!cleanM) continue;
+      const fullPath = cleanM.includes('/')
+        ? `${cleanM}.cgf`
+        : `${meshDir}/${cleanM.startsWith(code) ? cleanM : code + cleanM}.cgf`;
+      const targetSlot = /torso|body/.test(eqSlot) ? SLOT.body
+        : /leg/.test(eqSlot) ? SLOT.leg
+          : /glove/.test(eqSlot) ? SLOT.hand
+            : /foot/.test(eqSlot) ? SLOT.foot
+              : /shoulder/.test(eqSlot) ? SLOT.shoulder
+                : SLOT.waist;
+      addResolvedPart(fullPath, targetSlot, vis.color);
+    }
+
+    const fallbackStarter = [
+      { slot: SLOT.body, paths: [`${meshDir}/${code}ch_a001_body.cgf`] },
+      { slot: SLOT.leg, paths: [`${meshDir}/${code}ch_a001a_leg.cgf`, `${meshDir}/${code}ch_a001_leg.cgf`] },
+      { slot: SLOT.hand, paths: [`${meshDir}/${code}ch_a001a_hand.cgf`, `${meshDir}/${code}ch_a001_hand.cgf`] },
+      { slot: SLOT.foot, paths: [`${meshDir}/${code}ch_a001_foot.cgf`] }
+    ];
+    for (const fb of fallbackStarter) {
+      if (!slotSpecs.some((s) => s.slot === fb.slot)) {
+        for (const p of fb.paths) {
+          addResolvedPart(p, fb.slot);
+        }
+      }
+    }
+
+    const cafCandidates = resolvePcCafCandidates(code, animState, classId);
+    const locateTargets = [
+      skeletonPath,
+      calPath,
+      ...slotSpecs.map((s) => s.path),
+      ...cafCandidates
+    ];
+    await this.locateAndMountMissingPaks?.(locateTargets);
+
+    const allEntriesSet = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
+    const dedupSlots = [];
+    const filledSlots = new Set();
+    for (const sp of slotSpecs) {
+      if (filledSlots.has(sp.slot)) continue;
+      if (allEntriesSet.has(sp.path.toLowerCase())) {
+        dedupSlots.push(sp);
+        filledSlots.add(sp.slot);
+      }
+    }
+    if (!allEntriesSet.has(skeletonPath.toLowerCase()) || dedupSlots.length === 0) {
+      return { ok: false, code, slots: [] };
+    }
+
+    const allCafSet = new Set((this.listEntries('.caf') || []).map((e) => e.toLowerCase()));
+    const matchedCaf = cafCandidates.find((c) => allCafSet.has(c.toLowerCase())) || cafCandidates[0];
+
+    const animRes = await this.initAnimationSystem({
+      skeletonPath,
+      cafPath: matchedCaf,
+      calPath,
+      slots: dedupSlots,
+      instanceHandle,
+      useNewInstance,
+      cpuSkin: !useGpuSkinning
+    });
+    if (!animRes || !animRes.slots?.length) {
+      return { ok: false, code, slots: [] };
+    }
+    const applyCharacterCutoutPolicy = (bundle, slotIdx, nameHint = '') => {
+      if (!bundle) return;
+      const curAlphaTest = Number(bundle.alphaTest) || 0;
+      const hint = `${bundle.shaderName || ''} ${nameHint || ''}`;
+      // Opaque character/armor DXT5 diffuse textures store specular/tint masks in alpha (< 0.5 on skin/cloth).
+      // Only hair slots or explicit alpha-cutout materials (eyelashes, feathers, fringes, wings) should alpha-test.
+      const isCutout = (slotIdx === SLOT.hair)
+        || curAlphaTest > 0
+        || /hair|lash|feather|fringe|wing|leaf|alpha/i.test(hint);
+      bundle.alphaTest = isCutout ? Math.max(curAlphaTest, 0.5) : 0.0;
+    };
+
+    for (const sl of animRes.slots) {
+      const spec = dedupSlots.find((s) => s.slot === sl.slot);
+      const slotHint = sl.name || spec?.path || '';
+      if (sl.materialBundle) {
+        sl.materialBundle.tint = spec?.tint || null;
+        applyCharacterCutoutPolicy(sl.materialBundle, sl.slot, slotHint);
+      }
+      if (Array.isArray(sl.submeshes)) {
+        for (const sm of sl.submeshes) {
+          if (!sm?.materialBundle) continue;
+          sm.materialBundle.tint = spec?.tint || null;
+          applyCharacterCutoutPolicy(sm.materialBundle, sl.slot, `${slotHint} ${sm.name || sm.materialName || ''}`);
+        }
+      }
+    }
+
+    const attachments = await this.resolveCharacterAttachmentsAsync({
+      code,
+      visibleItems: visList,
+      race,
+      gender,
+      classId,
+      scale,
+      animState
+    });
+
+    return {
+      ok: true,
+      code,
+      race: Number(race) || 0,
+      gender: Number(gender ?? 1),
+      classId: Number(classId) || 1,
+      animState,
+      attachments,
+      ...animRes
+    };
+  },
+
+
+  async loadCreateInfosAsync() {
+    if (this._createInfosCache) return this._createInfosCache;
+    await this.init();
+    await this.locateAndMountMissingPaks?.(['ui/CreateInfos.xml', 'CreateInfos.xml', 'data/ui/CreateInfos.xml']);
+    const xmlPath = (this.listEntries('.xml') || []).find((e) => /(?:^|\/)createinfos\.xml$/i.test(e)) || 'CreateInfos.xml';
+    const dec = await this.decodeXmlFromPakAsync(xmlPath);
+
+    const DEFAULT_HAIR = [[36, 28, 24], [85, 54, 51], [160, 120, 74], [222, 188, 126], [190, 90, 78], [130, 82, 130], [72, 114, 152], [95, 82, 112], [220, 224, 232], [255, 255, 255]];
+    const DEFAULT_SKIN = [[240, 220, 215], [248, 218, 209], [238, 198, 193], [223, 196, 180], [204, 168, 146], [182, 144, 122], [156, 118, 98], [207, 219, 234], [176, 188, 210], [140, 148, 174]];
+    const DEFAULT_EYE = [[76, 62, 52], [116, 92, 68], [68, 102, 136], [88, 138, 116], [148, 118, 64], [142, 78, 142], [178, 72, 82], [166, 130, 192], [110, 146, 198], [200, 192, 170]];
+    const DEFAULT_LIP = [[181, 105, 105], [209, 132, 132], [232, 148, 156], [184, 72, 84], [146, 56, 66], [218, 142, 120], [236, 182, 170], [158, 152, 184], [138, 112, 142], [196, 98, 126]];
+
+    const catalog = {};
+    for (const code of ['lm', 'lf', 'dm', 'df']) {
+      catalog[code] = {
+        hairCount: (code === 'lf' || code === 'df') ? 62 : 50,
+        faceCount: 31,
+        feature1Count: 7,
+        feature2Count: 14,
+        bumpCount: 5,
+        expressionCount: 7,
+        voiceCount: 4,
+        hairColors: DEFAULT_HAIR,
+        skinColors: DEFAULT_SKIN,
+        eyeColors: DEFAULT_EYE,
+        lipColors: DEFAULT_LIP
+      };
+    }
+
+    const apps = dec?.tree?.children?.[0]?.children || [];
+    for (const app of apps) {
+      const nm = String(app.children?.find((c) => c.tag === 'name')?.text || '').trim().toLowerCase();
+      const attrNode = app.children?.find((c) => c.tag === 'attr');
+      if (!nm || !attrNode) continue;
+      for (const rNode of (attrNode.children || [])) {
+        const code = String(rNode.tag || '').toLowerCase();
+        if (!catalog[code]) continue;
+        const items = rNode.children || [];
+        if (nm === 'hair') catalog[code].hairCount = Math.max(1, items.length);
+        else if (nm === 'face') catalog[code].faceCount = Math.max(1, items.length);
+        else if (nm === 'feature1') catalog[code].feature1Count = Math.max(1, items.length);
+        else if (nm === 'feature2') catalog[code].feature2Count = Math.max(1, items.length);
+        else if (nm === 'bump') catalog[code].bumpCount = Math.max(1, items.length);
+        else if (nm === 'expression') catalog[code].expressionCount = Math.max(1, items.length);
+        else if (nm === 'voice') catalog[code].voiceCount = Math.max(1, items.length);
+        else if (['hair_color', 'skin_color', 'eye_color', 'lip_color'].includes(nm)) {
+          const cols = items.map((it) => {
+            const cText = it.children?.find((c) => c.tag === 'color')?.text || '';
+            const parts = cText.split(',').map((s) => Number(s.trim()));
+            return (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite))
+              ? parts.slice(0, 3).map((v) => Math.max(0, Math.min(255, Math.round(v))))
+              : null;
+          }).filter(Boolean);
+          if (cols.length > 0) {
+            if (nm === 'hair_color') catalog[code].hairColors = cols;
+            else if (nm === 'skin_color') catalog[code].skinColors = cols;
+            else if (nm === 'eye_color') catalog[code].eyeColors = cols;
+            else if (nm === 'lip_color') catalog[code].lipColors = cols;
+          }
+        }
+      }
+    }
+    this._createInfosCache = catalog;
+    return catalog;
+  },
+
+  async listFeaturedPresetsAsync(code = 'lf') {
+    await this.init();
+    await this.locateAndMountMissingPaks?.(['custompreset/FeaturedPresets.xml', 'FeaturedPresets.xml', 'ui/FeaturedPresets.xml']);
+    const p = (this.listEntries('.xml') || []).find((e) => /(?:^|\/)featuredpresets\.xml$/i.test(e)) || 'FeaturedPresets.xml';
+    const dec = await this.decodeXmlFromPakAsync(p);
+    const raceNode = (dec?.tree?.children || []).find((c) => String(c.tag || '').toLowerCase() === String(code || 'lf').toLowerCase());
+    if (!raceNode) return [];
+    const out = [];
+    for (const item of (raceNode.children || [])) {
+      const widgetPreset = item.children?.find((c) => c.tag === 'widget_preset')?.text?.trim() || '';
+      const preset = item.children?.find((c) => c.tag === 'Preset')?.text?.trim() || '';
+      if (preset) out.push({ widgetPreset, preset });
+    }
+    return out;
+  },
+
+  async loadCustomPresetAsync(presetName = '') {
+    const clean = String(presetName || '').trim().replace(/^preset_/i, '').replace(/\.xml$/i, '');
+    if (!clean) return null;
+    await this.init();
+    const candidates = [
+      `custompreset/preset_${clean}.xml`,
+      `preset_${clean}.xml`,
+      `custompreset/preset_${clean.toLowerCase()}.xml`,
+      `preset_${clean.toLowerCase()}.xml`
+    ];
+    await this.locateAndMountMissingPaks?.(candidates);
+    const xmls = this.listEntries('.xml') || [];
+    const match = xmls.find((e) => new RegExp(`(?:^|/)preset_${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.xml$`, 'i').test(e));
+    if (!match) return null;
+    const dec = await this.decodeXmlFromPakAsync(match);
+    const cp = dec?.tree?.children?.[0];
+    if (!cp) return null;
+    const getText = (tag) => cp.children?.find((c) => c.tag === tag)?.text?.trim() || '';
+    const parseColorInt = (str, fb) => rgbToAionColor(str, fb);
+    const scaleF = Math.max(0.85, Math.min(1.15, Number(getText('scale')) || 1.0));
+    return {
+      name: getText('name') || clean,
+      face: Math.max(1, (Number(getText('face_type')) || 0) + 1),
+      hair: Math.max(1, (Number(getText('hair_type')) || 0) + 1),
+      feature1: Number(getText('feat_type1')) || 0,
+      feature2: Number(getText('feat_type2')) || 0,
+      skinRGB: parseColorInt(getText('skin_color'), 0xFFDFC4B4),
+      hairRGB: parseColorInt(getText('hair_color'), 0xFF3A2820),
+      eyeRGB: parseColorInt(getText('eye_color'), 0xFF446688),
+      lipRGB: parseColorInt(getText('lip_color'), 0xFFB56969),
+      sliders: decodeCustomPresetDetailHex(getText('detail')),
+      height: scaleF
+    };
+  },
+
+  async playVoicePreviewAsync({ race = 0, gender = 1, classId = 1, voiceIdx = 0 } = {}) {
+    await this.init();
+    const gCode = Number(gender) === 0 ? 'm' : 'f';
+    const rCode = Number(race) === 1 ? 'd' : 'l';
+    const letter = ['a', 'b', 'c', 'd'][Math.max(0, Math.min(3, Number(voiceIdx) || 0))] || 'a';
+    const clsFolder = Number(classId) === 2 || Number(classId) === 1 ? 'fighter'
+      : Number(classId) === 5 ? 'assassin'
+        : Number(classId) === 4 ? 'ranger'
+          : Number(classId) === 7 || Number(classId) === 8 ? 'mage'
+            : Number(classId) === 11 ? 'chanter'
+              : Number(classId) === 10 ? 'cleric'
+                : 'assassin';
+    const cand = `sounds/voice/login/vlogin1_${clsFolder}_${gCode}${rCode}${letter}.ogg`;
+    await this.locateAndMountMissingPaks?.([cand, 'sounds/voice/login/vlogin1_assassin_fla.ogg']);
+    const oggs = (this.listEntries('.ogg') || []).filter((e) => /vlogin/i.test(e));
+    const exact = oggs.find((e) => e.toLowerCase().endsWith(`vlogin1_${clsFolder}_${gCode}${rCode}${letter}.ogg`))
+      || oggs.find((e) => e.toLowerCase().includes(`_${gCode}${rCode}${letter}.ogg`))
+      || oggs.find((e) => e.toLowerCase().includes(`${gCode}${rCode}${letter}.ogg`))
+      || oggs[0];
+    if (!exact) return { ok: false, path: null };
+    this.playSound2D(exact, 0.85, false);
+    return { ok: true, path: exact };
+  },
+
+
+  async spawnLightweightAnimInstanceAsync({
+    skeletonPath,
+    calPath = null,
+    cafPath = null,
+    scale = 0.01
+  } = {}) {
+    if (!this.initialized || !this.module || !skeletonPath) return 0;
+    const m = this.module;
+    if (typeof m._aion_anim_create_instance !== 'function') return 0;
+    if (!(await this.ensureEntryAvailable(skeletonPath))) return 0;
+    const h = this.createAnimInstance();
+    if (!h) return 0;
+    const skelOk = this._withCStr(skeletonPath, (p) => m._aion_anim_inst_load_skeleton_from_pak(h, p));
+    if (!skelOk) {
+      this.destroyAnimInstance(h);
+      return 0;
+    }
+    if (calPath) await this.loadCalForInstance(h, calPath);
+    if (cafPath && await this.ensureEntryAvailable(cafPath)) {
+      this._withCStr(cafPath, (p) => m._aion_anim_inst_load_caf_from_pak(h, p, 0, 0.0, 1));
+    }
+    // Scale hint is stored only when slots exist; ensure palette exists via update(0, cpuSkin=0)
+    m._aion_anim_inst_update(h, 0.0, 0);
+    return h;
+  },
+
+  async resolveEntityMeshAsync(ent) {
+    if (!ent) return null;
+    await this.ensureClientCatalogsAsync();
+    if (!this._entityMeshCache) this._entityMeshCache = new Map();
+
+    const isNpc = Boolean(ent.isNpc);
+    const visItems = Array.isArray(ent.visibleItems) ? ent.visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
+    const equipSig = visItems.map((x) => `${x.slot}:${x.itemId}:${x.color || 0}`).sort().join(',');
+    const app = ent.appearance || null;
+    const appSig = app ? `${app.skinRGB || 0}_${app.hairRGB || 0}_${app.face || 0}_${app.hair || 0}` : '';
+    const cacheKey = isNpc
+      ? `npc_${ent.templateId || 0}`
+      : `pc_${ent.race || 0}_${ent.gender || 0}_${appSig}_${equipSig}`;
+    if (this._entityMeshCache.has(cacheKey)) {
+      return this._entityMeshCache.get(cacheKey);
+    }
+
+    const parts = [];
+    let isSkinned = false;
+    let instanceHandle = 0;
+    let duration = 0;
+    let bonePalette = null;
+    let animSpec = null;
+    let attachments = [];
+    const hasRealWasmAnim = Boolean(
+      this.module &&
+      typeof this.module._aion_anim_create_instance === 'function' &&
+      (this.listEntries?.('.cgf') || []).length > 0
+    );
+
+    if (isNpc && ent.templateId) {
+      const npc = this.lookupNpcById(ent.templateId);
+      if (npc && npc.dir && npc.mesh) {
+        const cleanDir = npc.dir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+        const meshLower = npc.mesh.toLowerCase();
+        const leafDir = cleanDir.split('/').pop();
+        const candidates = [
+          `objects/${cleanDir}/${meshLower}.cgf`,
+          `objects/${cleanDir}/mesh/${meshLower}.cgf`,
+          `objects/npc/${leafDir}/${meshLower}.cgf`
+        ];
+        const modelScale = 0.01 * ((Number(npc.scale) || 100) / 100.0);
+        await this.locateAndMountMissingPaks?.(candidates);
+
+        if (hasRealWasmAnim) {
+          const cgfEntries = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
+          const matchedCgf = candidates.find((c) => cgfEntries.has(c.toLowerCase()));
+          if (matchedCgf) {
+            const baseDir = matchedCgf.replace(/\/[^/]+$/, '');
+            const calCand = matchedCgf.replace(/\.cgf$/i, '.cal');
+            const cafCands = [
+              `${baseDir}/${meshLower}_nidle_001_loop.caf`,
+              `${baseDir}/${meshLower}_nidle_001.caf`,
+              `${baseDir}/${meshLower}_nidle.caf`,
+              `${baseDir}/${meshLower}_cidle_001_loop.caf`,
+              `${baseDir}/${meshLower}_cidle.caf`,
+              `${meshLower}_nidle_001_loop.caf`,
+              `${meshLower}_nidle.caf`
+            ];
+            await this.locateAndMountMissingPaks?.([calCand, ...cafCands]);
+            const animRes = await this.initAnimationSystem({
+              skeletonPath: matchedCgf,
+              calPath: calCand,
+              cafPath: cafCands[0],
+              slots: [{ slot: 0, path: matchedCgf, scale: modelScale, rootOffsetY: 0.0 }],
+              useNewInstance: true,
+              cpuSkin: false
+            });
+            if (animRes && animRes.slots?.length > 0 && animRes.boneCount > 0) {
+              isSkinned = true;
+              instanceHandle = animRes.instanceHandle;
+              duration = animRes.duration || 2.0;
+              bonePalette = animRes.bonePalette || null;
+              animSpec = {
+                skeletonPath: matchedCgf,
+                calPath: calCand,
+                cafPath: animRes.activeCaf || cafCands[0],
+                cafCandidates: cafCands,
+                scale: modelScale
+              };
+              for (const sl of animRes.slots) {
+                parts.push({
+                  mesh: {
+                    name: sl.name,
+                    vertexCount: sl.vertexCount,
+                    indexCount: sl.indexCount,
+                    vertexStride: sl.vertexStride || 64,
+                    skinned64: sl.skinned64,
+                    vertices: sl.vertices,
+                    indices: sl.indices,
+                    bounds: sl.bounds
+                  },
+                  materialBundle: sl.materialBundle,
+                  path: sl.name,
+                  slotIndex: sl.slot,
+                  isSkinned: true
+                });
+              }
+            }
+          }
+        }
+
+        if (parts.length === 0) {
+          for (const cgfPath of candidates) {
+            const m = await this.loadCgfFromPakAsync(cgfPath, modelScale);
+            if (m && m.vertices && m.indices && m.vertexCount > 0) {
+              const materialBundle = await this.loadMaterialBundleForMesh(m, null, null);
+              parts.push({ mesh: m, materialBundle, path: cgfPath });
+              break;
+            }
+          }
+        }
+      }
+    } else if (!isNpc) {
+      if (hasRealWasmAnim) {
+        const skinned = await this.loadSkinnedCharacterAsync({
+          race: ent.race ?? 0,
+          gender: ent.gender ?? 1,
+          classId: ent.classId ?? 1,
+          visibleItems: visItems,
+          animState: AnimState.IDLE,
+          scale: 0.01,
+          appearance: app,
+          useNewInstance: true,
+          useGpuSkinning: true
+        });
+        if (skinned && skinned.ok && skinned.slots?.length > 0) {
+          const code = skinned.code || resolvePcCode(ent.race ?? 0, ent.gender ?? 1);
+          isSkinned = true;
+          instanceHandle = skinned.instanceHandle;
+          duration = skinned.duration || 2.0;
+          bonePalette = skinned.bonePalette || null;
+          attachments = skinned.attachments || [];
+          animSpec = {
+            skeletonPath: `objects/pc/${code}/mesh/${code}.cgf`,
+            calPath: `objects/pc/${code}/mesh/${code}.cal`,
+            cafPath: skinned.activeCaf || '',
+            code,
+            classId: ent.classId ?? 1,
+            scale: 0.01
+          };
+          for (const sl of skinned.slots) {
+            parts.push({
+              mesh: {
+                name: sl.name,
+                vertexCount: sl.vertexCount,
+                indexCount: sl.indexCount,
+                vertexStride: sl.vertexStride || 64,
+                skinned64: sl.skinned64,
+                vertices: sl.vertices,
+                indices: sl.indices,
+                bounds: sl.bounds
+              },
+              materialBundle: sl.materialBundle,
+              submeshes: sl.submeshes || null,
+              path: sl.name,
+              slotIndex: sl.slot,
+              isSkinned: true
+            });
+          }
+        }
+      }
+
+      if (parts.length === 0) {
+        const racePrefix = Number(ent.race) === 1 ? 'd' : 'l';
+        const genderChar = Number(ent.gender) === 0 ? 'm' : 'f';
+        const code = `${racePrefix}${genderChar}`;
+        const pad3 = (n) => String(Math.max(1, Number(n) || 1)).padStart(3, '0');
+        const skinTint = aionColorToRgb(app?.skinRGB);
+        const hairTint = aionColorToRgb(app?.hairRGB);
+        const pcPartEntries = [];
+        for (const vis of visItems) {
+          const itemDef = this.lookupItemById(vis.itemId);
+          const eqSlot = String(itemDef?.equipmentSlots || '').toLowerCase();
+          if (eqSlot && !/torso|leg|glove|foot|shoulder|waist/.test(eqSlot)) continue;
+          const meshName = (itemDef?.meshChange && itemDef.meshChange !== '0')
+            ? itemDef.meshChange
+            : itemDef?.mesh;
+          if (meshName) {
+            const cleanM = meshName.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.cgf$/i, '').toLowerCase();
+            if (!cleanM) continue;
+            const p = cleanM.includes('/')
+              ? `${cleanM}.cgf`
+              : (cleanM.startsWith(code) ? `objects/pc/${code}/mesh/${cleanM}.cgf` : `objects/pc/${code}/mesh/${code}${cleanM}.cgf`);
+            pcPartEntries.push({ path: p, dyeColor: vis.color || 0 });
+          }
+        }
+        // Authentic base head/hair + verified Classic 5.0 starter body/armor set fallback when no torso/body loaded
+        const faceNum = pad3(app?.face);
+        const hairNum = pad3(app?.hair);
+        pcPartEntries.push({ path: `objects/pc/${code}/mesh/${code}${faceNum}_head.cgf`, dyeColor: 0 });
+        if (faceNum !== '001') pcPartEntries.push({ path: `objects/pc/${code}/mesh/${code}001_head.cgf`, dyeColor: 0 });
+        pcPartEntries.push({ path: `objects/pc/${code}/mesh/${code}${hairNum}_hair.cgf`, dyeColor: 0 });
+        if (hairNum !== '001') pcPartEntries.push({ path: `objects/pc/${code}/mesh/${code}001_hair.cgf`, dyeColor: 0 });
+
+        const dyeByPath = new Map();
+        const uniquePaths = [];
+        for (const entry of pcPartEntries) {
+          if (!dyeByPath.has(entry.path)) {
+            dyeByPath.set(entry.path, entry.dyeColor);
+            uniquePaths.push(entry.path);
+          }
+        }
+        await this.locateAndMountMissingPaks?.(uniquePaths);
+        const loadedMeshes = [];
+        let loadedHead = false;
+        let loadedHair = false;
+        for (const cgfPath of uniquePaths) {
+          const isHead = /_head\.cgf$/i.test(cgfPath);
+          const isHair = /_hair\.cgf$/i.test(cgfPath);
+          if ((isHead && loadedHead) || (isHair && loadedHair)) continue;
+          const m = await this.loadCgfFromPakAsync(cgfPath, 0.01);
+          if (m && m.vertices && m.indices && m.vertexCount > 0) {
+            if (isHead) loadedHead = true;
+            if (isHair) loadedHair = true;
+            loadedMeshes.push({ mesh: m, path: cgfPath, dyeColor: dyeByPath.get(cgfPath) || 0 });
+          }
+        }
+        const hasBodyMesh = loadedMeshes.some((p) => /_(?:body|torso)(?:[a-z0-9]*)?\.cgf$/i.test(p.path));
+        if (!hasBodyMesh) {
+          const starterParts = [
+            `objects/pc/${code}/mesh/${code}ch_a001_body.cgf`,
+            `objects/pc/${code}/mesh/${code}ch_a001_leg.cgf`,
+            `objects/pc/${code}/mesh/${code}ch_a001_hand.cgf`,
+            `objects/pc/${code}/mesh/${code}ch_a001_foot.cgf`,
+            `objects/pc/${code}/mesh/${code}ch_a001_shoulder.cgf`
+          ];
+          await this.locateAndMountMissingPaks?.(starterParts);
+          for (const sp of starterParts) {
+            if (loadedMeshes.some((p) => p.path === sp)) continue;
+            const m = await this.loadCgfFromPakAsync(sp, 0.01);
+            if (m && m.vertices && m.indices && m.vertexCount > 0) {
+              loadedMeshes.push({ mesh: m, path: sp, dyeColor: 0 });
+            }
+          }
+        }
+        if (loadedMeshes.length > 0) {
+          const texRefs = new Set();
+          const addTexRef = (r) => {
+            const clean = String(r || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+            if (!clean) return;
+            texRefs.add(clean);
+            if (clean.includes('/mesh/')) texRefs.add(clean.replace('/mesh/', '/texture/'));
+          };
+          for (const lm of loadedMeshes) {
+            const mtl = lm.mesh.material || {};
+            addTexRef(mtl.diffuseTex);
+            addTexRef(mtl.normalTex);
+            addTexRef(mtl.specularTex);
+            addTexRef(mtl.emissiveTex);
+          }
+          if (texRefs.size > 0) {
+            await this.locateAndMountMissingPaks?.([...texRefs]);
+          }
+          const allDds = this.listEntries('.dds');
+          for (const lm of loadedMeshes) {
+            const materialBundle = await this.loadMaterialBundleForMesh(lm.mesh, null, allDds, true);
+            materialBundle.tint = {
+              skin: skinTint,
+              hair: hairTint,
+              dye: aionColorToRgb(lm.dyeColor)
+            };
+            parts.push({ mesh: lm.mesh, materialBundle, path: lm.path });
+          }
+        }
+      }
+    }
+
+    if (parts.length === 0) {
+      this._entityMeshCache.set(cacheKey, null);
+      return null;
+    }
+
+    const result = {
+      parts,
+      mesh: parts[0].mesh,
+      materialBundle: parts[0].materialBundle,
+      path: parts[0].path,
+      cacheKey,
+      isSkinned,
+      instanceHandle,
+      primaryHandleClaimed: false,
+      duration,
+      bonePalette,
+      animSpec,
+      attachments
+    };
+    this._entityMeshCache.set(cacheKey, result);
+    return result;
+  }
+
+};

@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readCssBundle, readJsModuleTree } from './_modular_source_helper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,7 +28,7 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
     assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'backend', 'AionHostEngine.js')), false);
     assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'backend', 'SceneServer.js')), false);
     assert.strictEqual(fs.existsSync(path.join(ROOT_DIR, 'backend', 'native')), false);
-    const serverSrc = fs.readFileSync(path.join(ROOT_DIR, 'backend', 'server.js'), 'utf-8');
+    const serverSrc = readJsModuleTree(path.join(ROOT_DIR, 'backend', 'server.js'));
     assert.strictEqual(serverSrc.includes('/api/game/frame'), false);
     assert.strictEqual(serverSrc.includes('/ws/scene'), false);
   });
@@ -37,7 +38,7 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
   // =========================================================================
   await t.test('2. Fullscreen Audio: Never suspends AudioContext or dispatches host mute during fullscreen', () => {
     const appJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'app.js');
-    const appJs = fs.readFileSync(appJsPath, 'utf-8');
+    const appJs = readJsModuleTree(appJsPath);
 
     assert.ok(appJs.includes('isFullscreen()'), 'App must define an isFullscreen helper method');
     assert.ok(appJs.includes('display-mode: fullscreen'), 'isFullscreen must detect browser F11 display mode');
@@ -52,12 +53,12 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
   // =========================================================================
   await t.test('3. Focus Isolation Guard: AionScene suppresses focus drop and key release during fullscreen', () => {
     const sceneJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js');
-    const sceneJs = fs.readFileSync(sceneJsPath, 'utf-8');
+    const sceneJs = readJsModuleTree(sceneJsPath);
 
     assert.ok(sceneJs.includes('this._isFullscreenTransitioning'), 'AionScene must track _isFullscreenTransitioning');
     assert.ok(sceneJs.includes('display-mode: fullscreen'), 'AionScene must check display-mode fullscreen');
     assert.ok(sceneJs.includes('if (isFs)'), 'AionScene _handleFocusLoss must return early during fullscreen');
-    const appJs = fs.readFileSync(path.join(ROOT_DIR, 'frontend', 'js', 'app.js'), 'utf-8');
+    const appJs = readJsModuleTree(path.join(ROOT_DIR, 'frontend', 'js', 'app.js'));
     assert.ok(appJs.includes('_resetAfkTimer()'), 'app.js must reset AFK timer on user input');
   });
 
@@ -66,7 +67,7 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
   // =========================================================================
   await t.test('4. Mock Data Purge: Zero hardcoded mock world entities or streaming flags in client rendering', () => {
     const sceneJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'scene', 'AionScene.js');
-    const sceneJs = fs.readFileSync(sceneJsPath, 'utf-8');
+    const sceneJs = readJsModuleTree(sceneJsPath);
 
     // Confirm hardcoded mock entities are completely absent
     assert.ok(!sceneJs.includes('npc_pernos'), 'npc_pernos must not exist in AionScene');
@@ -95,7 +96,7 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
     assert.ok(html.includes('background-color: #000000'), 'index.html must set inline background-color #000000');
 
     const cssPath = path.join(ROOT_DIR, 'frontend', 'css', 'style.css');
-    const css = fs.readFileSync(cssPath, 'utf-8');
+    const css = readCssBundle(cssPath);
 
     assert.ok(css.includes('color-scheme: dark !important'), 'style.css must set color-scheme dark');
     assert.ok(css.includes('overscroll-behavior: none !important'), 'style.css must set overscroll-behavior none');
@@ -107,7 +108,7 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
   // =========================================================================
   await t.test('6. Mobile HUD: Fullscreen toggle button is hidden on mobile screens, touchscreens and coarse pointers', () => {
     const cssPath = path.join(ROOT_DIR, 'frontend', 'css', 'style.css');
-    const css = fs.readFileSync(cssPath, 'utf-8');
+    const css = readCssBundle(cssPath);
 
     assert.ok(css.includes('@media (max-width: 1024px), (max-height: 550px), (pointer: coarse)'),
       'style.css must query max-width 1024px, max-height 550px, and pointer coarse');
@@ -115,7 +116,7 @@ test('Fullscreen Audio, Multi-Session Live Streaming & Mobile Viewport Audit Sui
       'btn-fullscreen-toggle must have display none !important on mobile');
 
     const appJsPath = path.join(ROOT_DIR, 'frontend', 'js', 'app.js');
-    const appJs = fs.readFileSync(appJsPath, 'utf-8');
+    const appJs = readJsModuleTree(appJsPath);
     assert.ok(appJs.includes("this.btnFullscreen.style.setProperty('display', 'none', 'important')"),
       'app.js must dynamically enforce display none !important on mobile devices');
   });

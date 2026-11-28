@@ -1,0 +1,169 @@
+/* ========================================================================= */
+/* AUTHENTIC PAK-DRIVEN CRYENGINE XML DIALOGS & HUD CHROME                   */
+/* ========================================================================= */
+
+.cry-pak-quickbars-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3150;
+}
+
+.cry-pak-qb-row {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+  pointer-events: auto;
+}
+
+.cry-pak-qb-row.secondary {
+  bottom: 54px;
+}
+
+.cry-pak-qb-slot-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+}
+
+.cry-pak-qb-slot-btn,
+.cry-ui-qb-slot {
+  color: #edf2f8;
+  font-size: 10px;
+  cursor: pointer;
+  overflow: hidden;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  box-sizing: border-box;
+  background-color: transparent;
+  border: none;
+}
+
+.cry-ui-skin.cry-ui-qb-slot {
+  position: absolute;
+}
+
+.cry-ui-qb-slot.active-proc {
+  box-shadow: 0 0 10px rgba(255, 214, 92, 0.9);
+}
+
+.cry-ui-qb-slot.out-of-range .cry-ui-qb-hotkey {
+  color: #ff5b57;
+}
+
+.cry-ui-qb-hotkey {
+  position: absolute;
+  top: 1px;
+  left: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #e6f0fa;
+  text-shadow: 0 1px 2px #000;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.cry-ui-qb-label {
+  font-size: 9px;
+  line-height: 1.05;
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  z-index: 2;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+
+.cry-ui-qb-cd-sweep {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff2b2;
+  text-shadow: 0 1px 3px #000;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.cry-pak-castbar-wrap {
+  position: fixed;
+  left: 50%;
+  bottom: 184px;
+  transform: translateX(-50%);
+  width: 271px;
+  height: 36px;
+  padding: 4px 8px;
+  background: rgba(8, 13, 22, 0.85);
+  border: 1px solid rgba(176, 152, 98, 0.55);
+  display: none;
+  z-index: 3200;
+  pointer-events: none;
+}
+
+.cry-pak-castbar-fill {
+  height: 10px;
+  width: 0%;
+  background: linear-gradient(90deg, #3c8ce7, #80d8ff);
+}
+
+.cry-pak-buff-strip {
+  position: fixed;
+  top: 14px;
+  left: 320px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 280px;
+  z-index: 3120;
+  pointer-events: none;
+}
+
+.cry-pak-target-buff-strip {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 260px;
+  z-index: 3120;
+  pointer-events: none;
+}
+
+.cry-ui-buff-badge {
+  min-width: 26px;
+  padding: 2px 4px;
+  background: rgba(14, 24, 38, 0.88);
+  border: 1px solid rgba(110, 185, 235, 0.65);
+  color: #e6f4ff;
+  font-size: 9px;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.cry-pak-chain-popup {
+  position: fixed;
+  left: 50%;
+  bottom: 176px;
+  transform: translateX(-50%);
+  display: none;
+  gap: 6px;
+  padding: 4px 8px;
+  background: rgba(10, 16, 28, 0.88);
+  border: 1px solid rgba(235, 198, 108, 0.72);
+  z-index: 3250;
+  pointer-events: auto;
+}
+

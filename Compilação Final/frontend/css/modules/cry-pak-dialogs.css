@@ -1,0 +1,519 @@
+.cry-pak-dialog {
+  position: fixed;
+  box-sizing: border-box;
+  color: #e6edf4;
+  pointer-events: auto;
+  overflow: visible;
+  font-size: 12px;
+  z-index: 3300;
+}
+
+.cry-pak-dialog.transparent {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.cry-pak-dialog.cry-pak-headless-fallback {
+  background: rgba(12, 19, 31, 0.94);
+  border: 1px solid rgba(176, 152, 98, 0.62);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cry-pak-titlebar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: move;
+  user-select: none;
+  z-index: 8;
+}
+
+.cry-pak-headless-fallback .cry-pak-titlebar {
+  position: relative;
+  height: 30px;
+  padding: 0 32px 0 12px;
+  border-bottom: 1px solid rgba(176, 152, 98, 0.35);
+}
+
+.cry-pak-title-text {
+  font-weight: 600;
+  color: #dce9f5;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cry-pak-close-btn {
+  position: absolute;
+  right: 5px;
+  top: 4px;
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: none;
+  color: #e8eef4;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  z-index: 9;
+}
+
+.cry-pak-client {
+  position: absolute;
+  overflow: hidden;
+}
+
+.cry-pak-headless-body {
+  position: relative !important;
+  padding: 10px 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.cry-pak-tabbar {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.cry-pak-footer {
+  padding: 6px 12px;
+  background: rgba(7, 11, 18, 0.86);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: #dfd4b3;
+}
+
+.cry-pak-tabsheet,
+.cry-pak-tabbar-strip,
+.cry-pak-tabpage,
+.cry-pak-widget,
+.cry-pak-itemview,
+.cry-pak-3dview,
+.cry-pak-htmlview,
+.cry-pak-checkbox,
+.cry-pak-combobox,
+.cry-pak-editbox,
+.cry-pak-slider,
+.cry-pak-gauge {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.cry-pak-scrollable {
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+}
+
+.cry-pak-tabbtn {
+  padding: 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cry-pak-tabbtn.active {
+  color: #fff2c2 !important;
+  font-weight: 700;
+}
+
+.cry-pak-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.cry-pak-checkbox-box {
+  flex-shrink: 0;
+  display: inline-block;
+  border: 1px solid rgba(176, 152, 98, 0.65);
+  background: rgba(10, 18, 28, 0.85);
+}
+
+.cry-pak-checkbox-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+}
+
+.cry-pak-combobox {
+  background-color: rgba(10, 17, 27, 0.9);
+  border: 1px solid rgba(154, 178, 190, 0.35);
+  color: #edf2e6;
+  padding: 0 6px;
+  outline: none;
+  pointer-events: auto;
+}
+
+.cry-pak-combobox option {
+  background: #0c1622;
+  color: #edf2e6;
+}
+
+.cry-pak-3dview {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cry-pak-3dview-canvas {
+  position: relative !important;
+  width: 100% !important;
+  height: 100% !important;
+  inset: auto !important;
+  background: transparent !important;
+  object-fit: cover;
+  display: block;
+}
+
+.cry-pak-htmlview {
+  overflow-y: auto;
+  padding: 8px 10px;
+  pointer-events: auto;
+  color: #ebe6d5;
+  line-height: 1.48;
+}
+
+.cry-pak-itemview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+.cry-pak-cube-grid {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(36px, 1fr));
+  gap: 3px;
+  padding: 4px;
+}
+
+.cry-pak-cube-slot {
+  position: relative !important;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  min-height: 36px;
+  background: rgba(8, 14, 24, 0.72);
+  border: 1px solid rgba(116, 138, 162, 0.34);
+}
+
+.cry-pak-slot-icon {
+  position: absolute;
+  inset: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #f3e8c8;
+  text-shadow: 0 1px 2px #000;
+  background-repeat: no-repeat;
+  background-position: center;
+  pointer-events: none;
+}
+
+.cry-pak-slot-enchant {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #ffd86b;
+  text-shadow: 0 1px 2px #000;
+  z-index: 3;
+}
+
+.cry-pak-slot-count {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 2px #000;
+  z-index: 3;
+}
+
+.cry-pak-slot-action {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: rgba(14, 24, 38, 0.88);
+  border: 1px solid #e9c66c;
+  color: #fff4cf;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+  z-index: 5;
+  transition: opacity 0.12s ease;
+}
+
+.cry-pak-itemview:hover .cry-pak-slot-action,
+.cry-pak-slot-action:focus {
+  opacity: 1;
+}
+
+.cry-pak-stat-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 6px;
+}
+
+.cry-pak-stat-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  padding: 2px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cry-pak-stat-key {
+  color: #b9cde0;
+}
+
+.cry-pak-stat-val {
+  color: #f6e7b8;
+  font-weight: 600;
+}
+
+.cry-pak-list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+}
+
+.cry-pak-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  background: rgba(10, 17, 28, 0.62);
+  border-bottom: 1px solid rgba(142, 168, 194, 0.18);
+  color: #e9eef2;
+  font-size: 11px;
+}
+
+.cry-pak-list-row:hover {
+  background: rgba(24, 38, 58, 0.78);
+}
+
+.cry-pak-row-icon {
+  position: relative !important;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.cry-pak-row-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.cry-pak-row-title {
+  font-weight: 600;
+  color: #f3eedc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cry-pak-row-meta {
+  font-size: 10px;
+  color: #a9c0d6;
+}
+
+.cry-pak-row-actions,
+.cry-pak-inline-bar,
+.cry-pak-question-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cry-pak-mini-btn,
+.cry-pak-action-btn {
+  padding: 3px 8px;
+  font-size: 10px;
+  background: rgba(24, 38, 58, 0.9);
+  border: 1px solid rgba(186, 158, 96, 0.58);
+  color: #f6e7b8;
+  cursor: pointer;
+}
+
+.cry-pak-mini-btn:hover,
+.cry-pak-action-btn:hover {
+  background: rgba(42, 66, 98, 0.95);
+  border-color: #ffe388;
+}
+
+.cry-pak-prose {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  color: #f0ead6;
+  padding: 6px 8px;
+}
+
+.cry-pak-dialog-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.cry-pak-quest-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f6dc93;
+  margin-bottom: 6px;
+}
+
+.cry-pak-empty {
+  padding: 12px 8px;
+  color: #9cb3c9;
+  font-size: 11px;
+  text-align: center;
+}
+
+.cry-pak-quest-tracker {
+  color: #eee6cf;
+  font-size: 11px;
+  padding: 4px 6px;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.cry-pak-tracker-header {
+  font-weight: 700;
+  color: #f4d987;
+  text-shadow: 0 1px 2px #000;
+  margin-bottom: 4px;
+}
+
+.cry-pak-tracker-line {
+  margin-bottom: 3px;
+  text-shadow: 0 1px 2px #000;
+}
+
+.cry-pak-tracker-empty {
+  color: #a9bfd4;
+  text-shadow: 0 1px 2px #000;
+}
+
+.cry-ui-radar-canvas {
+  position: absolute !important;
+  left: 50% !important;
+  top: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translate(-50%, -50%);
+  width: 92% !important;
+  height: 92% !important;
+  border-radius: 50%;
+  background: transparent !important;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.cry-ui-worldmap-canvas,
+.cry-ui-alphamap-canvas {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  background: transparent !important;
+}
+
+.cry-pak-map-coords {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  padding: 3px 8px;
+  background: rgba(6, 11, 18, 0.78);
+  color: #f2deaa;
+  font-size: 11px;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.cry-pak-alphamap-dialog {
+  opacity: 0.92;
+}
+
+.cry-pak-legion-list {
+  width: 100%;
+  height: 100%;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.cry-pak-siege-list {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 250px;
+  bottom: 12px;
+  overflow-y: auto;
+}
+
+.webport-cutscene-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3500;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.webport-cutscene-bar {
+  height: 72px;
+  background: rgba(0, 0, 0, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 20px;
+  pointer-events: auto;
+}
+
+.webport-cutscene-subtitle {
+  margin: auto 0 24px 0;
+  text-align: center;
+  color: #fff6db;
+  font-size: 17px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+  padding: 0 48px;
+}
+
+.webport-cutscene-video {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000000;
+  z-index: 3490;
+  pointer-events: auto;
+}

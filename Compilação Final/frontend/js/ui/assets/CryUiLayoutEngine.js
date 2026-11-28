@@ -1,0 +1,613 @@
+// frontend/js/ui/assets/CryUiLayoutEngine.js
+// Responsive CryEngine XML screen/dialog layout solver, skinned backgrounds, gauges, tabpages & generic widgets.
+
+import { parseRect, parseColorRgba } from '../pak/PakStylePrimitives.js';
+
+export const cryUiLayoutEngineMethods = {
+  resolveScreenLayout(screenTree, viewportW = 1280, viewportH = 720) {
+    if (!screenTree?.children) return [];
+    const results = [];
+
+    const deco = screenTree.children.find((d) => d.attrs?.name === 'decoration_dialog');
+    if (deco) {
+      const decoFlags = String(deco.attrs?.flag || '').toLowerCase();
+      if (!decoFlags.includes('not_visible')) {
+        const [, , refW, refH] = parseRect(deco.attrs?.frame, [0, 0, 1680, 1050]);
+        const scaleW = viewportW / Math.max(1, refW);
+        const scaleBar = Math.max(0.55, Math.min(1.25, scaleW));
+        const collectDeco = (node, offsetX = 0, offsetY = 0, vAlignParent = null) => {
+          for (const ch of (node.children || [])) {
+            if (ch.tag === 'Skin') {
+              results.push({
+                kind: 'skin',
+                skin: ch.attrs?.name,
+                x: offsetX * scaleBar,
+                y: offsetY,
+                w: (node.attrs?.frame ? parseRect(node.attrs.frame)[2] : 0) * scaleBar,
+                h: (node.attrs?.frame ? parseRect(node.attrs.frame)[3] : 0) * scaleBar,
+                vAlign: vAlignParent || node.attrs?.v_pos_align || 'top'
+              });
+              continue;
+            }
+            const chFlags = String(ch.attrs?.flag || '').toLowerCase();
+            if (chFlags.includes('not_visible')) continue;
+            const [fx, fy, fw, fh] = parseRect(ch.attrs?.frame);
+            const vAlign = ch.attrs?.v_pos_align || vAlignParent || 'top';
+            let baseY = offsetY + fy * scaleBar;
+            if (vAlign === 'bottom' && ch.attrs?.v_pos_align === 'bottom') {
+              baseY = viewportH - (refH - fy) * scaleBar;
+            }
+            const childHasSkins = (ch.children || []).some((gc) => gc.tag === 'Skin');
+            if (childHasSkins) {
+              const sk = ch.children.find((gc) => gc.tag === 'Skin');
+              const xCentered = (viewportW - refW * scaleBar) * 0.5 + (offsetX + fx) * scaleBar;
+              results.push({
+                kind: 'skin',
+                skin: sk.attrs?.name,
+                x: xCentered,
+                y: baseY,
+                w: fw * scaleBar,
+                h: fh * scaleBar,
+                vAlign
+              });
+            } else {
+              collectDeco(ch, offsetX + fx, baseY, vAlign);
+            }
+          }
+        };
+        collectDeco(deco, 0, 0, 'top');
+      }
+    }
+
+    const loginDlg = screenTree.children.find((d) => d.attrs?.name === 'login_dialog');
+    if (loginDlg) {
+      const [, , refW, refH] = parseRect(loginDlg.attrs?.frame, [0, 0, 1280, 960]);
+      const scale = Math.min(viewportW / refW, viewportH / refH, 1.15);
+      const originX = (viewportW - refW * scale) * 0.5;
+      const originY = (viewportH - refH * scale) * 0.5;
+
+      const walkWidgets = (node, px = 0, py = 0) => {
+        for (const ch of (node.children || [])) {
+          if (ch.tag !== 'Widget') continue;
+          const flags = String(ch.attrs?.flag || '').toLowerCase();
+          if (flags.includes('not_visible') || (ch.attrs?.name || '') === 'prototype') continue;
+
+          const [fx, fy, fw, fh] = parseRect(ch.attrs?.frame);
+          const absX = px + fx;
+          const absY = py + fy;
+          const screenX = originX + absX * scale;
+          let screenY = originY + absY * scale;
+          if (ch.attrs?.v_pos_align === 'bottom' && node === loginDlg) {
+            const marginBottom = (refH - fy - fh) * scale;
+            screenY = viewportH - Math.max(marginBottom, 34 * scale) - fh * scale;
+          }
+
+          const skinChild = (ch.children || []).find((gc) => gc.tag === 'Skin');
+          const item = {
+            kind: ch.attrs?.type || 'static',
+            name: ch.attrs?.name || '',
+            action: ch.attrs?.action || '',
+            flags,
+            preset: ch.attrs?.preset || null,
+            skin: skinChild?.attrs?.name || null,
+            text: this.tr(ch.attrs?.text || ''),
+            textKey: ch.attrs?.text || '',
+            textColor: parseColorRgba(ch.attrs?.text_color, undefined, this.colorTable),
+            textOverColor: parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color, undefined, this.colorTable),
+            halign: ch.attrs?.halign || 'center',
+            valign: ch.attrs?.valign || 'middle',
+            fontSize: Math.max(10, Math.round(Math.abs(Number(ch.attrs?.font_size) || 13) * scale)),
+            tabstop: Number(ch.attrs?.tabstop) || 0,
+            x: screenX,
+            y: screenY,
+            w: fw * scale,
+            h: fh * scale,
+            refW: fw,
+            refH: fh,
+            rawNode: ch
+          };
+          results.push(item);
+
+          if ((ch.children || []).some((gc) => gc.tag === 'Widget')) {
+            walkWidgets(ch, absX, absY);
+          }
+        }
+      };
+      walkWidgets(loginDlg, 0, 0);
+    }
+
+    return results;
+  },
+
+
+  _resolvePresetSkin(presetName, state = 'up', mainState = '0') {
+    const pr = presetName ? this.presets.get(presetName) : null;
+    if (!pr?.states) {
+      return presetName && this.skins.has(presetName) ? presetName : null;
+    }
+    const st = String(state || 'up').toLowerCase();
+    const effMain = (st === 'checked' || st === 'selected') ? '1' : String(mainState ?? '0');
+    const effSub = (st === 'checked' || st === 'selected') ? 'up' : (st === 'push' ? 'down' : st);
+    if (pr.statesByMain) {
+      const exact = pr.statesByMain[`${effMain}:${effSub}`]
+        || pr.statesByMain[`${effMain}:frame`]
+        || pr.statesByMain[`${effMain}:slot`]
+        || pr.statesByMain[`${effMain}:gauge`]
+        || pr.statesByMain[`${effMain}:bg`];
+      if (exact) return exact;
+    }
+    return pr.states[effSub]
+      || pr.states.frame
+      || pr.states.slot
+      || pr.states.gauge
+      || pr.states.bg
+      || pr.states.default
+      || pr.states.normal
+      || pr.states.up
+      || Object.values(pr.states)[0]
+      || null;
+  },
+
+  _applyWidgetBackground(el, item) {
+    if (!el || !item) return false;
+    const w = Math.max(1, Math.round(item.refW || item.w || 64));
+    const h = Math.max(1, Math.round(item.refH || item.h || 32));
+    if (item.skin) {
+      const url = this.renderSkinDataUrl(item.skin, w, h);
+      if (url) {
+        el.style.backgroundImage = `url("${url}")`;
+        el.style.backgroundSize = '100% 100%';
+        el.style.border = 'none';
+        el.style.backgroundColor = 'transparent';
+        return true;
+      }
+    }
+    if (item.preset) {
+      const preferredState = (item.kind === 'gauge' || item.kind === 'flygauge') ? 'gauge' : 'up';
+      const skUp = this._resolvePresetSkin(item.preset, preferredState) || this._resolvePresetSkin(item.preset, 'bg');
+      const skOver = this._resolvePresetSkin(item.preset, 'over') || skUp;
+      const skDown = this._resolvePresetSkin(item.preset, 'down') || skOver;
+      const upUrl = skUp ? this.renderSkinDataUrl(skUp, w, h) : null;
+      const overUrl = skOver ? this.renderSkinDataUrl(skOver, w, h) : upUrl;
+      const downUrl = skDown ? this.renderSkinDataUrl(skDown, w, h) : overUrl;
+      if (upUrl) {
+        el.style.backgroundImage = `url("${upUrl}")`;
+        el.style.backgroundSize = '100% 100%';
+        el.style.border = 'none';
+        el.style.backgroundColor = 'transparent';
+        if (item.kind === 'button' || item.kind === 'tabbutton') {
+          el.addEventListener('mouseenter', () => { if (overUrl) el.style.backgroundImage = `url("${overUrl}")`; });
+          el.addEventListener('mouseleave', () => { if (upUrl) el.style.backgroundImage = `url("${upUrl}")`; });
+          el.addEventListener('mousedown', () => { if (downUrl) el.style.backgroundImage = `url("${downUrl}")`; });
+          el.addEventListener('mouseup', () => { if (overUrl || upUrl) el.style.backgroundImage = `url("${overUrl || upUrl}")`; });
+        }
+        return true;
+      }
+    }
+    return false;
+  },
+
+  setGaugeValue(gaugeEl, ratio, labelText = null) {
+    if (!gaugeEl) return;
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(Number(ratio)) ? Number(ratio) : 0));
+    const fill = gaugeEl.querySelector?.('.cry-ui-xml-gauge-fill') || gaugeEl;
+    fill.style.clipPath = `inset(0 ${((1 - clamped) * 100).toFixed(2)}% 0 0)`;
+    if (labelText !== null && labelText !== undefined) {
+      let lbl = gaugeEl.querySelector?.('.cry-ui-widget-text');
+      if (!lbl && typeof document !== 'undefined') {
+        lbl = document.createElement('div');
+        lbl.className = 'cry-ui-widget-text';
+        lbl.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+        lbl.style.justifyContent = 'center';
+        lbl.style.fontSize = '11px';
+        lbl.style.color = '#f4f6ee';
+        gaugeEl.appendChild(lbl);
+      }
+      if (lbl) lbl.textContent = String(labelText);
+    }
+  },
+
+  resolveDialogLayout(dialogNode, viewportW = 1280, viewportH = 720, { refScreenW = 1920, refScreenH = 1080, skipNames = null, hudDock = false, forceHAlign = null, forceVAlign = null, leftOffset = 0, topOffset = 0, bottomOffset = 0, rightOffset = 0 } = {}) {
+    if (!dialogNode) return { dialogRect: { x: 0, y: 0, w: viewportW, h: viewportH, scale: 1 }, items: [] };
+    const [dfx, dfy, dfw, dfh] = parseRect(dialogNode.attrs?.frame, [0, 0, refScreenW, refScreenH]);
+    const flagsDlg = String(dialogNode.attrs?.flag || '').toLowerCase();
+    const isFullScreen = !hudDock && (flagsDlg.includes('alwaysfittoscreen') || (dfw >= refScreenW * 0.9 && dfh >= refScreenH * 0.9));
+    let scale = 1.0;
+    let dlgX = 0, dlgY = 0, dlgW = viewportW, dlgH = viewportH;
+
+    if (isFullScreen) {
+      scale = Math.min(viewportW / Math.max(1, dfw), viewportH / Math.max(1, dfh));
+      dlgW = dfw * scale;
+      dlgH = dfh * scale;
+      dlgX = (viewportW - dlgW) * 0.5;
+      dlgY = (viewportH - dlgH) * 0.5;
+    } else if (hudDock) {
+      scale = Math.max(0.65, Math.min(viewportW / Math.max(1, refScreenW), viewportH / Math.max(1, refScreenH), 1.0));
+      dlgW = Math.max(1, Math.min(viewportW, dfw * scale));
+      dlgH = Math.max(1, dfh * scale);
+      const ha = forceHAlign || dialogNode.attrs?.h_pos_align || 'left';
+      const va = forceVAlign || dialogNode.attrs?.v_pos_align || 'top';
+      if (ha === 'right') dlgX = Math.max(0, viewportW - dlgW - (rightOffset || 6));
+      else if (ha === 'center') dlgX = Math.max(0, (viewportW - dlgW) * 0.5);
+      else dlgX = Math.max(4, Math.min(viewportW - dlgW, leftOffset || (dfx * scale)));
+
+      if (va === 'bottom') dlgY = Math.max(0, viewportH - dlgH - (bottomOffset || 4));
+      else if (va === 'middle') dlgY = Math.max(0, (viewportH - dlgH) * 0.5);
+      else dlgY = Math.max(4, Math.min(viewportH - dlgH, topOffset || (dfy * scale)));
+    } else {
+      scale = Math.max(0.65, Math.min(viewportW / Math.max(1, refScreenW), viewportH / Math.max(1, refScreenH), 1.15));
+      dlgW = Math.max(1, dfw * scale);
+      dlgH = Math.max(1, dfh * scale);
+      const ha = forceHAlign || dialogNode.attrs?.h_pos_align || 'left';
+      const va = forceVAlign || dialogNode.attrs?.v_pos_align || 'top';
+      dlgX = ha === 'right'
+        ? viewportW - Math.max(12, (refScreenW - dfx - dfw) * scale) - dlgW
+        : ha === 'center'
+          ? (viewportW - refScreenW * scale) * 0.5 + dfx * scale
+          : dfx * scale;
+      dlgY = va === 'bottom'
+        ? viewportH - Math.max(8, (refScreenH - dfy - dfh) * scale) - dlgH
+        : va === 'middle'
+          ? (viewportH - refScreenH * scale) * 0.5 + dfy * scale
+          : dfy * scale;
+    }
+
+    const items = [];
+    const dlgSkinChild = (dialogNode.children || []).find((gc) => gc.tag === 'Skin');
+    if (!flagsDlg.includes('transparent') && (dialogNode.attrs?.preset || dlgSkinChild?.attrs?.name)) {
+      items.push({
+        kind: 'dialog_bg',
+        name: dialogNode.attrs?.name || 'dialog',
+        parentName: '',
+        preset: dialogNode.attrs?.preset || null,
+        skin: dlgSkinChild?.attrs?.name || null,
+        flags: flagsDlg,
+        text: '',
+        textColor: 'rgba(240,245,236,1)',
+        textOverColor: 'rgba(255,255,255,1)',
+        halign: 'left',
+        fontSize: 13,
+        x: dlgX,
+        y: dlgY,
+        w: dlgW,
+        h: dlgH,
+        refW: dfw,
+        refH: dfh
+      });
+    }
+
+    const walk = (node, px = 0, py = 0, parentName = '', tabCtx = null) => {
+      for (const ch of (node.children || [])) {
+        if (ch.tag !== 'Widget') continue;
+        const name = ch.attrs?.name || '';
+        if (skipNames && skipNames.has(name)) continue;
+        const flags = String(ch.attrs?.flag || '').toLowerCase();
+        if (flags.includes('not_visible') || name === 'prototype') continue;
+
+        const kind = ch.attrs?.type || 'static';
+        const [fx, fy, fw, fh] = parseRect(ch.attrs?.frame);
+        if (node === dialogNode && isFullScreen && (fy >= dfh || fx >= dfw || fx + fw <= 0 || fy + fh <= 0)) {
+          continue;
+        }
+
+        let childTabCtx = tabCtx;
+        let itemTabsheet = tabCtx?.tabsheetName || null;
+        let itemTabPageIdx = tabCtx?.tabPageIndex;
+        let itemTabBtnIdx = undefined;
+
+        if (kind === 'tabsheet') {
+          childTabCtx = { tabsheetName: name || 'tabsheet', tabPageIndex: undefined, _nextPage: 0, _nextBtn: 0 };
+        } else if (kind === 'tabpage' && tabCtx?.tabsheetName) {
+          itemTabsheet = tabCtx.tabsheetName;
+          itemTabPageIdx = tabCtx._nextPage++;
+          childTabCtx = { ...tabCtx, tabPageIndex: itemTabPageIdx };
+        } else if (kind === 'tabbutton' && tabCtx?.tabsheetName) {
+          itemTabsheet = tabCtx.tabsheetName;
+          itemTabBtnIdx = tabCtx._nextBtn++;
+        }
+
+        let absX = px + fx;
+        let absY = py + fy;
+        let sx = dlgX + absX * scale;
+        let sy = dlgY + absY * scale;
+        if (node === dialogNode && isFullScreen) {
+          const ha = ch.attrs?.h_pos_align;
+          const va = ch.attrs?.v_pos_align;
+          if (ha === 'right') sx = viewportW - Math.max(8, (dfw - fx - fw) * scale) - fw * scale;
+          else if (ha === 'left') sx = Math.max(8, fx * scale);
+          if (va === 'bottom') sy = viewportH - Math.max(8, (dfh - fy - fh) * scale) - fh * scale;
+          else if (va === 'top') sy = Math.max(8, fy * scale);
+          if (ha === 'left' && va === 'bottom' && (name === 'server_left_btn' || name === 'lobby_left_btn')) {
+            sx += 108;
+          }
+          absX = (sx - dlgX) / scale;
+          absY = (sy - dlgY) / scale;
+        }
+        const rawColor = ch.attrs?.text_color;
+        const parsedColor = (rawColor === '0.0,0.0,0.0,1.0' && isFullScreen)
+          ? '#f0edd4'
+          : parseColorRgba(rawColor, undefined, this.colorTable);
+        const skinChild = (ch.children || []).find((gc) => gc.tag === 'Skin');
+        items.push({
+          kind,
+          name,
+          parentName,
+          tabsheetName: itemTabsheet,
+          tabPageIndex: itemTabPageIdx,
+          tabButtonIndex: itemTabBtnIdx,
+          action: ch.attrs?.action || '',
+          flags,
+          preset: ch.attrs?.preset || null,
+          skin: skinChild?.attrs?.name || null,
+          text: this.tr(ch.attrs?.text || ''),
+          textKey: ch.attrs?.text || '',
+          textColor: parsedColor,
+          textOverColor: parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color, undefined, this.colorTable),
+          halign: ch.attrs?.halign || 'center',
+          valign: ch.attrs?.valign || 'middle',
+          fontSize: Math.max(10, Math.round(Math.abs(Number(ch.attrs?.font_size) || 13) * scale)),
+          x: sx,
+          y: sy,
+          w: Math.max(0, fw * scale),
+          h: Math.max(0, fh * scale),
+          refW: fw,
+          refH: fh,
+          rawNode: ch
+        });
+        if ((ch.children || []).some((gc) => gc.tag === 'Widget')) {
+          walk(ch, absX, absY, name || parentName, childTabCtx);
+        }
+      }
+    };
+    walk(dialogNode, 0, 0, '', null);
+    return { dialogRect: { x: dlgX, y: dlgY, w: dlgW, h: dlgH, scale }, items };
+  },
+
+  async _ensureDialogTree(screenKey, fallbackPath) {
+    const existing = this.wasm?.uiScreens?.[screenKey]?.tree;
+    if (existing) return existing;
+    if (!this.wasm?.decodeXmlFromPakAsync || !fallbackPath) return null;
+    await this.wasm.locateAndMountMissingPaks?.([fallbackPath]);
+    const dec = await this.wasm.decodeXmlFromPakAsync(fallbackPath);
+    if (dec?.ok && dec.tree) {
+      if (!this.wasm.uiScreens) this.wasm.uiScreens = {};
+      this.wasm.uiScreens[screenKey] = { path: fallbackPath, rootTag: dec.rootTag, nodeCount: dec.nodeCount, tree: dec.tree };
+      return dec.tree;
+    }
+    return null;
+  },
+
+  activateTabPage(container, tabsheetName, pageIndex) {
+    if (!container || !tabsheetName) return;
+    const idxStr = String(pageIndex);
+    const children = container.children || [];
+    for (let i = 0; i < children.length; i++) {
+      const el = children[i];
+      if (!el?.dataset) continue;
+      if (el.dataset.tabSheet === tabsheetName && el.dataset.tabPageIndex !== undefined) {
+        el.style.display = el.dataset.tabPageIndex === idxStr ? '' : 'none';
+      }
+      if (el.dataset.tabSheetTarget === tabsheetName && el.dataset.tabButtonIndex !== undefined) {
+        el.classList?.toggle?.('active', el.dataset.tabButtonIndex === idxStr);
+      }
+    }
+  },
+
+  _mountResolvedDialogItems(container, items, { onButtonClick = null, onWidgetCreated = null } = {}) {
+    const fontStack = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    const createdByName = new Map();
+    const listByName = new Map();
+    const register = (item, el) => {
+      if (item.tabsheetName) el.dataset.tabSheet = item.tabsheetName;
+      if (Number.isInteger(item.tabPageIndex)) {
+        el.dataset.tabPageIndex = String(item.tabPageIndex);
+        if (item.tabPageIndex > 0) el.style.display = 'none';
+      }
+      if (Number.isInteger(item.tabButtonIndex)) {
+        el.dataset.tabButtonIndex = String(item.tabButtonIndex);
+        el.dataset.tabSheetTarget = item.tabsheetName || '';
+        if (item.tabButtonIndex === 0) el.classList?.add?.('active');
+      }
+      if (item.name) {
+        if (!createdByName.has(item.name)) createdByName.set(item.name, el);
+        if (!listByName.has(item.name)) listByName.set(item.name, []);
+        listByName.get(item.name).push(el);
+      }
+      if (typeof onWidgetCreated === 'function') onWidgetCreated(item, el);
+    };
+
+    for (const item of items) {
+      if (item.w <= 0 || item.h <= 0) continue;
+      if (item.kind === 'container' && !item.skin && !item.preset
+        && item.name !== 'htmlview_class_detail' && item.name !== 'class_desc'
+        && item.name !== 'main_grid' && item.name !== 'server_grid' && item.name !== 'char_list') continue;
+
+      if (item.kind === 'button' || item.kind === 'tabbutton') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = item.kind === 'tabbutton' ? 'cry-ui-button cry-ui-xml-tabbtn' : 'cry-ui-button cry-ui-xml-btn';
+        if (item.name) btn.id = `cry-ui-${item.name}`;
+        btn.dataset.xmlWidget = item.name || '';
+        btn.dataset.xmlKind = item.kind;
+        if (item.parentName) btn.dataset.xmlParent = item.parentName;
+        btn.textContent = this._cleanDisplayText(item.text);
+        btn.style.left = `${Math.round(item.x)}px`;
+        btn.style.top = `${Math.round(item.y)}px`;
+        btn.style.width = `${Math.round(item.w)}px`;
+        btn.style.height = `${Math.round(item.h)}px`;
+        btn.style.color = item.textColor;
+        btn.style.fontSize = `${item.fontSize}px`;
+        btn.style.fontFamily = fontStack;
+        if (item.valign === 'bottom') btn.style.alignItems = 'flex-end';
+        else if (item.valign === 'top') btn.style.alignItems = 'flex-start';
+        this._applyWidgetBackground(btn, item);
+        btn.addEventListener('mouseenter', () => { btn.style.color = item.textOverColor; });
+        btn.addEventListener('mouseleave', () => { btn.style.color = item.textColor; });
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this._playUiClickSound();
+          if (item.kind === 'tabbutton' && item.tabsheetName && Number.isInteger(item.tabButtonIndex)) {
+            this.activateTabPage(container, item.tabsheetName, item.tabButtonIndex);
+          }
+          if (typeof onButtonClick === 'function') onButtonClick(item, btn, e);
+        });
+        container.appendChild(btn);
+        register(item, btn);
+        continue;
+      }
+
+      if (item.kind === 'editbox' || item.kind === 'edit') {
+        const input = document.createElement('input');
+        input.type = item.flags.includes('password') ? 'password' : 'text';
+        input.className = 'cry-ui-editbox';
+        if (item.name) input.id = `cry-ui-${item.name}`;
+        input.dataset.xmlWidget = item.name || '';
+        input.dataset.xmlKind = item.kind;
+        const maxLen = Number(item.rawNode?.attrs?.max_length);
+        if (Number.isInteger(maxLen) && maxLen > 0) input.maxLength = maxLen;
+        input.style.left = `${Math.round(item.x)}px`;
+        input.style.top = `${Math.round(item.y)}px`;
+        input.style.width = `${Math.round(item.w)}px`;
+        input.style.height = `${Math.round(item.h)}px`;
+        input.style.zIndex = '2';
+        input.style.color = item.textColor || '#f4f0dc';
+        input.style.fontSize = `${item.fontSize}px`;
+        input.style.fontFamily = fontStack;
+        this._applyWidgetBackground(input, item);
+        container.appendChild(input);
+        register(item, input);
+        continue;
+      }
+
+      if (item.kind === 'slide') {
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.className = 'cry-ui-xml-slider';
+        if (item.name) slider.id = `cry-ui-${item.name}`;
+        slider.dataset.xmlWidget = item.name || '';
+        slider.dataset.xmlKind = 'slide';
+        if (item.name === 'height_ruler') {
+          slider.min = '85';
+          slider.max = '115';
+          slider.step = '1';
+          slider.value = '100';
+        } else {
+          slider.min = '-100';
+          slider.max = '100';
+          slider.step = '1';
+          slider.value = '0';
+        }
+        slider.style.left = `${Math.round(item.x)}px`;
+        slider.style.top = `${Math.round(item.y)}px`;
+        slider.style.width = `${Math.round(item.w)}px`;
+        slider.style.height = `${Math.max(14, Math.round(item.h))}px`;
+        slider.style.zIndex = '4';
+        container.appendChild(slider);
+        register(item, slider);
+        continue;
+      }
+
+      if (item.kind === 'gauge' || item.kind === 'flygauge') {
+        const wrap = document.createElement('div');
+        wrap.className = 'cry-ui-skin cry-ui-xml-gauge';
+        if (item.name) wrap.id = `cry-ui-${item.name}`;
+        wrap.dataset.xmlWidget = item.name || '';
+        wrap.dataset.xmlKind = item.kind;
+        if (item.parentName) wrap.dataset.xmlParent = item.parentName;
+        wrap.style.left = `${Math.round(item.x)}px`;
+        wrap.style.top = `${Math.round(item.y)}px`;
+        wrap.style.width = `${Math.round(item.w)}px`;
+        wrap.style.height = `${Math.round(item.h)}px`;
+
+        const fill = document.createElement('div');
+        fill.className = 'cry-ui-xml-gauge-fill';
+        this._applyWidgetBackground(fill, item);
+        wrap.appendChild(fill);
+        if (item.text) {
+          this.setGaugeValue(wrap, 1, item.text);
+        }
+        container.appendChild(wrap);
+        register(item, wrap);
+        continue;
+      }
+
+      if (item.kind === 'checkbox') {
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'cry-ui-xml-checkbox';
+        if (item.name) cb.id = `cry-ui-${item.name}`;
+        cb.dataset.xmlWidget = item.name || '';
+        cb.dataset.xmlKind = item.kind;
+        cb.style.left = `${Math.round(item.x)}px`;
+        cb.style.top = `${Math.round(item.y)}px`;
+        cb.style.width = `${Math.round(item.w)}px`;
+        cb.style.height = `${Math.round(item.h)}px`;
+        container.appendChild(cb);
+        register(item, cb);
+        continue;
+      }
+
+      const div = document.createElement('div');
+      div.className = item.kind === 'dialog_bg' ? 'cry-ui-skin cry-ui-dialog-bg' : `cry-ui-skin cry-ui-kind-${item.kind}`;
+      if (item.name) div.id = `cry-ui-${item.name}`;
+      div.dataset.xmlWidget = item.name || '';
+      div.dataset.xmlKind = item.kind;
+      if (item.parentName) div.dataset.xmlParent = item.parentName;
+      div.style.left = `${Math.round(item.x)}px`;
+      div.style.top = `${Math.round(item.y)}px`;
+      div.style.width = `${Math.round(item.w)}px`;
+      div.style.height = `${Math.round(item.h)}px`;
+      if (item.kind === 'grid' || item.kind === 'listbox' || item.kind === 'combobox' || item.kind === 'itemview' || item.kind === 'staticex' || item.flags.includes('active')) {
+        div.style.pointerEvents = 'auto';
+      }
+      this._applyWidgetBackground(div, item);
+      const cleanLabel = this._cleanDisplayText(item.text);
+      if (cleanLabel && item.kind !== 'grid') {
+        const lbl = document.createElement('div');
+        lbl.className = 'cry-ui-widget-text';
+        lbl.textContent = cleanLabel;
+        lbl.style.color = item.textColor;
+        lbl.style.fontSize = `${item.fontSize}px`;
+        lbl.style.fontFamily = fontStack;
+        lbl.style.justifyContent = item.halign === 'right' ? 'flex-end' : item.halign === 'left' ? 'flex-start' : 'center';
+        div.appendChild(lbl);
+      }
+      container.appendChild(div);
+      register(item, div);
+    }
+    createdByName._allByName = listByName;
+    return createdByName;
+  },
+
+  _makeSkinnedButton(id, text, w = 132, h = 28, onClick = null) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    if (id) btn.id = id;
+    btn.className = 'cry-ui-panel-btn';
+    btn.textContent = text;
+    btn.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    const upSkin = this._resolvePresetSkin('v4_button', 'up') || 'lobby_button_default_up';
+    const overSkin = this._resolvePresetSkin('v4_button', 'over') || 'lobby_button_default_over';
+    const downSkin = this._resolvePresetSkin('v4_button', 'down') || 'lobby_button_default_down';
+    const upUrl = this.renderSkinDataUrl(upSkin, w, h);
+    const overUrl = this.renderSkinDataUrl(overSkin, w, h) || upUrl;
+    const downUrl = this.renderSkinDataUrl(downSkin, w, h) || overUrl;
+    if (upUrl) {
+      btn.style.backgroundImage = `url("${upUrl}")`;
+      btn.style.backgroundSize = '100% 100%';
+      btn.style.border = 'none';
+      btn.style.backgroundColor = 'transparent';
+    }
+    btn.addEventListener('mouseenter', () => { if (overUrl) btn.style.backgroundImage = `url("${overUrl}")`; });
+    btn.addEventListener('mouseleave', () => { if (upUrl) btn.style.backgroundImage = `url("${upUrl}")`; });
+    btn.addEventListener('mousedown', () => { if (downUrl) btn.style.backgroundImage = `url("${downUrl}")`; });
+    btn.addEventListener('mouseup', () => { if (overUrl || upUrl) btn.style.backgroundImage = `url("${overUrl || upUrl}")`; });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._playUiClickSound();
+      if (typeof onClick === 'function') onClick(e);
+    });
+    return btn;
+  }
+
+};

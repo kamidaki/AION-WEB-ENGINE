@@ -44,7 +44,7 @@ flowchart LR
 
 ## 2. Implemented & Verified Subsystems vs Non-Goals
 
-- **Implemented & Verified:** C++20 WebAssembly core (`-O3 -flto -msimd128`, `2GB` heap limit, `374` exports), WebGPU/WebGL2 RAL (native BCn mipmaps, CSM shadows, HDR MSAA 4x + Bloom, 64B GPU skinning, GPU glyph atlas, terrain decals, VRAM LRU), CryPhysics (`99.97%` LOC `PE_LIVING`/`GEOM_TRIMESH`/OBBs/holes `.h32`), full Classic 5.0 lobby/HUD/windows/XSS-free `0x81` HTML dialogs, `CryMovieAion`, `MusicSystem` ADPCM audio, Authoritative Host VFS Range 206, `/sw.js` + OPFS cache, Login/Game/Chat `:10241` proxy, and unified Desktop Launcher (`Aion Web Engine.exe`).
+- **Implemented & Verified:** C++20 WebAssembly core (`-O3 -flto -msimd128`, `2GB` heap limit, `374` exports), modular WebGPU/WebGL2 RAL (`js/ral/{shaders,webgpu,webgl2}/`, native BCn mipmaps, NDC `[0,1]`/`[-1,1]` depth parity, neutralized skinned `vcolor`, CSM shadows, HDR MSAA 4x + Bloom, 64B GPU skinning, GPU glyph atlas, terrain decals, VRAM LRU), CryPhysics (`99.97%` LOC `PE_LIVING`/`GEOM_TRIMESH`/OBBs/holes `.h32`), full Classic 5.0 PAK-authentic lobby/HUD/14 in-world hotkeys/windows (`CryPakDialogChrome` 9-slice + XSS-free `0x81` HTML dialogs), `CryMovieAion`, `MusicSystem` ADPCM audio, Authoritative Host VFS Range 206, `/sw.js` + OPFS cache, Login/Game/Chat `:10241` proxy, modular admin dashboard (`/admin`), and unified Desktop Launcher (`Aion Web Engine.exe`).
 - **Ongoing Expansion:** Auxiliary non-core GameServer opcodes beyond the `93 SM_*` / `58 CM_*` core gameplay domains remain gracefully ignored.
 - **Explicitly Unsupported:** Remote game streaming (`AionHostEngine`, `SceneServer`, `aion_bridge.exe`) and legacy WebGL 1 (`WebGL1Backend.js`) are permanently removed.
 
@@ -52,7 +52,7 @@ flowchart LR
 
 ## 3. Repository Layout
 
-- **`Código Fonte - Aion Web Port/`:** Pure source code (`backend/`, `frontend/`, `engine/`, `launcher/`, `cloudflare/`, `build and publish.bat`, `package.json`) with zero compiled outputs mixed inside.
+- **`Código Fonte - Aion Web Port/`:** Pure modular source code (`132` domain modules across `backend/` [27 JS across `runtime/`, `http/`, `routes/`, `session/`, `vfs/`, `updater/`] and `frontend/` [92 JS + 13 CSS across `js/app/`, `js/ral/`, `js/wasm/`, `js/scene/`, `js/net/protocol/`, `js/ui/`, `css/modules/`, `admin/{modules,styles}/`], plus `engine/`, `launcher/`, `cloudflare/`, `build and publish.bat`, `package.json`) with zero monoliths > 1,000 lines, zero circular dependencies, and zero compiled outputs mixed inside.
 - **`Compilação Final/`:** Standalone production bundle containing `Aion Web Engine.exe`, `backend/`, `frontend/` (with compiled `wasm/aion_cryengine.wasm` & `.js`), `node_modules/` (`--omit=dev`), `release_manifest.json`, `SHA256SUMS`, and `.env.example`.
 - **`Documentos-Ferramentas-Utilidades/`:** Bilingual technical docs ([`indice.en.md`](../indice.en.md)), visual diagrams ([`diagramas/`](../../diagramas/)), automated tests ([`testes/`](../../testes/)), utilities ([`ferramentas/`](../../ferramentas/)), release scripts ([`scripts/`](../../scripts/)), and build reports ([`relatorios/`](../../relatorios/)).
 - **Root Metadata:** `.env` (gitignored), `.env.example`, `.gitignore`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `LICENSE`, `README.md`, `SECURITY.md`, `SUPPORT.md`.
