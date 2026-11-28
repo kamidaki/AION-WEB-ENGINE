@@ -29,11 +29,15 @@ Versão em inglês: [English version](Documentos-Ferramentas-Utilidades/document
 
 *INTERFACE GRÁFICA DO GERENCIADOR E MONITOR (Só algumas):**
 
-<img width="1313" height="802" alt="image" src="https://github.com/user-attachments/assets/7e2f0b12-700e-48f6-8359-f9bff2f90757" />
-<img width="1308" height="802" alt="image" src="https://github.com/user-attachments/assets/e8a41a5b-2213-43d1-af41-af4be21ce672" />
-<img width="1308" height="807" alt="image" src="https://github.com/user-attachments/assets/4e40f151-dcae-4c6f-a867-adee10d1b712" />
-<img width="1311" height="806" alt="image" src="https://github.com/user-attachments/assets/e4f33f69-b05e-4616-82c9-3bc00f1b6880" />
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/7e2f0b12-700e-48f6-8359-f9bff2f90757" width="49%" />
+  <img src="https://github.com/user-attachments/assets/e8a41a5b-2213-43d1-af41-af4be21ce672" width="49%" />
+</p>
 
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/4e40f151-dcae-4c6f-a867-adee10d1b712" width="49%" />
+  <img src="https://github.com/user-attachments/assets/e4f33f69-b05e-4616-82c9-3bc00f1b6880" width="49%" />
+</p>
 
 ## 1. Identificação e Propósito do Projeto
 
