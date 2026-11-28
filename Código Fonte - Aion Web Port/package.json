@@ -17,6 +17,6 @@
     "test:webport": "node --test \"../Documentos-Ferramentas-Utilidades/testes/webport_requirements.test.js\""
   },
   "dependencies": {
-    "ws": "^8.22.1"
+    "ws": "^8.23.0"
   }
 }
