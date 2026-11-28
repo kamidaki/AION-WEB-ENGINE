@@ -6,11 +6,11 @@ Versão em inglês: [English version](./desenvolvimento-testes.en.md)
 
 ## 1. Estrutura de Testes Automatizados
 
-As suítes residem em [`Documentos-Ferramentas-Utilidades/testes/`](../testes/) usando o runner nativo `node --test --test-concurrency=1` (`246` casos) e `cargo test` (`14` casos).
+As suítes residem em [`Documentos-Ferramentas-Utilidades/testes/`](../testes/) usando o runner nativo `node --test --test-concurrency=1` (`247` casos) e `cargo test` (`14` casos).
 
 ### Guardas Arquiteturais e de Fidelidade Permanentes
 
-- [`architecture_modularity.test.js`](../testes/architecture_modularity.test.js) + [`_modular_source_helper.js`](../testes/_modular_source_helper.js): garantem automaticamente `0` imports JS / `@import` CSS quebrados, `0` dependências circulares, `0` arquivos acima de `1.000` linhas em `backend/` e `frontend/`, `0` emojis nos `132` módulos e `100%` dos exports públicos das fachadas preservados.
+- [`architecture_modularity.test.js`](../testes/architecture_modularity.test.js) + [`_modular_source_helper.js`](../testes/_modular_source_helper.js): garantem automaticamente `0` imports JS / `@import` CSS quebrados, `0` dependências circulares, `0` arquivos soltos na raiz de `engine/src/`, `0` arquivos acima de `1.000` linhas em `backend/`, `frontend/` e `engine/`, `0` emojis e `100%` dos exports públicos das fachadas preservados.
 - [`webgpu_and_pak_ui_fidelity.test.js`](../testes/webgpu_and_pak_ui_fidelity.test.js): valida paridade de projeção NDC WebGPU/WebGL2, neutralização de `vcolor` em skinning, prioridade de clips de lobby, chrome autêntico de diálogos PAK (`CryPakDialogChrome`) e abertura das `14` hotkeys in-world.
 
 ### Comandos Oficiais de Verificação

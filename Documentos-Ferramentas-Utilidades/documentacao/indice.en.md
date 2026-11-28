@@ -9,7 +9,7 @@ English version: [Portuguese version](./indice.md)
 
 ---
 
-## 1. Official 4 Macro-Phases & Current State (Release 1.2.7)
+## 1. Official 4 Macro-Phases & Current State (Release 1.2.8)
 
 | Macro-Phase | Definition | Current Status | Related Documentation |
 | :---: | :--- | :---: | :--- |

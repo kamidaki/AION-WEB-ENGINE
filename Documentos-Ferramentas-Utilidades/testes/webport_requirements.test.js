@@ -335,7 +335,7 @@ test('WebPort Architectural Improvements & Feature Verification Suite', async (t
 
     // 8. Browser WASM Input Capture (CWebInput + DOM listeners)
     const sceneContent = readJsModuleTree(sceneJsPath);
-    const cryInputSrc = fs.readFileSync(path.join(ROOT_DIR, 'engine', 'src', 'CryInputAion.cpp'), 'utf-8');
+    const cryInputSrc = fs.readFileSync(path.join(ROOT_DIR, 'engine', 'src', 'media', 'CryInputAion.cpp'), 'utf-8');
     assert.ok(cryInputSrc.includes('CWebInput'), 'CryInputAion.cpp must implement CWebInput');
     assert.ok(sceneContent.includes('keydown'), 'AionScene must attach DOM keyboard capture');
 

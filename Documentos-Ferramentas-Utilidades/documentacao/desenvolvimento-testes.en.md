@@ -6,9 +6,9 @@ English version: [Portuguese version](./desenvolvimento-testes.md)
 
 ## 1. Automated Verification Commands
 
-All automated JS/WASM test suites live in [`Documentos-Ferramentas-Utilidades/testes/`](../testes/) (`246` Node/WASM tests + `14` Rust launcher tests), including permanent architectural and rendering fidelity guards:
+All automated JS/WASM test suites live in [`Documentos-Ferramentas-Utilidades/testes/`](../testes/) (`247` Node/WASM tests + `14` Rust launcher tests), including permanent architectural and rendering fidelity guards:
 
-- [`architecture_modularity.test.js`](../testes/architecture_modularity.test.js) + [`_modular_source_helper.js`](../testes/_modular_source_helper.js): enforce zero broken JS/CSS imports, zero circular dependencies, zero files > 1,000 lines across `backend/` and `frontend/`, zero emojis across all `132` modules, and 100% preserved public facade exports.
+- [`architecture_modularity.test.js`](../testes/architecture_modularity.test.js) + [`_modular_source_helper.js`](../testes/_modular_source_helper.js): enforce zero broken JS/CSS imports, zero circular dependencies, zero loose root files in `engine/src/`, zero files > 1,000 lines across `backend/`, `frontend/`, and `engine/`, zero emojis, and 100% preserved public facade exports.
 - [`webgpu_and_pak_ui_fidelity.test.js`](../testes/webgpu_and_pak_ui_fidelity.test.js): verifies WebGPU `[0,1]` vs WebGL2 `[-1,1]` projection parity, skinned `vcolor` neutralization, authentic PAK 9-slice dialog chrome, and all `14` in-world hotkeys.
 
 ```powershell

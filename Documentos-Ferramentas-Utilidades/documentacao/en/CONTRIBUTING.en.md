@@ -36,8 +36,8 @@ sequenceDiagram
 
 ## 2. Core Contribution Checks
 
-- **Architectural Modularity:** Zero files above `1,000` lines and zero circular dependencies in `backend/` and `frontend/`, enforced continuously by [`architecture_modularity.test.js`](../../testes/architecture_modularity.test.js).
-- **Full Test Verification:** Functional changes must achieve 100% pass rates across [`Documentos-Ferramentas-Utilidades/testes/`](../../testes/) (`npm --prefix "Código Fonte - Aion Web Port" test` — 246 cases) and `cargo test --manifest-path "Código Fonte - Aion Web Port\launcher\Cargo.toml"` (14 cases).
+- **Architectural Modularity:** Zero loose root files in `engine/src/`, zero files above `1,000` lines, and zero circular dependencies across `backend/`, `frontend/`, and `engine/`, enforced continuously by [`architecture_modularity.test.js`](../../testes/architecture_modularity.test.js).
+- **Full Test Verification:** Functional changes must achieve 100% pass rates across [`Documentos-Ferramentas-Utilidades/testes/`](../../testes/) (`npm --prefix "Código Fonte - Aion Web Port" test` — 247 cases) and `cargo test --manifest-path "Código Fonte - Aion Web Port\launcher\Cargo.toml"` (14 cases).
 - **Source vs Compiled Isolation:** Keep compiled binaries out of `Código Fonte - Aion Web Port/` and keep dev sources/tools out of `Compilação Final/`.
 - **Zero Hardcoded Paths, Secrets, Emojis, or ASCII Art:** Verified automatically via `ConfigManager.runAutomatedAudit()` and PR tests.
 - **Standalone Build Verification:** Validate production packaging with `cmd /c "Código Fonte - Aion Web Port\build and publish.bat"`.

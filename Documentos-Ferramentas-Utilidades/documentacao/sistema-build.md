@@ -17,7 +17,7 @@ flowchart TD
     S4 --> S5["5. Validar Sintaxe Backend/Frontend + Executar Suítes<br/>(npm test + cargo test)"]
     S5 -->|"Qualquer Falha Aborta"| ERR["Interrupção Segura<br/>(Compilação Final preservada)"]
     S5 -->|"100% Aprovado"| S6["6. Montar Publicação Standalone em Compilação Final/<br/>(backend/, frontend/ completo com js/wasm/ + wasm/, Aion Web Engine.exe, npm ci --omit=dev)"]
-    S6 --> S7["7. Validar Grafo ESM Frontend + Gerar SHA256SUMS, release_manifest.json e ZIP v1.2.7<br/>+ Relatório Técnico em Documentos-Ferramentas-Utilidades/relatorios/"]
+    S6 --> S7["7. Validar Grafo ESM Frontend + Gerar SHA256SUMS, release_manifest.json e ZIP v1.2.8<br/>+ Relatório Técnico em Documentos-Ferramentas-Utilidades/relatorios/"]
 ```
 
 ---
@@ -25,14 +25,14 @@ flowchart TD
 ## 2. Sub-builds Técnicos Verificados
 
 ### 2.1 Engine C++20 em WebAssembly (`Código Fonte - Aion Web Port/engine/`)
-- **Sistema:** `CMake` + `Ninja` via toolchain Emscripten (`emcmake cmake` / `em++`), acionado por [`engine/build_wasm.bat`](../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/build_wasm.bat).
+- **Sistema Modular:** `CMake` + `Ninja` via toolchain Emscripten (`emcmake cmake` / `em++`), acionado por [`engine/build_wasm.bat`](../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/build_wasm.bat), com [`CMakeLists.txt`](../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/CMakeLists.txt) orquestrando `5` módulos em `engine/cmake/` (`StageCryCommon`, `StageCryPhysics`, `StageCryAnimation`, `StageThirdPartyWasm`, `EngineSources`) sobre `56` módulos C/C++ em `engine/src/{core,graphics,animation,physics,data,media,net,exports}/`.
 - **Flags de Produção:** `-O3 -flto -msimd128`, `INITIAL_MEMORY=64MB`, `ALLOW_MEMORY_GROWTH=1`, `MAXIMUM_MEMORY=2GB` (`2147483648`), ambiente `-sENVIRONMENT=web,worker,node`.
 - **Exports:** Controlados explicitamente pelo arquivo de resposta [`exported_functions.json`](../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/exported_functions.json) (`374` símbolos C exportados em `@exported_functions.json`).
 - **Destino de Saída:** Variável `AION_WASM_OUTPUT_DIR` direcionando `aion_cryengine.wasm` e `aion_cryengine.js` diretamente para [`Compilação Final/frontend/wasm/`](../../Compilação%20Final/frontend/wasm/), mantendo [`Código Fonte - Aion Web Port/frontend/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/) livre de binários compilados.
 
 ### 2.2 Launcher Desktop em Rust (`Código Fonte - Aion Web Port/launcher/`)
-- **Manifesto:** [`launcher/Cargo.toml`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/Cargo.toml) (`name = "aion_web_engine"`, `version = "1.2.7"`).
-- **Recursos Embutidos:** [`build.rs`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/build.rs) e [`resource.rc`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/resource.rc) aplicam o ícone original [`app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) e os metadados PE Win32 (`CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `ProductVersion = "1.2.7.0"`, `FileVersion = "1.2.7.0"`), enquanto `src/main.rs` incorpora via `include_bytes!` os ícones de interface, logotipo e backdrop para operação independente em [`Compilação Final/`](../../Compilação%20Final/).
+- **Manifesto:** [`launcher/Cargo.toml`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/Cargo.toml) (`name = "aion_web_engine"`, `version = "1.2.8"`).
+- **Recursos Embutidos:** [`build.rs`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/build.rs) e [`resource.rc`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/resource.rc) aplicam o ícone original [`app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) e os metadados PE Win32 (`CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `ProductVersion = "1.2.8.0"`, `FileVersion = "1.2.8.0"`), enquanto `src/main.rs` incorpora via `include_bytes!` os ícones de interface, logotipo e backdrop para operação independente em [`Compilação Final/`](../../Compilação%20Final/).
 - **Saída Publicada:** `Compilação Final/Aion Web Engine.exe` (sem artefatos legados removidos como `aion_bridge.exe`).
 
 ### 2.3 Backend Node.js, Frontend Web e Gate de Integridade ESM
@@ -40,7 +40,7 @@ flowchart TD
 - **Validação Sintática Integral (Etapa 3):** Percorre todos os `119` arquivos `.js` de `backend/` e `frontend/` (incluindo os `11` módulos de `frontend/js/wasm/`), ignorando exclusivamente `node_modules/` e os binários compilados em `frontend/wasm/`.
 - **Frontend (`frontend/`) & Exclusão Qualificada no Staging:** O `robocopy` utiliza `/XD "%SRC_ROOT%\frontend\wasm"` (caminho absoluto qualificado para excluir exclusivamente os binários pré-existentes da pasta raiz `frontend/wasm/` e preservar integralmente todos os módulos em `frontend/js/wasm/`).
 - **Gate Automático de Grafo ESM (Etapa 7):** Antes de promover `.staging-build` para `Compilação Final/`, o script verifica a presença obrigatória de `frontend/js/wasm/CryEngineWasmClient.js` e percorre recursivamente todo o grafo `import` / `export` a partir de `frontend/js/app.js` e `frontend/admin/admin.js` (`91` módulos validados), abortando a publicação em caso de qualquer módulo ausente.
-- **Resiliência de Bootstrap & Service Worker:** `frontend/index.html` e `js/app.js` contam com tratamento de `document.readyState` e watchdog de erro em `#loading-status-text`; [`sw.js`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/sw.js) versiona o cache em `aion-web-engine-static-v1.2.7`.
+- **Resiliência de Bootstrap & Service Worker:** `frontend/index.html` e `js/app.js` contam com tratamento de `document.readyState` e watchdog de erro em `#loading-status-text`; [`sw.js`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/sw.js) versiona o cache em `aion-web-engine-static-v1.2.8`.
 
 ---
 

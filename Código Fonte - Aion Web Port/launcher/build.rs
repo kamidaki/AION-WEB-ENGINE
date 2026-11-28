@@ -6,8 +6,8 @@ fn main() {
         res.set("FileDescription", "AION WEB ENGINE — Desktop Control Center & Runtime Server");
         res.set("ProductName", "AION WEB ENGINE");
         res.set("LegalCopyright", "Copyright (C) 2026 Lost Academy Group");
-        res.set("ProductVersion", "1.2.7.0");
-        res.set("FileVersion", "1.2.7.0");
+        res.set("ProductVersion", "1.2.8.0");
+        res.set("FileVersion", "1.2.8.0");
         let _ = res.compile();
     }
 }

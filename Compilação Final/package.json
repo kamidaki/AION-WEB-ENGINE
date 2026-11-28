@@ -1,6 +1,6 @@
 {
   "name": "aion-web-engine",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "AION WEB ENGINE — Browser-Native WebAssembly & WebGPU Port (Lost Academy Group)",
   "main": "backend/server.js",
   "type": "module",

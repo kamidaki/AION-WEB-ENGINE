@@ -30,8 +30,9 @@ SystemOptionGraphics.cfg
 cc.ini
 Pub.key
 
-# EXCEPTION: The authorized clean-room custom UI distribution package and web runtime JS modules:
+# EXCEPTION: The authorized clean-room custom UI distribution package and web/engine source modules:
 !Documentos-Ferramentas-Utilidades/ferramentas/customizacao-ui/z_UI_WebPort.pak
+!Código Fonte - Aion Web Port/engine/src/data/
 !Código Fonte - Aion Web Port/frontend/js/ui/
 !Código Fonte - Aion Web Port/frontend/js/ral/shaders/
 !Compilação Final/frontend/js/ui/

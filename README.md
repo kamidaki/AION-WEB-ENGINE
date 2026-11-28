@@ -41,7 +41,7 @@ Versão em inglês: [English version](Documentos-Ferramentas-Utilidades/document
 
 ## 1. Identificação e Propósito do Projeto
 
-O **AION WEB PORT — AION WEB ENGINE** (Release atual **`1.2.7`**, mantido pelo **Lost Academy Group** em [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE)) é uma engenharia de portabilidade completa da arquitetura cliente **CryEngine 1 / Aion Classic 5.0** para navegadores modernos, acompanhada de um **Host Web Port Autoritativo** em Node.js e um **Controlador Desktop** nativo em Rust (`Aion Web Engine.exe`).
+O **AION WEB PORT — AION WEB ENGINE** (Release atual **`1.2.8`**, mantido pelo **Lost Academy Group** em [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE)) é uma engenharia de portabilidade completa da arquitetura cliente **CryEngine 1 / Aion Classic 5.0** para navegadores modernos, acompanhada de um **Host Web Port Autoritativo** em Node.js e um **Controlador Desktop** nativo em Rust (`Aion Web Engine.exe`).
 
 Enquanto o **Host Web Port** mantém somente leitura os pacotes `.pak` originais e gerencia sessões isoladas, fila FIFO, GeoIP, proteção WAF e proxy binário TCP/WebSocket, cada jogador remoto acessa exclusivamente uma URL padrão em navegador compatível com **WebGPU** ou **WebGL 2.0** — sem instalar clientes desktop ou baixar pacotes manuais.
 
@@ -67,10 +67,10 @@ A tabela abaixo diferencia explicitamente o que está operacional, o que possui 
 
 A raiz do repositório é mantida estritamente limpa, isolando código-fonte puro, publicação standalone pronta para execução e materiais auxiliares:
 
-- **`Código Fonte - Aion Web Port/`** — Código-fonte exclusivo de desenvolvimento (zero binários finais compilados misturados, arquitetura modular com 132 arquivos entre backend e frontend, zero monolitos > 1.000 linhas e zero ciclos):
+- **`Código Fonte - Aion Web Port/`** — Código-fonte exclusivo de desenvolvimento (zero binários finais compilados misturados, arquitetura modular em backend, frontend e engine C++20/WASM, zero monolitos > 1.000 linhas e zero ciclos):
   - `backend/` — Gateway modular HTTP/WebSocket organizado em fachada (`server.js`), `runtime/` (`ServerState`, `TelemetryCollector`, `NetworkBootstrap`), `http/` (`HttpHelpers`, `SecurityMiddleware`, `StaticFileServer`), `routes/` (`AuthSessionRoutes`, `SetupConfigRoutes`, `UpdateRoutes`, `VfsByocRoutes`, `AdminRoutes`), `session/` (`QueueManager`, `AdminSessionOps`), `vfs/` (`ClientConfigParsers`, `PakDirectoryScanner`), `updater/` (`UpdateTransfer`) e serviços centrais (`SessionManager.js`, `ClientVfsService.js`, `AionWsTcpProxy.js`, `SecurityShield.js`, `GeoIPService.js`, `ConfigManager.js`, `ClientProfileDetector.js`, `AppDataManager.js`, `Logger.js`, `GitHubUpdater.js`).
   - `frontend/` — Aplicação web modular ES6 (`index.html`, `sw.js`, `admin/{modules,styles}/`, `css/modules/`, `assets/`, `js/app.js` + `js/app/`, `js/ral/{shaders,webgpu,webgl2}/`, `js/scene/{subsystems,streaming}/`, `js/wasm/`, `js/net/protocol/`, `js/ui/{assets,pak,screens,hud,dialogs,mobile}/`, `js/audio/`, `js/storage/`, `js/config/`, `js/profiles/`, `js/security/`, `js/utils/`).
-  - `engine/` — Código-fonte C/C++ Emscripten (`CMakeLists.txt`, `build_wasm.bat`, `exported_functions.json`, `pal/`, `src/`).
+  - `engine/` — Núcleo C/C++ Emscripten modularizado (`CMakeLists.txt`, `cmake/` [5 módulos], `build_wasm.bat`, `exported_functions.json`, `pal/` e `56` módulos em `src/{core,graphics,animation,physics,data,media,net,exports}/`).
   - `launcher/` — Aplicativo Desktop em Rust (`Cargo.toml`, `build.rs`, `resource.rc`, `app_icon.ico`, `src/main.rs`).
   - `cloudflare/` — Edge Worker (`worker.js`), configuração (`cloudflared.yml`) e utilitário de túnel.
   - `build and publish.bat` — Pipeline oficial automatizado de compilação, teste e publicação em `Compilação Final/`.
@@ -123,10 +123,10 @@ sequenceDiagram
 
 ---
 
-## 6. Identidade Visual Unificada (Release `1.2.7`)
+## 6. Identidade Visual Unificada (Release `1.2.8`)
 
 - **Marca e Executáveis Unificados:** O emblema oficial original e o conjunto de ícones/favicons (`logo-512x512.png`, `app_icon.ico`, `16px`–`256px`) são preservados integralmente e aplicados em [`Compilação Final/Aion Web Engine.exe`](Compilação%20Final/), tray icon, cabeçalho da janela Desktop (`AION WEB ENGINE / LOST ACADEMY GROUP`), favicons raiz e sub-rotas (`frontend/favicon.ico`, `assets/icons/*`) e cabeçalho do painel `/admin`.
-- **Metadados PE Win32:** `CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `FileDescription = "AION WEB ENGINE — Desktop Control Center & Runtime Server"`, `ProductVersion = "1.2.7.0"` e `FileVersion = "1.2.7.0"`.
+- **Metadados PE Win32:** `CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `FileDescription = "AION WEB ENGINE — Desktop Control Center & Runtime Server"`, `ProductVersion = "1.2.8.0"` e `FileVersion = "1.2.8.0"`.
 - **Padrão Gráfico Clean:** Dark Obsidian Glassmorphism (`#06090e` / `#0c121a` / `#162230` / `#00e5ff`), zero emojis Unicode e zero arte ASCII em todo o repositório.
 
 ---

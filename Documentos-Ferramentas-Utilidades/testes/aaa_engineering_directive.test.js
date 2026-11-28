@@ -595,7 +595,7 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     assert.equal(serverSrc.includes('/api/game/frame'), false, 'server.js must not serve /api/game/frame');
 
     // 7d. Verify CryInputAion.cpp implements browser CWebInput
-    const cryInputSrc = fs.readFileSync(path.join(ROOT_DIR, 'engine', 'src', 'CryInputAion.cpp'), 'utf-8');
+    const cryInputSrc = fs.readFileSync(path.join(ROOT_DIR, 'engine', 'src', 'media', 'CryInputAion.cpp'), 'utf-8');
     assert.ok(cryInputSrc.includes('CWebInput'), 'CryInputAion.cpp must define CWebInput');
 
     // 7e. Verify public/index.html and public/js/app.js wire live telemetry HUD & zero artificial touchpad delay

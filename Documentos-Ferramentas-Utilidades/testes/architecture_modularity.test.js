@@ -144,4 +144,31 @@ test('Architectural Modularity & Clean Dependency Graph Guard', async (t) => {
       assert.ok(uiMod[sym] !== undefined, `CryUiRenderer.js must preserve export "${sym}"`);
     }
   });
+
+  await t.test('5. Engine C++20/CMake modularity: zero loose root src files, zero >1,000-line units, zero emojis', () => {
+    const engineRoot = path.join(ROOT_DIR, 'engine');
+    const engineSrcRoot = path.join(engineRoot, 'src');
+    const looseRootSrc = fs.readdirSync(engineSrcRoot, { withFileTypes: true })
+      .filter(e => e.isFile())
+      .map(e => e.name);
+    assert.deepEqual(looseRootSrc, [], `Loose files in engine/src/ root: ${looseRootSrc.join(', ')}`);
+
+    const engineFiles = [
+      path.join(engineRoot, 'CMakeLists.txt'),
+      ...walkFiles(path.join(engineRoot, 'cmake'), ['.cmake']),
+      ...walkFiles(engineSrcRoot, ['.h', '.hpp', '.c', '.cpp'])
+    ];
+    const oversizedEngine = [];
+    const emojiRe = /[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
+    const emojiViolations = [];
+    for (const f of engineFiles) {
+      const text = fs.readFileSync(f, 'utf-8');
+      const lines = text.split(/\r?\n/).length;
+      if (lines > 1000) oversizedEngine.push(`${path.relative(ROOT_DIR, f)} (${lines} lines)`);
+      const m = emojiRe.exec(text);
+      if (m) emojiViolations.push(`${path.relative(ROOT_DIR, f)}: ${m[0]}`);
+    }
+    assert.deepEqual(oversizedEngine, [], `Monolithic engine files >1000 lines remain: ${oversizedEngine.join(', ')}`);
+    assert.deepEqual(emojiViolations, [], `Emojis found in engine sources: ${emojiViolations.join(', ')}`);
+  });
 });

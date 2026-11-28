@@ -17,7 +17,7 @@ const reportIdx = args.indexOf('--write-report');
 const reportPath = reportIdx !== -1 ? args[reportIdx + 1] : null;
 
 const pkg = JSON.parse(fs.readFileSync(path.join(SRC_ROOT, 'package.json'), 'utf-8'));
-const VERSION = pkg.version || '1.2.7';
+const VERSION = pkg.version || '1.2.8';
 
 function sha256File(filePath) {
   const hash = crypto.createHash('sha256');

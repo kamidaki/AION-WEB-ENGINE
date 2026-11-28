@@ -34,7 +34,7 @@ const BF_P_INIT = Uint32Array.from([
 // Wait: AionNetAion.cpp has the exact 4x256 S-boxes verbatim — reading them directly from engine-wasm/src/AionNetAion.cpp
 // guarantees bit-exact test reference without hardcoding 1024 hex numbers twice!
 function loadAionBlowfishSboxesFromSource() {
-  const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'Código Fonte - Aion Web Port', 'engine', 'src', 'AionNetAion.cpp'), 'utf8');
+  const src = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'Código Fonte - Aion Web Port', 'engine', 'src', 'net', 'AionNetCrypto.cpp'), 'utf8');
   const start = src.indexOf('BF_SBOX_INIT[4][256]');
   const end = src.indexOf('};', start + src.slice(start).indexOf('BF_SBOX_INIT') + 20);
   // Find matching end after 4th sub-brace

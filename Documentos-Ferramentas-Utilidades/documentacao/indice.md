@@ -9,7 +9,7 @@ Versão em inglês: [English version](./indice.en.md)
 
 ---
 
-## 1. As 4 Macro-Fases Oficiais e Estado Atual (Release 1.2.7)
+## 1. As 4 Macro-Fases Oficiais e Estado Atual (Release 1.2.8)
 
 | Macro-Fase | Definição | Estado Atual | Documentação Associada |
 | :---: | :--- | :---: | :--- |

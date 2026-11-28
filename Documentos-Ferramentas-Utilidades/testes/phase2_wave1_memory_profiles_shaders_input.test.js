@@ -345,9 +345,10 @@ test('Phase 2 Wave 1: 2 GB WASM Memory, Profiles, Shaders & Zero-Reflow Input', 
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
     const filesToCheck = [
       'Código Fonte - Aion Web Port/engine/CMakeLists.txt',
-      'Código Fonte - Aion Web Port/engine/src/WebSystemPal.h',
-      'Código Fonte - Aion Web Port/engine/src/WebSystemPal.cpp',
-      'Código Fonte - Aion Web Port/engine/src/CryWasmExports.cpp',
+      'Código Fonte - Aion Web Port/engine/src/core/WebSystemPal.h',
+      'Código Fonte - Aion Web Port/engine/src/core/WebSystemPal.cpp',
+      'Código Fonte - Aion Web Port/engine/src/core/WebPakVfs.cpp',
+      'Código Fonte - Aion Web Port/engine/src/exports/WasmExportsCoreVfs.cpp',
       'Código Fonte - Aion Web Port/backend/ClientVfsService.js',
       'Código Fonte - Aion Web Port/backend/server.js',
       'Código Fonte - Aion Web Port/frontend/js/wasm/CryEngineWasmClient.js',
