@@ -11,9 +11,9 @@ Versão em inglês: [English version](./processo-release.en.md)
 
 ---
 
-## 2. Etapas de Empacotamento e Publicação (`1.2.5`)
+## 2. Etapas de Empacotamento e Publicação (`1.2.6`)
 
-1. Sincronizar versão (`1.2.5`) em `Código Fonte - Aion Web Port/package.json`, `launcher/Cargo.toml`, `launcher/build.rs` (`1.2.5.0`) e `launcher/resource.rc` (`1,2,5,0`).
-2. Executar `cmd /c "Código Fonte - Aion Web Port\build and publish.bat"` para validar testes (`npm test` + `cargo test`), compilar WASM + Rust, popular `Compilação Final/` de forma independente e gerar `Documentos-Ferramentas-Utilidades/pacotes/AION-WEB-ENGINE-v1.2.5-windows-x64.zip`, `Aion.Web.Port.exe`, `release_manifest.json` e `SHA256SUMS`.
+1. Sincronizar versão (`1.2.6`) em `Código Fonte - Aion Web Port/package.json`, `launcher/Cargo.toml`, `launcher/build.rs` (`1.2.6.0`) e `launcher/resource.rc` (`1,2,6,0`).
+2. Executar `cmd /c "Código Fonte - Aion Web Port\build and publish.bat"` para validar testes (`npm test` + `cargo test`), compilar WASM + Rust, popular `Compilação Final/` de forma independente e gerar `Documentos-Ferramentas-Utilidades/pacotes/AION-WEB-ENGINE-v1.2.6-windows-x64.zip`, `Aion.Web.Engine.exe`, `release_manifest.json` e `SHA256SUMS`.
 3. Publicar commit em `main`, criar/enviar tags e executar [`Documentos-Ferramentas-Utilidades/scripts/publish_release.js`](../scripts/publish_release.js) (ou workflow GitHub Actions em push da tag `webport-v*`).
 4. Jamais incluir `.env`, arquivos proprietários de cliente ou binários legados removidos (`aion_bridge.exe`) nos assets do release.

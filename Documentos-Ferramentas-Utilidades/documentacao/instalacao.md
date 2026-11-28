@@ -6,7 +6,7 @@ Versão em inglês: [English version](./instalacao.en.md)
 
 ## 1. Requisitos do Host
 
-- **Sistema Operacional:** Windows x64 (para o Launcher Desktop Rust `Aion Web Port.exe`) ou Linux/Windows com Node.js v20+ para execução direta de `backend/server.js`.
+- **Sistema Operacional:** Windows x64 (para o Launcher Desktop Rust `Aion Web Engine.exe`) ou Linux/Windows com Node.js v20+ para execução direta de `backend/server.js`.
 - **Emulador Aion Classic 5.0:** Acesso TCP aos serviços Login (`2106`), Game (`7777` / `7778`) e Chat (`10241`).
 - **Arquivos de Cliente no Host:** Instalação local válida do cliente Aion referenciada exclusivamente no arquivo `.env` em `AION_CLIENT_PATH` (jamais comitada no Git).
 
@@ -16,8 +16,8 @@ Versão em inglês: [English version](./instalacao.en.md)
 
 A pasta [`Compilação Final/`](../../Compilação%20Final/) é autossuficiente e não depende de diretórios de desenvolvimento ou ferramentas de compilação:
 
-1. Copie `.env.example` para `.env` na raiz ou ao lado de `Compilação Final/Aion Web Port.exe` e preencha `AION_CLIENT_PATH`, `AION_SERVER_IP` e segredos aleatórios (`AION_ADMIN_SECRET`, `AION_SESSION_SECRET`).
-2. **Via Launcher Desktop:** Execute `Compilação Final\Aion Web Port.exe` para controlar servidor Node, limites Job Object, métricas, atualização e túnel Cloudflare.
+1. Copie `.env.example` para `.env` na raiz ou ao lado de `Compilação Final/Aion Web Engine.exe` e preencha `AION_CLIENT_PATH`, `AION_SERVER_IP` e segredos aleatórios (`AION_ADMIN_SECRET`, `AION_SESSION_SECRET`).
+2. **Via Launcher Desktop:** Execute `Compilação Final\Aion Web Engine.exe` para controlar servidor Node, limites Job Object, métricas, atualização e túnel Cloudflare.
 3. **Via CLI / Serviço Node.js:**
    ```powershell
    cd "Compilação Final"

@@ -17,7 +17,7 @@ const reportIdx = args.indexOf('--write-report');
 const reportPath = reportIdx !== -1 ? args[reportIdx + 1] : null;
 
 const pkg = JSON.parse(fs.readFileSync(path.join(SRC_ROOT, 'package.json'), 'utf-8'));
-const VERSION = pkg.version || '1.2.5';
+const VERSION = pkg.version || '1.2.6';
 
 function sha256File(filePath) {
   const hash = crypto.createHash('sha256');
@@ -33,15 +33,15 @@ if (!fs.existsSync(PKG_DIR)) {
 }
 
 if (!skipCargo) {
-  console.log(`[RELEASE BUILDER] Compiling Rust launcher binary (aion_web_port) for v${VERSION}...`);
+  console.log(`[RELEASE BUILDER] Compiling Rust launcher binary (aion_web_engine) for v${VERSION}...`);
   execSync(`cargo build --release --manifest-path "${path.join(SRC_ROOT, 'launcher', 'Cargo.toml')}"`, {
     stdio: 'inherit'
   });
-  const launcherBin = path.join(SRC_ROOT, 'launcher', 'target', 'release', 'aion_web_port.exe');
-  fs.copyFileSync(launcherBin, path.join(FINAL_DIR, 'Aion Web Port.exe'));
+  const launcherBin = path.join(SRC_ROOT, 'launcher', 'target', 'release', 'aion_web_engine.exe');
+  fs.copyFileSync(launcherBin, path.join(FINAL_DIR, 'Aion Web Engine.exe'));
 }
 
-const finalExe = path.join(FINAL_DIR, 'Aion Web Port.exe');
+const finalExe = path.join(FINAL_DIR, 'Aion Web Engine.exe');
 if (!fs.existsSync(finalExe)) {
   throw new Error(`Executable missing in Compilação Final: ${finalExe}`);
 }
@@ -51,8 +51,8 @@ if (!fs.existsSync(finalWasm) || !fs.existsSync(finalWasmJs)) {
   throw new Error('WASM binary missing in Compilação Final/frontend/wasm');
 }
 
-fs.copyFileSync(finalExe, path.join(PKG_DIR, 'Aion Web Port.exe'));
-fs.copyFileSync(finalExe, path.join(PKG_DIR, 'Aion.Web.Port.exe'));
+fs.copyFileSync(finalExe, path.join(PKG_DIR, 'Aion Web Engine.exe'));
+fs.copyFileSync(finalExe, path.join(PKG_DIR, 'Aion.Web.Engine.exe'));
 
 const zipName = `AION-WEB-ENGINE-v${VERSION}-windows-x64.zip`;
 const zipPath = path.join(PKG_DIR, zipName);
@@ -61,7 +61,7 @@ if (fs.existsSync(zipPath)) {
 }
 
 const archiveEntries = [
-  'Aion Web Port.exe',
+  'Aion Web Engine.exe',
   '.env.example',
   '.htaccess',
   'LICENSE',
@@ -84,7 +84,7 @@ const wasmJsHash = sha256File(finalWasmJs);
 const zipHash = sha256File(zipPath);
 
 console.log('[RELEASE BUILDER] Hashes computed:');
-console.log('  Aion Web Port.exe:   ', launcherHash);
+console.log('  Aion Web Engine.exe: ', launcherHash);
 console.log('  aion_cryengine.wasm: ', wasmHash);
 console.log('  aion_cryengine.js:   ', wasmJsHash);
 console.log('  zip:                 ', zipHash);
@@ -97,8 +97,8 @@ const manifest = {
   channel: 'stable',
   minUpdaterVersion: '1.0.0',
   files: {
-    'Aion Web Port.exe': launcherHash,
-    'Aion.Web.Port.exe': launcherHash,
+    'Aion Web Engine.exe': launcherHash,
+    'Aion.Web.Engine.exe': launcherHash,
     'frontend/wasm/aion_cryengine.wasm': wasmHash,
     'frontend/wasm/aion_cryengine.js': wasmJsHash,
     [zipName]: zipHash
@@ -114,8 +114,8 @@ fs.writeFileSync(path.join(FINAL_DIR, 'release_manifest.json'), manifestJson, 'u
 fs.writeFileSync(path.join(PKG_DIR, 'release_manifest.json'), manifestJson, 'utf-8');
 
 const shaSums = [
-  `${launcherHash} *Aion Web Port.exe`,
-  `${launcherHash} *Aion.Web.Port.exe`,
+  `${launcherHash} *Aion Web Engine.exe`,
+  `${launcherHash} *Aion.Web.Engine.exe`,
   `${wasmHash} *frontend/wasm/aion_cryengine.wasm`,
   `${wasmJsHash} *frontend/wasm/aion_cryengine.js`,
   `${zipHash} *${zipName}`,
@@ -128,7 +128,7 @@ if (reportPath) {
   const reportDir = path.dirname(reportPath);
   if (!fs.existsSync(reportDir)) fs.mkdirSync(reportDir, { recursive: true });
   const lines = [
-    `# Relatório Técnico de Build e Publicação — AION WEB PORT v${VERSION}`,
+    `# Relatório Técnico de Build e Publicação — AION WEB ENGINE v${VERSION}`,
     '',
     `- **Data UTC:** ${new Date().toISOString()}`,
     `- **Versão Publicada:** \`${VERSION}\` (\`webport-v${VERSION}\` / \`v${VERSION}\`)`,
@@ -139,7 +139,7 @@ if (reportPath) {
     '',
     '| Artefato | Tamanho (bytes) | SHA-256 |',
     '| :--- | ---: | :--- |',
-    `| \`Compilação Final/Aion Web Port.exe\` | ${fs.statSync(finalExe).size} | \`${launcherHash}\` |`,
+    `| \`Compilação Final/Aion Web Engine.exe\` | ${fs.statSync(finalExe).size} | \`${launcherHash}\` |`,
     `| \`Compilação Final/frontend/wasm/aion_cryengine.wasm\` | ${fs.statSync(finalWasm).size} | \`${wasmHash}\` |`,
     `| \`Compilação Final/frontend/wasm/aion_cryengine.js\` | ${fs.statSync(finalWasmJs).size} | \`${wasmJsHash}\` |`,
     `| \`${zipName}\` | ${fs.statSync(zipPath).size} | \`${zipHash}\` |`,
@@ -147,7 +147,7 @@ if (reportPath) {
     '## Validações Executadas Antes da Promoção',
     '- Sintaxe JavaScript validada via `node --check` em todo o `backend/` e `frontend/`.',
     '- Compilação Emscripten C++20 (`-O3 -flto -msimd128`) para `frontend/wasm/aion_cryengine.wasm`.',
-    '- Compilação Release Rust (`launcher/Cargo.toml` v1.2.5) com metadados `Lost Academy Group` e ícone unificado.',
+    `- Compilação Release Rust (\`launcher/Cargo.toml\` v${VERSION}) com metadados \`Lost Academy Group\` e ícone original.`,
     '- Suíte Rust (`cargo test`), suíte Node.js + CryEngine WASM (`npm test`) e auditoria `ConfigManager.runAutomatedAudit()` executadas sem falhas.',
     '- Geração determinística de `release_manifest.json` e `SHA256SUMS` em `Compilação Final/` e `Documentos-Ferramentas-Utilidades/pacotes/`.'
   ];

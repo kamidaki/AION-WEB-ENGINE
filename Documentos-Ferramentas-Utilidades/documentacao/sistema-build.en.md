@@ -13,5 +13,5 @@ The unified repository build entrypoint is [`Código Fonte - Aion Web Port/build
 ## 2. Verified Sub-Builds
 
 - **C++20 WebAssembly Engine (`engine/build_wasm.bat`):** Uses CMake + Ninja + Emscripten (`-O3 -flto -msimd128`, `MAXIMUM_MEMORY=2GB`, `374` exported C entrypoints listed in `exported_functions.json`), outputting directly via `AION_WASM_OUTPUT_DIR` into `Compilação Final/frontend/wasm/` so source folders stay free of compiled outputs.
-- **Rust Desktop Launcher (`launcher/Cargo.toml` v1.2.5):** Compiles `aion_web_port.exe` with `build.rs`/`resource.rc` embedding unified `app_icon.ico`, `logo.png`, `hero_card_backdrop.png`, UI icons, and PE VersionInfo (`CompanyName = "Lost Academy Group"`, `ProductVersion = "1.2.5.0"`), published as `Compilação Final/Aion Web Port.exe`.
+- **Rust Desktop Launcher (`launcher/Cargo.toml` v1.2.6):** Compiles `aion_web_engine.exe` with `build.rs`/`resource.rc` embedding the original `app_icon.ico`, `logo.png`, `hero_card_backdrop.png`, UI icons, and PE VersionInfo (`CompanyName = "Lost Academy Group"`, `ProductVersion = "1.2.6.0"`), published as `Compilação Final/Aion Web Engine.exe`.
 - **Node.js Backend & ES6 Frontend:** Syntax-checked and shipped standalone with production-only dependencies (`npm ci --omit=dev`).

@@ -189,25 +189,25 @@ describe('Corrective Audit: Decoupled GitHub Releases Auto-Updater (Phase 4)', (
     }
   });
 
-  test('8. Alias synchronization updates both Aion.Web.Port.exe and Aion Web Port.exe', async () => {
+  test('8. Alias synchronization updates both Aion.Web.Engine.exe and Aion Web Engine.exe', async () => {
     const testRoot = path.join(appDataManager.getPath('temp'), 'test_alias_root');
     if (!fs.existsSync(testRoot)) fs.mkdirSync(testRoot, { recursive: true });
 
-    // Seed old Aion Web Port.exe in root
-    const oldSpaceExe = path.join(testRoot, 'Aion Web Port.exe');
+    // Seed old Aion Web Engine.exe in root
+    const oldSpaceExe = path.join(testRoot, 'Aion Web Engine.exe');
     fs.writeFileSync(oldSpaceExe, 'old_version_v1.0.0');
 
     const updater = new GitHubUpdater({ rootDir: testRoot, currentVersion: '1.0.0' });
-    const stagedFile = path.join(updater.stagingDir, 'Aion.Web.Port.exe');
+    const stagedFile = path.join(updater.stagingDir, 'Aion.Web.Engine.exe');
     fs.writeFileSync(stagedFile, 'new_version_v1.1.0');
 
     try {
       const res = await updater.applyUpdate(0);
       assert.strictEqual(res.ok, true);
 
-      // Both Aion.Web.Port.exe and Aion Web Port.exe must be updated
-      const dotContent = fs.readFileSync(path.join(testRoot, 'Aion.Web.Port.exe'), 'utf-8');
-      const spaceContent = fs.readFileSync(path.join(testRoot, 'Aion Web Port.exe'), 'utf-8');
+      // Both Aion.Web.Engine.exe and Aion Web Engine.exe must be updated
+      const dotContent = fs.readFileSync(path.join(testRoot, 'Aion.Web.Engine.exe'), 'utf-8');
+      const spaceContent = fs.readFileSync(path.join(testRoot, 'Aion Web Engine.exe'), 'utf-8');
       assert.strictEqual(dotContent, 'new_version_v1.1.0');
       assert.strictEqual(spaceContent, 'new_version_v1.1.0');
     } finally {

@@ -15,10 +15,10 @@ jobs:
 
     steps:
       - name: Checkout Source Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -48,14 +48,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path "./Compilação Final" -Force | Out-Null
           New-Item -ItemType Directory -Path "./Documentos-Ferramentas-Utilidades/pacotes" -Force | Out-Null
-          $exeSrc = "./Código Fonte - Aion Web Port/launcher/target/release/aion_web_port.exe"
-          Copy-Item -Path $exeSrc -Destination "./Compilação Final/Aion Web Port.exe" -Force
-          Copy-Item -Path $exeSrc -Destination "./Documentos-Ferramentas-Utilidades/pacotes/Aion Web Port.exe" -Force
-          Copy-Item -Path $exeSrc -Destination "./Documentos-Ferramentas-Utilidades/pacotes/Aion.Web.Port.exe" -Force
+          $exeSrc = "./Código Fonte - Aion Web Port/launcher/target/release/aion_web_engine.exe"
+          Copy-Item -Path $exeSrc -Destination "./Compilação Final/Aion Web Engine.exe" -Force
+          Copy-Item -Path $exeSrc -Destination "./Documentos-Ferramentas-Utilidades/pacotes/Aion Web Engine.exe" -Force
+          Copy-Item -Path $exeSrc -Destination "./Documentos-Ferramentas-Utilidades/pacotes/Aion.Web.Engine.exe" -Force
 
           $tag = $env:GITHUB_REF_NAME
           $version = $tag -replace '^webport-v', ''
-          $exeHash = (Get-FileHash -Path "./Compilação Final/Aion Web Port.exe" -Algorithm SHA256).Hash.ToLower()
+          $exeHash = (Get-FileHash -Path "./Compilação Final/Aion Web Engine.exe" -Algorithm SHA256).Hash.ToLower()
 
           $manifest = @{
             version = $version
@@ -64,11 +64,11 @@ jobs:
             channel = "stable"
             minUpdaterVersion = "1.0.0"
             files = @{
-              "Aion Web Port.exe" = $exeHash
-              "Aion.Web.Port.exe" = $exeHash
+              "Aion Web Engine.exe" = $exeHash
+              "Aion.Web.Engine.exe" = $exeHash
             }
             compatibility = @{
-              minNodeVersion = "18.0.0"
+              minNodeVersion = "20.0.0"
               targetClient = "Aion Classic 5.0 / Aion 4.8 (Lost Academy)"
             }
           }
@@ -77,21 +77,23 @@ jobs:
           [System.IO.File]::WriteAllText("$PWD/Compilação Final/release_manifest.json", $manifestJson)
           [System.IO.File]::WriteAllText("$PWD/Documentos-Ferramentas-Utilidades/pacotes/release_manifest.json", $manifestJson)
 
-          "$exeHash *Aion Web Port.exe" | Out-File -FilePath "./Compilação Final/SHA256SUMS" -Encoding ascii
-          "$exeHash *Aion Web Port.exe" | Out-File -FilePath "./Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion Web Engine.exe" | Out-File -FilePath "./Compilação Final/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion.Web.Engine.exe" | Add-Content -Path "./Compilação Final/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion Web Engine.exe" | Out-File -FilePath "./Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion.Web.Engine.exe" | Add-Content -Path "./Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS" -Encoding ascii
 
           Write-Host "Artifacts staged successfully:"
           Get-ChildItem "./Compilação Final"
 
       - name: Create Official GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "AION WEB ENGINE ${{ github.ref_name }}"
           draft: false
           prerelease: false
           files: |
-            Documentos-Ferramentas-Utilidades/pacotes/Aion Web Port.exe
-            Documentos-Ferramentas-Utilidades/pacotes/Aion.Web.Port.exe
+            Documentos-Ferramentas-Utilidades/pacotes/Aion Web Engine.exe
+            Documentos-Ferramentas-Utilidades/pacotes/Aion.Web.Engine.exe
             Documentos-Ferramentas-Utilidades/pacotes/release_manifest.json
             Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS
         env:

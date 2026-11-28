@@ -1,6 +1,6 @@
 // launcher/src/main.rs
-// AION WEB PORT — Desktop Control Center & Runtime Server Launcher
-// AION WEB ENGINE — Browser-Native WebAssembly & WebGPU Infrastructure
+// AION WEB ENGINE — Desktop Control Center & Runtime Server Launcher
+// LOST ACADEMY GROUP — Browser-Native WebAssembly & WebGPU Infrastructure
 //
 // Architectural Policy:
 // - Obsidian Glassmorphism Desktop Launcher & Server Orchestrator
@@ -17,8 +17,8 @@ use discord_webhook::{DiscordEvent, DiscordWebhookService};
 use client_profiles::{detect_client_profile, find_first_valid_client_path, AionClientProfile};
 
 use eframe::egui::{
-    self, Color32, ColorImage, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextureHandle,
-    TextureOptions, Vec2,
+    self, Color32, ColorImage, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Vec2,
 };
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -516,7 +516,7 @@ impl EnvConfig {
 
     fn save(&self, path: &Path) -> std::io::Result<()> {
         let mut out = String::from(
-            "# AION WEB PORT / AION WEB ENGINE Environment Configuration\n# Browser-Native WebAssembly & WebGPU Runtime\n\n",
+            "# AION WEB ENGINE — LOST ACADEMY GROUP Environment Configuration\n# Browser-Native WebAssembly & WebGPU Runtime\n\n",
         );
         let mut written = std::collections::HashSet::new();
         for k in &self.keys_order {
@@ -556,7 +556,9 @@ struct AionDashboardApp {
     _tray_icon: Option<TrayIcon>,
     tray_menu_ids: TrayMenuIds,
     hero_texture: Option<TextureHandle>,
-    _logo_texture: Option<TextureHandle>,
+    logo_texture: Option<TextureHandle>,
+    screenshot_requested: bool,
+    screenshot_done: Arc<AtomicBool>,
     icon_players_card: Option<TextureHandle>,
     icon_players_menu: Option<TextureHandle>,
     icon_security_menu: Option<TextureHandle>,
@@ -623,36 +625,36 @@ impl AionDashboardApp {
         visuals.panel_fill = Color32::from_rgb(7, 10, 15);
         visuals.window_fill = Color32::from_rgb(11, 16, 25);
         visuals.window_stroke = Stroke::new(1.0, Color32::from_rgb(22, 34, 48));
-        visuals.window_rounding = Rounding::same(8.0);
+        visuals.window_corner_radius = CornerRadius::same(8);
         visuals.extreme_bg_color = Color32::from_rgb(6, 9, 14);
 
         visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(11, 16, 25);
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(22, 34, 48));
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(148, 163, 184));
-        visuals.widgets.noninteractive.rounding = Rounding::same(6.0);
+        visuals.widgets.noninteractive.corner_radius = CornerRadius::same(6);
 
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(10, 16, 26);
         visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(10, 16, 26);
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(26, 38, 54));
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(203, 213, 225));
-        visuals.widgets.inactive.rounding = Rounding::same(6.0);
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
 
         visuals.widgets.hovered.bg_fill = Color32::from_rgb(16, 26, 40);
         visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(16, 26, 40);
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0, 229, 255));
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-        visuals.widgets.hovered.rounding = Rounding::same(6.0);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
 
         visuals.widgets.active.bg_fill = Color32::from_rgb(0, 229, 255);
         visuals.widgets.active.weak_bg_fill = Color32::from_rgb(0, 229, 255);
         visuals.widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0, 229, 255));
         visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::BLACK);
-        visuals.widgets.active.rounding = Rounding::same(6.0);
+        visuals.widgets.active.corner_radius = CornerRadius::same(6);
 
         visuals.widgets.open.bg_fill = Color32::from_rgb(16, 26, 40);
         visuals.widgets.open.weak_bg_fill = Color32::from_rgb(16, 26, 40);
         visuals.widgets.open.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0, 229, 255));
-        visuals.widgets.open.rounding = Rounding::same(6.0);
+        visuals.widgets.open.corner_radius = CornerRadius::same(6);
 
         visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0, 229, 255, 60);
         visuals.selection.stroke = Stroke::new(1.0, Color32::from_rgb(0, 229, 255));
@@ -758,7 +760,7 @@ impl AionDashboardApp {
             workers: Vec::new(),
             process_tree: vec![
                 ProcessTreeNodeInfo {
-                    name: "Aion Web Port.exe (Launcher)".to_string(),
+                    name: "Aion Web Engine.exe (Launcher)".to_string(),
                     pid: std::process::id(),
                     cpu_pct: 0.0,
                     memory_mb: 80,
@@ -812,8 +814,9 @@ impl AionDashboardApp {
 
         thread::spawn(move || {
             let mut sys = System::new_with_specifics(
-                sysinfo::RefreshKind::new().with_cpu(sysinfo::CpuRefreshKind::everything())
-            );
+                sysinfo::RefreshKind::nothing().with_cpu(sysinfo::CpuRefreshKind::everything())
+            )
+            .expect("Falha ao inicializar monitor de sistema sysinfo");
             let self_pid = Pid::from_u32(launcher_pid);
             let num_cpus = sys.cpus().len().max(1) as f32;
             let mut has_dispatched_start = false;
@@ -829,7 +832,7 @@ impl AionDashboardApp {
                     guard.as_ref().map(|c: &Child| c.id())
                 };
 
-                let refresh_kind = ProcessRefreshKind::new()
+                let refresh_kind = ProcessRefreshKind::nothing()
                     .with_cpu()
                     .with_memory()
                     .with_exe(sysinfo::UpdateKind::OnlyIfNotSet);
@@ -1004,6 +1007,7 @@ impl AionDashboardApp {
 
                     sys.refresh_processes_specifics(
                         sysinfo::ProcessesToUpdate::Some(&pids_to_track),
+                        true,
                         refresh_kind,
                     );
 
@@ -1024,7 +1028,7 @@ impl AionDashboardApp {
                             preloading_game_ticks = 0;
                             if current_state != LauncherState::Stopped || attach_port.is_none() {
                                 t.logs.push(format!(
-                                    "[{}] SUCCESS Servidor Web AION WEB PORT operacional (ONLINE na porta {}).",
+                                    "[{}] SUCCESS Servidor Web AION WEB ENGINE operacional (ONLINE na porta {}).",
                                     chrono_time(), active_port
                                 ));
                                 t.logs.push(format!(
@@ -1035,7 +1039,7 @@ impl AionDashboardApp {
                             if !has_dispatched_start {
                                 has_dispatched_start = true;
                                 discord_tel.dispatch(DiscordEvent::EngineStarted {
-                                    app_name: "AION WEB PORT".to_string(),
+                                    app_name: "AION WEB ENGINE".to_string(),
                                     event_name: "Servidor Web e AION WEB ENGINE Prontos".to_string(),
                                     timestamp: chrono_time(),
                                     version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1059,7 +1063,7 @@ impl AionDashboardApp {
                     let l_cpu = sys.process(self_pid).map(|p| (p.cpu_usage() / num_cpus).clamp(0.0, 100.0)).unwrap_or(0.0);
                     let l_ram = sys.process(self_pid).map(|p| p.memory() / (1024 * 1024)).unwrap_or(80);
                     proc_tree.push(ProcessTreeNodeInfo {
-                        name: "Aion Web Port.exe (Launcher)".to_string(),
+                        name: "Aion Web Engine.exe (Launcher)".to_string(),
                         pid: launcher_pid,
                         cpu_pct: l_cpu,
                         memory_mb: l_ram,
@@ -1144,7 +1148,7 @@ impl AionDashboardApp {
                         t.workers.clear();
                         t.process_tree = vec![
                             ProcessTreeNodeInfo {
-                                name: "Aion Web Port.exe (Launcher)".to_string(),
+                                name: "Aion Web Engine.exe (Launcher)".to_string(),
                                 pid: launcher_pid,
                                 cpu_pct: 0.0,
                                 memory_mb: 80,
@@ -1261,7 +1265,9 @@ impl AionDashboardApp {
             _tray_icon: tray_icon,
             tray_menu_ids,
             hero_texture,
-            _logo_texture: logo_texture,
+            logo_texture,
+            screenshot_requested: false,
+            screenshot_done: Arc::new(AtomicBool::new(false)),
             icon_players_card,
             icon_players_menu,
             icon_security_menu,
@@ -1312,7 +1318,7 @@ impl AionDashboardApp {
         let admin_web_item = MenuItem::new("Abrir Dashboard Web (/admin)", true, None);
         let sep1 = PredefinedMenuItem::separator();
         let sep2 = PredefinedMenuItem::separator();
-        let exit_item = MenuItem::new("Encerrar Aion Web Port...", true, None);
+        let exit_item = MenuItem::new("Encerrar Aion Web Engine...", true, None);
 
         let tray_menu = Menu::new();
         let _ = tray_menu.append(&status_item);
@@ -1338,7 +1344,7 @@ impl AionDashboardApp {
 
         let tray = match TrayIconBuilder::new()
             .with_menu(Box::new(tray_menu))
-            .with_tooltip("AION WEB PORT — Launcher & Engine Control")
+            .with_tooltip("AION WEB ENGINE — Launcher & Engine Control")
             .with_icon(icon)
             .build()
         {
@@ -1958,18 +1964,25 @@ fn stop_web_server_sync(
 // ── EFRAME APP INTERFACE ───────────────────────────────────────────────────────
 
 impl eframe::App for AionDashboardApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         self.frame_count = self.frame_count.saturating_add(1);
 
-        // Screenshot support for documentation & visual fidelity verification
-        for event in &ctx.input(|i| i.raw.events.clone()) {
-            if let egui::Event::Screenshot { image, .. } = event {
-                let w = image.width() as u32;
-                let h = image.height() as u32;
-                let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-                for p in &image.pixels {
-                    rgba.extend_from_slice(&p.to_array());
-                }
+        if self.screenshot_done.load(Ordering::Relaxed) {
+            self.exit_confirmed = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+
+        if !self.screenshot_requested
+            && (std::env::var("AION_LAUNCHER_SCREENSHOT").is_ok()
+                || std::env::args().any(|a| a == "--screenshot"))
+        {
+            let target_frames: u32 = std::env::var("AION_LAUNCHER_SCREENSHOT_FRAMES")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(8);
+            if self.frame_count >= target_frames {
+                self.screenshot_requested = true;
                 let tab_name = match self.active_tab {
                     SidebarTab::Overview => "overview",
                     SidebarTab::Players => "players",
@@ -1990,27 +2003,25 @@ impl eframe::App for AionDashboardApp {
                     } else {
                         format!("launcher_gui_{}.png", tab_name)
                     });
-                if let Some(parent) = target.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                match image::save_buffer(&target, &rgba, w, h, image::ExtendedColorType::Rgba8) {
-                    Ok(_) => println!("Screenshot successfully saved to: {}", target.display()),
-                    Err(e) => eprintln!("Failed to save screenshot: {}", e),
-                }
-                self.exit_confirmed = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-
-        if std::env::var("AION_LAUNCHER_SCREENSHOT").is_ok()
-            || std::env::args().any(|a| a == "--screenshot")
-        {
-            let target_frames: u32 = std::env::var("AION_LAUNCHER_SCREENSHOT_FRAMES")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(8);
-            if self.frame_count >= target_frames {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+                let done_flag = Arc::clone(&self.screenshot_done);
+                let ctx_clone = ctx.clone();
+                ctx.request_screenshot(move |image| {
+                    let w = image.width() as u32;
+                    let h = image.height() as u32;
+                    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+                    for p in &image.pixels {
+                        rgba.extend_from_slice(&p.to_array());
+                    }
+                    if let Some(parent) = target.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    match image::save_buffer(&target, &rgba, w, h, image::ExtendedColorType::Rgba8) {
+                        Ok(_) => println!("Screenshot successfully saved to: {}", target.display()),
+                        Err(e) => eprintln!("Failed to save screenshot: {}", e),
+                    }
+                    done_flag.store(true, Ordering::Relaxed);
+                    ctx_clone.request_repaint();
+                });
             } else {
                 ctx.request_repaint();
             }
@@ -2024,7 +2035,7 @@ impl eframe::App for AionDashboardApp {
             self.show_exit_confirmation = true;
         }
 
-        self.handle_tray_events(ctx);
+        self.handle_tray_events(&ctx);
 
         let (
             state,
@@ -2082,16 +2093,17 @@ impl eframe::App for AionDashboardApp {
         let text_dim = Color32::from_rgb(148, 163, 184);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(Color32::TRANSPARENT))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT))
+            .show(ui, |ui| {
                 let rect = ui.max_rect();
 
                 // Window Background with Rounded Corners & Subtle Obsidian Border
                 ui.painter().rect(
                     rect,
-                    Rounding::same(8.0),
+                    CornerRadius::same(8),
                     win_bg,
                     Stroke::new(1.0, win_border),
+                    StrokeKind::Inside,
                 );
 
                 // --- 1. TOP TITLEBAR (Native Reliable Window Dragging, Min/Close only) ---
@@ -2119,16 +2131,27 @@ impl eframe::App for AionDashboardApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
                 }
 
-                // Render Top Header Left: "AION WEB PORT / AION WEB ENGINE"
-                ui.allocate_new_ui(
+                // Render Top Header Left: "{logo} AION WEB ENGINE / LOST ACADEMY GROUP"
+                ui.scope_builder(
                     egui::UiBuilder::new().max_rect(Rect::from_min_size(
                         egui::pos2(rect.min.x + 20.0, rect.min.y),
                         Vec2::new(rect.width() - controls_w - 20.0, titlebar_h),
                     )),
                     |ui| {
                         ui.horizontal_centered(|ui| {
+                            if let Some(tex) = &self.logo_texture {
+                                let (logo_rect, _) =
+                                    ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
+                                ui.painter().image(
+                                    tex.id(),
+                                    logo_rect,
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                                ui.add_space(6.0);
+                            }
                             ui.label(
-                                RichText::new("AION WEB PORT")
+                                RichText::new("AION WEB ENGINE")
                                     .font(egui::FontId::proportional(12.5))
                                     .color(Color32::from_rgb(203, 213, 225))
                                     .strong(),
@@ -2139,7 +2162,7 @@ impl eframe::App for AionDashboardApp {
                                     .color(Color32::from_rgb(71, 85, 105)),
                             );
                             ui.label(
-                                RichText::new("AION WEB ENGINE")
+                                RichText::new("LOST ACADEMY GROUP")
                                     .font(egui::FontId::proportional(12.5))
                                     .color(cyan_neon)
                                     .strong(),
@@ -2149,7 +2172,7 @@ impl eframe::App for AionDashboardApp {
                 );
 
                 // Render Top Header Right: Minimize and Close only (Etapa 4: No Maximize)
-                ui.allocate_new_ui(
+                ui.scope_builder(
                     egui::UiBuilder::new().max_rect(controls_rect),
                     |ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2161,7 +2184,7 @@ impl eframe::App for AionDashboardApp {
                             if c_resp.hovered() {
                                 ui.painter().rect_filled(
                                     c_rect,
-                                    Rounding::same(4.0),
+                                    CornerRadius::same(4),
                                     Color32::from_rgb(185, 28, 28),
                                 );
                             }
@@ -2185,7 +2208,7 @@ impl eframe::App for AionDashboardApp {
                             if min_resp.hovered() {
                                 ui.painter().rect_filled(
                                     min_rect,
-                                    Rounding::same(4.0),
+                                    CornerRadius::same(4),
                                     Color32::from_rgba_unmultiplied(30, 41, 59, 150),
                                 );
                             }
@@ -2219,11 +2242,11 @@ impl eframe::App for AionDashboardApp {
                 // Sidebar background
                 ui.painter().rect_filled(
                     sidebar_rect,
-                    Rounding {
-                        ne: 0.0,
-                        se: 0.0,
-                        sw: 8.0,
-                        nw: 0.0,
+                    CornerRadius {
+                        ne: 0,
+                        se: 0,
+                        sw: 8,
+                        nw: 0,
                     },
                     sidebar_bg,
                 );
@@ -2242,7 +2265,7 @@ impl eframe::App for AionDashboardApp {
                     Vec2::new(sidebar_w - 16.0, content_h - 85.0),
                 );
 
-                ui.allocate_new_ui(
+                ui.scope_builder(
                     egui::UiBuilder::new().max_rect(sidebar_content_rect),
                     |ui| {
                         egui::ScrollArea::vertical()
@@ -2277,14 +2300,15 @@ impl eframe::App for AionDashboardApp {
                                             // Exact Reference Design: 1px cyan outline box, subtle cyan glow fill
                                             ui.painter().rect(
                                                 item_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 Color32::from_rgba_unmultiplied(0, 229, 255, 14),
                                                 Stroke::new(1.0, cyan_neon),
+                                                StrokeKind::Inside,
                                             );
                                         } else if item_resp.hovered() {
                                             ui.painter().rect_filled(
                                                 item_rect,
-                                                Rounding::same(6.0),
+                                                CornerRadius::same(6),
                                                 Color32::from_rgba_unmultiplied(255, 255, 255, 6),
                                             );
                                         }
@@ -2450,7 +2474,7 @@ impl eframe::App for AionDashboardApp {
                     egui::pos2(rect.max.x - 24.0, rect.max.y - 18.0),
                 );
 
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
                     match self.active_tab {
                         SidebarTab::Overview => {
                             self.render_overview_tab(
@@ -2576,9 +2600,10 @@ impl eframe::App for AionDashboardApp {
                         );
                         ui.painter().rect(
                             toast_rect,
-                            Rounding::same(6.0),
+                            CornerRadius::same(6),
                             Color32::from_rgb(14, 20, 30),
                             Stroke::new(1.0, toast_color),
+                            StrokeKind::Inside,
                         );
                         ui.painter().text(
                             toast_rect.center(),
@@ -2594,12 +2619,12 @@ impl eframe::App for AionDashboardApp {
 
                 // Modal: Confirmation for Safe Exit & Multi-Stage Shutdown Sequencer
                 if self.shutdown_stage != ShutdownStage::None {
-                    let screen_rect = ctx.screen_rect();
+                    let screen_rect = ctx.content_rect();
                     egui::Area::new(egui::Id::new("shutdown_stage_backdrop_area"))
                         .order(egui::Order::Middle)
                         .fixed_pos(screen_rect.min)
                         .interactable(true)
-                        .show(ctx, |ui| {
+                        .show(&ctx, |ui| {
                             let (rect, _) = ui.allocate_exact_size(screen_rect.size(), egui::Sense::click_and_drag());
                             ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
                         });
@@ -2611,13 +2636,13 @@ impl eframe::App for AionDashboardApp {
                         .order(egui::Order::Foreground)
                         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                         .frame(
-                            egui::Frame::none()
+                            egui::Frame::NONE
                                 .fill(Color32::from_rgb(10, 14, 20))
                                 .stroke(Stroke::new(1.2, cyan_neon))
-                                .rounding(Rounding::same(12.0))
-                                .inner_margin(egui::Margin::symmetric(24.0, 20.0)),
+                                .corner_radius(CornerRadius::same(12))
+                                .inner_margin(egui::Margin::symmetric(24, 20)),
                         )
-                        .show(ctx, |ui| {
+                        .show(&ctx, |ui| {
                             ui.set_width(460.0);
                             ui.horizontal(|ui| {
                                 let (icon_rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
@@ -2758,12 +2783,12 @@ impl eframe::App for AionDashboardApp {
                         });
                     ctx.request_repaint();
                 } else if self.show_exit_confirmation {
-                    let screen_rect = ctx.screen_rect();
+                    let screen_rect = ctx.content_rect();
                     egui::Area::new(egui::Id::new("exit_confirmation_backdrop_area"))
                         .order(egui::Order::Middle)
                         .fixed_pos(screen_rect.min)
                         .interactable(true)
-                        .show(ctx, |ui| {
+                        .show(&ctx, |ui| {
                             let (rect, _) = ui.allocate_exact_size(screen_rect.size(), egui::Sense::click_and_drag());
                             ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
                         });
@@ -2775,13 +2800,13 @@ impl eframe::App for AionDashboardApp {
                         .order(egui::Order::Foreground)
                         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                         .frame(
-                            egui::Frame::none()
+                            egui::Frame::NONE
                                 .fill(Color32::from_rgb(10, 14, 20))
                                 .stroke(Stroke::new(1.2, Color32::from_rgb(239, 68, 68)))
-                                .rounding(Rounding::same(12.0))
-                                .inner_margin(egui::Margin::symmetric(24.0, 20.0)),
+                                .corner_radius(CornerRadius::same(12))
+                                .inner_margin(egui::Margin::symmetric(24, 20)),
                         )
-                        .show(ctx, |ui| {
+                        .show(&ctx, |ui| {
                             ui.set_width(460.0);
                             ui.horizontal(|ui| {
                                 let (icon_rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 20.0), Sense::hover());
@@ -2821,7 +2846,7 @@ impl eframe::App for AionDashboardApp {
                                 )
                                 .fill(Color32::from_rgb(185, 28, 28))
                                 .stroke(Stroke::new(1.0, Color32::from_rgb(239, 68, 68)))
-                                .rounding(Rounding::same(6.0))
+                                .corner_radius(CornerRadius::same(6))
                                 .min_size(Vec2::new(140.0, 32.0));
 
                                 if ui.add(btn_confirm).clicked() {
@@ -2860,7 +2885,7 @@ impl eframe::App for AionDashboardApp {
                                 )
                                 .fill(Color32::from_rgb(30, 41, 59))
                                 .stroke(Stroke::new(1.0, Color32::from_rgb(71, 85, 105)))
-                                .rounding(Rounding::same(6.0))
+                                .corner_radius(CornerRadius::same(6))
                                 .min_size(Vec2::new(100.0, 32.0));
 
                                 if ui.add(btn_cancel).clicked() {
@@ -2873,7 +2898,7 @@ impl eframe::App for AionDashboardApp {
 
                 // First Run Setup Assistant
                 if self.show_setup_wizard {
-                    self.render_setup_wizard_modal(ctx);
+                    self.render_setup_wizard_modal(&ctx);
                 }
             });
 
@@ -2954,7 +2979,7 @@ impl AionDashboardApp {
             };
 
             let (pill_rect, _) = ui.allocate_exact_size(Vec2::new(76.0, 24.0), Sense::hover());
-            ui.painter().rect(pill_rect, Rounding::same(12.0), bg_col, border_col);
+            ui.painter().rect(pill_rect, CornerRadius::same(12), bg_col, border_col, StrokeKind::Inside);
             ui.painter().text(
                 pill_rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -2965,7 +2990,7 @@ impl AionDashboardApp {
         });
 
         ui.label(
-            RichText::new("AION WEB PORT · AION WEB ENGINE")
+            RichText::new("AION WEB ENGINE · LOST ACADEMY GROUP")
                 .font(egui::FontId::proportional(12.0))
                 .color(text_muted),
         );
@@ -2995,25 +3020,25 @@ impl AionDashboardApp {
                 Color32::WHITE,
             );
         } else {
-            ui.painter().rect_filled(hero_rect, Rounding::same(8.0), card_bg);
+            ui.painter().rect_filled(hero_rect, CornerRadius::same(8), card_bg);
         }
-        ui.painter().rect_stroke(hero_rect, Rounding::same(8.0), card_border);
+        ui.painter().rect_stroke(hero_rect, CornerRadius::same(8), card_border, StrokeKind::Inside);
 
         // Hero Card Interactive Controls
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(hero_rect), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(hero_rect), |ui| {
             ui.add_space(24.0);
             ui.horizontal(|ui| {
                 ui.add_space(26.0);
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new("AION WEB PORT")
+                        RichText::new("AION WEB ENGINE")
                             .font(egui::FontId::proportional(22.0))
                             .color(Color32::from_rgb(248, 250, 252))
                             .strong(),
                     );
                     ui.add_space(3.0);
                     ui.label(
-                        RichText::new("AION WEB ENGINE · Execução Nativa Browser WASM")
+                        RichText::new("Execução Nativa em Navegadores Web")
                             .font(egui::FontId::proportional(12.5))
                             .color(text_dim),
                     );
@@ -3042,9 +3067,10 @@ impl AionDashboardApp {
 
                     ui.painter().rect(
                         btn_rect,
-                        Rounding::same(8.0),
+                        CornerRadius::same(8),
                         btn_bg,
                         Stroke::new(1.0, btn_stroke),
+                        StrokeKind::Inside,
                     );
 
                     // Power Vector Icon
@@ -3212,11 +3238,11 @@ impl AionDashboardApp {
 
         ui.add_space(8.0);
 
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(Color32::from_rgb(10, 15, 22))
-            .rounding(Rounding::same(8.0))
+            .corner_radius(CornerRadius::same(8))
             .stroke(card_border)
-            .inner_margin(egui::Margin::symmetric(16.0, 10.0))
+            .inner_margin(egui::Margin::symmetric(16, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 egui::Grid::new("process_tree_grid")
@@ -3285,9 +3311,10 @@ impl AionDashboardApp {
                 let (box_rect, _) = ui.allocate_exact_size(Vec2::new(edit_w, edit_h), Sense::hover());
                 ui.painter().rect(
                     box_rect,
-                    Rounding::same(4.0),
+                    CornerRadius::same(4),
                     Color32::from_rgb(10, 16, 24),
                     Stroke::new(1.0, Color32::from_rgb(30, 45, 60)),
+                    StrokeKind::Inside,
                 );
 
                 let icon_pos = Pos2::new(box_rect.min.x + 10.0, box_rect.center().y);
@@ -3297,11 +3324,11 @@ impl AionDashboardApp {
                     Pos2::new(box_rect.min.x + 22.0, box_rect.min.y),
                     box_rect.max,
                 );
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(text_rect), |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.log_filter)
                             .hint_text("Filtrar registros...")
-                            .frame(false)
+                            .frame(egui::Frame::NONE)
                             .desired_width(150.0),
                     );
                 });
@@ -3312,11 +3339,11 @@ impl AionDashboardApp {
 
         // Monospace Console Body
         let console_bg = Color32::from_rgb(6, 9, 14);
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(console_bg)
-            .rounding(Rounding::same(8.0))
+            .corner_radius(CornerRadius::same(8))
             .stroke(card_border)
-            .inner_margin(egui::Margin::same(12.0))
+            .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(190.0)
@@ -3369,11 +3396,11 @@ impl AionDashboardApp {
 
         // Activity Card Container
         let act_bg = Color32::from_rgb(10, 15, 22);
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(act_bg)
-            .rounding(Rounding::same(8.0))
+            .corner_radius(CornerRadius::same(8))
             .stroke(card_border)
-            .inner_margin(egui::Margin::symmetric(16.0, 12.0))
+            .inner_margin(egui::Margin::symmetric(16, 12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let (recent_events, default_time) = {
@@ -3951,11 +3978,11 @@ impl AionDashboardApp {
 
         // Auto-hunt alert banner (if port had to be adjusted due to collision)
         if is_auto_hunted {
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(Color32::from_rgba_unmultiplied(245, 158, 11, 20))
-                .rounding(Rounding::same(6.0))
+                .corner_radius(CornerRadius::same(6))
                 .stroke(Stroke::new(1.0, Color32::from_rgb(245, 158, 11)))
-                .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(format!(
@@ -3987,11 +4014,11 @@ impl AionDashboardApp {
                 ui.add_space(12.0);
 
                 // LAN Direct + Custom Domain Box
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(Color32::from_rgb(11, 17, 24))
-                    .rounding(Rounding::same(6.0))
+                    .corner_radius(CornerRadius::same(6))
                     .stroke(Stroke::new(1.0, Color32::from_rgb(22, 34, 48)))
-                    .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                    .inner_margin(egui::Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Acesso LAN Direto (Multi-Dispositivos):").strong().color(Color32::WHITE));
@@ -4015,16 +4042,12 @@ impl AionDashboardApp {
                             }
                             ui.add_space(8.0);
                             if render_action_button(ui, "Copiar URL LAN (IP)", false, cyan_neon).clicked() {
-                                ui.ctx().output_mut(|o| {
-                                    o.copied_text = lan_address.to_string();
-                                });
+                                ui.ctx().copy_text(lan_address.to_string());
                                 self.trigger_save_toast(&format!("Link LAN copiado: {}", lan_address), true);
                             }
                             ui.add_space(8.0);
                             if render_action_button(ui, "Copiar Domínio mDNS", false, cyan_neon).clicked() {
-                                ui.ctx().output_mut(|o| {
-                                    o.copied_text = lan_domain_url.clone();
-                                });
+                                ui.ctx().copy_text(lan_domain_url.clone());
                                 self.trigger_save_toast(&format!("Link copiado: {}", lan_domain_url), true);
                             }
                         });
@@ -4034,11 +4057,11 @@ impl AionDashboardApp {
 
                 // Cloudflare External Tunnel Box
                 let active_cf_target = cf_quick_url.as_deref().unwrap_or(&cf_domain_url);
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(Color32::from_rgb(11, 17, 24))
-                    .rounding(Rounding::same(6.0))
+                    .corner_radius(CornerRadius::same(6))
                     .stroke(Stroke::new(1.0, Color32::from_rgb(22, 34, 48)))
-                    .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                    .inner_margin(egui::Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Acesso Externo (Cloudflare Tunnel):").strong().color(Color32::WHITE));
@@ -4082,9 +4105,7 @@ impl AionDashboardApp {
                             }
                             ui.add_space(8.0);
                             if render_action_button(ui, "Copiar Link Cloudflare", false, cyan_neon).clicked() {
-                                ui.ctx().output_mut(|o| {
-                                    o.copied_text = active_cf_target.to_string();
-                                });
+                                ui.ctx().copy_text(active_cf_target.to_string());
                                 self.trigger_save_toast(&format!("Link copiado: {}", active_cf_target), true);
                             }
                         });
@@ -5353,9 +5374,10 @@ impl AionDashboardApp {
                     };
                     ui.painter().rect(
                         eye_rect,
-                        Rounding::same(4.0),
+                        CornerRadius::same(4),
                         eye_bg,
                         Stroke::new(1.0, if eye_resp.hovered() { cyan_neon } else { Color32::from_rgb(30, 45, 60) }),
+                        StrokeKind::Inside,
                     );
                     let eye_col = if self.show_webhook_url { cyan_neon } else { text_dim };
                     draw_eye_icon(ui.painter(), eye_rect.center(), self.show_webhook_url, eye_col);
@@ -5406,9 +5428,10 @@ impl AionDashboardApp {
             let (box_rect, _) = ui.allocate_exact_size(Vec2::new(edit_w, edit_h), Sense::hover());
             ui.painter().rect(
                 box_rect,
-                Rounding::same(6.0),
+                CornerRadius::same(6),
                 Color32::from_rgb(10, 16, 24),
                 Stroke::new(1.0, Color32::from_rgb(30, 45, 60)),
+                StrokeKind::Inside,
             );
 
             let icon_pos = Pos2::new(box_rect.min.x + 10.0, box_rect.center().y);
@@ -5418,11 +5441,11 @@ impl AionDashboardApp {
                 Pos2::new(box_rect.min.x + 24.0, box_rect.min.y),
                 box_rect.max,
             );
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(text_rect), |ui| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.settings_filter)
                         .hint_text("Buscar variável por nome ou valor...")
-                        .frame(false)
+                        .frame(egui::Frame::NONE)
                         .desired_width(280.0),
                 );
             });
@@ -5515,13 +5538,13 @@ impl AionDashboardApp {
     }
 
     fn render_setup_wizard_modal(&mut self, ctx: &egui::Context) {
-        egui::Window::new("Setup Assistant — Aion Web Port")
+        egui::Window::new("Setup Assistant — Aion Web Engine")
             .collapsible(false)
             .resizable(false)
             .default_size([580.0, 380.0])
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
-                egui::Frame::window(&ctx.style())
+                egui::Frame::window(&ctx.global_style())
                     .fill(Color32::from_rgb(14, 20, 28))
                     .stroke(Stroke::new(1.0, Color32::from_rgb(0, 229, 255))),
             )
@@ -5644,11 +5667,11 @@ fn render_card_container<R>(
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let w = ui.available_width();
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(card_bg)
-        .rounding(Rounding::same(8.0))
+        .corner_radius(CornerRadius::same(8))
         .stroke(card_border)
-        .inner_margin(egui::Margin::symmetric(18.0, 14.0))
+        .inner_margin(egui::Margin::symmetric(18, 14))
         .show(ui, |ui| {
             ui.set_width(w - 36.0);
             ui.horizontal(|ui| {
@@ -5692,7 +5715,7 @@ fn render_toggle_switch(
     if row_resp.hovered() {
         painter.rect_filled(
             row_rect,
-            Rounding::same(6.0),
+            CornerRadius::same(6),
             Color32::from_rgba_unmultiplied(255, 255, 255, 4),
         );
     }
@@ -5726,7 +5749,7 @@ fn render_toggle_switch(
     } else {
         Color32::from_rgb(26, 36, 50)
     };
-    painter.rect_filled(switch_rect, Rounding::same(10.0), track_bg);
+    painter.rect_filled(switch_rect, CornerRadius::same(10), track_bg);
 
     let knob_radius = 7.5;
     let knob_x = if *is_on {
@@ -5781,9 +5804,10 @@ fn render_volumetric_slider(
     );
     painter.rect(
         val_pill_rect,
-        Rounding::same(4.0),
+        CornerRadius::same(4),
         Color32::from_rgba_unmultiplied(45, 195, 215, 18),
         Stroke::new(1.0, cyan_col),
+        StrokeKind::Inside,
     );
     painter.text(
         val_pill_rect.center(),
@@ -5797,13 +5821,13 @@ fn render_volumetric_slider(
         Pos2::new(rect.min.x + 4.0, rect.min.y + 28.0),
         Vec2::new(w - 8.0, 8.0),
     );
-    painter.rect_filled(track_rect, Rounding::same(4.0), Color32::from_rgb(18, 26, 36));
-    painter.rect_stroke(track_rect, Rounding::same(4.0), Stroke::new(1.0, Color32::from_rgb(30, 42, 58)));
+    painter.rect_filled(track_rect, CornerRadius::same(4), Color32::from_rgb(18, 26, 36));
+    painter.rect_stroke(track_rect, CornerRadius::same(4), Stroke::new(1.0, Color32::from_rgb(30, 42, 58)), StrokeKind::Inside);
 
     let pct = ((*value - min) / (max - min)).clamp(0.0, 1.0);
     let fill_w = (track_rect.width() * pct).max(4.0);
     let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, 8.0));
-    painter.rect_filled(fill_rect, Rounding::same(4.0), cyan_col);
+    painter.rect_filled(fill_rect, CornerRadius::same(4), cyan_col);
 
     let knob_center = Pos2::new(track_rect.min.x + fill_w, track_rect.center().y);
     painter.circle_filled(knob_center, 6.0, Color32::WHITE);
@@ -5858,7 +5882,7 @@ fn render_segmented_selector(
                 Stroke::new(1.0, Color32::from_rgb(26, 36, 50))
             };
 
-            ui.painter().rect(btn_rect, Rounding::same(6.0), bg, stroke);
+            ui.painter().rect(btn_rect, CornerRadius::same(6), bg, stroke, StrokeKind::Inside);
             ui.painter().text(
                 btn_rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -5939,7 +5963,7 @@ fn render_action_button(
         Stroke::new(1.0, Color32::from_rgb(30, 45, 60))
     };
 
-    ui.painter().rect(rect, Rounding::same(6.0), bg, stroke);
+    ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, StrokeKind::Inside);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -5962,7 +5986,7 @@ fn render_metric_chip(
     let w = 200.0;
     let h = 50.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(6.0), bg, stroke);
+    ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, StrokeKind::Inside);
 
     ui.painter().text(
         Pos2::new(rect.min.x + 12.0, rect.min.y + 8.0),
@@ -5992,7 +6016,7 @@ fn render_cpu_card(
     card_border: Stroke,
     text_dim: Color32,
 ) {
-    painter.rect(rect, Rounding::same(8.0), card_bg, card_border);
+    painter.rect(rect, CornerRadius::same(8), card_bg, card_border, StrokeKind::Inside);
 
     // Label on top left
     painter.text(
@@ -6035,7 +6059,7 @@ fn render_memory_card(
     card_border: Stroke,
     text_dim: Color32,
 ) {
-    painter.rect(rect, Rounding::same(8.0), card_bg, card_border);
+    painter.rect(rect, CornerRadius::same(8), card_bg, card_border, StrokeKind::Inside);
 
     painter.text(
         Pos2::new(rect.min.x + 14.0, rect.min.y + 12.0),
@@ -6063,14 +6087,14 @@ fn render_memory_card(
     );
     painter.rect_filled(
         track_rect,
-        Rounding::same(1.5),
+        CornerRadius::same(2),
         Color32::from_rgb(20, 29, 43),
     );
 
     // Progress bar fill (Dynamic Color: Cyan <=30%, Yellow 31-70%, Red >70%)
     let fill_w = ((rect.width() - 28.0) * pct.clamp(0.04, 1.0)).max(10.0);
     let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, 3.0));
-    painter.rect_filled(fill_rect, Rounding::same(1.5), val_color);
+    painter.rect_filled(fill_rect, CornerRadius::same(2), val_color);
 }
 
 fn render_stat_card(
@@ -6085,7 +6109,7 @@ fn render_stat_card(
     card_border: Stroke,
     text_dim: Color32,
 ) {
-    painter.rect(rect, Rounding::same(8.0), card_bg, card_border);
+    painter.rect(rect, CornerRadius::same(8), card_bg, card_border, StrokeKind::Inside);
 
     painter.text(
         Pos2::new(rect.min.x + 14.0, rect.min.y + 12.0),
@@ -6124,7 +6148,7 @@ fn render_stat_card(
         Pos2::new(rect.min.x + 14.0, rect.max.y - 14.0),
         Vec2::new(rect.width() - 28.0, 2.0),
     );
-    painter.rect_filled(line_rect, Rounding::same(1.0), cyan_neon);
+    painter.rect_filled(line_rect, CornerRadius::same(1), cyan_neon);
 }
 
 #[allow(dead_code)]
@@ -6139,7 +6163,7 @@ fn render_mini_chip(
     let w = 150.0;
     let h = 48.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
-    ui.painter().rect(rect, Rounding::same(6.0), bg, stroke);
+    ui.painter().rect(rect, CornerRadius::same(6), bg, stroke, StrokeKind::Inside);
 
     ui.painter().text(
         Pos2::new(rect.min.x + 10.0, rect.min.y + 8.0),
@@ -6222,7 +6246,7 @@ fn draw_minimize_icon(painter: &egui::Painter, center: Pos2, half_w: f32, color:
 #[allow(dead_code)]
 fn draw_maximize_icon(painter: &egui::Painter, center: Pos2, half_s: f32, color: Color32) {
     let r = Rect::from_center_size(center, Vec2::splat(half_s * 2.0));
-    painter.rect_stroke(r, Rounding::ZERO, Stroke::new(1.2, color));
+    painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.2, color), StrokeKind::Inside);
 }
 
 fn draw_close_icon(painter: &egui::Painter, center: Pos2, half_s: f32, color: Color32) {
@@ -6269,7 +6293,7 @@ fn draw_power_icon(painter: &egui::Painter, center: Pos2, radius: f32, color: Co
 
 fn draw_cpu_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let chip_rect = Rect::from_center_size(center, Vec2::splat(11.0));
-    painter.rect_stroke(chip_rect, Rounding::same(2.0), Stroke::new(1.2, color));
+    painter.rect_stroke(chip_rect, CornerRadius::same(2), Stroke::new(1.2, color), StrokeKind::Inside);
 
     let pins = [-3.0, 3.0];
     for &offset in &pins {
@@ -6306,7 +6330,7 @@ fn draw_cpu_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
 
 fn draw_ram_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let r = Rect::from_center_size(center, Vec2::new(16.0, 9.0));
-    painter.rect_stroke(r, Rounding::same(1.5), Stroke::new(1.2, color));
+    painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.2, color), StrokeKind::Inside);
 
     painter.line_segment(
         [Pos2::new(center.x - 3.0, r.min.y), Pos2::new(center.x - 3.0, r.max.y)],
@@ -6407,7 +6431,7 @@ fn draw_server_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let offsets = [-5.5, 0.0, 5.5];
     for &dy in &offsets {
         let r = Rect::from_center_size(Pos2::new(center.x, center.y + dy), Vec2::new(16.0, 4.2));
-        painter.rect_stroke(r, Rounding::same(1.2), Stroke::new(1.1, color));
+        painter.rect_stroke(r, CornerRadius::same(1), Stroke::new(1.1, color), StrokeKind::Inside);
         painter.circle_filled(Pos2::new(center.x + 4.0, center.y + dy), 0.8, color);
         painter.circle_filled(Pos2::new(center.x + 6.0, center.y + dy), 0.8, color);
     }
@@ -6418,14 +6442,14 @@ fn draw_overview_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
         Pos2::new(center.x - 2.5, center.y - 6.5),
         Vec2::new(9.5, 7.5),
     );
-    painter.rect_stroke(bg_rect, Rounding::same(1.5), Stroke::new(1.1, color));
+    painter.rect_stroke(bg_rect, CornerRadius::same(2), Stroke::new(1.1, color), StrokeKind::Inside);
 
     let fg_rect = Rect::from_min_size(
         Pos2::new(center.x - 6.5, center.y - 2.5),
         Vec2::new(10.0, 8.5),
     );
-    painter.rect_filled(fg_rect, Rounding::same(1.5), Color32::from_rgb(11, 16, 23));
-    painter.rect_stroke(fg_rect, Rounding::same(1.5), Stroke::new(1.2, color));
+    painter.rect_filled(fg_rect, CornerRadius::same(2), Color32::from_rgb(11, 16, 23));
+    painter.rect_stroke(fg_rect, CornerRadius::same(2), Stroke::new(1.2, color), StrokeKind::Inside);
 
     painter.line_segment(
         [
@@ -6485,7 +6509,7 @@ fn draw_gear_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
 
 fn draw_gamepad_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let body = Rect::from_center_size(center, Vec2::new(14.0, 9.0));
-    painter.rect_stroke(body, Rounding::same(3.0), Stroke::new(1.2, color));
+    painter.rect_stroke(body, CornerRadius::same(3), Stroke::new(1.2, color), StrokeKind::Inside);
     painter.line_segment([Pos2::new(center.x - 4.0, center.y - 2.0), Pos2::new(center.x - 4.0, center.y + 2.0)], Stroke::new(1.2, color));
     painter.line_segment([Pos2::new(center.x - 6.0, center.y), Pos2::new(center.x - 2.0, center.y)], Stroke::new(1.2, color));
     painter.circle_filled(Pos2::new(center.x + 3.0, center.y - 1.5), 1.0, color);
@@ -6494,7 +6518,7 @@ fn draw_gamepad_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
 
 fn draw_monitor_icon(painter: &egui::Painter, center: Pos2, color: Color32) {
     let screen = Rect::from_center_size(Pos2::new(center.x, center.y - 1.5), Vec2::new(13.0, 9.0));
-    painter.rect_stroke(screen, Rounding::same(1.5), Stroke::new(1.2, color));
+    painter.rect_stroke(screen, CornerRadius::same(2), Stroke::new(1.2, color), StrokeKind::Inside);
     painter.line_segment([Pos2::new(center.x, screen.max.y), Pos2::new(center.x, screen.max.y + 3.0)], Stroke::new(1.2, color));
     painter.line_segment([Pos2::new(center.x - 3.5, screen.max.y + 3.0), Pos2::new(center.x + 3.5, screen.max.y + 3.0)], Stroke::new(1.2, color));
 }
@@ -6855,7 +6879,7 @@ fn main() -> eframe::Result<()> {
     let egui_icon = load_egui_icon(&icon_path);
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("AION WEB PORT — AION WEB ENGINE")
+        .with_title("AION WEB ENGINE — LOST ACADEMY GROUP")
         .with_inner_size([1310.0, 805.0])
         .with_min_inner_size([1200.0, 750.0])
         .with_decorations(false)
@@ -6869,12 +6893,11 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
-        vsync: true,
         ..Default::default()
     };
 
     eframe::run_native(
-        "AION WEB PORT — AION WEB ENGINE",
+        "AION WEB ENGINE — LOST ACADEMY GROUP",
         native_options,
         Box::new(|cc| Ok(Box::new(AionDashboardApp::new(cc)))),
     )

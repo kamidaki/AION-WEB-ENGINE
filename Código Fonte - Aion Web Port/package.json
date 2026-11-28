@@ -1,7 +1,7 @@
 {
-  "name": "aion-web-port",
-  "version": "1.2.5",
-  "description": "AION WEB PORT — Browser-Native WebAssembly & WebGPU Port powered by AION WEB ENGINE (Lost Academy Group)",
+  "name": "aion-web-engine",
+  "version": "1.2.6",
+  "description": "AION WEB ENGINE — Browser-Native WebAssembly & WebGPU Port (Lost Academy Group)",
   "main": "backend/server.js",
   "type": "module",
   "scripts": {
@@ -17,6 +17,6 @@
     "test:webport": "node --test \"../Documentos-Ferramentas-Utilidades/testes/webport_requirements.test.js\""
   },
   "dependencies": {
-    "ws": "^8.22.1"
+    "ws": "^8.23.0"
   }
 }

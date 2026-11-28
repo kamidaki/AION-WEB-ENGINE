@@ -13,11 +13,11 @@ flowchart TD
     S1["1. Localizar Raiz e Validar Pré-Requisitos<br/>(Node.js >= 20, npm, Cargo/Rust, Emscripten/CMake/Ninja, Python)"]
     S1 --> S2["2. Instalar/Verificar Dependências Node.js<br/>(Código Fonte - Aion Web Port/node_modules)"]
     S2 --> S3["3. Compilar Engine C++20 WebAssembly<br/>(engine/build_wasm.bat -> -O3 -flto -msimd128 -> aion_cryengine.wasm)"]
-    S3 --> S4["4. Compilar Launcher Desktop em Rust<br/>(launcher/Cargo.toml -> cargo build --release -> aion_web_port.exe)"]
+    S3 --> S4["4. Compilar Launcher Desktop em Rust<br/>(launcher/Cargo.toml -> cargo build --release -> aion_web_engine.exe)"]
     S4 --> S5["5. Validar Sintaxe Backend/Frontend + Executar Suítes<br/>(npm test + cargo test)"]
     S5 -->|"Qualquer Falha Aborta"| ERR["Interrupção Segura<br/>(Compilação Final preservada)"]
-    S5 -->|"100% Aprovado"| S6["6. Montar Publicação Standalone em Compilação Final/<br/>(backend/, frontend/ + wasm/, Aion Web Port.exe, npm ci --omit=dev)"]
-    S6 --> S7["7. Gerar SHA256SUMS, release_manifest.json e ZIP v1.2.5<br/>+ Relatório Técnico em Documentos-Ferramentas-Utilidades/relatorios/"]
+    S5 -->|"100% Aprovado"| S6["6. Montar Publicação Standalone em Compilação Final/<br/>(backend/, frontend/ + wasm/, Aion Web Engine.exe, npm ci --omit=dev)"]
+    S6 --> S7["7. Gerar SHA256SUMS, release_manifest.json e ZIP v1.2.6<br/>+ Relatório Técnico em Documentos-Ferramentas-Utilidades/relatorios/"]
 ```
 
 ---
@@ -31,9 +31,9 @@ flowchart TD
 - **Destino de Saída:** Variável `AION_WASM_OUTPUT_DIR` direcionando `aion_cryengine.wasm` e `aion_cryengine.js` diretamente para [`Compilação Final/frontend/wasm/`](../../Compilação%20Final/frontend/wasm/), mantendo [`Código Fonte - Aion Web Port/frontend/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/) livre de binários compilados.
 
 ### 2.2 Launcher Desktop em Rust (`Código Fonte - Aion Web Port/launcher/`)
-- **Manifesto:** [`launcher/Cargo.toml`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/Cargo.toml) (`name = "aion_web_port"`, `version = "1.2.5"`).
-- **Recursos Embutidos:** [`build.rs`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/build.rs) e [`resource.rc`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/resource.rc) aplicam o ícone unificado [`app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) e os metadados PE Win32 (`CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `ProductVersion = "1.2.5.0"`, `FileVersion = "1.2.5.0"`), enquanto `src/main.rs` incorpora via `include_bytes!` os ícones de interface, logotipo e backdrop para operação independente em [`Compilação Final/`](../../Compilação%20Final/).
-- **Saída Publicada:** `Compilação Final/Aion Web Port.exe` (sem artefatos legados removidos como `aion_bridge.exe`).
+- **Manifesto:** [`launcher/Cargo.toml`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/Cargo.toml) (`name = "aion_web_engine"`, `version = "1.2.6"`).
+- **Recursos Embutidos:** [`build.rs`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/build.rs) e [`resource.rc`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/resource.rc) aplicam o ícone original [`app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) e os metadados PE Win32 (`CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `ProductVersion = "1.2.6.0"`, `FileVersion = "1.2.6.0"`), enquanto `src/main.rs` incorpora via `include_bytes!` os ícones de interface, logotipo e backdrop para operação independente em [`Compilação Final/`](../../Compilação%20Final/).
+- **Saída Publicada:** `Compilação Final/Aion Web Engine.exe` (sem artefatos legados removidos como `aion_bridge.exe`).
 
 ### 2.3 Backend Node.js & Frontend Web
 - **Backend (`backend/`):** Módulos ESM nativos Node.js com dependência única de runtime (`ws` instalada via `npm ci --omit=dev` dentro de `Compilação Final/`).

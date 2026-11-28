@@ -1,24 +1,24 @@
 [package]
-name = "aion_web_port"
-version = "1.2.5"
+name = "aion_web_engine"
+version = "1.2.6"
 edition = "2021"
 authors = ["Lost Academy Group"]
-description = "AION WEB PORT — Desktop Control Center & Runtime Orchestrator for AION WEB ENGINE"
+description = "AION WEB ENGINE — Desktop Control Center & Runtime Orchestrator"
 
 [[bin]]
-name = "aion_web_port"
+name = "aion_web_engine"
 path = "src/main.rs"
 
 
 
 
 [dependencies]
-eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
-tray-icon = "0.19"
-sysinfo = "0.31"
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+tray-icon = { version = "0.26", default-features = false, features = ["ksni"] }
+sysinfo = "0.40"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-webbrowser = "1.2"
+webbrowser = "1.2.7"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
 

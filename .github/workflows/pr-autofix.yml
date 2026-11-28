@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Validar Permissao e Origem do PR
         id: precheck
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const owner = context.repo.owner;
@@ -114,7 +114,7 @@ jobs:
 
       - name: Comentar Resultado do /autofix
         if: steps.precheck.outputs.allowed == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           HAS_BOT_PAT: ${{ secrets.BOT_PAT != '' }}
           SUMMARY_JSON: ${{ steps.run_fix.outputs.summary_json }}

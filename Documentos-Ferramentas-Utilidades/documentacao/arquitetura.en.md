@@ -48,7 +48,7 @@ flowchart TB
 ## 2. Repository Directory Boundaries
 
 - **[`Código Fonte - Aion Web Port/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/)**: Pure source tree with zero compiled runtime executables or `.wasm` outputs.
-- **[`Compilação Final/`](../../Compilação%20Final/)**: Standalone deployable bundle containing `Aion Web Port.exe`, `backend/`, `frontend/` (including compiled `frontend/wasm/aion_cryengine.wasm` & `.js`), production `node_modules/`, `.env.example`, `release_manifest.json`, and `SHA256SUMS`. Runs cleanly without depending on source or utility directories.
+- **[`Compilação Final/`](../../Compilação%20Final/)**: Standalone deployable bundle containing `Aion Web Engine.exe`, `backend/`, `frontend/` (including compiled `frontend/wasm/aion_cryengine.wasm` & `.js`), production `node_modules/`, `.env.example`, `release_manifest.json`, and `SHA256SUMS`. Runs cleanly without depending on source or utility directories.
 - **[`Documentos-Ferramentas-Utilidades/`](../../Documentos-Ferramentas-Utilidades/)**: Technical bilingual docs, visual assets/diagrams, automated tests, extraction/packaging tools, and release packaging helpers.
 
 ---

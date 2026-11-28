@@ -21,7 +21,7 @@ set "PKG_DIR=%DOCS_TOOLS_DIR%\pacotes"
 set "REPORT_DIR=%DOCS_TOOLS_DIR%\relatorios"
 set "CALLER_CWD=%CD%"
 
-set "APP_VERSION=1.2.5"
+set "APP_VERSION=1.2.6"
 for /f "usebackq delims=" %%V in (`node -e "const fs=require('fs'),p=require('path');try{const j=JSON.parse(fs.readFileSync(p.join(process.argv[1],'package.json'),'utf8'));if(j.version)process.stdout.write(String(j.version));}catch{}" "%SRC_ROOT%"`) do set "APP_VERSION=%%V"
 
 set "REPORT_FILE=%REPORT_DIR%\relatorio-build-v%APP_VERSION%.md"
@@ -29,7 +29,7 @@ if not exist "%REPORT_DIR%" mkdir "%REPORT_DIR%"
 if not exist "%PKG_DIR%" mkdir "%PKG_DIR%"
 
 echo ============================================================================
-echo [BUILD AND PUBLISH] AION WEB PORT / AION WEB ENGINE v%APP_VERSION%
+echo [BUILD AND PUBLISH] AION WEB ENGINE v%APP_VERSION%
 echo [BUILD AND PUBLISH] Diretorio de origem da chamada: %CALLER_CWD%
 echo [BUILD AND PUBLISH] Raiz do repositorio detectada : %REPO_ROOT%
 echo ============================================================================
@@ -145,23 +145,23 @@ echo [OK] Engine WASM compilada na area de staging.
 echo.
 
 REM ------------------------------------------------------------------------------
-echo [ETAPA 6/9] Compilando Launcher Desktop Rust ^(Aion Web Port.exe^)...
+echo [ETAPA 6/9] Compilando Launcher Desktop Rust ^(Aion Web Engine.exe^)...
 REM ------------------------------------------------------------------------------
 cargo build --release --manifest-path "%SRC_ROOT%\launcher\Cargo.toml"
 if errorlevel 1 (
     echo [ERRO] Falha na compilacao Rust do Launcher em launcher/Cargo.toml.
     goto :fail
 )
-if not exist "%SRC_ROOT%\launcher\target\release\aion_web_port.exe" (
-    echo [ERRO] Executavel release aion_web_port.exe nao gerado.
+if not exist "%SRC_ROOT%\launcher\target\release\aion_web_engine.exe" (
+    echo [ERRO] Executavel release aion_web_engine.exe nao gerado.
     goto :fail
 )
-copy /y "%SRC_ROOT%\launcher\target\release\aion_web_port.exe" "%STAGE_DIR%\Aion Web Port.exe" >nul
+copy /y "%SRC_ROOT%\launcher\target\release\aion_web_engine.exe" "%STAGE_DIR%\Aion Web Engine.exe" >nul
 if errorlevel 1 (
-    echo [ERRO] Falha ao copiar Aion Web Port.exe para staging.
+    echo [ERRO] Falha ao copiar Aion Web Engine.exe para staging.
     goto :fail
 )
-echo [OK] Launcher Rust compilado em staging: Aion Web Port.exe
+echo [OK] Launcher Rust compilado em staging: Aion Web Engine.exe
 echo.
 
 REM ------------------------------------------------------------------------------
@@ -270,7 +270,7 @@ if exist "%BACKUP_DIR%" move /y "%BACKUP_DIR%" "%FINAL_DIR%" >nul
 if exist "%STAGE_DIR%" rmdir /s /q "%STAGE_DIR%"
 if not exist "%REPORT_DIR%" mkdir "%REPORT_DIR%"
 (
-echo # Relatorio Tecnico de Build ^(FALHA^) - AION WEB PORT v%APP_VERSION%
+echo # Relatorio Tecnico de Build ^(FALHA^) - AION WEB ENGINE v%APP_VERSION%
 echo.
 echo - **Status:** FALHA - Publicacao abortada e Compilacao Final anterior preservada.
 echo - **Origem:** %CALLER_CWD%

@@ -232,7 +232,7 @@ class AdminDashboard {
 
     let rows = `
       <tr>
-        <td><strong>Aion Web Port.exe</strong></td>
+        <td><strong>Aion Web Engine.exe</strong></td>
         <td id="proc-launcher-pid">Desktop</td>
         <td>Launcher GUI Desktop & Monitor</td>
         <td id="proc-launcher-cpu">-</td>

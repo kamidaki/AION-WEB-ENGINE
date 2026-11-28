@@ -127,28 +127,28 @@ async function main() {
     ? JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))
     : { releaseDate: new Date().toISOString(), files: {} };
   const releaseDateStr = (manifest.releaseDate || new Date().toISOString()).slice(0, 10);
-  const exeHash = manifest.files?.['Aion Web Port.exe'] || '';
+  const exeHash = manifest.files?.['Aion Web Engine.exe'] || '';
   const wasmHash = manifest.files?.['frontend/wasm/aion_cryengine.wasm'] || '';
   const zipHash = manifest.files?.[zipName] || '';
 
   // Release notes
-  const releaseBody = `# AION WEB PORT / AION WEB ENGINE — Release [${TAG}]
+  const releaseBody = `# AION WEB ENGINE / LOST ACADEMY GROUP — Release [${TAG}]
 
 **Versão:** \`${VERSION}\` (tag canônica \`${TAG}\` + tag semântica espelho \`v${VERSION}\`)  
 **Data de Publicação:** ${releaseDateStr}  
 **Canal:** Estável (Produção — Browser-Native WebAssembly & WebGPU/WebGL2)  
 **Organização:** Lost Academy Group
 
-> Diretriz Arquitetural Permanente: \`"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"\`. Toda renderização 3D (**WebGPU / WebGL 2.0**), física \`CryPhysics\`, áudio e criptografia executam localmente no navegador em **WebAssembly (\`C++20\`)**. O modelo BYOC aplica-se somente ao desenvolvimento; em operação normal apenas o Host Web Port retém os arquivos do cliente enquanto os jogadores acessam exclusivamente pela URL.
+> Diretriz Arquitetural Permanente: \`"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"\`. Toda renderização 3D (**WebGPU / WebGL 2.0**), física \`CryPhysics\`, áudio e criptografia executam localmente no navegador em **WebAssembly (\`C++20\`)**. O modelo BYOC aplica-se somente ao desenvolvimento; em operação normal apenas o Host retém os arquivos do cliente enquanto os jogadores acessam exclusivamente pela URL.
 
 ---
 
 ## 1. Resumo Executivo da Release \`${VERSION}\`
 
-- **Reorganização Estrutural Integral do Repositório:** Isolamento completo da arquitetura em \`Código Fonte - Aion Web Port/\` (fontes puros sem artefatos finais), \`Compilação Final/\` (bundle standalone autossuficiente pronto para execução direta) e \`Documentos-Ferramentas-Utilidades/\` (documentação técnica bilíngue PT-BR/EN, diagramas, banner oficial, suítes de testes, utilitários e pacotes).
-- **Script Oficial \`build and publish.bat\`:** Pipeline idempotente em \`Código Fonte - Aion Web Port/build and publish.bat\` que valida pré-requisitos, sintaxe JS, compila CryEngine C++20 em WebAssembly (\`-O3 -flto -msimd128\`), compila o Launcher Rust (\`Aion Web Port.exe\`), executa \`cargo test\` + \`npm test\` + \`ConfigManager.runAutomatedAudit()\`, promove \`Compilação Final/\` atomicamente e gera relatório técnico.
-- **Identidade Visual Unificada & Metadados Corporativos:** Ícone multi-resolução idêntico entre \`Aion Web Port.exe\`, tray icon, janela Desktop, favicons raiz/admin e logotipo, com metadados PE atualizados (\`CompanyName = Lost Academy Group\`, \`ProductVersion = 1.2.5.0\`).
-- **Documentação Bilíngue e Limpeza Histórica:** Consolidação completa de especificações técnicas em \`Documentos-Ferramentas-Utilidades/documentacao/\` com pares PT-BR e EN vinculados e remoção de históricos obsoletos.
+- **Executável e Branding Atualizados (\`Aion Web Engine.exe\`):** Renomeação completa de \`Aion Web Port.exe\` para \`Aion Web Engine.exe\`, interface Desktop redesenhada com emblema oficial no cabeçalho (\`AION WEB ENGINE / LOST ACADEMY GROUP\`) e descrição \`Execução Nativa em Navegadores Web\`, além de restauração dos ícones/favicons originais e uso de \`logo-512x512.png\`.
+- **Atualizações Dependabot & Correção de Vulnerabilidade (\`glib v0.18.5\`):** Upgrade integral de dependências Rust (\`eframe 0.37\`, \`tray-icon 0.26\`, \`sysinfo 0.40\`, \`webbrowser 1.2.7\`), Node.js (\`ws 8.23.0\`) e GitHub Actions (\`checkout@v7\`, \`setup-node@v7\`, \`github-script@v9\`, \`upload-artifact@v7\`, \`action-gh-release@v3\`), eliminando completamente a cadeia transitiva \`libappindicator -> gtk -> glib v0.18.5\` (\`GHSA-wrw7-89jp-8q8g\`).
+- **Correção Mermaid no README:** Diagrama de arquitetura ponta a ponta na seção 4 sanitizado para renderização nativa sem erros no GitHub.
+- **Pipeline \`build and publish.bat\`:** Recompilação completa CryEngine WASM + Launcher Rust (\`Aion Web Engine.exe\` v\`${VERSION}\`), validação integral (\`cargo test\` + \`npm test\` + \`ConfigManager.runAutomatedAudit()\`) e publicação autossuficiente em \`Compilação Final/\`.
 
 ---
 
@@ -156,7 +156,7 @@ async function main() {
 
 | Artefato | SHA-256 |
 | :--- | :--- |
-| \`Aion.Web.Port.exe\` / \`Aion Web Port.exe\` | \`${exeHash}\` |
+| \`Aion.Web.Engine.exe\` / \`Aion Web Engine.exe\` | \`${exeHash}\` |
 | \`frontend/wasm/aion_cryengine.wasm\` | \`${wasmHash}\` |
 | \`${zipName}\` | \`${zipHash}\` |
 
@@ -190,9 +190,9 @@ Consulte \`release_manifest.json\` e \`SHA256SUMS\` anexados nesta release para 
     }
   }
 
-  // Assets to upload (GitHub replaces spaces with dots, so Aion.Web.Port.exe is the canonical asset)
+  // Assets to upload (GitHub replaces spaces with dots, so Aion.Web.Engine.exe is the canonical asset)
   const filesToUpload = [
-    'Aion.Web.Port.exe',
+    'Aion.Web.Engine.exe',
     zipName,
     'release_manifest.json',
     'SHA256SUMS'

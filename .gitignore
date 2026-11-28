@@ -63,7 +63,7 @@ Pub.key
 nuget.exe
 
 # EXCEPTION: Official compiled distribution executable & WASM in Compilação Final:
-!Compilação Final/Aion Web Port.exe
+!Compilação Final/Aion Web Engine.exe
 !Compilação Final/frontend/wasm/aion_cryengine.wasm
 !Compilação Final/frontend/wasm/aion_cryengine.js
 

@@ -4,19 +4,18 @@ Versão em inglês: [English version](./design-system.en.md)
 
 ---
 
-## 1. Identidade Visual Unificada (Release 1.2.5)
+## 1. Identidade Visual Unificada (Release 1.2.6)
 
-Todos os pontos de contato do projeto compartilham exatamente a mesma identidade visual corporativa (**Lost Academy Group** — **AION WEB PORT — AION WEB ENGINE**):
+Todos os pontos de contato do projeto compartilham a identidade visual original (**Lost Academy Group** — **AION WEB ENGINE**):
 
-- **Ícone Unificado Multi-Resolução (`.ico` / PNG):** Gerado deterministicamente a partir do emblema metálico prateado oficial ([`logo.png`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/assets/logo.png)) em medalhão Obsidian `#070b12` com anel ciano neon `#00d4ff` (`16x16` a `256x256` em `.ico` e até `512x512` em PNG), idêntico byte a byte em:
-  - Executável Desktop: [`Código Fonte - Aion Web Port/launcher/app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) (embutido no PE de `Compilação Final/Aion Web Port.exe` + fallback embutido para janela `eframe` e tray icon).
+- **Ícones e Logotipo Originais Preservados:** Os ativos originais do emblema oficial ([`logo-512x512.png`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/assets/icons/logo-512x512.png), [`logo.png`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/assets/logo.png) e conjunto `.ico`/PNG) são mantidos intactos e aplicados em:
+  - Executável Desktop: [`Código Fonte - Aion Web Port/launcher/app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) (embutido no PE de `Compilação Final/Aion Web Engine.exe`, tray icon e cabeçalho `AION WEB ENGINE / LOST ACADEMY GROUP`).
   - Cliente Web e `/admin`: [`frontend/favicon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/favicon.ico), [`frontend/assets/icons/favicon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/assets/icons/favicon.ico), `favicon-16x16.png`, `favicon-32x32.png`, `favicon.png`, `apple-touch-icon.png`, `logo-192x192.png`, `logo-512x512.png`, e marca de cabeçalho no painel `/admin`.
 - **Metadados PE Unificados (`build.rs` & `resource.rc`):**
   - `CompanyName`: `Lost Academy Group`
   - `ProductName`: `AION WEB ENGINE`
-  - `FileDescription`: `AION WEB PORT — Desktop Control Center & Runtime Server`
-  - `ProductVersion` / `FileVersion`: `1.2.5.0`
-- **Banner Institucional:** [`Documentos-Ferramentas-Utilidades/diagramas/banner-aion-web-engine.png`](../diagramas/banner-aion-web-engine.png) combinando emblema oficial, arte das ruínas (`hero_card_backdrop.png`) e paleta Obsidian/Ciano/Ouro.
+  - `FileDescription`: `AION WEB ENGINE — Desktop Control Center & Runtime Server`
+  - `ProductVersion` / `FileVersion`: `1.2.6.0`
 
 ---
 
@@ -37,4 +36,4 @@ Todos os pontos de contato do projeto compartilham exatamente a mesma identidade
 
 1. **Zero Emojis e Zero Arte ASCII** em painéis, logs, HTML, Rust `egui` e documentação.
 2. **Textos Visíveis em Português do Brasil (`PT-BR`)** no Launcher Desktop e no Painel `/admin`.
-3. **Telemetria Real Sem Mascaramento:** Métricas de CPU/RAM do painel refletem exclusivamente os processos reais (`Aion Web Port.exe` + `node.exe`) sem clamps artificiais.
+3. **Telemetria Real Sem Mascaramento:** Métricas de CPU/RAM do painel refletem exclusivamente os processos reais (`Aion Web Engine.exe` + `node.exe`) sem clamps artificiais.

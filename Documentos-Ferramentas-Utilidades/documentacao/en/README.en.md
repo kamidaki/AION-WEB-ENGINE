@@ -3,7 +3,7 @@
 English version: [Portuguese version](../../../README.md)
 
 <p align="center">
-  <img src="../../diagramas/banner-aion-web-engine.png" alt="AION WEB PORT — AION WEB ENGINE" width="100%" />
+  <img src="../../../Código Fonte - Aion Web Port/frontend/assets/icons/logo-512x512.png" alt="AION WEB ENGINE — LOST ACADEMY GROUP" width="180" />
 </p>
 
 <p align="center">
@@ -29,7 +29,7 @@ English version: [Portuguese version](../../../README.md)
 
 ## 1. Overview & Architecture
 
-Maintained by **Lost Academy Group** at [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE) (Release **`1.2.5`**), **AION WEB PORT — AION WEB ENGINE** pairs a clean **Host Web Port** (`backend/server.js` + `Aion Web Port.exe`) with an Emscripten-compiled CryEngine WebAssembly client running directly inside modern browsers.
+Maintained by **Lost Academy Group** at [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE) (Release **`1.2.6`**), **AION WEB PORT — AION WEB ENGINE** pairs a clean **Host Web Port** (`backend/server.js` + `Aion Web Engine.exe`) with an Emscripten-compiled CryEngine WebAssembly client running directly inside modern browsers.
 
 Only the Host maintains read-only access to local client packages (`AION_CLIENT_PATH`). End players visit the web URL without installing any native client or configuring local directories.
 
@@ -44,7 +44,7 @@ flowchart LR
 
 ## 2. Implemented & Verified Subsystems vs Non-Goals
 
-- **Implemented & Verified:** C++20 WebAssembly core (`-O3 -flto -msimd128`, `2GB` heap limit, `374` exports), WebGPU/WebGL2 RAL (native BCn mipmaps, CSM shadows, HDR MSAA 4x + Bloom, 64B GPU skinning, GPU glyph atlas, terrain decals, VRAM LRU), CryPhysics (`99.97%` LOC `PE_LIVING`/`GEOM_TRIMESH`/OBBs/holes `.h32`), full Classic 5.0 lobby/HUD/windows/XSS-free `0x81` HTML dialogs, `CryMovieAion`, `MusicSystem` ADPCM audio, Authoritative Host VFS Range 206, `/sw.js` + OPFS cache, Login/Game/Chat `:10241` proxy, and unified Desktop Launcher (`Aion Web Port.exe`).
+- **Implemented & Verified:** C++20 WebAssembly core (`-O3 -flto -msimd128`, `2GB` heap limit, `374` exports), WebGPU/WebGL2 RAL (native BCn mipmaps, CSM shadows, HDR MSAA 4x + Bloom, 64B GPU skinning, GPU glyph atlas, terrain decals, VRAM LRU), CryPhysics (`99.97%` LOC `PE_LIVING`/`GEOM_TRIMESH`/OBBs/holes `.h32`), full Classic 5.0 lobby/HUD/windows/XSS-free `0x81` HTML dialogs, `CryMovieAion`, `MusicSystem` ADPCM audio, Authoritative Host VFS Range 206, `/sw.js` + OPFS cache, Login/Game/Chat `:10241` proxy, and unified Desktop Launcher (`Aion Web Engine.exe`).
 - **Ongoing Expansion:** Auxiliary non-core GameServer opcodes beyond the `93 SM_*` / `58 CM_*` core gameplay domains remain gracefully ignored.
 - **Explicitly Unsupported:** Remote game streaming (`AionHostEngine`, `SceneServer`, `aion_bridge.exe`) and legacy WebGL 1 (`WebGL1Backend.js`) are permanently removed.
 
@@ -53,8 +53,8 @@ flowchart LR
 ## 3. Repository Layout
 
 - **`Código Fonte - Aion Web Port/`:** Pure source code (`backend/`, `frontend/`, `engine/`, `launcher/`, `cloudflare/`, `build and publish.bat`, `package.json`) with zero compiled outputs mixed inside.
-- **`Compilação Final/`:** Standalone production bundle containing `Aion Web Port.exe`, `backend/`, `frontend/` (with compiled `wasm/aion_cryengine.wasm` & `.js`), `node_modules/` (`--omit=dev`), `release_manifest.json`, `SHA256SUMS`, and `.env.example`.
-- **`Documentos-Ferramentas-Utilidades/`:** Bilingual technical docs ([`indice.en.md`](../indice.en.md)), visual diagrams & banner ([`diagramas/`](../../diagramas/)), automated tests ([`testes/`](../../testes/)), utilities ([`ferramentas/`](../../ferramentas/)), release scripts ([`scripts/`](../../scripts/)), and build reports ([`relatorios/`](../../relatorios/)).
+- **`Compilação Final/`:** Standalone production bundle containing `Aion Web Engine.exe`, `backend/`, `frontend/` (with compiled `wasm/aion_cryengine.wasm` & `.js`), `node_modules/` (`--omit=dev`), `release_manifest.json`, `SHA256SUMS`, and `.env.example`.
+- **`Documentos-Ferramentas-Utilidades/`:** Bilingual technical docs ([`indice.en.md`](../indice.en.md)), visual diagrams ([`diagramas/`](../../diagramas/)), automated tests ([`testes/`](../../testes/)), utilities ([`ferramentas/`](../../ferramentas/)), release scripts ([`scripts/`](../../scripts/)), and build reports ([`relatorios/`](../../relatorios/)).
 - **Root Metadata:** `.env` (gitignored), `.env.example`, `.gitignore`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `LICENSE`, `README.md`, `SECURITY.md`, `SUPPORT.md`.
 
 ---
