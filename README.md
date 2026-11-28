@@ -27,7 +27,7 @@ Versão em inglês: [English version](Documentos-Ferramentas-Utilidades/document
 
 ---
 
-*INTERFACE GRÁFICA DO GERENCIADOR E MONITOR (Só algumas):**
+**INTERFACE GRÁFICA DO GERENCIADOR E MONITOR (Só algumas):**
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/7e2f0b12-700e-48f6-8359-f9bff2f90757" width="49%" />
