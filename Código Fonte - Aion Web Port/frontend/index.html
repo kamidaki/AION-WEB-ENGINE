@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="pt-BR" style="background-color: #000000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-overscroll-behavior: none;">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>AION WEB PORT — AION WEB ENGINE</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css?v=etapa8">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="shortcut icon" href="/favicon.ico">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/icons/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="512x512" href="/assets/logo.png">
+</head>
+<body style="background-color: #000000; margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-overscroll-behavior: none;">
+  <div id="app-container" class="sheikah-viewport-container game-viewport" data-viewport="game-viewport">
+    <!-- Viewport Canvas (Hardware Accelerated WebGPU / WebGL2) -->
+    <canvas id="game-canvas" tabindex="0"></canvas>
+
+    <!-- CryEngine Authentic XML UI Layer (UI_Login.xml / L10N / Skinned DDS Atlas) -->
+    <div id="cry-ui-root" class="cry-ui-root" style="display: none;"></div>
+
+    <!-- External Web Port Technical Telemetry Overlay (F3) — strictly outside AION XML UI -->
+    <div id="webport-telemetry-overlay" class="webport-telemetry-overlay" style="display: none;">
+      <div class="webport-tel-title">AION WEB PORT — DIAGNOSTIC (F3)</div>
+      <div class="webport-tel-row"><span>Backend:</span><strong id="wp-tel-backend">WebGPU</strong></div>
+      <div class="webport-tel-row"><span>Perfil:</span><strong id="wp-tel-profile">HIGH (1.0x)</strong></div>
+      <div class="webport-tel-row"><span>Render:</span><strong id="wp-tel-fps">0 FPS</strong></div>
+      <div class="webport-tel-row"><span>Draw Calls:</span><strong id="wp-tel-draws">0</strong></div>
+      <div class="webport-tel-row"><span>Streaming:</span><strong id="wp-tel-chunks">0 chunks</strong></div>
+      <div class="webport-tel-row"><span>Culling:</span><strong id="wp-tel-culling">-</strong></div>
+      <div class="webport-tel-row"><span>WASM Heap:</span><strong id="wp-tel-wasm-mem">0 / 2048 MB</strong></div>
+      <div class="webport-tel-row"><span>JS / GPU VRAM:</span><strong id="wp-tel-vram">0 / 0 MB</strong></div>
+      <div class="webport-tel-row"><span>PAK Cache:</span><strong id="wp-tel-pak-cache">0 MB</strong></div>
+      <div class="webport-tel-row"><span>Shaders:</span><strong id="wp-tel-shaders">-</strong></div>
+      <div class="webport-tel-row"><span>Input / RTT:</span><strong id="wp-tel-input">0 ms / - ms</strong></div>
+      <div class="webport-tel-row"><span>Coords:</span><strong id="wp-tel-coords">0, 0, 0</strong></div>
+      <button id="btn-toggle-freecam" type="button" class="webport-tel-btn">Free Cam: OFF (F4)</button>
+    </div>
+
+    <!-- Bottom Left HUD Layer: Standalone Naked Icons (Requirement 1.1 & 1.4) -->
+    <!-- Positioned directly on the game interface, no card, no background, no border, no container box -->
+    <div id="corner-controls-bar" class="corner-controls-bar">
+      <!-- 1.1: Standalone Settings Icon without any box/frame -->
+      <button id="btn-settings-corner" class="corner-hud-btn" title="Configurações Sheikah" aria-label="Configurações">
+        <img src="/assets/icons/ui/icon_455_104.png" alt="Configurações" class="settings-corner-img" />
+      </button>
+
+      <!-- 1.4: Standalone Fullscreen Toggle Icon (State A: Enter, State B: Exit) -->
+      <button id="btn-fullscreen-toggle" class="corner-hud-btn btn-fullscreen" title="Alternar Tela Cheia" aria-label="Alternar Tela Cheia">
+        <!-- State A: Enter Fullscreen SVG -->
+        <svg id="icon-fullscreen-enter" class="hud-svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+        </svg>
+        <!-- State B: Exit Fullscreen SVG -->
+        <svg id="icon-fullscreen-exit" class="hud-svg-icon" style="display: none;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Zelda BOTW Sheikah Slate Settings Modal -->
+    <div id="settings-modal" class="settings-modal-overlay" style="display: none;">
+      <div class="sheikah-slate-window" id="settings-modal-window">
+        <!-- Sheikah Ornamental Corner Notches -->
+        <div class="sheikah-corner corner-tl"></div>
+        <div class="sheikah-corner corner-tr"></div>
+        <div class="sheikah-corner corner-bl"></div>
+        <div class="sheikah-corner corner-br"></div>
+
+        <div class="sheikah-modal-header" id="settings-modal-header">
+          <div class="sheikah-title-wrap">
+            <svg class="sheikah-rune-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span class="sheikah-modal-title">SHEIKAH TERMINAL — CONFIGURAÇÕES</span>
+          </div>
+          <button id="btn-close-settings" class="sheikah-close-btn" title="Fechar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sheikah-svg-close">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+
+        <div class="sheikah-modal-body">
+          <div class="sheikah-section-title">MOTOR DE RENDERIZAÇÃO</div>
+
+          <div class="sheikah-field">
+            <label for="modal-graphics-select" class="sheikah-label">Qualidade Gráfica:</label>
+            <select id="modal-graphics-select" class="sheikah-select">
+              <option value="LOW">Baixo (Economia de Energia)</option>
+              <option value="MEDIUM">Médio (Balanceado)</option>
+              <option value="HIGH" selected>Alta Fidelidade (CryEngine)</option>
+              <option value="ULTRA">Ultra (CryEngine Máximo)</option>
+              <option value="CUSTOM">Personalizado (Custom)</option>
+            </select>
+          </div>
+
+          <div class="sheikah-field">
+            <label for="modal-render-scale" class="sheikah-label">Escala de Renderização (<span id="modal-render-scale-val">100%</span>):</label>
+            <input type="range" id="modal-render-scale" class="sheikah-range" min="50" max="150" value="100">
+          </div>
+
+          <div class="sheikah-field">
+            <label for="modal-fog-toggle" class="sheikah-label">Neblina Atmosférica (CryEngine Fog):</label>
+            <input type="checkbox" id="modal-fog-toggle" class="sheikah-checkbox" checked>
+          </div>
+
+          <div class="sheikah-field">
+            <label for="modal-renderer-select" class="sheikah-label">Renderizador RAL:</label>
+            <select id="modal-renderer-select" class="sheikah-select">
+              <option value="WebGPU" selected>WebGPU (Prioritário / Próxima Geração)</option>
+              <option value="WebGL 2">WebGL 2.0 (Fallback Funcional)</option>
+            </select>
+          </div>
+
+          <div id="sheikah-touchscreen-section" class="sheikah-touchscreen-section">
+            <div class="sheikah-section-title">CONTROLES TOUCHSCREEN & MOBILE</div>
+
+            <div class="sheikah-field" id="field-mobile-toggle">
+              <label for="modal-mobile-toggle" class="sheikah-label">Controles Touchscreen na Tela:</label>
+              <input type="checkbox" id="modal-mobile-toggle" class="sheikah-checkbox" checked>
+            </div>
+
+            <div class="sheikah-field" id="field-mobile-opacity">
+              <label for="modal-mobile-opacity" class="sheikah-label">Opacidade dos Controles:</label>
+              <input type="range" id="modal-mobile-opacity" class="sheikah-range" min="20" max="100" value="85">
+            </div>
+
+            <!-- Compatibility element for test suite & virtual pointer toggle -->
+            <div class="sheikah-field setting-group mobile-only-group" id="mobile-pointer-group">
+              <label for="modal-pointer-toggle" class="sheikah-label">Ponteiro Virtual Touchscreen:</label>
+              <input type="checkbox" id="modal-pointer-toggle" class="sheikah-checkbox custom-checkbox">
+            </div>
+          </div>
+
+          <div class="sheikah-section-title">TELEMETRIA EM TEMPO REAL (120 HZ &amp; INPUT)</div>
+          <div id="sheikah-telemetry-panel" class="sheikah-telemetry-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 12px; color: #b8d4e3; margin-bottom: 12px;">
+            <div>FPS Real: <strong id="telemetry-fps">120</strong></div>
+            <div>1% Low FPS: <strong id="telemetry-low1">120</strong></div>
+            <div>Frame Time Médio: <strong id="telemetry-frametime">8.33 ms</strong></div>
+            <div>CPU / GPU Frame: <strong id="telemetry-cpu-gpu">0.40 / 1.80 ms</strong></div>
+            <div>Latência Input-Ação: <strong id="telemetry-input-latency">0.05 ms</strong></div>
+            <div>Fila de Inputs: <strong id="telemetry-input-queue">0</strong></div>
+            <div>Memória (RAM/VRAM): <strong id="telemetry-memory">64.0 / 8.0 MB</strong></div>
+            <div>Quadros Perdidos: <strong id="telemetry-dropped">0</strong></div>
+          </div>
+
+          <div class="sheikah-notice">
+            <svg class="sheikah-notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="16" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12.01" y2="8"></line>
+            </svg>
+            <span class="sheikah-notice-text">As configurações são sincronizadas em tempo real com o motor web.</span>
+          </div>
+        </div>
+
+        <div class="sheikah-modal-footer">
+          <button id="btn-save-settings" class="sheikah-btn sheikah-btn-primary">
+            <span>Salvar e Aplicar</span>
+          </button>
+          <button id="btn-cancel-settings" class="sheikah-btn sheikah-btn-secondary">
+            <span>Cancelar</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phase 2: Sheikah BOTW Server Disconnect & Auto-Reconnect Overlay -->
+    <div id="reconnect-overlay" class="sheikah-reconnect-overlay" style="display: none;">
+      <div class="sheikah-reconnect-card">
+        <div class="sheikah-corner corner-tl"></div>
+        <div class="sheikah-corner corner-tr"></div>
+        <div class="sheikah-corner corner-bl"></div>
+        <div class="sheikah-corner corner-br"></div>
+
+        <!-- Sheikah Pulsing Rune Core -->
+        <div class="sheikah-shrine-core">
+          <svg class="sheikah-core-svg" viewBox="0 0 100 100">
+            <circle cx="50" cy="50" r="46" class="sheikah-outer-ring" />
+            <circle cx="50" cy="50" r="34" class="sheikah-inner-ring" />
+            <circle cx="50" cy="50" r="18" class="sheikah-pulse-core" />
+            <line x1="50" y1="4" x2="50" y2="14" class="sheikah-rune-notch" />
+            <line x1="50" y1="86" x2="50" y2="96" class="sheikah-rune-notch" />
+            <line x1="4" y1="50" x2="14" y2="50" class="sheikah-rune-notch" />
+            <line x1="86" y1="50" x2="96" y2="50" class="sheikah-rune-notch" />
+          </svg>
+        </div>
+
+        <div id="reconnect-status-badge" class="sheikah-status-badge status-disconnected">
+          SERVIDOR INDISPONÍVEL
+        </div>
+        <div id="reconnect-title" class="sheikah-reconnect-title">CONEXÃO INTERROMPIDA</div>
+        <p id="reconnect-desc" class="sheikah-reconnect-desc">
+          O servidor do jogo foi desconectado ou está reiniciando. O Web Engine está monitorando a rede.
+        </p>
+        <div id="reconnect-attempt-info" class="sheikah-attempt-info">
+          Iniciando tentativas automáticas de reconexão...
+        </div>
+
+        <button id="btn-reconnect-now" class="sheikah-btn sheikah-btn-primary" style="margin-top: 18px;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn-svg-icon">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+          <span>Tentar Reconectar Agora</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Phase 4: Full Multi-Touch Mobile Gamepad Layer (Zelda BOTW Sheikah Slate Style) -->
+    <div id="mobile-controls-layer" class="mobile-controls-layer" style="display: none;">
+      <!-- Left: 360-degree Compact Virtual Analog Joystick -->
+      <div id="mobile-joystick-container" class="mobile-joystick-container">
+        <div id="mobile-joystick-base" class="mobile-joystick-base">
+          <div class="joystick-ring-outer"></div>
+          <div class="joystick-crosshair-h"></div>
+          <div class="joystick-crosshair-v"></div>
+          <div id="mobile-joystick-thumb" class="mobile-joystick-thumb">
+            <div class="thumb-core"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Touch Area: Dedicated Camera Orbit & Pinch Zone -->
+      <div id="mobile-camera-zone" class="mobile-camera-zone"></div>
+
+      <!-- Voice Command Feedback Toast -->
+      <div id="voice-command-toast" class="voice-toast" style="display: none;">
+        <img src="/assets/icons/botw/mic.png" alt="Voz" class="voice-toast-icon" />
+        <span id="voice-toast-text" class="voice-toast-text"></span>
+      </div>
+
+      <!-- Right: Action Buttons Cluster (MMORPG Tactical Inputs) -->
+      <div id="mobile-action-buttons" class="mobile-action-buttons">
+        <!-- Tactical Action Buttons Arc (Pure White Icons in Zelda BOTW Style) -->
+        <div class="mobile-action-arc">
+          <!-- Voice Commands Toggle -->
+          <button id="btn-mobile-voice" class="touch-btn touch-btn-voice" title="Comandos por Voz">
+            <img src="/assets/icons/botw/mic.png" alt="Voz" class="touch-icon-img" />
+          </button>
+
+          <!-- Sit / Stand Action -->
+          <button id="btn-mobile-sit" class="touch-btn touch-btn-sit" title="Sentar / Levantar (X)">
+            <img src="/assets/icons/botw/sit.png" alt="Sentar" class="touch-icon-img" />
+          </button>
+
+          <!-- Jump Action (Pure White Leaping Figure Silhouette) -->
+          <button id="btn-mobile-jump" class="touch-btn touch-btn-jump" title="Pular (Espaço)">
+            <img src="/assets/icons/botw/jump.png" alt="Pular" class="touch-icon-img" />
+          </button>
+
+          <!-- Target Action (Pure White Target Reticle Crosshair) -->
+          <button id="btn-mobile-target" class="touch-btn touch-btn-target" title="Próximo Alvo (Tab)">
+            <img src="/assets/icons/botw/target.png" alt="Alvo" class="touch-icon-img" />
+          </button>
+
+          <!-- Main Attack Button (Pure White Sword Icon) -->
+          <button id="btn-mobile-attack" class="touch-btn touch-btn-attack" title="Atacar (C)">
+            <img src="/assets/icons/botw/attack.png" alt="Atacar" class="touch-icon-img touch-icon-attack" />
+          </button>
+
+          <!-- Hidden Interact Button for Backward Compatibility -->
+          <button id="btn-mobile-interact" class="touch-btn touch-btn-interact" title="Interagir (F)" style="display: none;">
+            <span class="touch-btn-text">F</span>
+          </button>
+        </div>
+
+        <!-- Upper Sequence Tier 6 to 10 (Revealed on hold+drag-up over numbers 1 to 5) -->
+        <div id="mobile-skills-tier2" class="mobile-skills-row mobile-skills-tier2" style="display: none;">
+          <button id="btn-mobile-skill6" class="touch-btn touch-btn-skill" title="Habilidade 6">6</button>
+          <button id="btn-mobile-skill7" class="touch-btn touch-btn-skill" title="Habilidade 7">7</button>
+          <button id="btn-mobile-skill8" class="touch-btn touch-btn-skill" title="Habilidade 8">8</button>
+          <button id="btn-mobile-skill9" class="touch-btn touch-btn-skill" title="Habilidade 9">9</button>
+          <button id="btn-mobile-skill10" class="touch-btn touch-btn-skill" title="Habilidade 10">10</button>
+        </div>
+
+        <!-- Primary Skill Quick Buttons 1 to 5 -->
+        <div class="mobile-skills-row mobile-skills-tier1">
+          <button id="btn-mobile-skill1" class="touch-btn touch-btn-skill" title="Habilidade 1">1</button>
+          <button id="btn-mobile-skill2" class="touch-btn touch-btn-skill" title="Habilidade 2">2</button>
+          <button id="btn-mobile-skill3" class="touch-btn touch-btn-skill" title="Habilidade 3">3</button>
+          <button id="btn-mobile-skill4" class="touch-btn touch-btn-skill" title="Habilidade 4">4</button>
+          <button id="btn-mobile-skill5" class="touch-btn touch-btn-skill" title="Habilidade 5">5</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Minimal Authentic Loading Screen (Requirement 1 & Sheikah Theme) -->
+    <div id="loading-screen" class="loading-screen-overlay">
+      <div class="splash-logo-container">
+        <img src="/assets/logo.png" alt="Aion Web Engine" class="splash-logo" id="splash-logo" />
+        <div class="splash-branding">Lost Academy Group</div>
+        <div class="splash-subbranding">Aion Web Engine</div>
+      </div>
+      <div class="minimal-footer-loader">
+        <div id="loading-status-text" class="cinzel-status-text">INICIALIZANDO SUBSISTEMAS...</div>
+        <div class="minimal-progress-track">
+          <div id="loading-progress-bar" class="minimal-progress-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- AFK Inactivity & Power-Saving IDLE Overlay (Requirement 12) -->
+    <div id="afk-idle-overlay" class="afk-idle-overlay" style="display: none;">
+      <div class="afk-idle-container">
+        <div class="afk-pulse-ring">
+          <svg class="afk-pulse-svg" viewBox="0 0 100 100">
+            <circle cx="50" cy="50" r="42" class="afk-circle-pulse" />
+            <circle cx="50" cy="50" r="28" class="afk-circle-core" />
+            <polygon points="42,35 68,50 42,65" class="afk-play-symbol" />
+          </svg>
+        </div>
+        <div class="afk-idle-text">Clique na tela para retomar</div>
+        <div class="afk-idle-subtext">Modo de economia de energia ativo</div>
+      </div>
+    </div>
+
+    <!-- Mobile Orientation Enforcer Overlay (Landscape Only) -->
+    <div id="mobile-orientation-overlay" class="orientation-blocker" style="display: none;">
+      <div class="orientation-content">
+        <div class="rotating-phone-wrap rotateClockwise">
+          <svg class="rotating-phone-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+            <line x1="12" y1="18" x2="12.01" y2="18"></line>
+          </svg>
+        </div>
+        <div class="orientation-text">Por favor, vire o celular na horizontal para conseguir jogar</div>
+      </div>
+    </div>
+
+    <!-- Virtual Pointer Layer for Mobile (Requirement 9 & test compatibility) -->
+    <div id="virtual-pointer-layer" class="virtual-pointer-layer" style="display: none;">
+      <div id="virtual-cursor" class="virtual-cursor">
+        <img src="/assets/cursors/cursor_basic.png" alt="" class="virtual-cursor-img" />
+      </div>
+      <div id="virtual-touchpad" class="virtual-touchpad" title="Toque e arraste para guiar o mouse">
+        <div class="touchpad-indicator"></div>
+      </div>
+    </div>
+
+    <!-- Strict Single-Session Blocker Alert -->
+    <div id="blocker-modal" class="modal-overlay" style="display: none;">
+      <div class="sheikah-slate-window blocker-box">
+        <div class="sheikah-corner corner-tl"></div>
+        <div class="sheikah-corner corner-tr"></div>
+        <div class="sheikah-corner corner-bl"></div>
+        <div class="sheikah-corner corner-br"></div>
+        <div class="blocker-title">Sessão Simultânea Bloqueada</div>
+        <p class="blocker-desc">
+          Outra aba ou janela do navegador já está com uma sessão ativa do AION WEB PORT para esta conta.
+        </p>
+        <div class="blocker-sub">
+          <strong>Política Single-Session:</strong> Apenas uma instância ativa é permitida por jogador.
+        </div>
+        <button id="btn-takeover" class="sheikah-btn sheikah-btn-primary">
+          <span>Assumir Sessão Nesta Janela</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- System Compatibility & Diagnostic Recommendations Modal -->
+    <div id="diagnostic-modal" class="modal-overlay" style="display: none;">
+      <div class="sheikah-slate-window diagnostic-box">
+        <div class="sheikah-corner corner-tl"></div>
+        <div class="sheikah-corner corner-tr"></div>
+        <div class="sheikah-corner corner-bl"></div>
+        <div class="sheikah-corner corner-br"></div>
+        <div class="modal-title-wrap">
+          <span class="diagnostic-title">DIAGNÓSTICO DO MOTOR SHEIKAH</span>
+        </div>
+        <p class="diagnostic-desc" id="diagnostic-desc">
+          O ambiente foi analisado para garantir fluidez e compatibilidade com o motor gráfico.
+        </p>
+        <div class="diagnostic-items" id="diagnostic-items"></div>
+        <div class="diagnostic-actions">
+          <button id="btn-diag-continue" class="sheikah-btn sheikah-btn-primary">
+            <span>Continuar para o Jogo</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js?v=etapa8"></script>
+</body>
+</html>

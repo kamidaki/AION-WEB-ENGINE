@@ -2,7 +2,7 @@ version: 2
 updates:
   # Dependencias Node.js (Gateway & Ferramentas Web)
   - package-ecosystem: "npm"
-    directory: "/"
+    directory: "/Código Fonte - Aion Web Port"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
@@ -12,7 +12,7 @@ updates:
 
   # Dependencias Rust Cargo (Launcher Desktop)
   - package-ecosystem: "cargo"
-    directory: "/launcher"
+    directory: "/Código Fonte - Aion Web Port/launcher"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5

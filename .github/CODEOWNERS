@@ -3,10 +3,6 @@
 # ==============================================================================
 * @kamidaki
 /.github/ @kamidaki
-/DOC/ @kamidaki
-/docs/ @kamidaki
-/engine-wasm/ @kamidaki
-/launcher/ @kamidaki
-/public/ @kamidaki
-/server/ @kamidaki
-/tests/ @kamidaki
+/Código\ Fonte\ -\ Aion\ Web\ Port/ @kamidaki
+/Compilação\ Final/ @kamidaki
+/Documentos-Ferramentas-Utilidades/ @kamidaki

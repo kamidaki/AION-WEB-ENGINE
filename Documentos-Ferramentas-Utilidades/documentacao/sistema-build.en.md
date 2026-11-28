@@ -1,0 +1,17 @@
+# Build System, WASM Compilation & Publishing — AION WEB ENGINE
+
+English version: [Portuguese version](./sistema-build.md)
+
+---
+
+## 1. Official Pipeline (`build and publish.bat`)
+
+The unified repository build entrypoint is [`Código Fonte - Aion Web Port/build and publish.bat`](../../Código%20Fonte%20-%20Aion%20Web%20Port/build%20and%20publish.bat). Using relative paths rooted automatically at the repository root, it validates prerequisites, compiles WASM and Rust targets, runs all tests, halts immediately on failure, promotes clean standalone artifacts into [`Compilação Final/`](../../Compilação%20Final/), generates SHA-256 manifests and release ZIPs, and writes a technical build report into [`Documentos-Ferramentas-Utilidades/relatorios/`](../relatorios/).
+
+---
+
+## 2. Verified Sub-Builds
+
+- **C++20 WebAssembly Engine (`engine/build_wasm.bat`):** Uses CMake + Ninja + Emscripten (`-O3 -flto -msimd128`, `MAXIMUM_MEMORY=2GB`, `374` exported C entrypoints listed in `exported_functions.json`), outputting directly via `AION_WASM_OUTPUT_DIR` into `Compilação Final/frontend/wasm/` so source folders stay free of compiled outputs.
+- **Rust Desktop Launcher (`launcher/Cargo.toml` v1.2.5):** Compiles `aion_web_port.exe` with `build.rs`/`resource.rc` embedding unified `app_icon.ico`, `logo.png`, `hero_card_backdrop.png`, UI icons, and PE VersionInfo (`CompanyName = "Lost Academy Group"`, `ProductVersion = "1.2.5.0"`), published as `Compilação Final/Aion Web Port.exe`.
+- **Node.js Backend & ES6 Frontend:** Syntax-checked and shipped standalone with production-only dependencies (`npm ci --omit=dev`).

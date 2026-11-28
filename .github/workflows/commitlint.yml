@@ -43,7 +43,7 @@ jobs:
                 return true;
               }
               if (assetExts.some((e) => low.endsWith(e))) {
-                return low.startsWith('docs/') || low.startsWith('doc/') || low.startsWith('.github/');
+                return low.startsWith('documentos-ferramentas-utilidades/documentacao/') || low.startsWith('documentos-ferramentas-utilidades/diagramas/') || low.startsWith('.github/');
               }
               return false;
             };

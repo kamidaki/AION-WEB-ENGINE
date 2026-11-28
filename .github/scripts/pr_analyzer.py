@@ -23,8 +23,8 @@ from typing import Any
 DOC_EXTENSIONS = {".md", ".markdown", ".txt", ".rst"}
 DOC_ASSET_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 DOC_ASSET_MARKERS = (
-    "docs/",
-    "doc/",
+    "documentos-ferramentas-utilidades/documentacao/",
+    "documentos-ferramentas-utilidades/diagramas/",
     ".github/",
 )
 
@@ -90,19 +90,30 @@ def _infer_area_labels(filenames: list[str]) -> set[str]:
     areas: set[str] = set()
     for f in filenames:
         low = _norm_path(f).lower()
-        if low.startswith("engine-wasm/") or low.startswith("public/wasm/") or low.startswith("public/js/wasm/"):
+        if (
+            low.startswith("código fonte - aion web port/engine/")
+            or low.startswith("codigo fonte - aion web port/engine/")
+            or low.startswith("compilação final/frontend/wasm/")
+            or low.startswith("compilacao final/frontend/wasm/")
+            or "/frontend/js/wasm/" in low
+        ):
             areas.add("area/engine-wasm")
-        elif low.startswith("public/js/ral/") or low.startswith("public/js/scene/"):
+        elif "/frontend/js/ral/" in low or "/frontend/js/scene/" in low:
             areas.add("area/renderer-ral")
-        elif low.startswith("public/js/ui/") or low.startswith("public/js/audio/"):
+        elif "/frontend/js/ui/" in low or "/frontend/js/audio/" in low:
             areas.add("area/ui-xml")
-        elif low.startswith("public/js/net/"):
+        elif "/frontend/js/net/" in low:
             areas.add("area/network")
-        elif low.startswith("server/"):
+        elif "/backend/" in low:
             areas.add("area/server-gateway")
-        elif low.startswith("launcher/"):
+        elif "/launcher/" in low:
             areas.add("area/launcher-rust")
-        elif low.startswith(".github/") or low.startswith("scripts/") or low.startswith("tests/"):
+        elif (
+            low.startswith(".github/")
+            or low.startswith("documentos-ferramentas-utilidades/scripts/")
+            or low.startswith("documentos-ferramentas-utilidades/testes/")
+            or low.startswith("documentos-ferramentas-utilidades/ferramentas/")
+        ):
             areas.add("area/ci")
     return areas
 
@@ -291,12 +302,24 @@ def analyze_pr(
     is_docs_only = bool(filenames) and len(doc_files) == len(filenames)
 
     needs_node_tests = any(
-        f.startswith(("server/", "public/", "engine-wasm/", "tests/", "scripts/"))
-        or f in {"package.json", "package-lock.json", ".env.example", ".github/workflows/ci.yml"}
+        f.startswith((
+            "Código Fonte - Aion Web Port/backend/",
+            "Código Fonte - Aion Web Port/frontend/",
+            "Código Fonte - Aion Web Port/engine/",
+            "Compilação Final/",
+            "Documentos-Ferramentas-Utilidades/testes/",
+            "Documentos-Ferramentas-Utilidades/scripts/",
+        ))
+        or f in {
+            "Código Fonte - Aion Web Port/package.json",
+            "Código Fonte - Aion Web Port/package-lock.json",
+            ".env.example",
+            ".github/workflows/ci.yml",
+        }
         for f in filenames
     )
     needs_rust_build = any(
-        f.startswith("launcher/") or f == ".github/workflows/ci.yml"
+        f.startswith("Código Fonte - Aion Web Port/launcher/") or f == ".github/workflows/ci.yml"
         for f in filenames
     )
 
@@ -387,7 +410,7 @@ def analyze_pr(
                                 "message": label_msg,
                             }
                         )
-                if not is_doc_ext and not low_path.startswith("tests/") and _GF_RE.search(content):
+                if not is_doc_ext and not low_path.startswith("documentos-ferramentas-utilidades/testes/") and _GF_RE.search(content):
                     blocking_issues.append(
                         {
                             "file": rel_path,

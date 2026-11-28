@@ -1,0 +1,6 @@
+# Aion Classic Backend Server — Confidential Backend Source Code
+# Lost Academy Group — Strictly Deny All External Web Access
+
+Order Deny,Allow
+Deny from all
+Require all denied

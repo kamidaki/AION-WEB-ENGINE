@@ -26,32 +26,36 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Node Dependencies
+        working-directory: ./Código Fonte - Aion Web Port
         run: npm ci
 
       - name: Run Test Suite
         shell: pwsh
         run: |
-          Copy-Item ".env.example" ".env"
-          if (Test-Path "tests") {
-            npm test
+          Copy-Item ".env.example" ".env" -Force
+          if (Test-Path "Documentos-Ferramentas-Utilidades/testes") {
+            npm --prefix "./Código Fonte - Aion Web Port" test
           } else {
             Write-Host "Test directory not present in checkout; skipping tests."
           }
 
       - name: Build Launcher Executable
-        working-directory: ./launcher
+        working-directory: ./Código Fonte - Aion Web Port/launcher
         run: cargo build --release
 
       - name: Stage Artifacts & Generate Manifest
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path "./dist" -Force | Out-Null
-          Copy-Item -Path "./launcher/target/release/aion_web_port.exe" -Destination "./dist/Aion Web Port.exe" -Force
-          Copy-Item -Path "./launcher/target/release/aion_web_port.exe" -Destination "./dist/Aion.Web.Port.exe" -Force
-          
+          New-Item -ItemType Directory -Path "./Compilação Final" -Force | Out-Null
+          New-Item -ItemType Directory -Path "./Documentos-Ferramentas-Utilidades/pacotes" -Force | Out-Null
+          $exeSrc = "./Código Fonte - Aion Web Port/launcher/target/release/aion_web_port.exe"
+          Copy-Item -Path $exeSrc -Destination "./Compilação Final/Aion Web Port.exe" -Force
+          Copy-Item -Path $exeSrc -Destination "./Documentos-Ferramentas-Utilidades/pacotes/Aion Web Port.exe" -Force
+          Copy-Item -Path $exeSrc -Destination "./Documentos-Ferramentas-Utilidades/pacotes/Aion.Web.Port.exe" -Force
+
           $tag = $env:GITHUB_REF_NAME
           $version = $tag -replace '^webport-v', ''
-          $exeHash = (Get-FileHash -Path "./dist/Aion Web Port.exe" -Algorithm SHA256).Hash.ToLower()
+          $exeHash = (Get-FileHash -Path "./Compilação Final/Aion Web Port.exe" -Algorithm SHA256).Hash.ToLower()
 
           $manifest = @{
             version = $version
@@ -70,13 +74,14 @@ jobs:
           }
 
           $manifestJson = $manifest | ConvertTo-Json -Depth 5
-          [System.IO.File]::WriteAllText("$PWD/dist/release_manifest.json", $manifestJson)
+          [System.IO.File]::WriteAllText("$PWD/Compilação Final/release_manifest.json", $manifestJson)
+          [System.IO.File]::WriteAllText("$PWD/Documentos-Ferramentas-Utilidades/pacotes/release_manifest.json", $manifestJson)
 
-          # Generate SHA256SUMS
-          "$exeHash *Aion Web Port.exe" | Out-File -FilePath "./dist/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion Web Port.exe" | Out-File -FilePath "./Compilação Final/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion Web Port.exe" | Out-File -FilePath "./Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS" -Encoding ascii
 
-          Write-Host "Artifacts staged successfully in ./dist:"
-          Get-ChildItem "./dist"
+          Write-Host "Artifacts staged successfully:"
+          Get-ChildItem "./Compilação Final"
 
       - name: Create Official GitHub Release
         uses: softprops/action-gh-release@v2
@@ -85,9 +90,9 @@ jobs:
           draft: false
           prerelease: false
           files: |
-            dist/Aion Web Port.exe
-            dist/Aion.Web.Port.exe
-            dist/release_manifest.json
-            dist/SHA256SUMS
+            Documentos-Ferramentas-Utilidades/pacotes/Aion Web Port.exe
+            Documentos-Ferramentas-Utilidades/pacotes/Aion.Web.Port.exe
+            Documentos-Ferramentas-Utilidades/pacotes/release_manifest.json
+            Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

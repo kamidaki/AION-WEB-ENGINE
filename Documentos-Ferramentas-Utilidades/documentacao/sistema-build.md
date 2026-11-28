@@ -1,0 +1,50 @@
+# Sistema de Build, Compilação WASM e Publicação — AION WEB ENGINE
+
+Versão em inglês: [English version](./sistema-build.en.md)
+
+---
+
+## 1. Pipeline Oficial (`build and publish.bat`)
+
+O ponto único de compilação e publicação do projeto reside em [`Código Fonte - Aion Web Port/build and publish.bat`](../../Código%20Fonte%20-%20Aion%20Web%20Port/build%20and%20publish.bat). Ele opera com caminhos relativos à raiz do repositório, funciona a partir de qualquer diretório de invocação e prepara tudo em área de preparação isolada antes de atualizar [`Compilação Final/`](../../Compilação%20Final/).
+
+```mermaid
+flowchart TD
+    S1["1. Localizar Raiz e Validar Pré-Requisitos<br/>(Node.js >= 20, npm, Cargo/Rust, Emscripten/CMake/Ninja, Python)"]
+    S1 --> S2["2. Instalar/Verificar Dependências Node.js<br/>(Código Fonte - Aion Web Port/node_modules)"]
+    S2 --> S3["3. Compilar Engine C++20 WebAssembly<br/>(engine/build_wasm.bat -> -O3 -flto -msimd128 -> aion_cryengine.wasm)"]
+    S3 --> S4["4. Compilar Launcher Desktop em Rust<br/>(launcher/Cargo.toml -> cargo build --release -> aion_web_port.exe)"]
+    S4 --> S5["5. Validar Sintaxe Backend/Frontend + Executar Suítes<br/>(npm test + cargo test)"]
+    S5 -->|"Qualquer Falha Aborta"| ERR["Interrupção Segura<br/>(Compilação Final preservada)"]
+    S5 -->|"100% Aprovado"| S6["6. Montar Publicação Standalone em Compilação Final/<br/>(backend/, frontend/ + wasm/, Aion Web Port.exe, npm ci --omit=dev)"]
+    S6 --> S7["7. Gerar SHA256SUMS, release_manifest.json e ZIP v1.2.5<br/>+ Relatório Técnico em Documentos-Ferramentas-Utilidades/relatorios/"]
+```
+
+---
+
+## 2. Sub-builds Técnicos Verificados
+
+### 2.1 Engine C++20 em WebAssembly (`Código Fonte - Aion Web Port/engine/`)
+- **Sistema:** `CMake` + `Ninja` via toolchain Emscripten (`emcmake cmake` / `em++`), acionado por [`engine/build_wasm.bat`](../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/build_wasm.bat).
+- **Flags de Produção:** `-O3 -flto -msimd128`, `INITIAL_MEMORY=64MB`, `ALLOW_MEMORY_GROWTH=1`, `MAXIMUM_MEMORY=2GB` (`2147483648`), ambiente `-sENVIRONMENT=web,worker,node`.
+- **Exports:** Controlados explicitamente pelo arquivo de resposta [`exported_functions.json`](../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/exported_functions.json) (`374` símbolos C exportados em `@exported_functions.json`).
+- **Destino de Saída:** Variável `AION_WASM_OUTPUT_DIR` direcionando `aion_cryengine.wasm` e `aion_cryengine.js` diretamente para [`Compilação Final/frontend/wasm/`](../../Compilação%20Final/frontend/wasm/), mantendo [`Código Fonte - Aion Web Port/frontend/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/) livre de binários compilados.
+
+### 2.2 Launcher Desktop em Rust (`Código Fonte - Aion Web Port/launcher/`)
+- **Manifesto:** [`launcher/Cargo.toml`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/Cargo.toml) (`name = "aion_web_port"`, `version = "1.2.5"`).
+- **Recursos Embutidos:** [`build.rs`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/build.rs) e [`resource.rc`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/resource.rc) aplicam o ícone unificado [`app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) e os metadados PE Win32 (`CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `ProductVersion = "1.2.5.0"`, `FileVersion = "1.2.5.0"`), enquanto `src/main.rs` incorpora via `include_bytes!` os ícones de interface, logotipo e backdrop para operação independente em [`Compilação Final/`](../../Compilação%20Final/).
+- **Saída Publicada:** `Compilação Final/Aion Web Port.exe` (sem artefatos legados removidos como `aion_bridge.exe`).
+
+### 2.3 Backend Node.js & Frontend Web
+- **Backend (`backend/`):** Módulos ESM nativos Node.js com dependência única de runtime (`ws` instalada via `npm ci --omit=dev` dentro de `Compilação Final/`).
+- **Frontend (`frontend/`):** JavaScript ES6 modular, WGSL/GLSL inline/modulares e ativos visuais padronizados (`favicon.ico`, `assets/icons/*`, `assets/logo.png`, `assets/cursors/*`, `assets/artwork/*`).
+
+---
+
+## 3. Limpeza de Artefatos Antigos e Idempotência
+
+Execuções consecutivas de `build and publish.bat`:
+1. Recompilam os alvos sem gravar binários em `Código Fonte - Aion Web Port/frontend/`.
+2. Executam `npm test` e `cargo test` **antes** de promover qualquer arquivo.
+3. Limpam arquivos obsoletos da staging e sincronizam `Compilação Final/` preservando a árvore compilada limpa e reprodutível.
+4. Gravarem o relatório de execução com hashes SHA-256 em [`Documentos-Ferramentas-Utilidades/relatorios/`](../relatorios/).

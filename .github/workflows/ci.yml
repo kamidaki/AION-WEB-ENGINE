@@ -5,8 +5,9 @@ on:
     branches: [ main ]
     paths-ignore:
       - '**.md'
-      - 'docs/**'
-      - 'DOC/**'
+      - 'Documentos-Ferramentas-Utilidades/documentacao/**'
+      - 'Documentos-Ferramentas-Utilidades/diagramas/**'
+      - 'Documentos-Ferramentas-Utilidades/relatorios/**'
   pull_request:
     branches: [ main ]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -47,18 +48,19 @@ jobs:
             });
             const names = files.map((f) => (f.filename || '').replace(/\\/g, '/'));
             const needsNode = names.some((n) =>
-              n.startsWith('server/') ||
-              n.startsWith('public/') ||
-              n.startsWith('engine-wasm/') ||
-              n.startsWith('tests/') ||
-              n.startsWith('scripts/') ||
-              n === 'package.json' ||
-              n === 'package-lock.json' ||
+              n.startsWith('Código Fonte - Aion Web Port/backend/') ||
+              n.startsWith('Código Fonte - Aion Web Port/frontend/') ||
+              n.startsWith('Código Fonte - Aion Web Port/engine/') ||
+              n.startsWith('Compilação Final/') ||
+              n.startsWith('Documentos-Ferramentas-Utilidades/testes/') ||
+              n.startsWith('Documentos-Ferramentas-Utilidades/scripts/') ||
+              n === 'Código Fonte - Aion Web Port/package.json' ||
+              n === 'Código Fonte - Aion Web Port/package-lock.json' ||
               n === '.env.example' ||
               n === '.github/workflows/ci.yml'
             );
             const needsRust = names.some((n) =>
-              n.startsWith('launcher/') ||
+              n.startsWith('Código Fonte - Aion Web Port/launcher/') ||
               n === '.github/workflows/ci.yml'
             );
             core.setOutput('needs_node_tests', needsNode ? 'true' : 'false');
@@ -86,9 +88,11 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
+          cache-dependency-path: 'Código Fonte - Aion Web Port/package-lock.json'
 
       - name: Install Dependencies
         if: needs.scope.outputs.needs_node_tests == 'true'
+        working-directory: ./Código Fonte - Aion Web Port
         run: npm ci
 
       - name: Validate .env.example Integrity
@@ -102,8 +106,8 @@ jobs:
         id: node_tests
         continue-on-error: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == github.repository_owner }}
         run: |
-          if [ -d "tests" ]; then
-            npm test
+          if [ -d "Documentos-Ferramentas-Utilidades/testes" ]; then
+            npm --prefix "./Código Fonte - Aion Web Port" test
           fi
 
       - name: Bypass de Validacao para o Proprietario
@@ -125,6 +129,6 @@ jobs:
 
       - name: Build Launcher Release Binary
         id: cargo_build
-        working-directory: ./launcher
+        working-directory: ./Código Fonte - Aion Web Port/launcher
         continue-on-error: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == github.repository_owner }}
         run: cargo build --release

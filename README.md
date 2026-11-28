@@ -1,73 +1,172 @@
 # AION WEB PORT — AION WEB ENGINE
 
-Runtime WebAssembly + WebGPU/WebGL2 para execucao 100% nativa do AION diretamente no navegador, acompanhado de orquestrador desktop portatil (`Aion Web Port.exe`) e gateway Host Node.js (`/ws/aion`) responsavel pelo gerenciamento isolado de sessoes para cada navegador remoto.
+Versão em inglês: [English version](Documentos-Ferramentas-Utilidades/documentacao/en/README.en.md)
 
-> [!CAUTION]
-> **DIRETRIZ ABSOLUTA E INEGOCIAVEL:**  
-> **"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"**
+<p align="center">
+  <img src="Documentos-Ferramentas-Utilidades/diagramas/banner-aion-web-engine.png" alt="AION WEB PORT — AION WEB ENGINE" width="100%" />
+</p>
 
----
+<p align="center">
+  <a href="Documentos-Ferramentas-Utilidades/documentacao/indice.md">Documentação Técnica (PT-BR)</a> |
+  <a href="Documentos-Ferramentas-Utilidades/documentacao/indice.en.md">Documentation (EN)</a> |
+  <a href="Documentos-Ferramentas-Utilidades/documentacao/arquitetura.md">Arquitetura</a> |
+  <a href="Documentos-Ferramentas-Utilidades/documentacao/sistema-build.md">Build &amp; Publicação</a> |
+  <a href="Documentos-Ferramentas-Utilidades/documentacao/matriz-validacao.md">Matriz de Validação</a> |
+  <a href="https://aionlostacademy.com/">Portal Web</a>
+</p>
 
-## 1. Identidade, Modelo Operacional e Fases do Projeto
-
-- **Aplicacao Host:** **AION WEB PORT** (`Aion Web Port.exe`, servidor Host Node.js, painel administrativo `/admin`, firewall GeoIP/WAF, gerenciamento multi-sessao `SessionManager` e proxy binario `/ws/aion`).
-- **Engine no Navegador:** **AION WEB ENGINE** (`engine-wasm/` compilada via Emscripten para `public/wasm/aion_cryengine.wasm` + RAL WebGPU/WebGL2 + Web Audio API).
-- **BYOC Apenas Durante o Desenvolvimento:** O modelo *Bring Your Own Client* (BYOC) aplica-se **apenas durante o desenvolvimento** (e garante zero ativos proprietarios versionados no repositorio Git). Em operacao, **somente o servidor HOST possui o CLIENT instalado**, enquanto todos os jogadores abrem exclusivamente a **URL no navegador** para jogar, cabendo ao Host Web Port realizar todo o gerenciamento correto de sessoes de jogo para cada navegador remoto.
-- **Compatibilidade Multi-Versao:** Arquitetura desacoplada de versao usando adaptadores de perfil (`Classic 5.0` como base principal de compatibilidade, extensivel para `4.8` e outras builds).
-
-### As 4 Macro-Fases do Projeto
-
-1. **Fase 1:** Fazer a portabilidade web funcionar 100%.
-2. **Fase 2:** Modificar para que so o HOST precise do CLIENT.
-3. **Fase 3:** Garantir que o jogador final so precisara acessar a URL para jogar.
-4. **Fase 4:** Garantir que o web port esteja funcionando normalmente como MMORPG, igual era no CryEngine Windows, so que 100% no navegador (com o Host Web Port gerenciando todas as sessoes de jogo para cada navegador remoto).
-
----
-
-## 2. Estrutura do Projeto
-
-| Diretorio / Arquivo | Responsabilidade Real |
-| :--- | :--- |
-| `engine-wasm/` | Nucleo C/C++ da CryEngine compilado para WebAssembly (`CrySystem/CryPak`, `Cry3DEngine`, `CryAnimation`, `CryPhysics`, `CryEntitySystem`, `CryFont/FreeType2`, `CryInput`, `CrySoundSystem`, `Lua 4.1`, `AionXmlAion`, `AionNetAion`) |
-| `public/` | Cliente Web executado no navegador do jogador: `AionScene`, `VisibilityCuller`, `WorldStreamingManager`, `GraphicsProfileManager`, `ShaderVariantManager`, `AnimationController`, `VfxParticleSystem`, `LoadingScreenManager`, `CryEngineWasmClient`, backends `WebGPUBackend` / `WebGL2Backend`, `CryUiRenderer`, `AionProtocolClient`, `WebCompatibilityAdapter`, `EngineProfileRegistry`, `AssetCache`, painel `/admin` |
-| `server/` | Host Gateway HTTP/WS (`server.js`), proxy binario `/ws/aion` (`AionWsTcpProxy.js`), servico VFS/CFGs/videos do Host (`ClientVfsService.js`), gerenciamento de sessoes remotas e fila (`SessionManager.js`), seguranca (`SecurityShield.js`, `GeoIPService.js`), perfil de cliente (`ClientProfileDetector.js`) e `GitHubUpdater.js` |
-| `launcher/` | Orquestrador desktop do Host em Rust (`eframe/egui`) que gerencia o servidor Node.js, limites de recursos Win32 JobObject, firewall, configuracoes `.env` e webhooks Discord |
-| `scripts/` | Build WASM (`build_wasm.bat`) e empacotamento de release (`build_release.js`, `publish_release.js`) |
-| `DOC/` | Auditoria forense completa da engine, comparativo de codigo CryEngine C++ vs. WASM e Plano Diretor ate 100% jogavel na Web |
-| `docs/` | Documentacao tecnica modular, guias operacionais, compatibilidade e matriz de validacao |
-| `tests/` | Suites automatizadas Node.js (`npm test`) |
+> [!IMPORTANT]
+> **DIRETRIZES ARQUITETURAIS INEGOCIÁVEIS:**
+> 1. **Execução 100% Local no Navegador:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`. Toda renderização 3D (**WebGPU / WebGL 2.0**), física (**CryPhysics**), áudio (**Web Audio + ADPCM**), decodificação `.cgf`/`.chr`/`.caf`/`.cga`/`.dds`/`.h32`/XML e criptografia binária executam diretamente no navegador do jogador em **WebAssembly (`C++20`)**.
+> 2. **BYOC Apenas em Desenvolvimento & As 4 Macro-Fases:**
+>    - `1 - Fazer a portabilidade web funcionar 100%`
+>    - `2 - Modificar para que só o HOST precise do CLIENT`
+>    - `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`
+>    - `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador`
+> 3. **Zero Ativos Proprietários no Repositório Git:** Arquivos `.pak` originais, `.dll` nativas e executáveis proprietários (`Aion.bin`) jamais integram este repositório (única exceção de UI aberta: [`z_UI_WebPort.pak`](Documentos-Ferramentas-Utilidades/ferramentas/customizacao-ui/z_UI_WebPort.pak)).
 
 ---
 
-## 3. Inicio Rapido (Ambiente de Desenvolvimento / Host)
+## 1. Identificação e Propósito do Projeto
 
-```powershell
-# 1. Copie e configure as variaveis de ambiente no Host (inclua AION_CLIENT_PATH no Host)
-Copy-Item .env.example .env
+O **AION WEB PORT — AION WEB ENGINE** (Release atual **`1.2.5`**, mantido pelo **Lost Academy Group** em [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE)) é uma engenharia de portabilidade completa da arquitetura cliente **CryEngine 1 / Aion Classic 5.0** para navegadores modernos, acompanhada de um **Host Web Port Autoritativo** em Node.js e um **Controlador Desktop** nativo em Rust (`Aion Web Port.exe`).
 
-# 2. Inicie o Host Web Port + proxy /ws/aion
-npm start
+Enquanto o **Host Web Port** mantém somente leitura os pacotes `.pak` originais e gerencia sessões isoladas, fila FIFO, GeoIP, proteção WAF e proxy binário TCP/WebSocket, cada jogador remoto acessa exclusivamente uma URL padrão em navegador compatível com **WebGPU** ou **WebGL 2.0** — sem instalar clientes desktop ou baixar pacotes manuais.
 
-# Ou abra diretamente o controlador desktop do Host:
-# ".\Aion Web Port.exe"
+---
+
+## 2. Estado Real de Implementação (Escopo Verificado)
+
+A tabela abaixo diferencia explicitamente o que está operacional, o que possui expansão contínua por conteúdo de protocolo e o que é intencionalmente não suportado por arquitetura:
+
+| Subsistema / Capacidade | Classificação Atual | Escopo Real Implementado e Verificado |
+| :--- | :---: | :--- |
+| **Core WebAssembly (`CryEngine` C++20)** | **Implementado e Verificado** | Compilação Emscripten (`-O3 -flto -msimd128`, `MAXIMUM_MEMORY=2GB`, `374` exports em `exported_functions.json`) com `CryPhysics` (`99,97%` LOC), `CryAnimation` + `cryanimation_core_wasm`, `CryStaticModelAion`, `TerrainH32`, `DdsDecoder`, `AionXmlAion`, `ClientCatalogsAion` (`ACLG v2`), `PathAndSkillAion`, `CrySoundAion`, `CryFontAion`, `CryMovieAion` e `AionNetAion`. |
+| **Renderização WebGPU / WebGL 2.0 (RAL)** | **Implementado e Verificado** | `WebGPUBackend.js` e `WebGL2Backend.js` com mipmaps BCn `0..N`, cubemaps IBL, água Fresnel, terreno `Texture2DArray`, sombreador Skin SSS / Hair Kajiya-Kay, CSM 2 cascatas (`2048x2048` PCF 3x3), HDR `rgba16float` MSAA 4x + Dual-Kawase Bloom, GPU Skinning `64B`, atlas FreeType `1024x1024`, decals e evicção LRU de VRAM. |
+| **Física 3D & Terreno Autêntico** | **Implementado e Verificado** | `PE_LIVING` (`60Hz`), `GEOM_TRIMESH` + OBB `bOriented=1`, filtro visual `NoDraw` com triângulos físicos dedicados, supressão autêntica de furos `.h32` (`STYPE_HOLE = 0x3Fu`), câmera spring-arm, `<VisArea>`/`<Portal>`, voo 3D, glide e windstreams `.seq`. |
+| **Lobby Classic 5.0 & Gameplay Core** | **Implementado e Verificado** | Seleção de servidor com cartões e modal `SM_PLAY_FAIL`, Santuário de 8 slots, teclado Passkey `CM_CHARACTER_PASSKEY`, criação `76B` interativa, HUD de combate, chains `[Q]`, Inventário `I`, Perfil `P` (17 slots 3D), Skills `K`, Quests `J` + diálogos `0x81`, Loot, Loja, Armazém, Radar DDS + Mapa `M`, Cutscenes `CryMovie`, Grupo/Aliança, Legião `G`, Amigos `V`, Correio, Broker `N`, Abyss Siege e ChatServer `:10241`. |
+| **Host Web Port, VFS URL-Only & Desktop Rust** | **Implementado e Verificado** | Gateway `backend/server.js` (HTTP Range `206` imutável, `ETag`/`304`, isolamento multi-sessão, fila, GeoIP, WAF, proxy `/ws/aion`), Service Worker `/sw.js`, cache OPFS/IndexedDB e executável unificado `Compilação Final/Aion Web Port.exe` (`eframe`, Job Objects, túnel Cloudflare, Discord Webhook, auto-updater). |
+| **Opcodes Secundários do GameServer** | **Em Expansão Contínua** | `93 SM_*` e `58 CM_*` críticos ativos (Login + Game + Domínios A–H) + `100%` ChatServer; pacotes auxiliares raros do catálogo total (`322 SM` / `211 CM`) permanecem fora do loop crítico e são ignorados sem falha. |
+| **Streaming de Quadros / WebGL 1 Legado / `.exe` Extras** | **Não Suportado / Removido** | Removidos permanentemente `AionHostEngine.js`, `SceneServer.js`, `WebGL1Backend.js` e `aion_bridge.exe`. Qualquer envio de vídeo ou captura de tela do jogo como arquitetura de execução é proibido. |
+
+---
+
+## 3. Estrutura Oficial do Repositório
+
+A raiz do repositório é mantida estritamente limpa, isolando código-fonte puro, publicação standalone pronta para execução e materiais auxiliares:
+
+- **`Código Fonte - Aion Web Port/`** — Código-fonte exclusivo de desenvolvimento (zero binários finais compilados misturados):
+  - `backend/` — Servidor gateway HTTP/WebSocket (`server.js`), gerenciador multi-sessão (`SessionManager.js`), VFS Range 206 (`ClientVfsService.js`), proxy binário TCP (`AionWsTcpProxy.js`), segurança WAF (`SecurityShield.js`), firewall geográfico (`GeoIPService.js`), configuração `.env` (`ConfigManager.js`), perfil multi-versão (`ClientProfileDetector.js`), ciclo AppData (`AppDataManager.js`), logs (`Logger.js`) e atualizador (`GitHubUpdater.js`).
+  - `frontend/` — Aplicação web ES6 (`index.html`, `sw.js`, `admin/`, `css/`, `assets/`, `js/app.js`, `js/ral/`, `js/scene/`, `js/wasm/`, `js/net/`, `js/ui/`, `js/audio/`, `js/storage/`, `js/config/`, `js/profiles/`, `js/security/`).
+  - `engine/` — Código-fonte C/C++ Emscripten (`CMakeLists.txt`, `build_wasm.bat`, `exported_functions.json`, `pal/`, `src/`).
+  - `launcher/` — Aplicativo Desktop em Rust (`Cargo.toml`, `build.rs`, `resource.rc`, `app_icon.ico`, `src/main.rs`).
+  - `cloudflare/` — Edge Worker (`worker.js`), configuração (`cloudflared.yml`) e utilitário de túnel.
+  - `build and publish.bat` — Pipeline oficial automatizado de compilação, teste e publicação em `Compilação Final/`.
+  - `package.json` / `package-lock.json` — Manifestos Node.js do projeto fonte.
+- **`Compilação Final/`** — Destino oficial e autossuficiente da aplicação compilada e pronta para execução standalone em host/produção (`Aion Web Port.exe`, `backend/`, `frontend/` incluindo `frontend/wasm/aion_cryengine.wasm` e `.js`, `package.json`, `.env.example`, `.htaccess`, `release_manifest.json`, `SHA256SUMS` e dependências de produção `node_modules/`).
+- **`Documentos-Ferramentas-Utilidades/`** — Documentação técnica bilíngue ([`documentacao/indice.md`](Documentos-Ferramentas-Utilidades/documentacao/indice.md)), diagramas e banner oficial ([`diagramas/`](Documentos-Ferramentas-Utilidades/diagramas/)), suíte de testes automatizados ([`testes/`](Documentos-Ferramentas-Utilidades/testes/)), ferramentas auxiliares ([`ferramentas/`](Documentos-Ferramentas-Utilidades/ferramentas/)), scripts de empacotamento/release ([`scripts/`](Documentos-Ferramentas-Utilidades/scripts/)) e relatórios de build ([`relatorios/`](Documentos-Ferramentas-Utilidades/relatorios/)).
+- **Arquivos de Governança e Configuração na Raiz:** `.env` (ignorado pelo Git), `.env.example`, `.gitignore`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `LICENSE`, `README.md`, `SECURITY.md`, `SUPPORT.md` e diretório `.github/` para automações de CI/CD e revisão.
+
+```mermaid
+flowchart LR
+    DEV["Código Fonte - Aion Web Port/<br/>(backend, frontend, engine, launcher)"] -->|"build and publish.bat"| VERIFY["Validação Integral<br/>(npm test + cargo test)"]
+    VERIFY -->|"100% Aprovado"| DIST["Compilação Final/<br/>(Execução Standalone Autossuficiente)"]
+    DOCS["Documentos-Ferramentas-Utilidades/<br/>(documentacao, testes, ferramentas, diagramas)"] -.->|"Suporta"| DEV
+    VERIFY -->|"Relatório + Checksums"| DOCS
 ```
 
 ---
 
-## 4. Documentacao Canonica
+## 4. Arquitetura Ponta a Ponta e Fluxo de Rede
 
-- [Auditoria Completa & Plano Diretor 100% Web (`DOC/`)](DOC/README.md)
-- [Arquitetura Tecnica](docs/architecture.md)
-- [Decisoes Arquiteturais](docs/architecture-decisions.md)
-- [Guia de Instalacao](docs/installation/INSTALLATION.md)
-- [Configuracao (.env)](docs/installation/CONFIGURATION.md)
-- [Plataforma Browser](docs/browser-platform.md)
-- [Backends WebGPU / WebGL2](docs/rendering-backends.md)
-- [Compatibilidade do Cliente AION](docs/aion-client-compatibility.md)
-- [Auditoria dos Fontes CryEngine](docs/cryengine-source-audit.md)
-- [Auditoria de `version.dll`](docs/reverse-engineering/VERSION_DLL.md)
-- [Compatibilidade de Emuladores](docs/reverse-engineering/EMULATOR_COMPATIBILITY.md)
-- [Sistema de Build e WASM](docs/build-system.md)
-- [Matriz de Validacao](docs/validation-matrix.md)
-- [Roadmap de Evolucao](docs/migration-roadmap.md)
-- [Debito Tecnico](docs/technical-debt.md)
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as Jogador (Navegador URL-Only)
+    participant SW as Service Worker (/sw.js)
+    participant GW as Host Web Port (backend/server.js)
+    participant VFS as ClientVfsService (AION_CLIENT_PATH no Host)
+    participant Proxy as AionWsTcpProxy (/ws/aion)
+    participant Emu as Emulador Classic 5.0 (2106 / 7777 / 10241)
+
+    P->>GW: HTTPS GET / (index.html + runtime JS)
+    GW-->>P: Shell web + carregamento de /wasm/aion_cryengine.wasm
+    P->>SW: Intercepta estáticos; passa /api e /ws direto ao Host
+    P->>GW: GET /api/vfs/config e GET /api/byoc/pak (Range bytes=...)
+    GW->>VFS: Lê fatias somente leitura + gera ETag imutável
+    VFS-->>P: HTTP 206 Partial Content (persistido em OPFS/IndexedDB)
+    P->>Proxy: WSS /ws/aion?target=login -> game -> chat
+    Proxy->>Emu: Encaminhamento TCP binário isolado por sessão
+    Emu-->>P: Pacotes criptografados decodificados localmente no WASM
+```
+
+---
+
+## 5. Núcleo C++20 WebAssembly, Gráficos RAL, Física e Gameplay
+
+- **Pipeline C++20 -> WASM:** Compilado por [`engine/build_wasm.bat`](Código%20Fonte%20-%20Aion%20Web%20Port/engine/build_wasm.bat) diretamente para `Compilação Final/frontend/wasm/` mantendo o diretório fonte livre de binários. Inclui sub-bibliotecas nativas `CryPhysics` (`99,97%` dos fontes C++), `CryAnimation` + `cryanimation_core_wasm` (TCB/B-Spline/Morphs), `CryStaticModel`, `CryScript` Lua 4.1, `zlib` e `FreeType`.
+- **Renderização GPU Local (`WebGPUBackend.js` / `WebGL2Backend.js`):** Pipeline HDR `rgba16float` com MSAA 4x, **Dual-Kawase Bloom**, sombras em cascata CSM (`2048x2048` PCF 3x3), splatting de terreno `Texture2DArray`, furos `.h32` `0x3Fu`, `<VisArea>`/`<Portal>`, GPU Skinning `64B` e governança LRU de VRAM (`deleteBuffer`/`deleteTexture`).
+- **UI XML, Cutscenes e Áudio Local:** Decodificação `0x80` e stream HTML `0x81` (`CrySystem.dll` `0xed3d8` auditado via REA -> `DialogHtmlEngine.js`), sequenciador in-engine `CryMovieAion` (`Hermite/TCB`, SLERP câmera, legendas UTF-16LE), `MusicSystem` dual-deck e decodificador MS/IMA ADPCM no WASM.
+- **Compatibilidade Classic 5.0 sem DLLs Win32:** Funcionalidades legítimas originalmente injetadas por `Version.dll` operam encapsuladas em [`WebCompatibilityAdapter.js`](Código%20Fonte%20-%20Aion%20Web%20Port/frontend/js/net/WebCompatibilityAdapter.js) (detalhes em [`VERSION_DLL.md`](Documentos-Ferramentas-Utilidades/documentacao/engenharia-reversa/VERSION_DLL.md)).
+
+---
+
+## 6. Identidade Visual Unificada (Release `1.2.5`)
+
+- **Marca e Executáveis Unificados:** O mesmo emblema oficial Obsidian/Silver (`logo.png`) é compilado em ícone multi-resolução (`app_icon.ico`, `16px`–`256px`), aplicado identicamente em [`Compilação Final/Aion Web Port.exe`](Compilação%20Final/), tray icon, janela Desktop (`eframe`), favicons raiz e sub-rotas (`frontend/favicon.ico`, `assets/icons/*`), cabeçalho do painel `/admin` e banner institucional.
+- **Metadados PE Win32:** `CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `FileDescription = "AION WEB PORT — Desktop Control Center & Runtime Server"`, `ProductVersion = "1.2.5.0"` e `FileVersion = "1.2.5.0"`.
+- **Padrão Gráfico Clean:** Dark Obsidian Glassmorphism (`#06090e` / `#0c121a` / `#162230` / `#00e5ff`), zero emojis Unicode e zero arte ASCII em todo o repositório.
+
+---
+
+## 7. Pipeline Oficial de Compilação, Publicação e Execução Standalone
+
+### 7.1 Execução Direta pela Pasta `Compilação Final/`
+
+1. Configure um arquivo `.env` a partir de `.env.example` definindo `AION_CLIENT_PATH`, `AION_SERVER_IP` e segredos aleatórios (`AION_ADMIN_SECRET`, `AION_SESSION_SECRET`).
+2. Execute `Compilação Final\Aion Web Port.exe` (Launcher Desktop) ou `node backend/server.js` dentro de `Compilação Final/`.
+3. A pasta `Compilação Final/` é autossuficiente e não requer acesso a `Código Fonte - Aion Web Port/` ou `Documentos-Ferramentas-Utilidades/`.
+
+### 7.2 Compilação e Publicação Completa a Partir do Código-Fonte
+
+```powershell
+# A partir de qualquer diretório dentro ou fora do repositório:
+cmd /c "Código Fonte - Aion Web Port\build and publish.bat"
+```
+
+O script identifica automaticamente a raiz do repositório, valida pré-requisitos, instala dependências, compila WASM + Rust, executa `npm test` e `cargo test`, interrompe imediatamente em caso de erro sem corromper builds antigos, limpa e publica `Compilação Final/`, empacota artefatos e hashes SHA-256 em `Documentos-Ferramentas-Utilidades/pacotes/` e grava o relatório técnico da compilação em `Documentos-Ferramentas-Utilidades/relatorios/`.
+
+---
+
+## 8. Testes Automatizados e Auditoria Estática
+
+```powershell
+# Suíte completa Node.js + WASM + governança + auditoria estática
+npm --prefix "Código Fonte - Aion Web Port" test
+
+# Testes unitários do Launcher Desktop Rust
+cargo test --manifest-path "Código Fonte - Aion Web Port\launcher\Cargo.toml"
+
+# Auditoria estática isolada (caminhos fixos, IPs hardcoded e chaves duplicadas no .env)
+node -e "import('./Código Fonte - Aion Web Port/backend/ConfigManager.js').then(m => console.log(m.ConfigManager.runAutomatedAudit('.')))"
+```
+
+---
+
+## 9. Mapa Completo de Documentação
+
+Toda a especificação detalhada do projeto é mantida de forma centralizada e bilíngue (PT-BR padrão com par EN opcional) em [`Documentos-Ferramentas-Utilidades/documentacao/indice.md`](Documentos-Ferramentas-Utilidades/documentacao/indice.md):
+
+- **Arquitetura, Renderização & Plataforma:** [`arquitetura.md`](Documentos-Ferramentas-Utilidades/documentacao/arquitetura.md) | [`backends-renderizacao.md`](Documentos-Ferramentas-Utilidades/documentacao/backends-renderizacao.md) | [`plataforma-navegador.md`](Documentos-Ferramentas-Utilidades/documentacao/plataforma-navegador.md)
+- **Build, Instalação & Configuração:** [`sistema-build.md`](Documentos-Ferramentas-Utilidades/documentacao/sistema-build.md) | [`instalacao.md`](Documentos-Ferramentas-Utilidades/documentacao/instalacao.md) | [`configuracao.md`](Documentos-Ferramentas-Utilidades/documentacao/configuracao.md) | [`integracao-web.md`](Documentos-Ferramentas-Utilidades/documentacao/integracao-web.md)
+- **Engenharia Reversa REA, CryEngine & Emulador:** [`auditoria-cryengine-rea.md`](Documentos-Ferramentas-Utilidades/documentacao/auditoria-cryengine-rea.md) | [`engenharia-reversa/VERSION_DLL.md`](Documentos-Ferramentas-Utilidades/documentacao/engenharia-reversa/VERSION_DLL.md) | [`engenharia-reversa/compatibilidade-emulador.md`](Documentos-Ferramentas-Utilidades/documentacao/engenharia-reversa/compatibilidade-emulador.md)
+- **Qualidade, Design, Release & UI Custom:** [`matriz-validacao.md`](Documentos-Ferramentas-Utilidades/documentacao/matriz-validacao.md) | [`desenvolvimento-testes.md`](Documentos-Ferramentas-Utilidades/documentacao/desenvolvimento-testes.md) | [`design-system.md`](Documentos-Ferramentas-Utilidades/documentacao/design-system.md) | [`webhooks-discord.md`](Documentos-Ferramentas-Utilidades/documentacao/webhooks-discord.md) | [`processo-release.md`](Documentos-Ferramentas-Utilidades/documentacao/processo-release.md) | [`customizacao-ui.md`](Documentos-Ferramentas-Utilidades/documentacao/customizacao-ui.md)
+- **Governança & Conformidade:** [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | [`CONTRIBUTING.md`](CONTRIBUTING.md) | [`SECURITY.md`](SECURITY.md) | [`SUPPORT.md`](SUPPORT.md) | [`TERMOS.md`](Documentos-Ferramentas-Utilidades/documentacao/juridico/TERMOS.md) | [`PRIVACIDADE.md`](Documentos-Ferramentas-Utilidades/documentacao/juridico/PRIVACIDADE.md) | [`AVISO_LEGAL.md`](Documentos-Ferramentas-Utilidades/documentacao/juridico/AVISO_LEGAL.md)
+
+---
+
+## 10. Política de Uso (*AS-IS*), Suporte e Licença
+
+- **Suporte Técnico:** Projeto de pesquisa experimental fornecido rigorosamente **como está (*AS-IS*)** e sem suporte individual ([`SUPPORT.md`](SUPPORT.md)).
+- **Uso Comercial Estritamente Proibido:** Uso exclusivamente educacional e de interoperabilidade *clean-room*, sem distribuição de arquivos protegidos de terceiros ([`TERMOS.md`](Documentos-Ferramentas-Utilidades/documentacao/juridico/TERMOS.md)).
+- **Licença:** Distribuído sob os termos de [`LICENSE`](LICENSE).
