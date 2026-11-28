@@ -973,6 +973,7 @@ class AionApp {
   }
 
   async start() {
+    if (typeof window !== 'undefined') window.__aionAppBooted = true;
     this._startupInitiated = true;
     this._startupInProgress = true;
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -1949,8 +1950,28 @@ class AionApp {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
-  const app = new AionApp();
-  window.app = app;
-  app.start();
-});
+function bootAionApp() {
+  if (typeof window !== 'undefined') {
+    if (window.__aionAppStarted) return;
+    window.__aionAppStarted = true;
+    window.__aionAppBooted = true;
+  }
+  try {
+    const app = new AionApp();
+    window.app = app;
+    app.start();
+  } catch (err) {
+    console.error('[Aion Web] Fatal boot error:', err);
+    const statusEl = typeof document !== 'undefined' ? document.getElementById('loading-status-text') : null;
+    if (statusEl) {
+      statusEl.textContent = 'ERRO DE INICIALIZAÇÃO: ' + (err?.message || String(err));
+      statusEl.style.color = '#ff334b';
+    }
+  }
+}
+
+if (typeof document !== 'undefined' && document.readyState !== 'loading') {
+  bootAionApp();
+} else if (typeof window !== 'undefined') {
+  window.addEventListener('DOMContentLoaded', bootAionApp, { once: true });
+}

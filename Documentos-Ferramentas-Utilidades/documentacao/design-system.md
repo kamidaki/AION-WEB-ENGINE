@@ -4,7 +4,7 @@ Versão em inglês: [English version](./design-system.en.md)
 
 ---
 
-## 1. Identidade Visual Unificada (Release 1.2.6)
+## 1. Identidade Visual Unificada (Release 1.2.7)
 
 Todos os pontos de contato do projeto compartilham a identidade visual original (**Lost Academy Group** — **AION WEB ENGINE**):
 
@@ -15,7 +15,7 @@ Todos os pontos de contato do projeto compartilham a identidade visual original 
   - `CompanyName`: `Lost Academy Group`
   - `ProductName`: `AION WEB ENGINE`
   - `FileDescription`: `AION WEB ENGINE — Desktop Control Center & Runtime Server`
-  - `ProductVersion` / `FileVersion`: `1.2.6.0`
+  - `ProductVersion` / `FileVersion`: `1.2.7.0`
 
 ---
 

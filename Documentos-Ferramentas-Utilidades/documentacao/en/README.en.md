@@ -29,7 +29,7 @@ English version: [Portuguese version](../../../README.md)
 
 ## 1. Overview & Architecture
 
-Maintained by **Lost Academy Group** at [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE) (Release **`1.2.6`**), **AION WEB PORT — AION WEB ENGINE** pairs a clean **Host Web Port** (`backend/server.js` + `Aion Web Engine.exe`) with an Emscripten-compiled CryEngine WebAssembly client running directly inside modern browsers.
+Maintained by **Lost Academy Group** at [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE) (Release **`1.2.7`**), **AION WEB PORT — AION WEB ENGINE** pairs a clean **Host Web Port** (`backend/server.js` + `Aion Web Engine.exe`) with an Emscripten-compiled CryEngine WebAssembly client running directly inside modern browsers.
 
 Only the Host maintains read-only access to local client packages (`AION_CLIENT_PATH`). End players visit the web URL without installing any native client or configuring local directories.
 

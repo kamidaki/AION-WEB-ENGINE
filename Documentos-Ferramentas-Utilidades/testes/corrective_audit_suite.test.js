@@ -244,5 +244,73 @@ describe('Corrective Audit: Zero Streaming & Browser WASM Execution Integrity', 
     assert.strictEqual(serverSrc.includes("executionMode: 'BROWSER_WASM_WEBGPU'"), true, 'server.js must report BROWSER_WASM_WEBGPU executionMode');
     assert.strictEqual(serverSrc.includes('/api/game/frame'), false, 'server.js must not serve frame streaming endpoints');
   });
+
+  test('3. Standalone Compilação Final frontend preserves js/wasm and resolves full ESM import graph', () => {
+    const batPath = path.join(ROOT_DIR, 'build and publish.bat');
+    const batSrc = fs.readFileSync(batPath, 'utf-8');
+    assert.strictEqual(/\/XD\s+"wasm"/i.test(batSrc), false, 'build and publish.bat must NOT pass unqualified /XD "wasm" to robocopy');
+    assert.strictEqual(batSrc.includes('"%SRC_ROOT%\\frontend\\wasm"'), true, 'build and publish.bat must qualify /XD exclusion to %SRC_ROOT%\\frontend\\wasm');
+
+    const finalFrontend = path.join(REPO_ROOT, 'Compilação Final', 'frontend');
+    if (!fs.existsSync(finalFrontend)) return;
+
+    const wasmClientPath = path.join(finalFrontend, 'js', 'wasm', 'CryEngineWasmClient.js');
+    assert.strictEqual(fs.existsSync(wasmClientPath), true, 'Compilação Final/frontend/js/wasm/CryEngineWasmClient.js must exist');
+
+    const walkFiles = (dir, base = dir) => {
+      const out = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === '.git' || entry.name === 'node_modules') continue;
+          out.push(...walkFiles(full, base));
+        } else {
+          out.push(path.relative(base, full).replace(/\\/g, '/'));
+        }
+      }
+      return out;
+    };
+
+    const srcFrontend = path.join(ROOT_DIR, 'frontend');
+    for (const rel of walkFiles(srcFrontend)) {
+      const target = path.join(finalFrontend, rel);
+      assert.strictEqual(fs.existsSync(target), true, `Compilação Final/frontend is missing source file: ${rel}`);
+    }
+
+    const visited = new Set();
+    const missingImports = [];
+    const importRe = /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
+    const visitModule = (relMod) => {
+      const cleanRel = relMod.split('?')[0].split('#')[0].replace(/^\/+/, '');
+      const absMod = path.resolve(finalFrontend, cleanRel);
+      if (visited.has(absMod)) return;
+      visited.add(absMod);
+      if (!fs.existsSync(absMod)) {
+        missingImports.push(cleanRel);
+        return;
+      }
+      const code = fs.readFileSync(absMod, 'utf-8');
+      const dirMod = path.dirname(absMod);
+      let m;
+      importRe.lastIndex = 0;
+      while ((m = importRe.exec(code)) !== null) {
+        const spec = m[1] || m[2];
+        if (!spec || (!spec.startsWith('.') && !spec.startsWith('/'))) continue;
+        const cleanSpec = spec.split('?')[0].split('#')[0];
+        const nextAbs = cleanSpec.startsWith('/')
+          ? path.resolve(finalFrontend, cleanSpec.slice(1))
+          : path.resolve(dirMod, cleanSpec);
+        const nextRel = path.relative(finalFrontend, nextAbs).replace(/\\/g, '/');
+        if (!fs.existsSync(nextAbs)) {
+          missingImports.push(`${path.relative(finalFrontend, absMod)} -> ${spec}`);
+        } else {
+          visitModule(nextRel);
+        }
+      }
+    };
+
+    visitModule('js/app.js');
+    assert.deepStrictEqual(missingImports, [], `Missing ESM imports in Compilação Final/frontend: ${missingImports.join(', ')}`);
+  });
 });
 

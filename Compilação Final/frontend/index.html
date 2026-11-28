@@ -393,6 +393,38 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js?v=etapa8"></script>
+  <script>
+    (function () {
+      function showBootError(msg) {
+        var el = document.getElementById('loading-status-text');
+        if (el) {
+          el.textContent = msg;
+          el.style.color = '#ff334b';
+        }
+      }
+      window.__aionOnModuleError = function () {
+        if (!window.__aionAppBooted) {
+          showBootError('ERRO AO CARREGAR MODULOS DO CLIENTE WEB (RECARREGUE COM CTRL+F5)');
+        }
+      };
+      window.addEventListener('error', function (ev) {
+        if (!window.__aionAppBooted) {
+          showBootError('ERRO DE BOOT: ' + ((ev && ev.message) || 'FALHA AO CARREGAR SCRIPT ES'));
+        }
+      });
+      window.addEventListener('unhandledrejection', function (ev) {
+        if (!window.__aionAppBooted) {
+          var reason = ev && ev.reason;
+          showBootError('ERRO DE INICIALIZACAO: ' + ((reason && reason.message) || reason || 'FALHA DE MODULO'));
+        }
+      });
+      setTimeout(function () {
+        if (!window.__aionAppBooted) {
+          showBootError('ERRO AO CARREGAR MODULOS DO CLIENTE WEB (RECARREGUE COM CTRL+F5)');
+        }
+      }, 15000);
+    })();
+  </script>
+  <script type="module" src="/js/app.js?v=etapa8" onerror="window.__aionOnModuleError && window.__aionOnModuleError()"></script>
 </body>
 </html>

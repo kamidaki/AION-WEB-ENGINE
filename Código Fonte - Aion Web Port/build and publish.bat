@@ -21,7 +21,7 @@ set "PKG_DIR=%DOCS_TOOLS_DIR%\pacotes"
 set "REPORT_DIR=%DOCS_TOOLS_DIR%\relatorios"
 set "CALLER_CWD=%CD%"
 
-set "APP_VERSION=1.2.6"
+set "APP_VERSION=1.2.7"
 for /f "usebackq delims=" %%V in (`node -e "const fs=require('fs'),p=require('path');try{const j=JSON.parse(fs.readFileSync(p.join(process.argv[1],'package.json'),'utf8'));if(j.version)process.stdout.write(String(j.version));}catch{}" "%SRC_ROOT%"`) do set "APP_VERSION=%%V"
 
 set "REPORT_FILE=%REPORT_DIR%\relatorio-build-v%APP_VERSION%.md"
@@ -172,9 +172,18 @@ if %ERRORLEVEL% GEQ 8 (
     echo [ERRO] Falha ao copiar backend para staging ^(robocopy %ERRORLEVEL%^).
     goto :fail
 )
-robocopy "%SRC_ROOT%\frontend" "%STAGE_DIR%\frontend" /E /NFL /NDL /NJH /NJS /NC /NS /XD "wasm" ".git" >nul
+robocopy "%SRC_ROOT%\frontend" "%STAGE_DIR%\frontend" /E /NFL /NDL /NJH /NJS /NC /NS /XD "%SRC_ROOT%\frontend\wasm" ".git" >nul
 if %ERRORLEVEL% GEQ 8 (
     echo [ERRO] Falha ao copiar frontend para staging ^(robocopy %ERRORLEVEL%^).
+    goto :fail
+)
+if not exist "%STAGE_DIR%\frontend\js\wasm\CryEngineWasmClient.js" (
+    echo [ERRO] Modulo frontend/js/wasm/CryEngineWasmClient.js ausente no staging.
+    goto :fail
+)
+node -e "const fs=require('fs'),p=require('path'),root=p.resolve(process.argv[1],'frontend'),v=new Set(),bad=[],re=/(?:import\s+(?:[A-Za-z0-9_*{},$\s]+\s+from\s+)?|export\s+[A-Za-z0-9_*{},$\s]+\s+from\s+|import\s*\(\s*)([\x27\x22])([./][A-Za-z0-9_./?=@-]+)\1/g;function walk(r){let c=r.split('?')[0].split('#')[0];while(c.startsWith('/'))c=c.slice(1);const a=p.resolve(root,c);if(v.has(a))return;v.add(a);if(fs.existsSync(a)===false){bad.push(c);return;}const s=fs.readFileSync(a,'utf8'),d=p.dirname(a),rx=new RegExp(re.source,'g');let m;while((m=rx.exec(s))){const sp=m[2],cl=sp.split('?')[0].split('#')[0],nx=cl.startsWith('/')?p.resolve(root,cl.slice(1)):p.resolve(d,cl);if(fs.existsSync(nx)===false)bad.push(c+' requires '+sp);else walk(p.relative(root,nx).split(p.sep).join('/'));}}walk('js/app.js');if(bad.length){console.error('[ERRO] Imports ESM ausentes no staging:',bad);process.exit(1);}console.log('[OK] Grafo ESM do frontend validado no staging ('+v.size+' modulos).');" "%STAGE_DIR%"
+if errorlevel 1 (
+    echo [ERRO] Falha na validacao do grafo de modulos ESM do frontend no staging.
     goto :fail
 )
 robocopy "%SRC_ROOT%\cloudflare" "%STAGE_DIR%\cloudflare" /E /NFL /NDL /NJH /NJS /NC /NS /XD ".git" >nul

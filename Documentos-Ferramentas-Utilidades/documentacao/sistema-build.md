@@ -16,8 +16,8 @@ flowchart TD
     S3 --> S4["4. Compilar Launcher Desktop em Rust<br/>(launcher/Cargo.toml -> cargo build --release -> aion_web_engine.exe)"]
     S4 --> S5["5. Validar Sintaxe Backend/Frontend + Executar Suítes<br/>(npm test + cargo test)"]
     S5 -->|"Qualquer Falha Aborta"| ERR["Interrupção Segura<br/>(Compilação Final preservada)"]
-    S5 -->|"100% Aprovado"| S6["6. Montar Publicação Standalone em Compilação Final/<br/>(backend/, frontend/ + wasm/, Aion Web Engine.exe, npm ci --omit=dev)"]
-    S6 --> S7["7. Gerar SHA256SUMS, release_manifest.json e ZIP v1.2.6<br/>+ Relatório Técnico em Documentos-Ferramentas-Utilidades/relatorios/"]
+    S5 -->|"100% Aprovado"| S6["6. Montar Publicação Standalone em Compilação Final/<br/>(backend/, frontend/ completo com js/wasm/ + wasm/, Aion Web Engine.exe, npm ci --omit=dev)"]
+    S6 --> S7["7. Validar Grafo ESM Frontend + Gerar SHA256SUMS, release_manifest.json e ZIP v1.2.7<br/>+ Relatório Técnico em Documentos-Ferramentas-Utilidades/relatorios/"]
 ```
 
 ---
@@ -31,13 +31,15 @@ flowchart TD
 - **Destino de Saída:** Variável `AION_WASM_OUTPUT_DIR` direcionando `aion_cryengine.wasm` e `aion_cryengine.js` diretamente para [`Compilação Final/frontend/wasm/`](../../Compilação%20Final/frontend/wasm/), mantendo [`Código Fonte - Aion Web Port/frontend/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/) livre de binários compilados.
 
 ### 2.2 Launcher Desktop em Rust (`Código Fonte - Aion Web Port/launcher/`)
-- **Manifesto:** [`launcher/Cargo.toml`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/Cargo.toml) (`name = "aion_web_engine"`, `version = "1.2.6"`).
-- **Recursos Embutidos:** [`build.rs`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/build.rs) e [`resource.rc`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/resource.rc) aplicam o ícone original [`app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) e os metadados PE Win32 (`CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `ProductVersion = "1.2.6.0"`, `FileVersion = "1.2.6.0"`), enquanto `src/main.rs` incorpora via `include_bytes!` os ícones de interface, logotipo e backdrop para operação independente em [`Compilação Final/`](../../Compilação%20Final/).
+- **Manifesto:** [`launcher/Cargo.toml`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/Cargo.toml) (`name = "aion_web_engine"`, `version = "1.2.7"`).
+- **Recursos Embutidos:** [`build.rs`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/build.rs) e [`resource.rc`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/resource.rc) aplicam o ícone original [`app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) e os metadados PE Win32 (`CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `ProductVersion = "1.2.7.0"`, `FileVersion = "1.2.7.0"`), enquanto `src/main.rs` incorpora via `include_bytes!` os ícones de interface, logotipo e backdrop para operação independente em [`Compilação Final/`](../../Compilação%20Final/).
 - **Saída Publicada:** `Compilação Final/Aion Web Engine.exe` (sem artefatos legados removidos como `aion_bridge.exe`).
 
-### 2.3 Backend Node.js & Frontend Web
+### 2.3 Backend Node.js, Frontend Web e Gate de Integridade ESM
 - **Backend (`backend/`):** Módulos ESM nativos Node.js com dependência única de runtime (`ws` instalada via `npm ci --omit=dev` dentro de `Compilação Final/`).
-- **Frontend (`frontend/`):** JavaScript ES6 modular, WGSL/GLSL inline/modulares e ativos visuais padronizados (`favicon.ico`, `assets/icons/*`, `assets/logo.png`, `assets/cursors/*`, `assets/artwork/*`).
+- **Frontend (`frontend/`) & Exclusão Qualificada no Staging:** O `robocopy` utiliza `/XD "%SRC_ROOT%\frontend\wasm"` (caminho absoluto qualificado para excluir exclusivamente os binários pré-existentes da pasta raiz `frontend/wasm/` e preservar integralmente `frontend/js/wasm/CryEngineWasmClient.js`).
+- **Gate Automático de Grafo ESM:** Antes de promover `.staging-build` para `Compilação Final/`, o script verifica a presença obrigatória de `frontend/js/wasm/CryEngineWasmClient.js` e percorre recursivamente todo o grafo `import` / `export` a partir de `frontend/js/app.js`, abortando a publicação em caso de qualquer módulo ausente.
+- **Resiliência de Bootstrap & Service Worker:** `frontend/index.html` e `js/app.js` contam com tratamento de `document.readyState` e watchdog de erro em `#loading-status-text`; [`sw.js`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/sw.js) versiona o cache em `aion-web-engine-static-v1.2.7`.
 
 ---
 

@@ -18,7 +18,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT = path.dirname(__dirname);
 
-let defaultPkgVersion = '1.2.6';
+let defaultPkgVersion = '1.2.7';
 try {
   const pkgPath = path.join(DEFAULT_ROOT, 'package.json');
   if (fs.existsSync(pkgPath)) {
@@ -561,7 +561,7 @@ export class GitHubUpdater extends EventEmitter {
         const parsed = new URL(urlStr);
         const client = parsed.protocol === 'https:' ? https : http;
         const headers = {
-          'User-Agent': 'AION-WEB-ENGINE-Updater/1.2.6',
+          'User-Agent': 'AION-WEB-ENGINE-Updater/1.2.7',
           'Accept': 'application/octet-stream'
         };
         // CRITICAL: Only send GitHub Bearer Authorization to api.github.com!

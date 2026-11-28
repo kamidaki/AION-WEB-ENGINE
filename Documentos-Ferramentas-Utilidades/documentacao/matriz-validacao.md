@@ -5,7 +5,7 @@ Versão em inglês: [English version](./matriz-validacao.en.md)
 > [!CAUTION]
 > **DIRETRIZ ABSOLUTA:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
 
-Esta matriz consolida as evidências verificáveis da base atual (pós-Etapas 1–8) e registra a entrega **`1.2.6`**.
+Esta matriz consolida as evidências verificáveis da base atual (pós-Etapas 1–8) e registra a entrega **`1.2.7`**.
 
 ---
 
@@ -26,5 +26,5 @@ Esta matriz consolida as evidências verificáveis da base atual (pós-Etapas 1�
 | **`VAL-02`** | Suíte Rust Launcher | `cargo test --manifest-path "Código Fonte - Aion Web Port\launcher\Cargo.toml"` | Validação de `.env`, Cloudflare tunnel, shutdown e perfis (`14/14` casos na base) | Ativo |
 | **`VAL-03`** | Auditoria REA PE64/JS | `rea` (`inspect_pe_imports`, `inspect_native_exports`, `analyze_function`) | `STYPE_HOLE = 0x3Fu`, `CVisAreaManager`, stream HTML `0x81` (`0xed3d8` em `CrySystem.dll`) e `Version.dll` | Concluído |
 | **`VAL-04`** | Build C++20 CryEngine -> WASM | `cmd /c "Código Fonte - Aion Web Port\engine\build_wasm.bat"` | Gera `Compilação Final/frontend/wasm/aion_cryengine.wasm` (`-O3 -flto -msimd128`, `MAXIMUM_MEMORY=2GB`, `374` exports) | Ativo |
-| **`VAL-05`** | Build & Publicação Standalone | `cmd /c "Código Fonte - Aion Web Port\build and publish.bat"` | Compilação completa, testes, publicação standalone em `Compilação Final/` e relatório em [`relatorios/`](../relatorios/) | Ativo (v1.2.6) |
-| **`VAL-06`** | Execução E2E URL-Only Chrome | Servidor Host + Chrome WebGPU/WebGL2 | Validação de `/sw.js`, WebGL2/WebGPU, heap WASM, Lobby 3D, painéis XML `0x80` e Domínios G–H | Concluído |
+| **`VAL-05`** | Build & Publicação Standalone | `cmd /c "Código Fonte - Aion Web Port\build and publish.bat"` | Compilação completa, verificação integral do grafo ESM standalone (`Compilação Final/frontend/js/wasm/`), testes (`236/236`) e relatório em [`relatorios/`](../relatorios/) | Ativo (v1.2.7) |
+| **`VAL-06`** | Execução E2E URL-Only Chrome | Servidor standalone `Compilação Final/backend/server.js` + Navegador WebGPU/WebGL2 | Boot completo de `/sw.js`, `/js/wasm/CryEngineWasmClient.js`, `aion_cryengine.wasm`, montagem de PAKs (`data/ui/ui.pak`, `l10n/BRA/...`) e renderização real de `UI_Login.xml` (`0` erros) | Concluído |

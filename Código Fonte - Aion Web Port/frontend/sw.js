@@ -1,8 +1,8 @@
 // frontend/sw.js
-// AION WEB PORT — Service Worker Cache & Offline-First Static Asset Accelerator (Release 1.2.5)
+// AION WEB PORT — Service Worker Cache & Offline-First Static Asset Accelerator (Release 1.2.7)
 // Caches versioned WASM/JS/CSS/WGSL/UI assets on host origin for instant boot without client installation.
 
-const CACHE_NAME = 'aion-web-port-static-v1.2.5';
+const CACHE_NAME = 'aion-web-engine-static-v1.2.7';
 const CORE_SHELL_URLS = [
   '/',
   '/index.html',
@@ -10,8 +10,9 @@ const CORE_SHELL_URLS = [
   '/js/app.js?v=etapa8',
   '/js/wasm/CryEngineWasmClient.js?v=etapa8',
   '/js/net/AionProtocolClient.js?v=etapa8',
-  '/js/scene/AionScene.js',
-  '/js/ui/CryUiRenderer.js'
+  '/js/scene/AionScene.js?v=etapa8',
+  '/js/scene/WorldStreamingManager.js?v=phase8',
+  '/js/ui/CryUiRenderer.js?v=etapa8'
 ];
 
 self.addEventListener('install', (event) => {

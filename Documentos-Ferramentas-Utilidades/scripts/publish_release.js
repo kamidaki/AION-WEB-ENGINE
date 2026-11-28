@@ -145,10 +145,10 @@ async function main() {
 
 ## 1. Resumo Executivo da Release \`${VERSION}\`
 
-- **Executável e Branding Atualizados (\`Aion Web Engine.exe\`):** Renomeação completa de \`Aion Web Port.exe\` para \`Aion Web Engine.exe\`, interface Desktop redesenhada com emblema oficial no cabeçalho (\`AION WEB ENGINE / LOST ACADEMY GROUP\`) e descrição \`Execução Nativa em Navegadores Web\`, além de restauração dos ícones/favicons originais e uso de \`logo-512x512.png\`.
-- **Atualizações Dependabot & Correção de Vulnerabilidade (\`glib v0.18.5\`):** Upgrade integral de dependências Rust (\`eframe 0.37\`, \`tray-icon 0.26\`, \`sysinfo 0.40\`, \`webbrowser 1.2.7\`), Node.js (\`ws 8.23.0\`) e GitHub Actions (\`checkout@v7\`, \`setup-node@v7\`, \`github-script@v9\`, \`upload-artifact@v7\`, \`action-gh-release@v3\`), eliminando completamente a cadeia transitiva \`libappindicator -> gtk -> glib v0.18.5\` (\`GHSA-wrw7-89jp-8q8g\`).
-- **Correção Mermaid no README:** Diagrama de arquitetura ponta a ponta na seção 4 sanitizado para renderização nativa sem erros no GitHub.
-- **Pipeline \`build and publish.bat\`:** Recompilação completa CryEngine WASM + Launcher Rust (\`Aion Web Engine.exe\` v\`${VERSION}\`), validação integral (\`cargo test\` + \`npm test\` + \`ConfigManager.runAutomatedAudit()\`) e publicação autossuficiente em \`Compilação Final/\`.
+- **Correção Crítica do Boot Web em \`Compilação Final/\` (\`INICIALIZANDO SUBSISTEMAS...\`):** Qualificado o filtro \`/XD "%SRC_ROOT%\\frontend\\wasm"\` no \`robocopy\` de \`build and publish.bat\` (o filtro anterior \`/XD "wasm"\` excluía recursivamente \`frontend/js/wasm/CryEngineWasmClient.js\`, gerando HTTP 404 na importação de \`/js/app.js\` e travamento permanente no carregamento). Adicionado gate obrigatório que valida a presença de \`CryEngineWasmClient.js\` e resolve recursivamente todo o grafo de imports ES a partir de \`js/app.js\` antes da promoção.
+- **Resiliência de Boot, Watchdog & Cache \`v1.2.7\`:** Atualizado \`frontend/js/app.js\` para tratar \`document.readyState\` e erros fatais de inicialização; adicionado watchdog de módulo em \`frontend/index.html\` com diagnóstico explícito no \`#loading-status-text\`; atualizado Service Worker \`frontend/sw.js\` para \`aion-web-engine-static-v1.2.7\` expurgando caches anteriores.
+- **Cobertura Automatizada de Regressão Standalone:** Novo teste em \`corrective_audit_suite.test.js\` assegurando espelhamento integral de \`Código Fonte - Aion Web Port/frontend/\` para \`Compilação Final/frontend/\` e integridade completa do grafo ESM.
+- **Validação End-to-End:** Compilação completa CryEngine WASM + Launcher Rust (\`Aion Web Engine.exe\` v\`${VERSION}\`), \`cargo test\`, \`npm test\`, \`ConfigManager.runAutomatedAudit()\` e boot real no navegador sobre \`Compilação Final/backend/server.js\` até \`UI_Login.xml\`.
 
 ---
 
