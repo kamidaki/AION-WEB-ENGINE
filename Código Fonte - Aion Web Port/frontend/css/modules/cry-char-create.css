@@ -1,0 +1,441 @@
+/* frontend/css/modules/cry-char-create.css — Stage 4 Character Creation (Select Faction, Select Class, Customizer) */
+
+/* Stage 4A: Select Faction (create_race_dialog — Aion0011..Aion0013 parity) */
+.cry-ui-create-layer[data-create-step="1"] .cry-pak-race-lore {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: center;
+  width: 100%;
+  height: 100%;
+  padding: 2px 6px;
+  box-sizing: border-box;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 0.25s ease, text-shadow 0.25s ease, filter 0.25s ease;
+}
+
+.cry-ui-create-layer[data-create-step="1"] .cry-pak-race-title {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  margin-bottom: 5px;
+  color: #141218;
+  text-shadow: 0 1px 4px rgba(255, 224, 210, 0.35);
+}
+
+.cry-ui-create-layer[data-create-step="1"] .cry-pak-race-desc {
+  font-size: 11px;
+  line-height: 1.38;
+  font-weight: 500;
+  color: #18141c;
+  text-shadow: 0 1px 3px rgba(255, 224, 210, 0.28);
+}
+
+.cry-ui-create-layer[data-create-step="1"] .cry-pak-race-lore.selected .cry-pak-race-title {
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92), 0 0 10px rgba(255, 255, 255, 0.35);
+}
+
+.cry-ui-create-layer[data-create-step="1"] .cry-pak-race-lore.selected .cry-pak-race-desc {
+  color: #f4f6fa;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+}
+
+.cry-ui-create-layer[data-create-step="1"] #cry-ui-create_race_light,
+.cry-ui-create-layer[data-create-step="1"] #cry-ui-create_race_dark {
+  background-color: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+}
+
+.cry-ui-create-layer[data-create-step="1"] #cry-ui-create_race_light.selected {
+  filter: drop-shadow(0 0 12px rgba(100, 255, 195, 0.72));
+}
+
+.cry-ui-create-layer[data-create-step="1"] #cry-ui-create_race_dark.selected {
+  filter: drop-shadow(0 0 12px rgba(120, 180, 255, 0.78));
+}
+
+.cry-ui-create-layer[data-create-step="1"] #cry-ui-next_button:disabled {
+  opacity: 0.42;
+  filter: grayscale(0.45);
+  cursor: default;
+}
+
+/* Stage 4B: Select Class right sidebar & Show Skill modal (Aion0014..Aion0016 parity) */
+.cry-ui-create-layer[data-create-step="2"] .cry-ui-xml-btn {
+  background-color: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+}
+
+.cry-ui-create-layer[data-create-step="2"] .cry-ui-xml-btn.selected {
+  filter: brightness(1.16) drop-shadow(0 0 10px rgba(96, 198, 255, 0.85));
+}
+
+.cry-ui-create-layer[data-create-step="2"] #cry-ui-class_skilllist_btn {
+  color: #36120c !important;
+  font-weight: 700;
+  text-shadow: 0 1px 0 rgba(255, 240, 200, 0.45);
+}
+
+.cry-ui-create-layer[data-create-step="2"] .cry-class-sidebar-back {
+  background: linear-gradient(180deg, rgba(5, 9, 17, 0.90) 0%, rgba(5, 9, 17, 0.86) 82%, rgba(5, 9, 17, 0.72) 100%) !important;
+  border-left: 1px solid rgba(110, 140, 175, 0.22) !important;
+  bottom: 0 !important;
+  height: auto !important;
+}
+
+.cry-ui-create-layer[data-create-step="2"] .cry-class-stat-bg {
+  background: rgba(12, 16, 24, 0.72) !important;
+  border: 1px solid rgba(165, 175, 190, 0.45) !important;
+  box-sizing: border-box;
+}
+
+.cry-ui-create-layer[data-create-step="2"] .cry-class-stat-frame {
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(20% - 1px),
+    rgba(22, 26, 36, 0.85) calc(20% - 1px),
+    rgba(22, 26, 36, 0.85) 20%
+  ) !important;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.cry-class-role-pills {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cry-class-role-pill {
+  flex: 1 1 0;
+  max-width: 72px;
+  height: 19px;
+  padding: 0 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+  letter-spacing: 0.1px;
+  border-radius: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cry-class-role-pill.role-physical { background: linear-gradient(180deg, #9a5426, #7a3e18); }
+.cry-class-role-pill.role-magic { background: linear-gradient(180deg, #8b45a8, #6b2f86); }
+.cry-class-role-pill.role-abnormal { background: linear-gradient(180deg, #b87b24, #8c5a14); }
+.cry-class-role-pill.role-melee { background: linear-gradient(180deg, #5d8f34, #436c22); }
+.cry-class-role-pill.role-ranged { background: linear-gradient(180deg, #3c78b8, #28578c); }
+.cry-class-role-pill.role-heal { background: linear-gradient(180deg, #3c9c7e, #28755d); }
+.cry-class-role-pill.role-tank { background: linear-gradient(180deg, #4b6e9e, #314b70); }
+.cry-class-role-pill.role-buff { background: linear-gradient(180deg, #7e7838, #5c5724); }
+
+.cry-class-desc-body {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #ebeef2;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  padding: 2px 4px;
+  text-align: left;
+}
+
+.cry-skill-video-modal {
+  position: absolute;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 12, 18, 0.96);
+  border: 2px solid #c9a85d;
+  box-shadow: 0 0 0 1px rgba(25, 18, 8, 0.9), 0 16px 48px rgba(0, 0, 0, 0.85);
+  box-sizing: border-box;
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.cry-skill-video-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  background: #000000;
+  overflow: hidden;
+}
+
+.cry-skill-video-stage video,
+.cry-skill-video-stage video.cry-ui-skill-video {
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  object-fit: cover;
+  display: block;
+}
+
+.cry-skill-video-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  z-index: 4;
+  background: rgba(14, 16, 22, 0.72);
+  border: 1px solid #d4b468;
+  color: #f4d68c;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cry-skill-video-close:hover {
+  background: rgba(160, 120, 40, 0.65);
+  color: #ffffff;
+}
+
+.cry-skill-video-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.78) 40%, rgba(0, 0, 0, 0.92));
+  color: #f3f5f8;
+  font-size: 11px;
+  line-height: 1.35;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
+}
+
+.cry-skill-video-tabs {
+  display: flex;
+  flex-direction: row;
+  height: 36px;
+  background: #0a0e14;
+  border-top: 1px solid rgba(196, 165, 96, 0.45);
+}
+
+.cry-skill-video-tab {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px;
+  background: rgba(16, 22, 32, 0.7);
+  border: 1px solid transparent;
+  border-right: 1px solid rgba(140, 155, 175, 0.2);
+  color: #cfd8e4;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+}
+
+.cry-skill-video-tab:last-child {
+  border-right: none;
+}
+
+.cry-skill-video-tab:hover {
+  background: rgba(34, 62, 92, 0.55);
+  color: #ffffff;
+}
+
+.cry-skill-video-tab.active {
+  background: linear-gradient(180deg, rgba(28, 72, 118, 0.85), rgba(14, 42, 76, 0.92));
+  border-color: #6bc4ff;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.cry-skill-video-tab-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 2px;
+  border: 1px solid rgba(212, 186, 112, 0.65);
+  background: radial-gradient(circle at 35% 35%, #4fa3e0, #162a42);
+  background-size: cover;
+  background-position: center;
+}
+
+/* Stage 4C: Create Character Customizer (Aion0017..Aion0019 parity) */
+.cry-hsv-picker {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  user-select: none;
+}
+
+.cry-hsv-sat-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  height: 100%;
+  border: 1px solid rgba(130, 148, 172, 0.45);
+  box-sizing: border-box;
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.cry-hsv-sat-canvas,
+.cry-hsv-val-canvas {
+  position: relative !important;
+  inset: auto !important;
+  top: auto !important;
+  left: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  z-index: auto !important;
+  background: transparent !important;
+}
+
+.cry-hsv-val-wrap {
+  position: relative;
+  flex: 0 0 14px;
+  height: 100%;
+  border: 1px solid rgba(130, 148, 172, 0.45);
+  box-sizing: border-box;
+  overflow: hidden;
+  cursor: ns-resize;
+}
+
+.cry-hsv-cursor {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  margin-top: -4px;
+  border: 1.5px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+}
+
+.cry-hsv-bar-cursor {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: 4px;
+  margin-top: -2px;
+  border: 1px solid #ffffff;
+  background: rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.cry-body-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  box-sizing: border-box;
+  align-content: start;
+}
+
+.cry-body-preset-btn {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background-color: rgba(16, 22, 34, 0.85);
+  background-size: cover;
+  background-position: center;
+  border: 1px solid rgba(135, 155, 180, 0.45);
+  cursor: pointer;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.cry-body-preset-btn:hover {
+  border-color: #96d2ff;
+  filter: brightness(1.12);
+}
+
+.cry-body-preset-btn.selected {
+  border-color: #5cc2ff;
+  box-shadow: 0 0 6px rgba(92, 194, 255, 0.85);
+}
+
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-armor_light.selected,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-armor_normal.selected,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-armor_heavy.selected {
+  background: radial-gradient(circle, #8ae0ff 15%, #2b82d6 68%, #164880 100%) !important;
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(84, 192, 255, 0.95);
+}
+
+.cry-ui-create-layer[data-create-step="3"] input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cry-ui-create-layer[data-create-step="3"] input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px;
+  background: rgba(185, 196, 212, 0.72);
+  border-radius: 1px;
+}
+
+.cry-ui-create-layer[data-create-step="3"] input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #f4f7fb;
+  border: 1px solid #3a4658;
+  margin-top: -4px;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+}
+
+/* Single-line crisp slider labels on Advanced & Physique tabs (zero 2-line overlap — Aion0018..0019 parity) */
+.cry-ui-create-layer[data-create-step="3"] .cry-ui-kind-static[data-tab-page-index="1"] .cry-ui-widget-text,
+.cry-ui-create-layer[data-create-step="3"] .cry-ui-kind-static[data-tab-page-index="2"] .cry-ui-widget-text {
+  display: block !important;
+  text-align: right !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  line-height: 1.15 !important;
+  font-size: 9.5px !important;
+}
+
+/* Sleek centered text inside Stage 4C cycle selector pills (Aion0017..0018 parity) */
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-hair_name .cry-ui-widget-text,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-face_name .cry-ui-widget-text,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-feature1_name .cry-ui-widget-text,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-feature2_name .cry-ui-widget-text,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-bump_name .cry-ui-widget-text,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-expression_name .cry-ui-widget-text,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-voice_name .cry-ui-widget-text,
+.cry-ui-create-layer[data-create-step="3"] #cry-ui-voice_name {
+  font-size: 10.5px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+}

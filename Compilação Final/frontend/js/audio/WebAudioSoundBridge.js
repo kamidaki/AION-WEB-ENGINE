@@ -13,10 +13,20 @@ export class WebAudioSoundBridge {
     this.activeMusicSource = null;
     this.activeMusicPath = '';
     this.pendingMusicCmd = null;
+    this.activeAmbientSources = [];
+    this.pendingAmbientSpots = [];
     this.muted = Boolean(options.muted);
     this.masterVolume = options.masterVolume ?? 0.8;
     this.sfxVolume = options.sfxVolume ?? 0.85;
     this.musicVolume = options.musicVolume ?? 0.55;
+    this.envVolume = options.envVolume ?? 0.80;
+    this.uiVolume = options.uiVolume ?? 0.90;
+    this.npcVolume = options.npcVolume ?? 0.90;
+    this.sysVolume = options.sysVolume ?? 0.80;
+    this.bgmMuted = false;
+    this.bgmLoop = true;
+    this.bgmBattle = true;
+    this.backgroundSound = false;
     this.decodedCount = 0;
     this.lastOggInfo = null;
     // Etapa 6 MusicSystem State Machine (theme vs timed combat/victory/flight/death moods with 2s crossfade)
@@ -41,8 +51,10 @@ export class WebAudioSoundBridge {
     this.ctx = new AudioCtx();
     this.masterGain = this.ctx.createGain();
     this.sfxGain = this.ctx.createGain();
+    this.envGain = this.ctx.createGain();
     this.musicGain = this.ctx.createGain();
     this.sfxGain.connect(this.masterGain);
+    this.envGain.connect(this.masterGain);
     this.musicGain.connect(this.masterGain);
     this.masterGain.connect(this.ctx.destination);
     this._applyGainValues();
@@ -55,7 +67,10 @@ export class WebAudioSoundBridge {
     const targetMaster = this.muted ? 0.0 : Math.max(0.0, Math.min(1.0, this.masterVolume));
     this.masterGain.gain.setValueAtTime(targetMaster, now);
     this.sfxGain.gain.setValueAtTime(Math.max(0.0, Math.min(1.0, this.sfxVolume)), now);
-    this.musicGain.gain.setValueAtTime(Math.max(0.0, Math.min(1.0, this.musicVolume)), now);
+    if (this.envGain) {
+      this.envGain.gain.setValueAtTime(Math.max(0.0, Math.min(1.0, this.envVolume ?? 0.8)), now);
+    }
+    this.musicGain.gain.setValueAtTime(this.bgmMuted ? 0.0 : Math.max(0.0, Math.min(1.0, this.musicVolume)), now);
   }
 
   async unlock() {
@@ -73,7 +88,45 @@ export class WebAudioSoundBridge {
       this.pendingMusicCmd = null;
       await this._executePlayMusic(cmd);
     }
+    if (ctx.state === 'running' && this.pendingAmbientSpots.length > 0) {
+      const spots = [...this.pendingAmbientSpots];
+      this.pendingAmbientSpots = [];
+      await this.setSceneAmbientSpots(spots);
+    }
     return ctx.state === 'running';
+  }
+
+  stopAmbientSpots() {
+    for (const src of this.activeAmbientSources) {
+      try { src.stop(0); } catch {}
+    }
+    this.activeAmbientSources = [];
+    this.pendingAmbientSpots = [];
+  }
+
+  async setSceneAmbientSpots(spots = []) {
+    this.stopAmbientSpots();
+    const list = Array.isArray(spots) ? spots.slice(0, 4) : [];
+    if (list.length === 0 || !this.isSupported()) return;
+    if (!this.ctx || this.ctx.state !== 'running') {
+      this.pendingAmbientSpots = list;
+      return;
+    }
+    const ctx = this.ctx;
+    for (const sp of list) {
+      if (!sp?.path) continue;
+      const buf = await this._loadAudioBuffer(sp.path);
+      if (!buf || ctx.state !== 'running') continue;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = sp.loop !== false;
+      const gain = ctx.createGain();
+      gain.gain.value = Math.max(0.02, Math.min(0.6, sp.volume ?? 0.25));
+      src.connect(gain);
+      gain.connect(this.envGain || this.sfxGain);
+      src.start(0);
+      this.activeAmbientSources.push(src);
+    }
   }
 
   setMuted(muted) {

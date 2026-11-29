@@ -59,6 +59,7 @@ export const sceneWasmLoaderMethods = {
     materialBundle = null,
     particleEmitters = null,
     deferredLights = null,
+    ambientSpots = null,
     charAnchorPos = null,
     charAnchorYaw = null,
     animRace = 0,
@@ -73,7 +74,11 @@ export const sceneWasmLoaderMethods = {
     this.wasmTerrainMesh = terrain || this.wasmTerrainMesh;
     this.wasmAudioCatalog = audioCatalog || this.wasmAudioCatalog;
     this.wasmCameraPreset = cameraPreset || null;
-    this._wasmLockedStatePose = Boolean(cameraPreset && /^(?:camera_login|camera_select)/i.test(cameraPreset.name || ''));
+    if (cameraPreset && /camera_select|camera_custom/i.test(cameraPreset.name || '')) {
+      this._frontPortraitCaptured = false;
+    }
+    this._camLerp = null;
+    this._wasmLockedStatePose = Boolean(cameraPreset && /^(?:camera_login|camera_select|camera_race|camera_light_|camera_dark_|camera_custom)/i.test(cameraPreset.name || ''));
     this._wasmParallaxX = 0;
     this._wasmParallaxY = 0;
 
@@ -115,7 +120,7 @@ export const sceneWasmLoaderMethods = {
           modelMatrix: Mat4.create(),
           unlit: true,
           depthWrite: false,
-          ignoreFog: 1.0,
+          ignoreFog: Number.isFinite(face.ignoreFog) ? face.ignoreFog : 1.0,
           opacity: 1.0
         });
       }
@@ -190,6 +195,7 @@ export const sceneWasmLoaderMethods = {
           isTransparent: Boolean(prop.isTransparent),
           depthWrite: prop.depthWrite !== undefined ? prop.depthWrite : !prop.isTransparent,
           alphaTest: Number(prop.alphaTest || 0.0),
+          twoSided: Boolean(prop.twoSided || prop.materialBundle?.twoSided),
           opacity: Number.isFinite(prop.opacity) ? prop.opacity : 1.0,
           isLocalPlayer: Boolean(prop.isLocalPlayer),
           isLocalPlayerNameplate: Boolean(prop.isLocalPlayerNameplate),
@@ -308,10 +314,20 @@ export const sceneWasmLoaderMethods = {
       deferredLights: Array.isArray(deferredLights) ? deferredLights : [],
       particleDensity: this.graphicsProfile?.particleDensity ?? 1.0
     });
+    if (this.soundBridge && typeof this.soundBridge.setSceneAmbientSpots === 'function') {
+      this.soundBridge.setSceneAmbientSpots(Array.isArray(ambientSpots) ? ambientSpots : []).catch(() => {});
+    }
 
     if (fontNameplateTex && fontNameplateTex.width > 0 && fontNameplateTex.height > 0 && fontNameplateTex.rgbaData) {
-      const h = 0.34;
-      const hw = h * (fontNameplateTex.width / Math.max(1, fontNameplateTex.height)) * 0.5;
+      const cleanRgba = new Uint8Array(fontNameplateTex.rgbaData);
+      for (let pi = 0; pi < cleanRgba.length; pi += 4) {
+        if (cleanRgba[pi] === 6 && cleanRgba[pi + 1] === 14 && cleanRgba[pi + 2] === 24 && cleanRgba[pi + 3] === 165) {
+          cleanRgba[pi] = 0; cleanRgba[pi + 1] = 0; cleanRgba[pi + 2] = 0; cleanRgba[pi + 3] = 0;
+        }
+      }
+      const cleanPlateTex = { ...fontNameplateTex, rgbaData: cleanRgba };
+      const h = 0.28;
+      const hw = h * (cleanPlateTex.width / Math.max(1, cleanPlateTex.height)) * 0.5;
       const hh = h * 0.5;
       const plateVerts = new Float32Array([
         -hw, -hh, 0,  0, 0, 1,  0, 1,
@@ -330,12 +346,18 @@ export const sceneWasmLoaderMethods = {
         name: 'CryFont FreeType2 Nameplate',
         vertices: plateVerts,
         indices: plateIndices,
-        materialDescs: { diffuse: fontNameplateTex, emissive: fontNameplateTex },
+        materialDescs: { diffuse: cleanPlateTex, emissive: cleanPlateTex },
         specLevel: 0.0,
         specShininess: 1.0,
         selfIllum: 1.35,
+        unlit: true,
+        isTransparent: true,
+        depthWrite: false,
+        opacity: 0.99,
+        alphaTest: 0.04,
         modelMatrix: plateM,
         isBillboard: true,
+        isLocalPlayerNameplate: true,
         isTerrain: false
       });
     }

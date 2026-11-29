@@ -28,9 +28,12 @@ export const inWorldCombatHudMethods = {
         type: 'skill',
         skillId: sid,
         level: Number(sk.level || 1),
-        label: cleanLabel,
+        label: cleanLabel.replace(/\s+(?:eu|i)$/i, ' I'),
         shortLabel: cleanLabel.slice(0, 6),
+        iconName: tpl?.iconName || '',
         range: Number(tpl?.firstTargetValidDistance || 25) || 25,
+        firstTarget: String(tpl?.firstTarget || ''),
+        subType: String(tpl?.subType || ''),
         targetType: /point/i.test(String(tpl?.firstTarget || '')) ? 1 : 0,
         chainCategory: tpl?.chainCategory || ''
       };
@@ -81,7 +84,7 @@ export const inWorldCombatHudMethods = {
     };
     if (this._combatHud?.castWrap) {
       this._combatHud.castWrap.style.display = 'block';
-      const cleanCastName = this._cleanDisplayText(rawName) || `Skill #${ev.spellId}`;
+      const cleanCastName = (this._cleanDisplayText(rawName) || `Skill #${ev.spellId}`).replace(/\s+(?:eu|i)$/i, ' I');
       if (this._combatHud.castNameEl) {
         const inner = this._combatHud.castNameEl.querySelector?.('.cry-ui-widget-text') || this._combatHud.castNameEl;
         inner.textContent = cleanCastName;
@@ -101,11 +104,12 @@ export const inWorldCombatHudMethods = {
     if (this._combatHud?.castWrap) this._combatHud.castWrap.style.display = 'none';
     const myId = this.protocol?.selectedChar?.objectId;
     if (!myId || ev.effectorId === myId) {
-      if (ev.cooldownMs > 0) {
-        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        this._skillCooldowns.set(Number(ev.spellId), { endMs: now + ev.cooldownMs, totalMs: ev.cooldownMs });
-      }
       const tpl = this.wasm?.lookupSkillById?.(ev.spellId);
+      const cdMs = Number(ev.cooldownMs || 0) || Number(tpl?.delayTimeMs || 0);
+      if (cdMs > 0) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this._skillCooldowns.set(Number(ev.spellId), { endMs: now + cdMs, totalMs: cdMs });
+      }
       const triggerCat = tpl?.chainCategory || tpl?.name || '';
       if (triggerCat && this.wasm?.chainQueryNext) {
         const chains = this.wasm.chainQueryNext(triggerCat, this.protocol?.selectedChar?.classId || 0, 0);
@@ -126,10 +130,28 @@ export const inWorldCombatHudMethods = {
     if (!ev) return;
     const isSelf = ev.type === 'SM_ABNORMAL_STATE' ||
       (this.protocol?.selectedChar?.objectId && ev.objectId === this.protocol.selectedChar.objectId);
-    const list = Array.isArray(ev.effects) ? ev.effects : [];
+    const incoming = Array.isArray(ev.effects) ? ev.effects : [];
+    let list;
+    if (ev.type === 'SM_ABNORMAL_STATE') {
+      list = incoming;
+    } else {
+      const prev = (isSelf ? this._playerBuffs : this._targetBuffs) || [];
+      const merged = new Map(prev.map((e) => [Number(e.skillId), e]));
+      for (const ef of incoming) {
+        const sid = Number(ef.skillId || 0);
+        if (!sid) continue;
+        if (Number(ef.remainingMs || 0) <= 0) merged.delete(sid);
+        else merged.set(sid, ef);
+      }
+      list = [...merged.values()];
+    }
     if (isSelf) this._playerBuffs = list;
     else this._targetBuffs = list;
 
+    const stripEl = isSelf ? this._combatHud?.buffStrip : this._combatHud?.targetBuffStrip;
+    if (stripEl) {
+      stripEl.style.display = list.length > 0 ? '' : 'none';
+    }
     const slotWidgets = isSelf ? this._combatHud?.buffSlotWidgets : this._combatHud?.targetBuffSlotWidgets;
     if (Array.isArray(slotWidgets) && slotWidgets.length > 0) {
       for (let i = 0; i < slotWidgets.length; i++) {
@@ -289,8 +311,9 @@ export const inWorldCombatHudMethods = {
   },
 
   updatePlayerStats(stats) {
-    if (!stats || !this._hudWidgets) return;
+    if (!stats) return;
     this._lastStats = stats;
+    if (!this._hudWidgets) return;
     const { lvlEl, hpGaugeEl, mpGaugeEl, dpGauge1El, dpGauge2El, dpGauge3El, dpTextEl, expGaugeEl, flyGaugeEl } = this._hudWidgets;
     if (lvlEl && stats.level) {
       const txt = lvlEl.querySelector?.('.cry-ui-widget-text');
@@ -344,20 +367,42 @@ export const inWorldCombatHudMethods = {
       return;
     }
     targetWrap.style.display = 'block';
-    const nameStr = target?.name || (target?.templateId ? this.wasm?.resolveNpcDisplayName?.(target) : '') || (objectId ? `#${objectId}` : '');
+    const selfId = Number(this.protocol?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+    const isSelf = Boolean(selfId && objectId === selfId);
+    const remoteEnt = (!isSelf && objectId)
+      ? (this.scene?._lastRemoteEntities || this.wasm?.getWorldEntities?.()?.entities || []).find((e) => Number(e?.objectId) === objectId) || null
+      : null;
+    const mergedTgt = remoteEnt ? { ...remoteEnt, ...target } : (target || {});
+    let rawName = mergedTgt.name || '';
+    if ((!rawName || /^#\d+$/.test(rawName)) && isSelf) rawName = this.protocol?.selectedChar?.name || '';
+    if ((!rawName || /^#\d+$/.test(rawName)) && mergedTgt.templateId) {
+      rawName = this.wasm?.resolveNpcDisplayName?.(mergedTgt) || '';
+    }
+    const nameStr = (rawName && !/^#\d+$/.test(rawName))
+      ? (this._cleanDisplayText?.(rawName) || rawName)
+      : (objectId ? `#${objectId}` : '');
     if (targetNameEl) {
       const lbl = targetNameEl.querySelector?.('.cry-ui-widget-text');
-      if (lbl) lbl.textContent = nameStr;
-      else {
+      if (lbl) {
+        lbl.textContent = nameStr;
+        lbl.style.whiteSpace = 'nowrap';
+        lbl.style.overflow = 'hidden';
+        lbl.style.textOverflow = 'ellipsis';
+        lbl.style.fontSize = nameStr.length > 20 ? '9.5px' : '11.5px';
+      } else {
         targetNameEl.textContent = nameStr;
         targetNameEl.style.color = '#f4f0e0';
-        targetNameEl.style.fontSize = '12px';
+        targetNameEl.style.fontSize = nameStr.length > 20 ? '9.5px' : '11.5px';
+        targetNameEl.style.whiteSpace = 'nowrap';
+        targetNameEl.style.overflow = 'hidden';
+        targetNameEl.style.textOverflow = 'ellipsis';
         targetNameEl.style.display = 'flex';
         targetNameEl.style.alignItems = 'center';
       }
     }
     if (targetLvlEl) {
-      const lvStr = target?.level ? String(target.level) : '';
+      const lvVal = mergedTgt.level || (isSelf ? (this.protocol?.playerStats?.level || this.protocol?.selectedChar?.level) : 0);
+      const lvStr = lvVal ? String(lvVal) : '';
       const lbl = targetLvlEl.querySelector?.('.cry-ui-widget-text');
       if (lbl) lbl.textContent = lvStr;
       else {
@@ -372,15 +417,19 @@ export const inWorldCombatHudMethods = {
     if (targetHpGaugeEl) {
       const hpPct = Number.isFinite(Number(ev?.hpPercent))
         ? Math.max(0, Math.min(1, Number(ev.hpPercent) / 100))
-        : (Number.isFinite(Number(target?.hpPercent)) ? Math.max(0, Math.min(1, Number(target.hpPercent) / 100)) : 1.0);
+        : (Number.isFinite(Number(mergedTgt.hpPercent)) ? Math.max(0, Math.min(1, Number(mergedTgt.hpPercent) / 100)) : 1.0);
       this.setGaugeValue(targetHpGaugeEl, hpPct, null);
     }
-    if (targetDistEl && target && this.scene?.charPos) {
-      const tx = Number(target.x) || 0;
-      const ty = Number(target.y) || 0;
-      const px = Number(this.scene.charPos[0]) || 0;
-      const py = -(Number(this.scene.charPos[2]) || 0);
-      const dist = Math.hypot(tx - px, ty - py);
+    if (targetDistEl && this.scene?.charPos) {
+      let dist = 0;
+      if (!isSelf) {
+        const snap = objectId ? this.scene?._remoteSnapshotState?.get(objectId) : null;
+        const px = Number(this.scene.charPos[0]) || 0;
+        const py = -(Number(this.scene.charPos[2]) || 0);
+        const tx = snap ? snap.wx : (Number(mergedTgt.x) || 0);
+        const ty = snap ? -snap.wz : (Number(mergedTgt.y) || 0);
+        dist = Math.hypot(tx - px, ty - py);
+      }
       targetDistEl.textContent = `${dist.toFixed(1)}m`;
       targetDistEl.style.color = '#d9e7ef';
       targetDistEl.style.fontSize = '10px';

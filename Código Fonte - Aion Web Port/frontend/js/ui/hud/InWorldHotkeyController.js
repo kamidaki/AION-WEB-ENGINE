@@ -59,6 +59,12 @@ export const inWorldHotkeyMethods = {
       // Never intercept browser Ctrl/Alt/Meta shortcuts (Ctrl+P, Ctrl+L, Ctrl+N, Ctrl+V, Ctrl+F, etc.)
       if (e.ctrlKey || e.altKey || e.metaKey) return;
 
+      if (e.code === 'F1') {
+        e.preventDefault();
+        const selfId = Number(this.protocol?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+        if (selfId > 0) this.protocol?.sendTargetSelect?.(selfId, false);
+        return;
+      }
       if (e.code === 'Tab') {
         e.preventDefault();
         this.onNextTargetRequested?.();
@@ -170,12 +176,40 @@ export const inWorldHotkeyMethods = {
         const entry = this._quickbars[bi][si];
         if (!entry) {
           ui.lbl.textContent = '';
+          ui.lbl.style.display = 'none';
+          if (ui.iconEl) {
+            ui.iconEl.style.backgroundImage = '';
+            ui.iconEl.dataset.loadedIcon = '';
+          }
+          if (ui.lvBadge) ui.lvBadge.style.display = 'none';
           ui.cd.style.display = 'none';
-          ui.btn.classList?.remove?.('active-proc', 'out-of-range');
+          ui.btn.classList?.remove?.('active-proc', 'out-of-range', 'has-icon');
           continue;
         }
-        ui.lbl.textContent = entry.shortLabel || entry.label || `#${entry.skillId}`;
         ui.btn.title = entry.label || '';
+        const wantedIcon = entry.iconName || (entry.type === 'attack' ? 'icon_action_combatmode' : '');
+        if (ui.iconEl && wantedIcon && ui.iconEl.dataset.loadedIcon !== wantedIcon && typeof this.resolveIconDataUrlAsync === 'function') {
+          ui.iconEl.dataset.loadedIcon = wantedIcon;
+          this.resolveIconDataUrlAsync(wantedIcon).then((url) => {
+            if (url && ui.iconEl.dataset.loadedIcon === wantedIcon) {
+              ui.iconEl.style.backgroundImage = `url("${url}")`;
+              ui.iconEl.style.backgroundSize = '100% 100%';
+              ui.btn.classList?.add?.('has-icon');
+              ui.lbl.style.display = 'none';
+            }
+          }).catch(() => {});
+        }
+        const hasIcon = ui.btn.classList?.contains?.('has-icon');
+        ui.lbl.textContent = hasIcon ? '' : (entry.shortLabel || entry.label || `#${entry.skillId}`);
+        ui.lbl.style.display = hasIcon ? 'none' : '';
+        if (ui.lvBadge) {
+          if (entry.level > 0 && entry.type === 'skill') {
+            ui.lvBadge.textContent = `Lv${entry.level}`;
+            ui.lvBadge.style.display = '';
+          } else {
+            ui.lvBadge.style.display = 'none';
+          }
+        }
         const outRange = Number.isFinite(targetDist) && Number(entry.range) > 0 && targetDist > Number(entry.range);
         ui.btn.classList?.toggle?.('out-of-range', outRange);
         ui.btn.classList?.toggle?.('active-proc', entry.skillId > 0 && chainSkillIds.has(Number(entry.skillId)));
@@ -231,6 +265,19 @@ export const inWorldHotkeyMethods = {
         this._combatHud.castWrap.style.display = 'none';
         this._activeCastState = null;
       }
+    }
+    if (this._hudWidgets?.targetDistEl && this.protocol?.selectedTarget && this.scene?.charPos) {
+      const tgt = this.protocol.selectedTarget;
+      const tid = Number(tgt.objectId || 0);
+      const selfId = Number(this.protocol?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+      let dist = 0;
+      if (!selfId || tid !== selfId) {
+        const snap = tid ? this.scene?._remoteSnapshotState?.get(tid) : null;
+        const tx = snap ? snap.wx : (Number(tgt.x) || 0);
+        const tz = snap ? snap.wz : -(Number(tgt.y) || 0);
+        dist = Math.hypot(tx - this.scene.charPos[0], tz - this.scene.charPos[2]);
+      }
+      this._hudWidgets.targetDistEl.textContent = `${dist.toFixed(1)}m`;
     }
     if (this._hudWidgets?.hudPortraitCanvas && (Math.floor(now / 500) !== this._lastPortraitTick)) {
       this._lastPortraitTick = Math.floor(now / 500);
@@ -299,11 +346,14 @@ export const inWorldHotkeyMethods = {
         z: this.scene.charPos[1]
       });
     } else {
+      const selfId = Number(this.protocol?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+      const isSelfSpell = /^me$/i.test(String(entry.firstTarget || ''))
+        || (!tgtId && /heal|buff/i.test(String(entry.subType || '')));
       this.protocol?.sendCastSpell?.({
         spellId: entry.skillId,
         level: entry.level || 1,
         targetType: 0,
-        targetObjectId: tgtId
+        targetObjectId: isSelfSpell ? selfId : (tgtId || selfId)
       });
     }
     return true;

@@ -121,6 +121,15 @@ export const settingsTelemetryMethods = {
       if (Number.isFinite(Number(ov.masterVolume))) sb.masterVolume = Math.max(0, Math.min(1, Number(ov.masterVolume)));
       if (Number.isFinite(Number(ov.sfxVolume))) sb.sfxVolume = Math.max(0, Math.min(1, Number(ov.sfxVolume)));
       if (Number.isFinite(Number(ov.musicVolume))) sb.musicVolume = Math.max(0, Math.min(1, Number(ov.musicVolume)));
+      if (Number.isFinite(Number(ov.envVolume))) sb.envVolume = Math.max(0, Math.min(1, Number(ov.envVolume)));
+      if (Number.isFinite(Number(ov.uiVolume))) sb.uiVolume = Math.max(0, Math.min(1, Number(ov.uiVolume)));
+      if (Number.isFinite(Number(ov.npcVolume))) sb.npcVolume = Math.max(0, Math.min(1, Number(ov.npcVolume)));
+      if (Number.isFinite(Number(ov.sysVolume))) sb.sysVolume = Math.max(0, Math.min(1, Number(ov.sysVolume)));
+      if (typeof ov.masterMuted === 'boolean') sb.muted = ov.masterMuted;
+      if (typeof ov.bgmMuted === 'boolean') sb.bgmMuted = ov.bgmMuted;
+      if (typeof ov.bgmLoop === 'boolean') sb.bgmLoop = ov.bgmLoop;
+      if (typeof ov.bgmBattle === 'boolean') sb.bgmBattle = ov.bgmBattle;
+      if (typeof ov.backgroundSound === 'boolean') sb.backgroundSound = ov.backgroundSound;
       sb._applyGainValues?.();
     }
     const pointer = (hasTouch && this.modalPointerToggle) ? Boolean(this.modalPointerToggle.checked) : false;

@@ -19,6 +19,8 @@ export const charCreateCustomizerMethods = {
     const pushPreview = () => {
       const previewPayload = {
         _isCreate: true,
+        _createStep: 3,
+        _raceChosen: true,
         race: state.race,
         gender: state.gender,
         classId: state.classId,
@@ -50,6 +52,8 @@ export const charCreateCustomizerMethods = {
       setStaticLabel('feature2_name', `Tattoo ${f2Val + 1} / ${info.feature2Count}`);
       setStaticLabel('bump_name', `Contorno ${bumpVal + 1} / ${info.bumpCount}`);
       setStaticLabel('voice_name', `Voz ${Number(app.voice || 0) + 1} / ${info.voiceCount}`);
+      const exprVal = Number(app.faceExpression || 0);
+      setStaticLabel('expression_name', exprVal === 0 ? 'Nenhuma' : `Expressão ${exprVal}`);
 
       const hSlider = widgets.get('height_ruler');
       if (hSlider) hSlider.value = String(Math.round((Number(app.height) || 1.0) * 100));
@@ -92,6 +96,9 @@ export const charCreateCustomizerMethods = {
       app.faceContour = v;
       app.sliders[1] = v & 0xFF;
     }, Math.max(1, info.bumpCount - 1), 0);
+    bindCycle('expression_prev', 'expression_next', () => app.faceExpression || 0, (v) => {
+      app.faceExpression = v;
+    }, Math.max(1, (info.expressionCount || 7) - 1), 0);
     bindCycle('voice_prev', 'voice_next', () => app.voice, (v) => { app.voice = v; }, Math.max(0, info.voiceCount - 1), 0);
 
     widgets.get('voice_listen')?.addEventListener('click', (e) => {
@@ -99,26 +106,191 @@ export const charCreateCustomizerMethods = {
       this.wasm?.playVoicePreviewAsync?.({ race: state.race, gender: state.gender, classId: state.classId, voiceIdx: app.voice || 0 }).catch(() => { });
     });
 
-    const wirePalette = (prefix, fieldKey, pickerWidgetName, palette) => {
+    const hsvToRgb = (h, s, v) => {
+      const hh = (((h % 360) + 360) % 360) / 60;
+      const c = v * s;
+      const x = c * (1 - Math.abs((hh % 2) - 1));
+      const m = v - c;
+      let r = 0, g = 0, b = 0;
+      if (hh < 1) [r, g, b] = [c, x, 0];
+      else if (hh < 2) [r, g, b] = [x, c, 0];
+      else if (hh < 3) [r, g, b] = [0, c, x];
+      else if (hh < 4) [r, g, b] = [0, x, c];
+      else if (hh < 5) [r, g, b] = [x, 0, c];
+      else [r, g, b] = [c, 0, x];
+      return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+    };
+    const rgbToHsv = (r, g, b) => {
+      const rn = r / 255, gn = g / 255, bn = b / 255;
+      const mx = Math.max(rn, gn, bn), mn = Math.min(rn, gn, bn), d = mx - mn;
+      let h = 0;
+      if (d > 1e-5) {
+        if (mx === rn) h = 60 * (((gn - bn) / d) % 6);
+        else if (mx === gn) h = 60 * ((bn - rn) / d + 2);
+        else h = 60 * ((rn - gn) / d + 4);
+      }
+      if (h < 0) h += 360;
+      return [h, mx > 1e-5 ? d / mx : 0, mx];
+    };
+    const unpackAionRgb = (colInt) => {
+      const n = Number(colInt) >>> 0;
+      return [(n >>> 16) & 0xFF, (n >>> 8) & 0xFF, n & 0xFF];
+    };
+
+    const pickerSyncFns = [];
+    const wirePalette = (prefix, fieldKey, pickerWidgetName, palette, spectrumKind = 'rainbow') => {
       const pickerHost = widgets.get(pickerWidgetName);
-      let pickerInput = null;
-      if (pickerHost) {
-        pickerInput = document.createElement('input');
-        pickerInput.type = 'color';
-        pickerInput.className = 'cry-ui-color-picker';
-        pickerInput.value = aionColorToCssHex(app[fieldKey]);
-        pickerInput.addEventListener('input', () => {
-          const rgbInt = packRgbBytesToAionColor([
-            parseInt(pickerInput.value.slice(1, 3), 16),
-            parseInt(pickerInput.value.slice(3, 5), 16),
-            parseInt(pickerInput.value.slice(5, 7), 16)
-          ]);
-          app[fieldKey] = rgbInt;
+      let syncPicker = null;
+      if (pickerHost && typeof document !== 'undefined') {
+        const initRgb = unpackAionRgb(app[fieldKey]);
+        let [curH, curS, curV] = rgbToHsv(initRgb[0], initRgb[1], initRgb[2]);
+        const rangeCfg = spectrumKind === 'lip'
+          ? { h0: 32, h1: 318, sMin: 0.20, sMax: 0.88 }
+          : spectrumKind === 'skin'
+            ? { h0: 14, h1: 42, sMin: 0.06, sMax: 0.56 }
+            : { h0: 0, h1: 360, sMin: 0.14, sMax: 1.0 };
+
+        const wrapEl = document.createElement('div');
+        wrapEl.className = 'cry-hsv-picker';
+        const satWrap = document.createElement('div');
+        satWrap.className = 'cry-hsv-sat-wrap';
+        const satCanvas = document.createElement('canvas');
+        satCanvas.width = 160;
+        satCanvas.height = 64;
+        satCanvas.className = 'cry-hsv-sat-canvas';
+        const satCursor = document.createElement('div');
+        satCursor.className = 'cry-hsv-cursor';
+        satWrap.appendChild(satCanvas);
+        satWrap.appendChild(satCursor);
+
+        const valWrap = document.createElement('div');
+        valWrap.className = 'cry-hsv-val-wrap';
+        const valCanvas = document.createElement('canvas');
+        valCanvas.width = 16;
+        valCanvas.height = 64;
+        valCanvas.className = 'cry-hsv-val-canvas';
+        const valCursor = document.createElement('div');
+        valCursor.className = 'cry-hsv-bar-cursor';
+        valWrap.appendChild(valCanvas);
+        valWrap.appendChild(valCursor);
+
+        wrapEl.appendChild(satWrap);
+        wrapEl.appendChild(valWrap);
+
+        const drawSat = () => {
+          const ctx = satCanvas.getContext?.('2d');
+          if (!ctx) return;
+          const w = satCanvas.width, h = satCanvas.height;
+          if (typeof ctx.createImageData === 'function') {
+            const img = ctx.createImageData(w, h);
+            for (let y = 0; y < h; y++) {
+              const yn = y / Math.max(1, h - 1);
+              const sat = rangeCfg.sMax - yn * (rangeCfg.sMax - rangeCfg.sMin);
+              for (let x = 0; x < w; x++) {
+                const xn = x / Math.max(1, w - 1);
+                let hue, sEff, vEff;
+                if (spectrumKind === 'skin') {
+                  hue = xn < 0.78 ? (rangeCfg.h0 + (xn / 0.78) * (rangeCfg.h1 - rangeCfg.h0)) : (215 + ((xn - 0.78) / 0.22) * 30);
+                  sEff = xn < 0.78 ? sat : (0.14 + (1 - yn) * 0.22);
+                  vEff = 0.84 - yn * 0.26;
+                } else if (spectrumKind === 'lip') {
+                  hue = (rangeCfg.h0 - xn * (360 - (rangeCfg.h1 - rangeCfg.h0)) + 360) % 360;
+                  sEff = sat;
+                  vEff = 0.94 - yn * 0.34;
+                } else {
+                  hue = rangeCfg.h0 + xn * (rangeCfg.h1 - rangeCfg.h0);
+                  sEff = sat;
+                  vEff = 0.96 - yn * 0.34;
+                }
+                const [rr, gg, bb] = hsvToRgb(hue, sEff, vEff);
+                const off = (y * w + x) * 4;
+                img.data[off] = rr; img.data[off + 1] = gg; img.data[off + 2] = bb; img.data[off + 3] = 255;
+              }
+            }
+            ctx.putImageData(img, 0, 0);
+          }
+        };
+        const drawValBar = () => {
+          const ctx = valCanvas.getContext?.('2d');
+          if (!ctx) return;
+          const [rr, gg, bb] = hsvToRgb(curH, Math.max(0.25, curS), 1.0);
+          const grad = ctx.createLinearGradient(0, 0, 0, valCanvas.height);
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(0.45, `rgb(${rr},${gg},${bb})`);
+          grad.addColorStop(1, '#181418');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, valCanvas.width, valCanvas.height);
+        };
+        const updateCursors = () => {
+          let xn = (curH - rangeCfg.h0) / Math.max(1, rangeCfg.h1 - rangeCfg.h0);
+          if (spectrumKind === 'skin' && curH > 120) xn = 0.85;
+          else if (spectrumKind === 'lip') xn = 0.45;
+          xn = Math.max(0.03, Math.min(0.97, xn));
+          const yn = Math.max(0.05, Math.min(0.95, 1 - (curS - rangeCfg.sMin) / Math.max(0.01, rangeCfg.sMax - rangeCfg.sMin)));
+          satCursor.style.left = `${(xn * 100).toFixed(1)}%`;
+          satCursor.style.top = `${(yn * 100).toFixed(1)}%`;
+          valCursor.style.top = `${((1 - Math.max(0.02, Math.min(0.98, curV))) * 100).toFixed(1)}%`;
+          drawValBar();
+        };
+        const commitColor = () => {
+          const rgb = hsvToRgb(curH, curS, curV);
+          app[fieldKey] = packRgbBytesToAionColor(rgb);
+          updateCursors();
           pushPreview();
-        });
+        };
+        const pickSatAt = (ev) => {
+          const r = satCanvas.getBoundingClientRect();
+          if (!r || r.width <= 0 || r.height <= 0) return;
+          const xn = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+          const yn = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+          if (spectrumKind === 'skin') {
+            curH = xn < 0.78 ? (rangeCfg.h0 + (xn / 0.78) * (rangeCfg.h1 - rangeCfg.h0)) : (215 + ((xn - 0.78) / 0.22) * 30);
+            curS = xn < 0.78 ? (rangeCfg.sMax - yn * (rangeCfg.sMax - rangeCfg.sMin)) : (0.14 + (1 - yn) * 0.22);
+          } else if (spectrumKind === 'lip') {
+            curH = (rangeCfg.h0 - xn * (360 - (rangeCfg.h1 - rangeCfg.h0)) + 360) % 360;
+            curS = rangeCfg.sMax - yn * (rangeCfg.sMax - rangeCfg.sMin);
+          } else {
+            curH = rangeCfg.h0 + xn * (rangeCfg.h1 - rangeCfg.h0);
+            curS = rangeCfg.sMax - yn * (rangeCfg.sMax - rangeCfg.sMin);
+          }
+          satCursor.style.left = `${(xn * 100).toFixed(1)}%`;
+          satCursor.style.top = `${(yn * 100).toFixed(1)}%`;
+          const rgb = hsvToRgb(curH, curS, curV);
+          app[fieldKey] = packRgbBytesToAionColor(rgb);
+          drawValBar();
+          pushPreview();
+        };
+        const pickValAt = (ev) => {
+          const r = valCanvas.getBoundingClientRect();
+          if (!r || r.height <= 0) return;
+          const yn = Math.max(0.02, Math.min(0.98, (ev.clientY - r.top) / r.height));
+          curV = 1 - yn;
+          commitColor();
+        };
+        const bindDrag = (el, fn) => {
+          el.addEventListener('pointerdown', (ev) => {
+            ev.stopPropagation();
+            el.setPointerCapture?.(ev.pointerId);
+            fn(ev);
+          });
+          el.addEventListener('pointermove', (ev) => {
+            if (ev.buttons & 1) { ev.stopPropagation(); fn(ev); }
+          });
+        };
+        bindDrag(satCanvas, pickSatAt);
+        bindDrag(valCanvas, pickValAt);
+        drawSat();
+        updateCursors();
+        syncPicker = () => {
+          const rgb = unpackAionRgb(app[fieldKey]);
+          [curH, curS, curV] = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+          updateCursors();
+        };
+        pickerSyncFns.push(syncPicker);
+
         pickerHost.innerHTML = '';
         pickerHost.style.pointerEvents = 'auto';
-        pickerHost.appendChild(pickerInput);
+        pickerHost.appendChild(wrapEl);
       }
 
       const swatchBtns = [];
@@ -133,7 +305,7 @@ export const charCreateCustomizerMethods = {
         w.addEventListener('click', (e) => {
           e.stopPropagation();
           app[fieldKey] = colInt;
-          if (pickerInput) pickerInput.value = aionColorToCssHex(colInt);
+          syncPicker?.();
           swatchBtns.forEach((b) => b.classList.remove('selected'));
           w.classList.add('selected');
           pushPreview();
@@ -142,10 +314,10 @@ export const charCreateCustomizerMethods = {
       }
     };
 
-    wirePalette('hair_color', 'hairRGB', 'color_select_hair', info.hairColors);
-    wirePalette('eye_color', 'eyeRGB', 'color_select_eye', info.eyeColors);
-    wirePalette('lip_color', 'lipRGB', 'color_select_lip', info.lipColors);
-    wirePalette('skin_color', 'skinRGB', 'color_select_skin', info.skinColors);
+    wirePalette('hair_color', 'hairRGB', 'color_select_hair', info.hairColors, 'rainbow');
+    wirePalette('eye_color', 'eyeRGB', 'color_select_eye', info.eyeColors, 'rainbow');
+    wirePalette('lip_color', 'lipRGB', 'color_select_lip', info.lipColors, 'lip');
+    wirePalette('skin_color', 'skinRGB', 'color_select_skin', info.skinColors, 'skin');
 
     const hSlider = widgets.get('height_ruler');
     if (hSlider) {
@@ -176,6 +348,14 @@ export const charCreateCustomizerMethods = {
       app.skinRGB = packRgbBytesToAionColor(info.skinColors[Math.floor(Math.random() * info.skinColors.length)]);
       app.eyeRGB = packRgbBytesToAionColor(info.eyeColors[Math.floor(Math.random() * info.eyeColors.length)]);
       app.lipRGB = packRgbBytesToAionColor(info.lipColors[Math.floor(Math.random() * info.lipColors.length)]);
+      pickerSyncFns.forEach((fn) => fn());
+      syncLabelsAndSliders();
+      pushPreview();
+    });
+    widgets.get('create_head_basic_reset')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      Object.assign(app, this._createDefaultAppearanceState());
+      pickerSyncFns.forEach((fn) => fn());
       syncLabelsAndSliders();
       pushPreview();
     });
@@ -211,12 +391,73 @@ export const charCreateCustomizerMethods = {
     widgets.get('create_body_detail_random')?.addEventListener('click', (e) => { e.stopPropagation(); randomizeSliders(/^create_slide_body_/); });
     widgets.get('create_body_detail_reset')?.addEventListener('click', (e) => { e.stopPropagation(); resetSliders(/^create_slide_body_/, true); });
 
+    const syncArmorButtons = () => {
+      for (const armorKind of ['armor_light', 'armor_normal', 'armor_heavy']) {
+        const el = widgets.get(armorKind);
+        const isSel = (state.armorMode || 'normal') === armorKind.replace('armor_', '');
+        if (typeof this.setButtonSelectedSkin === 'function') this.setButtonSelectedSkin(el, isSel);
+        else el?.classList?.toggle?.('selected', isSel);
+      }
+    };
     for (const armorKind of ['armor_light', 'armor_normal', 'armor_heavy']) {
       widgets.get(armorKind)?.addEventListener('click', (e) => {
         e.stopPropagation();
         state.armorMode = armorKind.replace('armor_', '');
+        syncArmorButtons();
         pushPreview();
       });
+    }
+    syncArmorButtons();
+
+    // Physique Preset 4-column thumbnail grid on Physique tab (list_body — Aion0019 parity)
+    const bodyListHost = widgets.get('list_body');
+    const bodyPresets = Array.isArray(info.bodyPresets) ? info.bodyPresets.slice(0, 10) : [];
+    if (bodyListHost && bodyPresets.length > 0 && typeof document !== 'undefined') {
+      const codeUpper = code.toUpperCase();
+      const bodyIconPaths = bodyPresets.map((_, idx) => `preset/icons/icon_preset_body_${codeUpper}_${String(idx + 1).padStart(3, '0')}.dds`);
+      await this.wasm?.locateAndMountMissingPaks?.(bodyIconPaths).catch(() => { });
+      const bodyGrid = document.createElement('div');
+      bodyGrid.className = 'cry-body-preset-grid';
+      const bodyBtns = [];
+      for (let bi = 0; bi < bodyPresets.length; bi++) {
+        const bp = bodyPresets[bi];
+        const bBtn = document.createElement('button');
+        bBtn.type = 'button';
+        bBtn.className = 'cry-body-preset-btn';
+        bBtn.title = bp.desc || bp.preset;
+        const iconPath = bodyIconPaths[bi];
+        this._ensureDdsTextureCanvas?.(iconPath, true)?.then?.((cv) => {
+          if (cv && typeof cv.toDataURL === 'function') {
+            bBtn.style.backgroundImage = `url("${cv.toDataURL('image/png')}")`;
+          }
+        }).catch(() => { });
+        bBtn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          bodyBtns.forEach((b) => b.classList.remove('selected'));
+          bBtn.classList.add('selected');
+          const loaded = await this.wasm?.loadCustomPresetAsync?.(bp.preset).catch(() => null);
+          if (loaded) {
+            if (Array.isArray(loaded.sliders)) {
+              for (const [wName, byteIdx] of Object.entries(sliderMap)) {
+                if (/^create_slide_body_/i.test(wName) && loaded.sliders[byteIdx] !== undefined) {
+                  app.sliders[byteIdx] = loaded.sliders[byteIdx];
+                }
+              }
+            }
+            if (loaded.height) {
+              app.height = loaded.height;
+              app.heightPercent = Math.round(loaded.height * 100);
+            }
+            syncLabelsAndSliders();
+            pushPreview();
+          }
+        });
+        bodyGrid.appendChild(bBtn);
+        bodyBtns.push(bBtn);
+      }
+      bodyListHost.innerHTML = '';
+      bodyListHost.style.pointerEvents = 'auto';
+      bodyListHost.appendChild(bodyGrid);
     }
 
     const featured = await this.wasm?.listFeaturedPresetsAsync?.(code).catch(() => []) || [];
@@ -272,6 +513,7 @@ export const charCreateCustomizerMethods = {
             height: loaded.height || 1.0,
             heightPercent: Math.round((loaded.height || 1.0) * 100)
           });
+          pickerSyncFns.forEach((fn) => fn());
           syncLabelsAndSliders();
           pushPreview();
         }

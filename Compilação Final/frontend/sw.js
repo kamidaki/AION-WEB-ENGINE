@@ -1,8 +1,8 @@
 // frontend/sw.js
-// AION WEB PORT — Service Worker Cache & Offline-First Static Asset Accelerator (Release 1.2.8)
+// AION WEB PORT — Service Worker Cache & Offline-First Static Asset Accelerator (Release 1.2.9)
 // Caches versioned WASM/JS/CSS/WGSL/UI assets on host origin for instant boot without client installation.
 
-const CACHE_NAME = 'aion-web-engine-static-v1.2.8';
+const CACHE_NAME = 'aion-web-engine-static-v1.2.9';
 const CORE_SHELL_URLS = [
   '/',
   '/index.html',

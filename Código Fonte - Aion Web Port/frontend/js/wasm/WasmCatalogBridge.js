@@ -364,6 +364,7 @@ export const wasmCatalogMethods = {
           'strings/client_strings_item.xml',
           'strings/client_strings_item2.xml',
           'strings/client_strings_quest.xml',
+          'strings/client_strings_skill.xml',
           'strings/client_strings_pc.xml',
           'strings/stringtable_dialog.xml',
           'strings/error/clienterrormsgs.xml'
@@ -418,10 +419,29 @@ export const wasmCatalogMethods = {
             const getTag = (t) => node.children?.find((c) => c.tag === t)?.text?.trim() || '';
             const className = getTag('class_name');
             if (className) {
+              const tagListNode = node.children?.find((c) => c.tag === 'tag_list');
+              const tags = (tagListNode?.children || [])
+                .map((tc) => (tc.children?.find((x) => x.tag === 'tag')?.text || tc.text || '').trim().toLowerCase())
+                .filter(Boolean);
+              const skillListNode = node.children?.find((c) => c.tag === 'skill_info_list');
+              const skills = (skillListNode?.children || []).map((sc) => ({
+                skillName: sc.children?.find((x) => x.tag === 'skill_name')?.text?.trim() || '',
+                moviePath: sc.children?.find((x) => x.tag === 'skillmovie_name')?.text?.trim() || ''
+              })).filter((s) => s.skillName || s.moviePath);
               infoByClassName.set(className.toLowerCase(), {
                 xmlId: Number(getTag('id')) || 0,
                 className,
-                descRaw: getTag('desc')
+                descRaw: getTag('desc'),
+                stats: {
+                  str: Number(getTag('str')) || 100,
+                  vit: Number(getTag('vit')) || 100,
+                  dex: Number(getTag('dex')) || 100,
+                  agi: Number(getTag('agi')) || 100,
+                  kno: Number(getTag('kno')) || 100,
+                  wil: Number(getTag('wil')) || 100
+                },
+                tags,
+                skills
               });
             }
           }
@@ -524,6 +544,7 @@ export const wasmCatalogMethods = {
   },
 
   resetGameCatalogs() {
+    this._extendedCatalogsPromise = null;
     if (!this.initialized || typeof this.module._aion_catalog_reset !== 'function') return;
     this.module._aion_catalog_reset();
   },
@@ -677,72 +698,113 @@ export const wasmCatalogMethods = {
    */
   async ensureExtendedGameCatalogsAsync(options = {}) {
     if (!this.initialized) return { fromCache: false, counts: {} };
-    const cacheKey = options.cacheKey || 'catalog_idx_v2_all';
-    if (!options.forceReload && this.assetCache?.getBinaryChunk) {
-      try {
-        const cached = await this.assetCache.getBinaryChunk(cacheKey);
-        if (cached && cached.byteLength > 12) {
-          const restored = this.loadCatalogCacheBlob(cached);
-          if (restored > 0) {
-            this.chainBuildFromCatalog();
-            return {
-              fromCache: true,
-              restored,
-              counts: {
-                skills: this.getSkillCatalogCount(),
-                skillLearns: this.getSkillLearnCatalogCount(),
-                quests: this.getQuestCatalogCount(),
-                flyPaths: this.getFlyPathCatalogCount(),
-                zonemaps: this.getZoneMapCatalogCount(),
-                goodsLists: this.getGoodsListCatalogCount()
-              }
-            };
+    if (!options.forceReload && this._extendedCatalogsPromise) {
+      return this._extendedCatalogsPromise;
+    }
+    const run = async () => {
+      const ensureSkillStrings = async () => {
+        if (this._skillStringsLoaded) return;
+        await this.locateAndMountMissingPaks?.(['strings/client_strings_skill.xml', 'data/strings/client_strings_skill.xml']);
+        const curXmls = typeof this.listEntries === 'function' ? this.listEntries('.xml') : [];
+        const skillStrPath = curXmls.find((e) => /(?:^|\/)strings\/client_strings_skill\.xml$/i.test(e));
+        if (skillStrPath) {
+          await this.loadStringsFromPakAsync(skillStrPath);
+          this._skillStringsLoaded = true;
+        }
+      };
+
+      const cacheKey = options.cacheKey || 'catalog_idx_v3_all';
+      if (!options.forceReload && this.assetCache?.getBinaryChunk) {
+        try {
+          const cached = await this.assetCache.getBinaryChunk(cacheKey);
+          if (cached && cached.byteLength > 12) {
+            const restored = this.loadCatalogCacheBlob(cached);
+            if (restored > 0 && this.getSkillCatalogCount() > 0) {
+              this.chainBuildFromCatalog();
+              await ensureSkillStrings();
+              return {
+                fromCache: true,
+                restored,
+                counts: {
+                  skills: this.getSkillCatalogCount(),
+                  skillLearns: this.getSkillLearnCatalogCount(),
+                  quests: this.getQuestCatalogCount(),
+                  flyPaths: this.getFlyPathCatalogCount(),
+                  zonemaps: this.getZoneMapCatalogCount(),
+                  goodsLists: this.getGoodsListCatalogCount()
+                }
+              };
+            }
           }
-        }
-      } catch { }
-    }
-
-    const xmls = typeof this.listEntries === 'function' ? this.listEntries('.xml') : [];
-    const skillsPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)skills\/client_skills\.xml$/i, options.skillsPath, ['data/skills/client_skills.xml', 'skills/client_skills.xml']);
-    const learnsPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)skills\/client_skill_learns\.xml$/i, options.skillLearnsPath, ['data/skills/client_skill_learns.xml', 'skills/client_skill_learns.xml']);
-    const questsPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)quest\/quest\.xml$/i, options.questsPath, ['data/quest/quest.xml', 'quest/quest.xml']);
-    const flyPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)flightpath\/fly_path\.xml$/i, options.flyPathsPath, ['data/flightpath/fly_path.xml', 'flightpath/fly_path.xml']);
-    const zonePath = this._resolveCatalogPakPath(xmls, /(?:^|\/)world\/zonemap\.xml$/i, options.zonemapsPath, ['data/world/zonemap.xml', 'world/zonemap.xml']);
-    const goodsPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)npcs\/client_npc_goodslist\.xml$/i, options.goodsListsPath, ['npcs/client_npc_goodslist.xml', 'data/npcs/client_npc_goodslist.xml']);
-
-    const tryIndexWithFallbacks = async (primary, fallbacks, fnName) => {
-      const tried = new Set();
-      for (const candidate of [primary, ...fallbacks]) {
-        if (!candidate || tried.has(candidate)) continue;
-        tried.add(candidate);
-        const count = await this._indexCatalogFromPakAsync(candidate, fnName);
-        if (count > 0) return count;
+        } catch { }
       }
-      return 0;
-    };
 
-    const counts = {
-      skills: await tryIndexWithFallbacks(skillsPath, ['skills/client_skills.xml', 'data/skills/client_skills.xml'], '_aion_catalog_index_skills'),
-      skillLearns: await tryIndexWithFallbacks(learnsPath, ['skills/client_skill_learns.xml', 'data/skills/client_skill_learns.xml'], '_aion_catalog_index_skill_learns'),
-      quests: await tryIndexWithFallbacks(questsPath, ['quest/quest.xml', 'data/quest/quest.xml'], '_aion_catalog_index_quests'),
-      flyPaths: await tryIndexWithFallbacks(flyPath, ['flightpath/fly_path.xml', 'data/flightpath/fly_path.xml'], '_aion_catalog_index_fly_paths'),
-      zonemaps: await tryIndexWithFallbacks(zonePath, ['world/zonemap.xml', 'data/world/zonemap.xml'], '_aion_catalog_index_zonemaps'),
-      goodsLists: await tryIndexWithFallbacks(goodsPath, ['npcs/client_npc_goodslist.xml', 'data/npcs/client_npc_goodslist.xml'], '_aion_catalog_index_goods_lists')
-    };
+      await this.locateAndMountMissingPaks?.([
+        'data/skills/client_skills.xml',
+        'skills/client_skills.xml',
+        'data/skills/client_skill_learns.xml',
+        'skills/client_skill_learns.xml',
+        'data/quest/quest.xml',
+        'quest/quest.xml',
+        'data/flightpath/fly_path.xml',
+        'flightpath/fly_path.xml',
+        'data/world/zonemap.xml',
+        'world/zonemap.xml',
+        'npcs/client_npc_goodslist.xml',
+        'data/npcs/client_npc_goodslist.xml',
+        'strings/client_strings_skill.xml'
+      ]);
+      await ensureSkillStrings();
+      const xmls = typeof this.listEntries === 'function' ? this.listEntries('.xml') : [];
+      const skillsPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)skills\/client_skills\.xml$/i, options.skillsPath, ['data/skills/client_skills.xml', 'skills/client_skills.xml']);
+      const learnsPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)skills\/client_skill_learns\.xml$/i, options.skillLearnsPath, ['data/skills/client_skill_learns.xml', 'skills/client_skill_learns.xml']);
+      const questsPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)quest\/quest\.xml$/i, options.questsPath, ['data/quest/quest.xml', 'quest/quest.xml']);
+      const flyPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)flightpath\/fly_path\.xml$/i, options.flyPathsPath, ['data/flightpath/fly_path.xml', 'flightpath/fly_path.xml']);
+      const zonePath = this._resolveCatalogPakPath(xmls, /(?:^|\/)world\/zonemap\.xml$/i, options.zonemapsPath, ['data/world/zonemap.xml', 'world/zonemap.xml']);
+      const goodsPath = this._resolveCatalogPakPath(xmls, /(?:^|\/)npcs\/client_npc_goodslist\.xml$/i, options.goodsListsPath, ['npcs/client_npc_goodslist.xml', 'data/npcs/client_npc_goodslist.xml']);
 
-    const total = counts.skills + counts.skillLearns + counts.quests + counts.flyPaths + counts.zonemaps + counts.goodsLists;
-    if (counts.skills > 0) {
-      this.chainBuildFromCatalog();
-    }
-    if (total > 0 && this.assetCache?.setBinaryChunk) {
-      try {
-        const blob = this.exportCatalogCacheBlob(0x3F);
-        if (blob && blob.byteLength > 12) {
-          await this.assetCache.setBinaryChunk(cacheKey, blob, { version: 2, counts });
+      const tryIndexWithFallbacks = async (primary, fallbacks, fnName) => {
+        const tried = new Set();
+        for (const candidate of [primary, ...fallbacks]) {
+          if (!candidate || tried.has(candidate)) continue;
+          tried.add(candidate);
+          const count = await this._indexCatalogFromPakAsync(candidate, fnName);
+          if (count > 0) return count;
         }
-      } catch { }
+        return 0;
+      };
+
+      const counts = {
+        skills: await tryIndexWithFallbacks(skillsPath, ['skills/client_skills.xml', 'data/skills/client_skills.xml'], '_aion_catalog_index_skills'),
+        skillLearns: await tryIndexWithFallbacks(learnsPath, ['skills/client_skill_learns.xml', 'data/skills/client_skill_learns.xml'], '_aion_catalog_index_skill_learns'),
+        quests: await tryIndexWithFallbacks(questsPath, ['quest/quest.xml', 'data/quest/quest.xml'], '_aion_catalog_index_quests'),
+        flyPaths: await tryIndexWithFallbacks(flyPath, ['flightpath/fly_path.xml', 'data/flightpath/fly_path.xml'], '_aion_catalog_index_fly_paths'),
+        zonemaps: await tryIndexWithFallbacks(zonePath, ['world/zonemap.xml', 'data/world/zonemap.xml'], '_aion_catalog_index_zonemaps'),
+        goodsLists: await tryIndexWithFallbacks(goodsPath, ['npcs/client_npc_goodslist.xml', 'data/npcs/client_npc_goodslist.xml'], '_aion_catalog_index_goods_lists')
+      };
+
+      const total = counts.skills + counts.skillLearns + counts.quests + counts.flyPaths + counts.zonemaps + counts.goodsLists;
+      if (counts.skills > 0) {
+        this.chainBuildFromCatalog();
+      }
+      if (total > 0 && counts.skills > 0 && this.assetCache?.setBinaryChunk) {
+        try {
+          const blob = this.exportCatalogCacheBlob(0x3F);
+          if (blob && blob.byteLength > 12) {
+            await this.assetCache.setBinaryChunk(cacheKey, blob, { version: 3, counts });
+          }
+        } catch { }
+      }
+      return { fromCache: false, restored: total, counts };
+    };
+    const p = run();
+    if (!options.forceReload) this._extendedCatalogsPromise = p;
+    try {
+      return await p;
+    } catch (err) {
+      if (this._extendedCatalogsPromise === p) this._extendedCatalogsPromise = null;
+      throw err;
     }
-    return { fromCache: false, restored: total, counts };
   }
 
 };

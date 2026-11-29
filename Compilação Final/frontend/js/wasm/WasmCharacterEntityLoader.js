@@ -111,6 +111,7 @@ export const wasmCharacterEntityMethods = {
     animState = AnimState.IDLE,
     scale = 0.01,
     appearance = null,
+    armorMode = null,
     instanceHandle = 0,
     useNewInstance = false,
     useGpuSkinning = true
@@ -125,7 +126,7 @@ export const wasmCharacterEntityMethods = {
     const heightNum = Number(appearance?.height);
     const heightMul = (Number.isFinite(heightNum) && heightNum >= 0.7 && heightNum <= 1.3) ? heightNum : 1.0;
     const effScale = scale * heightMul;
-    const SLOT = { body: 0, head: 1, leg: 2, hand: 3, foot: 4, shoulder: 5, hair: 6, waist: 7 };
+    const SLOT = { body: 0, head: 1, leg: 2, hand: 3, foot: 4, shoulder: 5, hair: 6, waist: 7, helmet: 8 };
     const skinTint = aionColorToRgb(appearance?.skinRGB);
     const hairTint = aionColorToRgb(appearance?.hairRGB);
     const eyeTint = aionColorToRgb(appearance?.eyeRGB);
@@ -133,6 +134,7 @@ export const wasmCharacterEntityMethods = {
     const pad3 = (n) => String(Math.max(1, Number(n) || 1)).padStart(3, '0');
 
     const slotSpecs = [];
+    const noMeshSlots = new Set();
     const visList = Array.isArray(visibleItems) ? visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
     const addResolvedPart = (pathCandidate, slotIdx, dyeColor = 0) => {
       if (!pathCandidate) return;
@@ -153,31 +155,36 @@ export const wasmCharacterEntityMethods = {
     for (const vis of visList) {
       const itemDef = this.lookupItemById?.(vis.itemId);
       const eqSlot = String(itemDef?.equipmentSlots || '').toLowerCase();
-      if (eqSlot && !/torso|leg|glove|foot|shoulder|waist/.test(eqSlot)) continue;
+      if (eqSlot && !/head|torso|leg|glove|foot|shoulder|waist/.test(eqSlot)) continue;
+      const targetSlot = /head/.test(eqSlot) ? SLOT.helmet
+        : /torso|body/.test(eqSlot) ? SLOT.body
+          : /leg/.test(eqSlot) ? SLOT.leg
+            : /glove/.test(eqSlot) ? SLOT.hand
+              : /foot/.test(eqSlot) ? SLOT.foot
+                : /shoulder/.test(eqSlot) ? SLOT.shoulder
+                  : SLOT.waist;
       const meshName = (itemDef?.meshChange && itemDef.meshChange !== '0') ? itemDef.meshChange : itemDef?.mesh;
-      if (!meshName) continue;
+      if (!meshName || /nomesh/i.test(String(itemDef?.name || ''))) {
+        if (targetSlot !== SLOT.helmet) noMeshSlots.add(targetSlot);
+        continue;
+      }
       const cleanM = meshName.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.cgf$/i, '').toLowerCase();
       if (!cleanM) continue;
       const fullPath = cleanM.includes('/')
         ? `${cleanM}.cgf`
         : `${meshDir}/${cleanM.startsWith(code) ? cleanM : code + cleanM}.cgf`;
-      const targetSlot = /torso|body/.test(eqSlot) ? SLOT.body
-        : /leg/.test(eqSlot) ? SLOT.leg
-          : /glove/.test(eqSlot) ? SLOT.hand
-            : /foot/.test(eqSlot) ? SLOT.foot
-              : /shoulder/.test(eqSlot) ? SLOT.shoulder
-                : SLOT.waist;
       addResolvedPart(fullPath, targetSlot, vis.color);
     }
 
+    const armorTag = armorMode === 'light' ? 'rb' : (armorMode === 'heavy' ? 'pl' : 'ch');
     const fallbackStarter = [
-      { slot: SLOT.body, paths: [`${meshDir}/${code}ch_a001_body.cgf`] },
-      { slot: SLOT.leg, paths: [`${meshDir}/${code}ch_a001a_leg.cgf`, `${meshDir}/${code}ch_a001_leg.cgf`] },
-      { slot: SLOT.hand, paths: [`${meshDir}/${code}ch_a001a_hand.cgf`, `${meshDir}/${code}ch_a001_hand.cgf`] },
-      { slot: SLOT.foot, paths: [`${meshDir}/${code}ch_a001_foot.cgf`] }
+      { slot: SLOT.body, paths: [`${meshDir}/${code}${armorTag}_a001_body.cgf`, `${meshDir}/${code}ch_a001_body.cgf`] },
+      { slot: SLOT.leg, paths: [`${meshDir}/${code}${armorTag}_a001a_leg.cgf`, `${meshDir}/${code}${armorTag}_a001_leg.cgf`, `${meshDir}/${code}ch_a001a_leg.cgf`, `${meshDir}/${code}ch_a001_leg.cgf`] },
+      { slot: SLOT.hand, paths: [`${meshDir}/${code}${armorTag}_a001a_hand.cgf`, `${meshDir}/${code}${armorTag}_a001_hand.cgf`, `${meshDir}/${code}ch_a001a_hand.cgf`, `${meshDir}/${code}ch_a001_hand.cgf`] },
+      { slot: SLOT.foot, paths: [`${meshDir}/${code}${armorTag}_a001_foot.cgf`, `${meshDir}/${code}ch_a001_foot.cgf`] }
     ];
     for (const fb of fallbackStarter) {
-      if (!slotSpecs.some((s) => s.slot === fb.slot)) {
+      if (!noMeshSlots.has(fb.slot) && !slotSpecs.some((s) => s.slot === fb.slot)) {
         for (const p of fb.paths) {
           addResolvedPart(p, fb.slot);
         }
@@ -298,7 +305,8 @@ export const wasmCharacterEntityMethods = {
         hairColors: DEFAULT_HAIR,
         skinColors: DEFAULT_SKIN,
         eyeColors: DEFAULT_EYE,
-        lipColors: DEFAULT_LIP
+        lipColors: DEFAULT_LIP,
+        bodyPresets: Array.from({ length: 10 }, (_, idx) => ({ desc: `Corpo ${idx + 1}`, preset: `${code}body${idx + 1}` }))
       };
     }
 
@@ -318,6 +326,13 @@ export const wasmCharacterEntityMethods = {
         else if (nm === 'bump') catalog[code].bumpCount = Math.max(1, items.length);
         else if (nm === 'expression') catalog[code].expressionCount = Math.max(1, items.length);
         else if (nm === 'voice') catalog[code].voiceCount = Math.max(1, items.length);
+        else if (nm === 'preset_body') {
+          const bps = items.map((it) => ({
+            desc: String(it.children?.find((c) => c.tag === 'desc')?.text || '').trim(),
+            preset: String(it.children?.find((c) => c.tag === 'preset')?.text || '').trim()
+          })).filter((b) => b.preset);
+          if (bps.length > 0) catalog[code].bodyPresets = bps;
+        }
         else if (['hair_color', 'skin_color', 'eye_color', 'lip_color'].includes(nm)) {
           const cols = items.map((it) => {
             const cText = it.children?.find((c) => c.tag === 'color')?.text || '';
@@ -472,7 +487,9 @@ export const wasmCharacterEntityMethods = {
     );
 
     if (isNpc && ent.templateId) {
+      await this.ensureItemAndNpcCatalogsAsync?.();
       const npc = this.lookupNpcById(ent.templateId);
+      const modelScale = 0.01 * ((Number(npc?.scale) || 100) / 100.0);
       if (npc && npc.dir && npc.mesh) {
         const cleanDir = npc.dir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
         const meshLower = npc.mesh.toLowerCase();
@@ -482,7 +499,6 @@ export const wasmCharacterEntityMethods = {
           `objects/${cleanDir}/mesh/${meshLower}.cgf`,
           `objects/npc/${leafDir}/${meshLower}.cgf`
         ];
-        const modelScale = 0.01 * ((Number(npc.scale) || 100) / 100.0);
         await this.locateAndMountMissingPaks?.(candidates);
 
         if (hasRealWasmAnim) {
@@ -551,6 +567,77 @@ export const wasmCharacterEntityMethods = {
               parts.push({ mesh: m, materialBundle, path: cgfPath });
               break;
             }
+          }
+        }
+      }
+      if (parts.length === 0 && npc?.pcType) {
+        const pt = String(npc.pcType).toLowerCase();
+        const npcRace = pt.includes('dark') ? 1 : 0;
+        const npcGender = pt.endsWith('_f') || pt.includes('female') ? 1 : 0;
+        const parseCsvRgb = (s) => {
+          const m = /^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$/.exec(String(s || ''));
+          if (!m) return 0;
+          return ((Number(m[1]) & 0xFF) << 16) | ((Number(m[2]) & 0xFF) << 8) | (Number(m[3]) & 0xFF);
+        };
+        const slotBitMap = { main: 1, sub: 2, head: 4, torso: 8, glove: 16, foot: 32, shoulder: 2048, leg: 4096, wing: 32768 };
+        const npcVisItems = [];
+        for (const [eqKey, eqName] of Object.entries(npc.equipments || {})) {
+          if (!eqName) continue;
+          const itemDef = this.lookupItemByName?.(eqName);
+          if (itemDef?.id) {
+            npcVisItems.push({ slot: slotBitMap[eqKey] || 0, itemId: itemDef.id, color: 0 });
+          }
+        }
+        const npcApp = {
+          face: Number(npc.faceType) || 1,
+          hair: Number(npc.hairType) || 1,
+          skinRGB: parseCsvRgb(npc.faceColor),
+          hairRGB: parseCsvRgb(npc.hairColor)
+        };
+        const skinned = await this.loadSkinnedCharacterAsync({
+          race: npcRace,
+          gender: npcGender,
+          classId: 1,
+          visibleItems: npcVisItems,
+          animState: AnimState.IDLE,
+          scale: modelScale,
+          appearance: npcApp,
+          useNewInstance: true,
+          useGpuSkinning: true
+        });
+        if (skinned && skinned.ok && skinned.slots?.length > 0) {
+          const code = skinned.code || resolvePcCode(npcRace, npcGender);
+          isSkinned = true;
+          instanceHandle = skinned.instanceHandle;
+          duration = skinned.duration || 2.0;
+          bonePalette = skinned.bonePalette || null;
+          attachments = skinned.attachments || [];
+          animSpec = {
+            skeletonPath: `objects/pc/${code}/mesh/${code}.cgf`,
+            calPath: `objects/pc/${code}/mesh/${code}.cal`,
+            cafPath: skinned.activeCaf || '',
+            code,
+            classId: 1,
+            scale: modelScale
+          };
+          for (const sl of skinned.slots) {
+            parts.push({
+              mesh: {
+                name: sl.name,
+                vertexCount: sl.vertexCount,
+                indexCount: sl.indexCount,
+                vertexStride: sl.vertexStride || 64,
+                skinned64: sl.skinned64,
+                vertices: sl.vertices,
+                indices: sl.indices,
+                bounds: sl.bounds
+              },
+              materialBundle: sl.materialBundle,
+              submeshes: sl.submeshes || null,
+              path: sl.name,
+              slotIndex: sl.slot,
+              isSkinned: true
+            });
           }
         }
       }

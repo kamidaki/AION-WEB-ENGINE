@@ -318,13 +318,13 @@ export class WebGL2Backend extends IRenderBackend {
       gl.bindTexture(gl.TEXTURE_2D, srcTex);
       if (progObj.locs.uSrc) gl.uniform1i(progObj.locs.uSrc, 0);
       if (progObj.locs.uTexelSize) gl.uniform2f(progObj.locs.uTexelSize, 1 / Math.max(1, extra?.srcW || w), 1 / Math.max(1, extra?.srcH || h));
-      if (progObj.locs.uThreshold) gl.uniform1f(progObj.locs.uThreshold, 1.15);
+      if (progObj.locs.uThreshold) gl.uniform1f(progObj.locs.uThreshold, 0.92);
       if (progObj.locs.uBloom && extra?.bloomTex) {
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, extra.bloomTex);
         gl.uniform1i(progObj.locs.uBloom, 1);
       }
-      if (progObj.locs.uIntensity) gl.uniform1f(progObj.locs.uIntensity, 0.42);
+      if (progObj.locs.uIntensity) gl.uniform1f(progObj.locs.uIntensity, 0.30);
       if (progObj.locs.uGamma) gl.uniform1f(progObj.locs.uGamma, this._lastGamma);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };

@@ -42,11 +42,12 @@ export const charCreateWizardMethods = {
     this._createWizardState = {
       step: 1,
       race: 0,
+      raceChosen: false,
       classId: 1,
       gender: 1,
       charName: '',
       skillVideoIdx: 0,
-      armorMode: 'light',
+      armorMode: 'normal',
       appearance: this._createDefaultAppearanceState()
     };
     await this._renderCreateWizardStep(1);
@@ -58,7 +59,7 @@ export const charCreateWizardMethods = {
     this._bindInWorldHotkeys();
     this._currentScreenMode = 'char_create';
     const state = (this._createWizardState ||= {
-      step: 1, race: 0, classId: 1, gender: 1, charName: '', skillVideoIdx: 0, armorMode: 'light',
+      step: 1, race: 0, raceChosen: false, classId: 1, gender: 1, charName: '', skillVideoIdx: 0, armorMode: 'light',
       appearance: this._createDefaultAppearanceState()
     });
     if (!state.appearance) state.appearance = this._createDefaultAppearanceState();
@@ -67,7 +68,6 @@ export const charCreateWizardMethods = {
 
     await this.wasm?.ensureClientCatalogsAsync?.();
     const createTree = await this._ensureDialogTree('charCreate', 'ui/ui_create.xml');
-    if (createTree) await this.prepareUiAssets(createTree);
 
     const dialogName = step === 1
       ? 'create_race_dialog'
@@ -78,10 +78,13 @@ export const charCreateWizardMethods = {
     if (!dlgNode) {
       return this._renderCreateFallbackModal();
     }
+    await this.prepareUiAssets(dlgNode);
 
     if (typeof this.onEnterCharSelect === 'function') {
       this.onEnterCharSelect(this._lastCharacters || [], {
         _isCreate: true,
+        _createStep: step,
+        _raceChosen: Boolean(state.raceChosen),
         race: state.race,
         gender: state.gender,
         classId: state.classId,
@@ -93,11 +96,9 @@ export const charCreateWizardMethods = {
 
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
-    const skipNames = step === 2
-      ? new Set(['class_skilllist_btn', 'class_stat_graph', 'info_grid'])
-      : step === 3
-        ? new Set(['__saveload_buttons__', 'npc_custom', 'custom_preset'])
-        : null;
+    const skipNames = step === 3
+      ? new Set(['__saveload_buttons__', 'npc_custom', 'custom_preset', 'custom_body'])
+      : null;
 
     const wrap = document.createElement('div');
     wrap.id = 'cry-ui-char-create';
@@ -120,6 +121,24 @@ export const charCreateWizardMethods = {
       class_13: 25,
       class_14: 20
     };
+    const CLASS_EMBLEM_STATE_BY_ID = {
+      1: '0', 2: '1', 4: '2', 5: '3', 7: '4', 8: '5',
+      10: '6', 11: '7', 13: '8', 16: '9', 19: '10', 22: '11', 25: '12', 20: '10'
+    };
+    const ROLE_TAG_STYLE = {
+      physical: { cls: 'role-physical', fallback: 'Físico' },
+      magical: { cls: 'role-magic', fallback: 'Magia' },
+      attack: { cls: 'role-physical', fallback: 'Ataque' },
+      defend: { cls: 'role-tank', fallback: 'Defesa' },
+      protect: { cls: 'role-tank', fallback: 'Proteção' },
+      heal: { cls: 'role-heal', fallback: 'Curar' },
+      buff: { cls: 'role-buff', fallback: 'Bônus' },
+      assassination: { cls: 'role-abnormal', fallback: 'Assassino' },
+      abnormal: { cls: 'role-abnormal', fallback: 'Anormal' },
+      shortdistance: { cls: 'role-melee', fallback: 'Corpo a corpo' },
+      middledistance: { cls: 'role-ranged', fallback: 'Médio alcance' },
+      longdistance: { cls: 'role-ranged', fallback: 'À distância' }
+    };
 
     const { items } = this.resolveDialogLayout(dlgNode, vw, vh, {
       refScreenW: 1920,
@@ -132,14 +151,38 @@ export const charCreateWizardMethods = {
       if (step === 1) {
         const lBtn = widgets.get('create_race_light');
         const dBtn = widgets.get('create_race_dark');
-        lBtn?.classList?.toggle?.('selected', state.race === 0);
-        dBtn?.classList?.toggle?.('selected', state.race === 1);
-      } else if (step === 2) {
-        for (const [btnName, cid] of Object.entries(CREATE_CLASS_BTN_MAP)) {
-          widgets.get(btnName)?.classList?.toggle?.('selected', state.classId === cid);
+        const lLore = widgets.get('htmlview_race_light')?.querySelector?.('.cry-pak-race-lore');
+        const dLore = widgets.get('htmlview_race_dark')?.querySelector?.('.cry-pak-race-lore');
+        const isLightSel = Boolean(state.raceChosen && state.race === 0);
+        const isDarkSel = Boolean(state.raceChosen && state.race === 1);
+        if (typeof this.setButtonSelectedSkin === 'function') {
+          this.setButtonSelectedSkin(lBtn, isLightSel);
+          this.setButtonSelectedSkin(dBtn, isDarkSel);
+        } else {
+          lBtn?.classList?.toggle?.('selected', isLightSel);
+          dBtn?.classList?.toggle?.('selected', isDarkSel);
         }
-        widgets.get('Lobby_men_button')?.classList?.toggle?.('selected', state.gender === 0);
-        widgets.get('Lobby_women_button')?.classList?.toggle?.('selected', state.gender === 1);
+        lLore?.classList?.toggle?.('selected', isLightSel);
+        dLore?.classList?.toggle?.('selected', isDarkSel);
+        const nextBtn = widgets.get('next_button');
+        if (nextBtn) nextBtn.disabled = !state.raceChosen;
+      } else if (step === 2) {
+        if (Number(state.classId) === 19) state.gender = 1; // Lumines is female-only
+        for (const [btnName, cid] of Object.entries(CREATE_CLASS_BTN_MAP)) {
+          const cb = widgets.get(btnName);
+          if (typeof this.setButtonSelectedSkin === 'function') this.setButtonSelectedSkin(cb, state.classId === cid);
+          else cb?.classList?.toggle?.('selected', state.classId === cid);
+        }
+        const mBtn = widgets.get('Lobby_men_button');
+        const wBtn = widgets.get('Lobby_women_button');
+        if (mBtn) mBtn.disabled = Number(state.classId) === 19;
+        if (typeof this.setButtonSelectedSkin === 'function') {
+          this.setButtonSelectedSkin(mBtn, state.gender === 0);
+          this.setButtonSelectedSkin(wBtn, state.gender === 1);
+        } else {
+          mBtn?.classList?.toggle?.('selected', state.gender === 0);
+          wBtn?.classList?.toggle?.('selected', state.gender === 1);
+        }
         const clsTitle = widgets.get('class_name_detail');
         const resolvedName = this.wasm?.resolveClassDisplayNameSync?.(state.classId) || String(state.classId);
         if (clsTitle) {
@@ -147,22 +190,107 @@ export const charCreateWizardMethods = {
           if (lbl) lbl.textContent = resolvedName;
           else clsTitle.textContent = resolvedName;
         }
+        // Class circular emblem in right sidebar (Aion0014..0015 parity)
+        const emblemEl = widgets.get('class_emblem');
+        if (emblemEl) {
+          const embState = CLASS_EMBLEM_STATE_BY_ID[Number(state.classId)] || '0';
+          const embSkin = this._resolvePresetSkin('class_select_emblem', embState) || this._resolvePresetSkin('class_select_emblem', '0');
+          const embUrl = embSkin ? this.renderSkinDataUrl(embSkin, 188, 158) : null;
+          if (embUrl) {
+            emblemEl.style.backgroundImage = `url("${embUrl}")`;
+            emblemEl.style.backgroundSize = '100% 100%';
+            emblemEl.style.backgroundColor = 'transparent';
+          }
+        }
+        const clsInfo = this.wasm?._classInfoMap?.get?.(Number(state.classId));
+        const infoByName = clsInfo?.className ? this.wasm?._classInfoByName?.get?.(String(clsInfo.className).toLowerCase()) : null;
+        // Role tag pills (Physical / Magic / Abnormal / Melee / Heal / Ranged)
+        const infoGridEl = widgets.get('info_grid');
+        if (infoGridEl && typeof document !== 'undefined') {
+          infoGridEl.innerHTML = '';
+          const pillsWrap = document.createElement('div');
+          pillsWrap.className = 'cry-class-role-pills';
+          const tags = Array.isArray(infoByName?.tags) && infoByName.tags.length > 0 ? infoByName.tags : ['physical', 'attack', 'shortdistance'];
+          for (const rawTag of tags.slice(0, 4)) {
+            const key = `STR_UI_CLASS_TAG_${rawTag.toUpperCase()}`;
+            const locTag = this._cleanDisplayText(this.tr(key));
+            const st = ROLE_TAG_STYLE[rawTag] || { cls: 'role-physical', fallback: rawTag };
+            const pill = document.createElement('div');
+            pill.className = `cry-class-role-pill ${st.cls}`;
+            pill.textContent = locTag || st.fallback;
+            pillsWrap.appendChild(pill);
+          }
+          infoGridEl.appendChild(pillsWrap);
+        }
+        // 6 stat bars (Power, Health, Accuracy, Agility, Knowledge, Will)
+        const stats = infoByName?.stats || { str: 105, vit: 105, dex: 100, agi: 100, kno: 95, wil: 95 };
+        const statVals = [stats.str, stats.vit, stats.dex, stats.agi, stats.kno, stats.wil];
+        for (let si = 0; si < 6; si++) {
+          const gEl = widgets.get(`class_attr_graph_gauge0${si + 1}`);
+          if (gEl) {
+            const ratio = Math.max(0.18, Math.min(1.0, (Number(statVals[si]) || 90) / 120.0));
+            this.setGaugeValue(gEl, ratio);
+          }
+        }
         if (previewEls) {
-          previewEls.titleEl.textContent = resolvedName;
-          const clsInfo = this.wasm?._classInfoMap?.get?.(Number(state.classId));
-          const infoByName = clsInfo?.className ? this.wasm?._classInfoByName?.get?.(String(clsInfo.className).toLowerCase()) : null;
           const rawDesc = infoByName?.descRaw ? this._cleanDisplayText(this.tr(infoByName.descRaw)) : '';
           previewEls.descEl.textContent = rawDesc || `Prévia de habilidades da classe ${resolvedName}.`;
           const videos = getClassSkillVideos(state.classId);
+          const xmlSkills = Array.isArray(infoByName?.skills) ? infoByName.skills : [];
           const vIdx = Math.max(0, Math.min(videos.length - 1, Number(state.skillVideoIdx) || 0));
           const activeVid = videos[vIdx];
           if (activeVid && previewEls.videoEl.dataset.activeFile !== activeVid.filename) {
             previewEls.videoEl.dataset.activeFile = activeVid.filename;
             previewEls.videoEl.src = activeVid.url;
-            previewEls.videoEl.play?.().catch(() => { });
+            if (previewEls.modalEl?.style?.display !== 'none') {
+              previewEls.videoEl.play?.().catch(() => { });
+            }
+          }
+          const resolveSkillStrings = (skMeta) => {
+            if (!skMeta) return { title: '', desc: '' };
+            const stripRank = (s) => String(s || '').replace(/\s+(?:I|II|III|IV|V|eu)$/i, '').trim();
+            const iconKey = String(skMeta.iconName || '').replace(/^live_/i, '').trim();
+            const tryKeys = (keys) => {
+              for (const k of keys) {
+                if (!k) continue;
+                const v = this._cleanDisplayText(this.tr(k));
+                if (v && v !== k) return v;
+              }
+              return '';
+            };
+            const titleRaw = tryKeys([
+              skMeta.desc,
+              iconKey ? `STR_SKILL_${iconKey}` : '',
+              iconKey ? `STR_PreChain_${iconKey.replace(/_G\d+$/i, '')}` : ''
+            ]);
+            const descRaw = tryKeys([
+              skMeta.descLong,
+              iconKey ? `STR_SKILL_${iconKey}_DESC` : '',
+              iconKey ? `STR_${iconKey}_DESC` : ''
+            ]);
+            return { title: stripRank(titleRaw), desc: descRaw };
+          };
+          const activeSkillMeta = xmlSkills[vIdx]?.skillName ? this.wasm?.lookupSkillByName?.(xmlSkills[vIdx].skillName) : null;
+          const activeSkillTxt = resolveSkillStrings(activeSkillMeta);
+          if (previewEls.captionEl) {
+            previewEls.captionEl.textContent = activeSkillTxt.desc || activeSkillTxt.title || rawDesc || `${resolvedName} — Habilidade ${vIdx + 1}`;
           }
           previewEls.tabBtns.forEach((tb, idx) => {
             tb.classList.toggle('active', idx === vIdx);
+            const skNameRaw = xmlSkills[idx]?.skillName || '';
+            const skMeta = skNameRaw ? this.wasm?.lookupSkillByName?.(skNameRaw) : null;
+            const skTxt = resolveSkillStrings(skMeta);
+            const lblSpan = tb.querySelector?.('.cry-skill-video-tab-label');
+            if (lblSpan) lblSpan.textContent = skTxt.title || `Habilidade ${idx + 1}`;
+            const icoEl = tb.querySelector?.('.cry-skill-video-tab-icon');
+            if (icoEl && skMeta?.iconName && icoEl.dataset.iconKey !== skMeta.iconName) {
+              icoEl.dataset.iconKey = skMeta.iconName;
+              this.resolveIconDataUrlAsync?.(skMeta.iconName)?.then?.((url) => {
+                if (url && icoEl.dataset.iconKey === skMeta.iconName) {
+                  icoEl.style.backgroundImage = `url("${url}")`;
+                }
+              }).catch(() => { });
+            }
           });
         }
       }
@@ -196,17 +324,20 @@ export const charCreateWizardMethods = {
         if (step === 1) {
           if (item.name === 'create_race_light') {
             state.race = 0;
+            state.raceChosen = true;
             syncWizardHighlights(widgets);
-            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, race: 0, gender: state.gender, classId: state.classId, appearance: state.appearance });
+            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, _createStep: 1, _raceChosen: true, race: 0, gender: state.gender, classId: state.classId, appearance: state.appearance });
             return;
           }
           if (item.name === 'create_race_dark') {
             state.race = 1;
+            state.raceChosen = true;
             syncWizardHighlights(widgets);
-            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, race: 1, gender: state.gender, classId: state.classId, appearance: state.appearance });
+            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, _createStep: 1, _raceChosen: true, race: 1, gender: state.gender, classId: state.classId, appearance: state.appearance });
             return;
           }
           if (item.name === 'next_button') {
+            if (!state.raceChosen) return;
             this._renderCreateWizardStep(2);
             return;
           }
@@ -219,13 +350,28 @@ export const charCreateWizardMethods = {
             state.classId = CREATE_CLASS_BTN_MAP[item.name];
             state.skillVideoIdx = 0;
             syncWizardHighlights(widgets);
-            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, race: state.race, gender: state.gender, classId: state.classId, appearance: state.appearance });
+            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, _createStep: 2, _raceChosen: true, race: state.race, gender: state.gender, classId: state.classId, appearance: state.appearance });
             return;
           }
           if (item.name === 'Lobby_men_button' || item.name === 'Lobby_women_button') {
             state.gender = item.name === 'Lobby_men_button' ? 0 : 1;
             syncWizardHighlights(widgets);
-            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, race: state.race, gender: state.gender, classId: state.classId, appearance: state.appearance });
+            this.onEnterCharSelect?.(this._lastCharacters || [], { _isCreate: true, _createStep: 2, _raceChosen: true, race: state.race, gender: state.gender, classId: state.classId, appearance: state.appearance });
+            return;
+          }
+          if (item.name === 'class_skilllist_btn') {
+            if (previewEls?.modalEl) {
+              const isOpen = previewEls.modalEl.style.display !== 'none';
+              previewEls.modalEl.style.display = isOpen ? 'none' : 'flex';
+              if (!isOpen) {
+                Promise.resolve(this.wasm?.ensureExtendedGameCatalogsAsync?.()).then(() => {
+                  syncWizardHighlights(widgets);
+                }).catch(() => { });
+                previewEls.videoEl?.play?.().catch(() => { });
+              } else {
+                previewEls.videoEl?.pause?.();
+              }
+            }
             return;
           }
           if (item.name === 'next_button') {
@@ -283,21 +429,33 @@ export const charCreateWizardMethods = {
       await this._wireCharCreateStep3Controls({ state, widgets });
     }
 
+    // Make bottom-left Quit / Previous labels clickable across all creation steps
+    for (const [txtName, btnName] of [['Create_exit_txt', 'quit_button'], ['Create_back_txt', 'prev_button']]) {
+      const tEl = widgets.get(txtName);
+      const bEl = widgets.get(btnName);
+      if (tEl && bEl) {
+        tEl.style.pointerEvents = 'auto';
+        tEl.style.cursor = 'pointer';
+        tEl.addEventListener('click', (e) => { e.stopPropagation(); bEl.click(); });
+      }
+    }
+
     if (step === 1) {
       const resolveRaceLabel = (keys, fallback) => {
         for (const k of keys) {
           const val = this._cleanDisplayText(this.tr(k));
-          if (val) return val;
+          if (val && val !== k) return val;
         }
         return fallback;
       };
-      const elyosTitle = resolveRaceLabel(['STR_RACE_ELYOS', 'STR_LIGHT_RACE', 'STR_COMMON__LIGHT_RACE'], 'Elyos');
-      const asmoTitle = resolveRaceLabel(['STR_RACE_ASMODIAN', 'STR_DARK_RACE', 'STR_COMMON__DARK_RACE'], 'Asmodian');
-      const elyosLore = resolveRaceLabel(['STR_LOBBY_CREATE_RACE_LIGHT_DESC', 'STR_CREATE_RACE_LIGHT_DESC'], 'Filhos da Luz · Santuário');
-      const asmoLore = resolveRaceLabel(['STR_LOBBY_CREATE_RACE_DARK_DESC', 'STR_CREATE_RACE_DARK_DESC'], 'Filhos das Trevas · Pandaemônio');
-      const populateRaceHtmlView = (hostEl, titleText, loreText) => {
+      const elyosTitle = resolveRaceLabel(['STR_LOBBY_CREATE__RACE_LIGHT', 'STR_RACE_ELYOS', 'STR_COMMON__LIGHT_RACE'], 'Elyos');
+      const asmoTitle = resolveRaceLabel(['STR_LOBBY_CREATE__RACE_DARK', 'STR_RACE_ASMODIAN', 'STR_COMMON__DARK_RACE'], 'Asmodianos');
+      const elyosLore = resolveRaceLabel(['STR_LOGINSTAGE_LIGHT_DESC', 'STR_LOBBY_CREATE_RACE_LIGHT_DESC'], 'Os Elyos são os legítimos governantes de Elysea, a metade sul do mundo partido de Atreia. Seu orgulho é a única coisa que brilha mais que sua graça.');
+      const asmoLore = resolveRaceLabel(['STR_LOGINSTAGE_DARK_DESC', 'STR_LOBBY_CREATE_RACE_DARK_DESC'], 'Os Asmodianos são os governantes de Asmodae, a metade norte do mundo partido de Atreia. Sua luta brutal pela sobrevivência tornou esta facção dura e implacável, mas conhecendo-os melhor você aprenderá a apreciar seu humor sombrio.');
+      const populateRaceHtmlView = (hostEl, titleText, loreText, targetBtn) => {
         if (!hostEl || typeof document === 'undefined') return;
         hostEl.innerHTML = '';
+        hostEl.style.pointerEvents = 'auto';
         const box = document.createElement('div');
         box.className = 'cry-pak-race-lore';
         const titleEl = document.createElement('div');
@@ -308,19 +466,50 @@ export const charCreateWizardMethods = {
         bodyEl.textContent = loreText;
         box.appendChild(titleEl);
         box.appendChild(bodyEl);
+        if (targetBtn) {
+          box.addEventListener('click', (e) => { e.stopPropagation(); targetBtn.click(); });
+          box.addEventListener('dblclick', (e) => { e.stopPropagation(); targetBtn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+        }
         hostEl.appendChild(box);
       };
       const lBtn = widgets.get('create_race_light');
       const dBtn = widgets.get('create_race_dark');
-      populateRaceHtmlView(widgets.get('htmlview_race_light'), elyosTitle, elyosLore);
-      populateRaceHtmlView(widgets.get('htmlview_race_dark'), asmoTitle, asmoLore);
-      if (lBtn) lBtn.addEventListener('dblclick', (e) => { e.stopPropagation(); state.race = 0; this._renderCreateWizardStep(2); });
-      if (dBtn) dBtn.addEventListener('dblclick', (e) => { e.stopPropagation(); state.race = 1; this._renderCreateWizardStep(2); });
+      populateRaceHtmlView(widgets.get('htmlview_race_light'), elyosTitle, elyosLore, lBtn);
+      populateRaceHtmlView(widgets.get('htmlview_race_dark'), asmoTitle, asmoLore, dBtn);
+      if (lBtn) lBtn.addEventListener('dblclick', (e) => { e.stopPropagation(); state.race = 0; state.raceChosen = true; this._renderCreateWizardStep(2); });
+      if (dBtn) dBtn.addEventListener('dblclick', (e) => { e.stopPropagation(); state.race = 1; state.raceChosen = true; this._renderCreateWizardStep(2); });
     } else if (step === 2) {
       const menBtn = widgets.get('Lobby_men_button');
       const womenBtn = widgets.get('Lobby_women_button');
       if (menBtn) { menBtn.title = 'Masculino'; menBtn.textContent = ''; }
       if (womenBtn) { womenBtn.title = 'Feminino'; womenBtn.textContent = ''; }
+      // Localize the 6 Korean-placeholder stat labels (Aion0014..0015: Power, Health, Accuracy, Agility, Knowledge, Will)
+      const statLabelDefs = [
+        ['class_attr_name_1', 'STR_POWER', 'Força'],
+        ['class_attr_name_2', 'STR_HEALTH', 'Vitalidade'],
+        ['class_attr_name_3', 'STR_ACCURACY', 'Precisão'],
+        ['class_attr_name_4', 'STR_AGILITY', 'Agilidade'],
+        ['class_attr_name_5', 'STR_KNOWLEDGE', 'Conhecimento'],
+        ['class_attr_name_6', 'STR_WILL', 'Vontade']
+      ];
+      for (const [wName, l10nKey, fallback] of statLabelDefs) {
+        const el = widgets.get(wName);
+        if (!el) continue;
+        const inner = el.querySelector?.('.cry-ui-widget-text') || el;
+        const loc = this._cleanDisplayText(this.tr(l10nKey));
+        inner.textContent = loc || fallback;
+        inner.style.whiteSpace = 'nowrap';
+        inner.style.fontSize = `${Math.max(10, Math.round(11 * (vw / 1280)))}px`;
+      }
+      for (let gi = 1; gi <= 6; gi++) {
+        const bgEl = widgets.get(`class_attr_graph_bg${gi}`);
+        const frEl = widgets.get(`class_attr_graph_frame${gi}`);
+        if (bgEl) bgEl.classList.add('cry-class-stat-bg');
+        if (frEl) frEl.classList.add('cry-class-stat-frame');
+      }
+      // Make right panel backdrop dark & rich like Aion0014..0015
+      const decoBack = widgets.get('create_deco_back');
+      if (decoBack) decoBack.classList.add('cry-class-sidebar-back');
       // Sanitize overflowing localized text labels positioned under gender buttons in create_class_dialog
       if (menBtn && womenBtn && typeof wrap.querySelectorAll === 'function') {
         const menLeft = parseFloat(menBtn.style.left) || 0;
@@ -344,54 +533,59 @@ export const charCreateWizardMethods = {
         }
       }
 
-      let detailHost = widgets.get('htmlview_class_detail') || widgets.get('class_desc');
+      let detailHost = widgets.get('htmlview_class_detail');
       if (!detailHost && typeof document !== 'undefined') {
         detailHost = document.createElement('div');
         detailHost.id = 'cry-ui-htmlview_class_detail';
         detailHost.style.position = 'absolute';
-        detailHost.style.right = '24px';
-        detailHost.style.top = '160px';
-        detailHost.style.width = '400px';
+        detailHost.style.left = `${Math.max(12, vw - 296)}px`;
+        detailHost.style.top = '186px';
+        detailHost.style.width = '280px';
+        detailHost.style.height = '96px';
         detailHost.style.zIndex = '5';
         wrap.appendChild(detailHost);
       }
       if (detailHost && typeof document !== 'undefined') {
         const rawW = parseFloat(detailHost.style.width);
-        const boxW = Math.min(Math.max(Number.isFinite(rawW) && rawW > 0 ? rawW : 320, 290), Math.max(260, vw - 24));
+        const boxW = Math.min(Math.max(Number.isFinite(rawW) && rawW > 0 ? rawW : 265, 220), Math.max(220, vw - 24));
         const rawLeft = parseFloat(detailHost.style.left);
         if (Number.isFinite(rawLeft)) {
-          const clampedLeft = Math.max(12, Math.min(vw - boxW - 12, rawLeft));
-          detailHost.style.left = `${Math.round(clampedLeft)}px`;
+          detailHost.style.left = `${Math.round(Math.max(12, Math.min(vw - boxW - 12, rawLeft)))}px`;
         }
         detailHost.style.width = `${Math.round(boxW)}px`;
-        const rawH = parseFloat(detailHost.style.height);
-        const boxH = Math.max(Number.isFinite(rawH) ? rawH : 0, 285);
-        const rawTop = parseFloat(detailHost.style.top);
-        if (Number.isFinite(rawTop)) {
-          const clampedTop = Math.max(12, Math.min(Math.max(12, vh - boxH - 12), rawTop));
-          detailHost.style.top = `${Math.round(clampedTop)}px`;
-          if (!Number.isFinite(rawH) || rawH < boxH) detailHost.style.height = `${Math.round(boxH)}px`;
-        }
-        const previewBox = document.createElement('div');
-        previewBox.id = 'cry-ui-skill-preview-box';
-        previewBox.className = 'cry-ui-skill-preview-box';
-        const panelSk = this._resolvePresetSkin('v4_staticbox', 'bg') || this._resolvePresetSkin('v3_dialog02', 'frame');
-        const panelUrl = panelSk ? this.renderSkinDataUrl(panelSk, Math.round(boxW), Math.round(boxH)) : null;
-        if (panelUrl) {
-          previewBox.style.backgroundImage = `url("${panelUrl}")`;
-          previewBox.style.backgroundSize = '100% 100%';
-          previewBox.style.backgroundColor = 'transparent';
-          previewBox.style.border = 'none';
-        }
-
-        const hdr = document.createElement('div');
-        hdr.className = 'cry-ui-skill-preview-header';
-        const titleEl = document.createElement('div');
-        titleEl.className = 'cry-ui-skill-preview-title';
-        hdr.appendChild(titleEl);
 
         const descEl = document.createElement('div');
-        descEl.className = 'cry-ui-skill-preview-desc';
+        descEl.className = 'cry-class-desc-body';
+        detailHost.innerHTML = '';
+        detailHost.appendChild(descEl);
+
+        // Authentic CryEngine Show Skill modal (create_skillvideo_dialog — Aion0016 parity)
+        // Mounted hidden until Show Skill is clicked, keeping #cry-ui-class-skill-video live & synced.
+        const modalW = Math.min(Math.round(vw * 0.51), Math.max(460, vw - 340));
+        const modalH = Math.round(modalW * 0.614);
+        const modalLeft = Math.max(16, Math.round((vw * 0.77 - modalW) * 0.5));
+        const modalTop = Math.max(36, Math.round((vh - modalH) * 0.48));
+        const modalEl = document.createElement('div');
+        modalEl.id = 'cry-ui-skill-video-modal';
+        modalEl.className = 'cry-skill-video-modal';
+        modalEl.style.left = `${modalLeft}px`;
+        modalEl.style.top = `${modalTop}px`;
+        modalEl.style.width = `${modalW}px`;
+        modalEl.style.height = `${modalH}px`;
+        modalEl.style.display = 'none';
+
+        const stageEl = document.createElement('div');
+        stageEl.className = 'cry-skill-video-stage';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.id = 'cry-ui-skill-video-close';
+        closeBtn.className = 'cry-skill-video-close';
+        closeBtn.textContent = 'X';
+        closeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          modalEl.style.display = 'none';
+          videoEl.pause?.();
+        });
 
         const videoEl = document.createElement('video');
         videoEl.id = 'cry-ui-class-skill-video';
@@ -400,24 +594,28 @@ export const charCreateWizardMethods = {
         videoEl.muted = true;
         videoEl.loop = true;
         videoEl.playsInline = true;
-        videoEl.controls = true;
         videoEl.preload = 'metadata';
 
+        const captionEl = document.createElement('div');
+        captionEl.className = 'cry-skill-video-caption';
+
+        stageEl.appendChild(videoEl);
+        stageEl.appendChild(closeBtn);
+        stageEl.appendChild(captionEl);
+
         const tabRow = document.createElement('div');
-        tabRow.className = 'cry-ui-skill-tabs';
-        const tabUpSk = this._resolvePresetSkin('v4_button', 'up') || this._resolvePresetSkin('v3_tab01_button', 'up');
-        const tabUpUrl = tabUpSk ? this.renderSkinDataUrl(tabUpSk, 96, 24) : null;
+        tabRow.className = 'cry-skill-video-tabs';
         const tabBtns = [0, 1, 2].map((idx) => {
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = 'cry-ui-skill-tab';
-          b.textContent = `Skill ${idx + 1}`;
-          if (tabUpUrl) {
-            b.style.backgroundImage = `url("${tabUpUrl}")`;
-            b.style.backgroundSize = '100% 100%';
-            b.style.border = 'none';
-            b.style.backgroundColor = 'transparent';
-          }
+          b.className = 'cry-skill-video-tab';
+          const ico = document.createElement('span');
+          ico.className = 'cry-skill-video-tab-icon';
+          const lbl = document.createElement('span');
+          lbl.className = 'cry-skill-video-tab-label';
+          lbl.textContent = `Habilidade ${idx + 1}`;
+          b.appendChild(ico);
+          b.appendChild(lbl);
           b.addEventListener('click', (e) => {
             e.stopPropagation();
             state.skillVideoIdx = idx;
@@ -427,14 +625,15 @@ export const charCreateWizardMethods = {
           return b;
         });
 
-        previewBox.appendChild(hdr);
-        previewBox.appendChild(descEl);
-        previewBox.appendChild(videoEl);
-        previewBox.appendChild(tabRow);
-        detailHost.innerHTML = '';
-        detailHost.style.pointerEvents = 'auto';
-        detailHost.appendChild(previewBox);
-        previewEls = { titleEl, descEl, videoEl, tabBtns };
+        modalEl.appendChild(stageEl);
+        modalEl.appendChild(tabRow);
+        wrap.appendChild(modalEl);
+        previewEls = { descEl, modalEl, videoEl, captionEl, tabBtns };
+        Promise.resolve(this.wasm?.ensureExtendedGameCatalogsAsync?.()).then(() => {
+          if (this._currentScreenMode === 'char_create' && this._createWizardState?.step === 2) {
+            syncWizardHighlights(widgets);
+          }
+        }).catch(() => { });
       }
     } else if (step === 3) {
       const nameInput = widgets.get('char_name');
@@ -470,7 +669,9 @@ export const charCreateWizardMethods = {
         this._selectedCharObjectId = ev.character.objectId;
       }
       this.dismissMessageBox();
-      this.renderCharSelectScreen(this.protocol?.characters || []);
+      if (this._currentScreenMode !== 'char_select') {
+        this.renderCharSelectScreen(this.protocol?.characters || []);
+      }
       return;
     }
     if (typeof document !== 'undefined') {

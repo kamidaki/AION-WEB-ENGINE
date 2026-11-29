@@ -126,6 +126,7 @@ export function isCheckboxWidget(node) {
   const kind = String(node?.attrs?.type || '').toLowerCase();
   const style = String(node?.attrs?.style || '').toLowerCase();
   const preset = String(node?.attrs?.preset || '').toLowerCase();
+  if (preset.includes('expand')) return false;
   return kind === 'checkbox' || style === 'checkbox' || preset === 'v4_check' || preset === 'v3_radio' || preset.includes('_check');
 }
 

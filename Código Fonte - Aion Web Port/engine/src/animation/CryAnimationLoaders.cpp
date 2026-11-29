@@ -548,7 +548,9 @@ bool CryAnimationRuntime::LoadSkinnedMeshSlotBytes(int slot, const char* debugNa
 
   RemapSlotLinksToSkeleton(m_bones, data, chunks, perVertLinks, debugName);
 
-  // Build static 64B GPU Skinning vertex buffer reusing 48B TBN/VColor + joints(u8x4) + weights(u8x4)
+  // Build static 64B GPU Skinning vertex buffer reusing 48B TBN/VColor + joints(u8x4) + weights(u8x4).
+  // Recompute bind-pose position from remapped perVertLinks so parts with extra bones rebased onto
+  // Bip01 Head (e.g. df001_hair.cgf) align identically to CPU skinning in skeleton bind space.
   if (outSlot.baseMesh.vertexCount > 0 &&
       outSlot.baseMesh.packedVerts48.size() >= static_cast<size_t>(outSlot.baseMesh.vertexCount) * 48u &&
       outSlot.renderVertToGeomVert.size() == outSlot.baseMesh.vertexCount) {
@@ -560,7 +562,27 @@ bool CryAnimationRuntime::LoadSkinnedMeshSlotBytes(int slot, const char* debugNa
       std::memcpy(dst, src48, 44);
       const uint32_t gv = outSlot.renderVertToGeomVert[rv];
       if (gv < perVertLinks.size()) {
-        PackVertexJointsWeights(perVertLinks[gv].links, dst + 44, dst + 48);
+        const auto& links = perVertLinks[gv].links;
+        float bx = 0.0f, by = 0.0f, bz = 0.0f, wSum = 0.0f;
+        for (const auto& l : links) {
+          if (l.boneId >= 0 && static_cast<size_t>(l.boneId) < m_bones.size() && l.weight > 0.0f) {
+            const float* bm = m_bones[static_cast<size_t>(l.boneId)].initPose43;
+            bx += (l.ox * bm[0] + l.oy * bm[3] + l.oz * bm[6] + bm[9]) * l.weight;
+            by += (l.ox * bm[1] + l.oy * bm[4] + l.oz * bm[7] + bm[10]) * l.weight;
+            bz += (l.ox * bm[2] + l.oy * bm[5] + l.oz * bm[8] + bm[11]) * l.weight;
+            wSum += l.weight;
+          }
+        }
+        if (wSum > 1e-4f) {
+          const float invW = 1.0f / wSum;
+          const float wx = (bx * invW) * outSlot.scale;
+          const float wy = (bz * invW) * outSlot.scale + outSlot.rootOffsetY;
+          const float wz = -(by * invW) * outSlot.scale;
+          std::memcpy(dst + 0, &wx, 4);
+          std::memcpy(dst + 4, &wy, 4);
+          std::memcpy(dst + 8, &wz, 4);
+        }
+        PackVertexJointsWeights(links, dst + 44, dst + 48);
       } else {
         dst[44] = dst[45] = dst[46] = dst[47] = 0;
         dst[48] = 255; dst[49] = dst[50] = dst[51] = 0;

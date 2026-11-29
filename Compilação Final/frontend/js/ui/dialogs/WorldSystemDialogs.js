@@ -95,8 +95,11 @@ export const worldSystemDialogMethods = {
       }
     }
 
-    // Prevent collapsible sub-filter checkboxes in v3_map_dialog's left panel from stacking onto parent rows
+    // Fix BRA "Exemplo" tab mistranslation for Instance tab & populate Bind Points list (Aion0038 parity)
     if (rec.isPakXml && typeof rec.el.querySelectorAll === 'function') {
+      for (const tb of rec.el.querySelectorAll('.cry-pak-tabbtn')) {
+        if (/^Exemplo$/i.test((tb.textContent || '').trim())) tb.textContent = 'Instância';
+      }
       const seenY = [];
       for (const cb of rec.el.querySelectorAll('.cry-pak-checkbox')) {
         const left = parseFloat(cb.style.left) || 0;
@@ -109,6 +112,14 @@ export const worldSystemDialogMethods = {
           seenY.push(top);
         }
       }
+    }
+    const bindHost = rec.widgets.get('teleport_list') || rec.widgets.get('bind_list') || null;
+    if (bindHost) {
+      bindHost.innerHTML = '';
+      const bp = document.createElement('div');
+      bp.className = 'cry-pak-list-row';
+      bp.textContent = `${zoneName || 'Pandaemonium'}  ·  Obelisco`;
+      bindHost.appendChild(bp);
     }
 
     radar.toggleFullMap(true, {
@@ -188,7 +199,7 @@ export const worldSystemDialogMethods = {
       'cry-ui-system-menu-window',
       'systemMenuDialog',
       'ui/game/system_menu_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_DLG_START_SHORT_CUTS_MENU_ALL')) || 'Menu do Jogo',
+      'Menu do Jogo [ O ]',
       {
         fallbackWidth: 1196,
         fallbackHeight: 828,
@@ -229,6 +240,59 @@ export const worldSystemDialogMethods = {
       }
     );
     if (!rec) return false;
+    // Game.dll populates system_menu_dialog hotkeys dynamically & BRA stringtable_dialog.xml shifts menu labels
+    if (rec.isPakXml) {
+      const hotkeyMap = {
+        cha_info_hotkey: 'P', cha_title_hotkey: 'P', cha_rank_hotkey: 'P',
+        cha_inven_hotkey: 'I', cha_skill_hotkey: 'K', cha_stigma_hotkey: 'P',
+        cha_motion_hotkey: 'P', menu_mission_hotkey: 'J', menu_map_hotkey: 'M',
+        menu_party_hotkey: 'SHIFT+V', menu_friend_hotkey: 'V',
+        menu_region_hotkey: 'G', menu_region_search_hotkey: 'SHIFT+G',
+        menu_force_hotkey: 'L', menu_force_union_hotkey: 'SHIFT+L',
+        menu_macro_hotkey: 'U', menu_memo_hotkey: 'SHIFT+M',
+        menu_devapass_hotkey: 'SHIFT+P', menu_aionlook_hotkey: 'SHIFT+R'
+      };
+      const tileLabelMap = {
+        game_menu_notice: 'Até 3 menus abaixo podem ser marcados como favoritos para acesso rápido no canto inferior direito.',
+        cha_info_txt: 'Perfil (Equip.)', cha_title_txt: 'Título', cha_rank_txt: 'Rank / Comp.',
+        cha_inven_txt: 'Inventário', cha_skill_txt: 'Habilidades', cha_stigma_txt: 'Estigmas',
+        cha_pet_txt: 'Mascotes', cha_motion_txt: 'Movimentos', item_skill_enchant_txt: 'Reatribuir',
+        menu_mission_txt: 'Missões', menu_moros_txt: 'Moreth', menu_map_txt: 'Mapa Mundi',
+        menu_storybook_txt: 'Livro de Lendas', menu_artifact_cal_txt: 'Avaliador',
+        menu_indun_txt: 'Fila de Instância', menu_highcraft_txt: 'Bigorna de Siel',
+        menu_option_clear_txt: 'Remover Pedras', menu_item_compose_txt: 'Altar',
+        menu_party_txt: 'Buscar Grupo', menu_friend_txt: 'Amigos',
+        menu_personal_channel_txt: 'Canal Próprio', menu_ranking01_txt: 'Rank Abismo',
+        menu_ranking02_txt: 'Classificação', menu_ranking03_txt: 'Talento Combate',
+        menu_region_txt: 'Legião', menu_region_search_txt: 'Buscar Legião',
+        menu_force_txt: 'Aliança', menu_force_union_txt: 'Liga',
+        menu_macro_txt: 'Macro', menu_memo_txt: 'Bloco de Notas',
+        menu_channel_change_txt: 'Trocar Canal', menu_schedule_txt: 'AION Hoje',
+        menu_reward_txt: 'Recompensa', menu_gamegrade_txt: 'Nível de Uso',
+        menu_devapass_txt: 'Passe Daeva', menu_aionlook_txt: 'Visual AION',
+        menu_quna_txt: 'Loja AION', menu_exchange_txt: 'Leilão Global',
+        menu_hud_txt: 'Editar HUD', menu_ratio_txt: 'Influência',
+        menu_setting_txt: 'Opções', menu_cha_select_txt: 'Sel. Personagem',
+        menu_logout_txt: 'Sair'
+      };
+      const heads = rec.widgets._allByName?.get('cha_head_txt') || [];
+      const catNames = ['Personagem', 'Conteúdo', 'Comunidade', 'Suporte', 'Menu Rápido'];
+      heads.forEach((hEl, idx) => {
+        const inner = hEl.querySelector?.('.cry-ui-widget-text') || hEl;
+        if (catNames[idx]) inner.textContent = catNames[idx];
+      });
+      for (const [wName, el] of rec.widgets.entries()) {
+        if (wName.endsWith('_hotkey')) {
+          const inner = el.querySelector?.('.cry-ui-widget-text') || el;
+          inner.textContent = hotkeyMap[wName] || '';
+        } else if (tileLabelMap[wName]) {
+          const inner = el.querySelector?.('.cry-ui-widget-text') || el;
+          inner.textContent = tileLabelMap[wName];
+          inner.style.fontSize = '10.5px';
+          inner.style.lineHeight = '1.15';
+        }
+      }
+    }
     if (!rec.isPakXml) {
       const quickActions = [
         ['Perfil [P]', () => this.toggleProfileWindow()],
@@ -277,6 +341,9 @@ export const worldSystemDialogMethods = {
       }
     };
 
+    let detailExpanded = false;
+    let syncDetailPanels = () => {};
+
     const rec = this._createPakDialogWindow(
       'cry-ui-options-window',
       screenKey,
@@ -285,7 +352,6 @@ export const worldSystemDialogMethods = {
       {
         fallbackWidth: 600,
         fallbackHeight: isLobby ? 612 : 700,
-        skipNames: new Set(['con_detail_low']),
         onButtonClick: (item) => {
           if (item.name === 'apply') {
             applyPending();
@@ -295,14 +361,36 @@ export const worldSystemDialogMethods = {
           } else if (item.name === 'cancel') {
             this.closeGameplayWindow('cry-ui-options-window');
           } else if (item.name === 'default') {
-            Object.assign(pending, { graphics: 'HIGH', renderer: 'AUTO', renderScale: 1.0, fogEnabled: true, masterVolume: 0.85, musicVolume: 0.5, sfxVolume: 0.85 });
+            Object.assign(pending, {
+              graphics: 'HIGH', renderer: 'AUTO', renderScale: 1.0, fogEnabled: true,
+              masterVolume: 1.0, musicVolume: 0.3, sfxVolume: 0.8, envVolume: 0.8,
+              uiVolume: 0.9, npcVolume: 0.9, sysVolume: 0.8, bgmMuted: false, masterMuted: false
+            });
             applyPending();
+            this.toggleOptionsWindow({ lobby: isLobby, forceOpen: true });
+          } else if (item.name === 'detect') {
+            pending.graphics = 'HIGH';
+            pending.renderer = 'AUTO';
+            if (qualSlider) qualSlider.value = '3';
+            applyPending();
+          } else if (item.name === 'showdetail') {
+            detailExpanded = Boolean(item.checked);
+            syncDetailPanels();
+          } else if (item.name === 'show_fps') {
+            const tel = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
+            if (tel) tel.style.display = item.checked ? 'block' : 'none';
           } else if (item.name === 'cb_weather' || item.name === 'mrt_cb_weatherlayer') {
             pending.fogEnabled = Boolean(item.checked);
           } else if (item.name === 'cb_mute_master') {
-            pending.masterVolume = item.checked ? 0.0 : 0.85;
+            pending.masterMuted = Boolean(item.checked);
           } else if (item.name === 'cb_mute_bg') {
-            pending.musicVolume = item.checked ? 0.0 : 0.5;
+            pending.bgmMuted = Boolean(item.checked);
+          } else if (item.name === 'cb_bgm_loop') {
+            pending.bgmLoop = Boolean(item.checked);
+          } else if (item.name === 'cb_bgm_battle') {
+            pending.bgmBattle = Boolean(item.checked);
+          } else if (item.name === 'cb_background_sound') {
+            pending.backgroundSound = Boolean(item.checked);
           }
         },
         onAsyncHydrated: () => this.toggleOptionsWindow({ lobby: isLobby, forceOpen: true })
@@ -310,57 +398,43 @@ export const worldSystemDialogMethods = {
     );
     if (!rec) return false;
 
-    const engSel = rec.widgets.get('cb_engine_select');
-    if (engSel && engSel.tagName === 'SELECT') {
-      engSel.innerHTML = '';
-      const activeType = this.scene?.backend?.type || 'WebGPU';
-      for (const [val, lbl] of [['WebGPU', 'Motor Alta Qualidade (WebGPU)'], ['WebGL 2', 'Motor Padrao (WebGL 2)'], ['AUTO', 'Automatico']]) {
+    const fillSelect = (widgetName, items, selectedVal = null) => {
+      const sel = rec.widgets.get(widgetName);
+      if (!sel || sel.tagName !== 'SELECT') return null;
+      sel.innerHTML = '';
+      for (const [val, lbl] of items) {
         const opt = document.createElement('option');
-        opt.value = val;
-        opt.textContent = lbl;
-        if (val === activeType) opt.selected = true;
-        engSel.appendChild(opt);
+        opt.value = String(val);
+        opt.textContent = String(lbl);
+        if (selectedVal !== null && String(val) === String(selectedVal)) opt.selected = true;
+        sel.appendChild(opt);
       }
-      engSel.addEventListener('change', () => { pending.renderer = engSel.value; });
-    }
-
-    const qualSlider = rec.widgets.get('slide_overallquality');
-    if (qualSlider) {
-      qualSlider.min = '0';
-      qualSlider.max = '3';
-      const presets = ['LOW', 'MEDIUM', 'HIGH', 'ULTRA'];
-      qualSlider.value = '2';
-      qualSlider.addEventListener('input', () => {
-        pending.graphics = presets[Math.max(0, Math.min(3, Number(qualSlider.value) || 2))];
-      });
-    }
-
-    const brightSlider = rec.widgets.get('slide_brightness');
-    if (brightSlider) {
-      brightSlider.min = '50';
-      brightSlider.max = '150';
-      brightSlider.value = '100';
-      brightSlider.addEventListener('input', () => {
-        pending.renderScale = Math.max(0.5, Math.min(1.5, Number(brightSlider.value) / 100));
-      });
-    }
-
-    const bindVol = (widgetName, field) => {
-      const sl = rec.widgets.get(widgetName);
-      if (!sl) return;
-      sl.min = '0';
-      sl.max = '100';
-      sl.value = '80';
-      sl.addEventListener('input', () => {
-        pending[field] = Math.max(0, Math.min(1, Number(sl.value) / 100));
-      });
+      return sel;
     };
-    bindVol('slide_sound_master', 'masterVolume');
-    bindVol('slide_sound_bg', 'musicVolume');
-    bindVol('slide_sound_fx', 'sfxVolume');
 
+    const setReadout = (widgetName, text) => {
+      const el = rec.widgets.get(widgetName);
+      if (!el) return;
+      let inner = el.querySelector?.('.cry-ui-widget-text');
+      if (!inner && typeof document !== 'undefined') {
+        inner = document.createElement('div');
+        inner.className = 'cry-ui-widget-text';
+        inner.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+        inner.style.fontSize = '11px';
+        inner.style.color = '#e6edf4';
+        inner.style.justifyContent = 'center';
+        inner.style.whiteSpace = 'nowrap';
+        inner.style.padding = '0';
+        el.appendChild(inner);
+      }
+      if (inner) inner.textContent = String(text);
+    };
+
+    // Screen Settings dropdowns & Brightness readout (Aion0001 parity)
     const winModeSel = rec.widgets.get('cb_window_mode');
     if (winModeSel && winModeSel.tagName === 'SELECT') {
+      const isFs = Boolean(typeof window !== 'undefined' && window.aionApp?.isFullscreen?.());
+      winModeSel.value = isFs ? '1' : (winModeSel.options.length > 2 ? '2' : '0');
       winModeSel.addEventListener('change', () => {
         if (winModeSel.value === '1' && typeof window !== 'undefined' && window.aionApp && !window.aionApp.isFullscreen()) {
           window.aionApp.toggleFullscreen();
@@ -368,6 +442,180 @@ export const worldSystemDialogMethods = {
           window.aionApp.toggleFullscreen();
         }
       });
+    }
+
+    const curW = typeof window !== 'undefined' ? (window.screen?.width || window.innerWidth || 1920) : 1920;
+    const curH = typeof window !== 'undefined' ? (window.screen?.height || window.innerHeight || 1080) : 1080;
+    const resList = [...new Set([`${curW}x${curH}`, '1920x1080', '1600x900', '1280x720'])];
+    fillSelect('cb_resolution', resList.map((r) => [r, r]), resList[0]);
+    fillSelect('cb_color', [['32', '32 bit']], '32');
+
+    // Graphics Engine dropdown & expandable Advanced detail panels (Aion0001 parity)
+    const activeType = this.scene?.backend?.type || 'WebGPU';
+    const highLbl = this._cleanDisplayText(this.tr('STR_GLOBAL_OPTION_DIALOG__GRAPHIC_ENGINE_CHOICE_HIGH')) || 'Alta Qualidade';
+    const normLbl = this._cleanDisplayText(this.tr('STR_GLOBAL_OPTION_DIALOG__GRAPHIC_ENGINE_CHOICE_NORMAL')) || 'Normal';
+    const engSel = fillSelect('cb_engine_select', [
+      ['WebGPU', highLbl],
+      ['WebGL 2', normLbl]
+    ], activeType === 'WebGL 2' ? 'WebGL 2' : 'WebGPU');
+
+    const videoScroll = rec.widgets.get('video_scrollable');
+    const detailHeader = rec.widgets.get('graphicdetail');
+    const detailLow = rec.widgets.get('con_detail_low');
+    const detailMrt = rec.widgets.get('con_detail_mrt');
+    syncDetailPanels = () => {
+      const useHigh = !engSel || engSel.value !== 'WebGL 2';
+      if (detailHeader) detailHeader.style.display = detailExpanded ? '' : 'none';
+      if (detailMrt) detailMrt.style.display = (detailExpanded && useHigh) ? '' : 'none';
+      if (detailLow) detailLow.style.display = (detailExpanded && !useHigh) ? '' : 'none';
+      videoScroll?._rearrangeChildren?.();
+    };
+    syncDetailPanels();
+
+    if (engSel) {
+      engSel.addEventListener('change', () => {
+        pending.renderer = engSel.value;
+        syncDetailPanels();
+      });
+    }
+
+    const presetSel = rec.widgets.get('cb_preset_select');
+    const presetEdit = rec.widgets.get('eb_preset_name');
+    if (presetEdit && presetSel && presetSel.options?.length > 0) {
+      presetEdit.value = presetSel.options[presetSel.selectedIndex]?.textContent || 'Predefinição 1';
+      presetSel.addEventListener('change', () => {
+        presetEdit.value = presetSel.options[presetSel.selectedIndex]?.textContent || '';
+      });
+    }
+
+    const qualSlider = rec.widgets.get('slide_overallquality');
+    const presets = ['LOW', 'MEDIUM', 'HIGH', 'ULTRA', 'CUSTOM'];
+    if (qualSlider) {
+      qualSlider.min = '0';
+      qualSlider.max = '4';
+      const curPreset = String(this.scene?.graphicsQuality || 'HIGH').toUpperCase();
+      const idx = presets.indexOf(curPreset);
+      qualSlider.value = String(idx >= 0 ? idx : 2);
+      qualSlider.addEventListener('input', () => {
+        pending.graphics = presets[Math.max(0, Math.min(4, Number(qualSlider.value) || 2))];
+      });
+    }
+
+    // Align the 5 quality tick labels cleanly under slide_overallquality without collision
+    const tickSpecs = [
+      ['st_oq_1', 96],
+      ['st_oq_2', 178],
+      ['st_oq_3', 246],
+      ['st_oq_4', 316],
+      ['st_oq_5', 382]
+    ];
+    for (const [tName, xPos] of tickSpecs) {
+      const el = rec.widgets.get(tName);
+      if (!el) continue;
+      el.style.left = `${Math.round(xPos * (rec.dialogRect?.scale || 1))}px`;
+      const txtEl = el.querySelector?.('.cry-ui-widget-text');
+      if (txtEl) {
+        txtEl.style.fontSize = `${Math.max(9, Math.round(10 * (rec.dialogRect?.scale || 1)))}px`;
+        txtEl.style.color = '#c7d5e4';
+      }
+    }
+
+    const brightSlider = rec.widgets.get('slide_brightness');
+    if (brightSlider) {
+      brightSlider.min = '50';
+      brightSlider.max = '150';
+      const curScalePct = Math.max(50, Math.min(150, Math.round((Number(this.scene?.renderScale) || 1.0) * 100)));
+      brightSlider.value = String(curScalePct);
+      setReadout('static_brightness', `(${curScalePct}%)`);
+      brightSlider.addEventListener('input', () => {
+        const pct = Number(brightSlider.value) || 100;
+        setReadout('static_brightness', `(${pct}%)`);
+        pending.renderScale = Math.max(0.5, Math.min(1.5, pct / 100));
+      });
+    }
+
+    // con_render defaults & checkboxes (Aion0001 parity)
+    rec.widgets.get('cb_modelshader')?._setChecked?.(true);
+    rec.widgets.get('cb_weather')?._setChecked?.(true);
+    const telEl = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
+    rec.widgets.get('show_fps')?._setChecked?.(Boolean(telEl && telEl.style.display !== 'none'));
+    const charHideSel = rec.widgets.get('cb_charhide');
+    if (charHideSel && charHideSel.options?.length > 1) charHideSel.selectedIndex = 1;
+    const fxSel = rec.widgets.get('cb_fxlevel');
+    if (fxSel && fxSel.options?.length > 0) fxSel.selectedIndex = fxSel.options.length - 1;
+
+    // Sound Options tab sliders, live (XX%) readouts, dropdowns & checkboxes (Aion0002 parity)
+    const sb = this.scene?.soundBridge;
+    const bindVol = (widgetName, staticName, field, initVal) => {
+      const sl = rec.widgets.get(widgetName);
+      const pct0 = Math.max(0, Math.min(100, Math.round((Number.isFinite(initVal) ? initVal : 0.8) * 100)));
+      setReadout(staticName, `(${pct0}%)`);
+      if (!sl) return;
+      sl.min = '0';
+      sl.max = '100';
+      sl.value = String(pct0);
+      sl.addEventListener('input', () => {
+        const pct = Math.max(0, Math.min(100, Number(sl.value) || 0));
+        setReadout(staticName, `(${pct}%)`);
+        pending[field] = pct / 100;
+      });
+    };
+    bindVol('slide_sound_bg', 'static_sound_bg', 'musicVolume', sb?.musicVolume ?? 0.30);
+    bindVol('slide_sound_fx', 'static_sound_fx', 'sfxVolume', sb?.sfxVolume ?? 0.80);
+    bindVol('slide_sound_env', 'static_sound_env', 'envVolume', sb?.envVolume ?? 0.80);
+    bindVol('slide_sound_ui', 'static_sound_ui', 'uiVolume', sb?.uiVolume ?? 0.90);
+    bindVol('slide_sound_npc', 'static_sound_npc', 'npcVolume', sb?.npcVolume ?? 0.90);
+    bindVol('slide_sound_systemmsg', 'static_sound_systemmsg', 'sysVolume', sb?.sysVolume ?? 0.80);
+    bindVol('slide_sound_master', 'static_sound_master', 'masterVolume', sb?.masterVolume ?? 1.00);
+
+    fillSelect('cb_systemmsg_gender', [['female', 'Feminino'], ['male', 'Masculino']], 'female');
+    fillSelect('cb_systemmsg_theme', [['voice1', 'Voz 1'], ['default', 'Padrão']], 'voice1');
+
+    rec.widgets.get('cb_mute_bg')?._setChecked?.(Boolean(sb?.bgmMuted));
+    rec.widgets.get('cb_mute_master')?._setChecked?.(Boolean(sb?.muted));
+    rec.widgets.get('cb_bgm_loop')?._setChecked?.(sb?.bgmLoop !== false);
+    rec.widgets.get('cb_bgm_battle')?._setChecked?.(sb?.bgmBattle !== false);
+    rec.widgets.get('cb_background_sound')?._setChecked?.(Boolean(sb?.backgroundSound));
+
+    // Keep left-column Graphics & Sound labels crisp without spilling over controls
+    const clipLabel = (widgetName, maxW, fSize = 11) => {
+      const el = rec.widgets.get(widgetName);
+      const txtEl = el?.querySelector?.('.cry-ui-widget-text');
+      if (!txtEl) return;
+      txtEl.style.fontSize = `${fSize}px`;
+      txtEl.style.maxWidth = `${maxW}px`;
+      txtEl.style.display = 'block';
+      txtEl.style.lineHeight = el.style.height || '16px';
+      txtEl.style.overflow = 'hidden';
+      txtEl.style.textOverflow = 'ellipsis';
+      el.title = txtEl.textContent || '';
+    };
+    clipLabel('st_oq_00', 88, 11);
+    clipLabel('st_charhide', 114, 10.5);
+
+    const vsyncEl = rec.widgets.get('cb_vsync');
+    if (vsyncEl) vsyncEl.style.width = `${Math.round(180 * (rec.dialogRect?.scale || 1))}px`;
+    const detectBtn = rec.widgets.get('detect');
+    if (detectBtn) {
+      detectBtn.style.fontSize = '10px';
+      detectBtn.style.lineHeight = '1.05';
+      detectBtn.style.padding = '0 3px';
+    }
+
+    if (rec.isPakXml && typeof rec.el.querySelectorAll === 'function') {
+      for (const lbl of rec.el.querySelectorAll('.cry-pak-kind-static .cry-ui-widget-text')) {
+        const parentW = parseFloat(lbl.parentNode?.style?.width) || 0;
+        const parentLeft = parseFloat(lbl.parentNode?.style?.left) || 0;
+        if (parentLeft >= 24 && parentLeft <= 46 && parentW > 60 && parentW <= 110) {
+          lbl.style.fontSize = '11px';
+          lbl.style.maxWidth = '96px';
+          lbl.style.display = 'block';
+          lbl.style.lineHeight = lbl.parentNode?.style?.height || '16px';
+          lbl.style.overflow = 'hidden';
+          lbl.style.textOverflow = 'ellipsis';
+          if (lbl.parentNode) lbl.parentNode.title = lbl.textContent || '';
+        }
+      }
     }
 
     return true;

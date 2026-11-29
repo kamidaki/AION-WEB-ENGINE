@@ -11,5 +11,5 @@ English version: [Portuguese version](./processo-release.md)
 
 ## 2. Packaging & Verification Flow
 
-1. Run `cmd /c "Código Fonte - Aion Web Port\build and publish.bat"` to validate suites (`npm test` & `cargo test`), verify the standalone frontend ESM import graph (`js/wasm/` preserved), rebuild `aion_cryengine.wasm` and `Aion Web Engine.exe`, populate standalone `Compilação Final/`, compute cryptographic SHA-256 digests (`release_manifest.json` & `SHA256SUMS`), and archive `AION-WEB-ENGINE-v1.2.8-windows-x64.zip`.
+1. Run `cmd /c "Código Fonte - Aion Web Port\build and publish.bat"` to validate suites (`npm test` & `cargo test`), verify the standalone frontend ESM import graph (`js/wasm/` preserved), rebuild `aion_cryengine.wasm` and `Aion Web Engine.exe`, populate standalone `Compilação Final/`, compute cryptographic SHA-256 digests (`release_manifest.json` & `SHA256SUMS`), and archive `AION-WEB-ENGINE-v1.2.9-windows-x64.zip`.
 2. Push commits and tags to `main`, then publish release assets cleanly via [`Documentos-Ferramentas-Utilidades/scripts/publish_release.js`](../scripts/publish_release.js) without attaching `.env` or deprecated binaries.

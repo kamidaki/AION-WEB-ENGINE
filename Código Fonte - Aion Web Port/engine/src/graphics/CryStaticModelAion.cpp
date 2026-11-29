@@ -103,9 +103,16 @@ static bool IsNoDrawOrCollisionName(const std::string& name) {
 }
 
 static bool IsMaterialCollisionOnly(const AionMaterialDescriptor& mtl) {
-  return mtl.mtlCollide >= 0.5f ||
-         ContainsCaseInsensitive(mtl.name, "nodraw") ||
-         ContainsCaseInsensitive(mtl.name, "collision");
+  if (ContainsCaseInsensitive(mtl.name, "nodraw") ||
+      ContainsCaseInsensitive(mtl.shaderName, "nodraw") ||
+      ContainsCaseInsensitive(mtl.name, "collision") ||
+      ContainsCaseInsensitive(mtl.name, "nowalk_obstacle") ||
+      ContainsCaseInsensitive(mtl.name, "walk_obstacle")) {
+    return true;
+  }
+  // In AION 5.0 0x0747 materials, mtlCollide >= 0.5 (flags 0xC0) marks physicalized surfaces;
+  // treat it as invisible collision-only ONLY when it carries no diffuse texture.
+  return mtl.mtlCollide >= 0.5f && mtl.diffuseTex.empty();
 }
 
 static bool ParseMaterialTextureRef(
@@ -505,6 +512,9 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
       if (resolvedMtl && IsMaterialCollisionOnly(*resolvedMtl)) {
         emitCollisionFace(geom, transformMat, fi, colDedup);
         continue; // Exclude collision/NoDraw triangles from visual geometry
+      }
+      if (resolvedMtl && resolvedMtl->mtlCollide >= 0.5f) {
+        emitCollisionFace(geom, transformMat, fi, colDedup); // Physicalized visual surface: emit both collision & visual
       }
 
       uint32_t triVerts[3] = {0, 0, 0};

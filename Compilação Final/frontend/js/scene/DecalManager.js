@@ -58,15 +58,20 @@ export class DecalManager {
     if (this._texCache.has(key)) return this._texCache.get(key);
     const size = 128;
     const rgba = createRingTextureRGBA(size, variant, colorRgb);
-    const tex = this.backend.createTextureFromRGBA
+    const tex = typeof this.backend.createTextureFromRGBA === 'function'
       ? this.backend.createTextureFromRGBA(rgba, size, size, { srgb: true })
-      : null;
+      : (typeof this.backend.createRawTexture === 'function'
+        ? this.backend.createRawTexture({ width: size, height: size, rgbaData: rgba, bcFormat: 0 })
+        : null);
     if (tex) this._texCache.set(key, tex);
     return tex;
   }
 
   _buildProjectedGridMesh(cx, cy, cz, radius, yawRad, sampleHeightFn) {
-    if (!this.backend?.createVertexBuffer || !this.backend?.createIndexBuffer) return null;
+    if (!this.backend) return null;
+    const canAlloc = (typeof this.backend.createVertexBuffer === 'function' && typeof this.backend.createIndexBuffer === 'function')
+      || typeof this.backend.createBuffer === 'function';
+    if (!canAlloc) return null;
     const n = this.gridSubdivs;
     const stride = 8; // pos3 + norm3 + uv2
     const verts = new Float32Array((n + 1) * (n + 1) * stride);
@@ -114,13 +119,19 @@ export class DecalManager {
       }
     }
 
-    const gpuVertexBuffer = this.backend.createVertexBuffer(verts);
-    const gpuIndexBuffer = this.backend.createIndexBuffer(indices);
+    const gpuVertexBuffer = typeof this.backend.createVertexBuffer === 'function'
+      ? this.backend.createVertexBuffer(verts)
+      : this.backend.createBuffer('vertex', verts, 'static');
+    const gpuIndexBuffer = typeof this.backend.createIndexBuffer === 'function'
+      ? this.backend.createIndexBuffer(indices)
+      : this.backend.createBuffer('index', indices, 'static');
     return {
       gpuVertexBuffer,
       gpuIndexBuffer,
+      vertexCount: (n + 1) * (n + 1),
       vertexStride: 32,
       indexCount: indices.length,
+      indexType: 16,
       indexFormat: 'uint16'
     };
   }
@@ -136,33 +147,36 @@ export class DecalManager {
     x = 0,
     y = 0,
     z = 0,
-    radius = 1.6,
-    variant = 'target',
-    colorRgb = [255, 208, 92],
+    radius = null,
+    variant = null,
+    colorRgb = null,
     ttlSec = 0,
     spinRadPerSec = 0.55,
     sampleHeight = null
   } = {}) {
     const key = String(id || `decal_${this._seqId++}`);
     let d = this.decals.get(key);
+    const effRadius = Number.isFinite(Number(radius)) && Number(radius) > 0 ? Number(radius) : (d?.radius ?? 1.6);
+    const effVariant = variant || d?.variant || 'target';
+    const effColor = Array.isArray(colorRgb) ? colorRgb : (d?.colorRgb || [255, 208, 92]);
     const dirtyGeom = !d
       || Math.abs(d.x - x) > 0.04
       || Math.abs(d.y - y) > 0.04
       || Math.abs(d.z - z) > 0.04
-      || Math.abs(d.radius - radius) > 0.05;
+      || Math.abs(d.radius - effRadius) > 0.05;
 
     if (!d) {
       d = {
         id: key,
-        x, y, z, radius,
-        variant,
-        colorRgb: [...colorRgb],
+        x, y, z, radius: effRadius,
+        variant: effVariant,
+        colorRgb: [...effColor],
         yawRad: 0,
         ageSec: 0,
         ttlSec: Math.max(0, Number(ttlSec) || 0),
         spinRadPerSec: Number(spinRadPerSec) || 0,
         gpuMesh: null,
-        gpuTexture: this._getOrCreateTexture(variant, colorRgb),
+        gpuTexture: this._getOrCreateTexture(effVariant, effColor),
         modelMatrix: new Float32Array([
           1, 0, 0, 0,
           0, 1, 0, 0,
@@ -173,11 +187,11 @@ export class DecalManager {
       this.decals.set(key, d);
     } else {
       d.x = x; d.y = y; d.z = z;
-      d.radius = radius;
-      if (variant !== d.variant || colorRgb.join(',') !== d.colorRgb.join(',')) {
-        d.variant = variant;
-        d.colorRgb = [...colorRgb];
-        d.gpuTexture = this._getOrCreateTexture(variant, colorRgb);
+      d.radius = effRadius;
+      if (effVariant !== d.variant || effColor.join(',') !== d.colorRgb.join(',')) {
+        d.variant = effVariant;
+        d.colorRgb = [...effColor];
+        d.gpuTexture = this._getOrCreateTexture(effVariant, effColor);
       }
       if (ttlSec > 0) {
         d.ttlSec = ttlSec;
@@ -187,7 +201,7 @@ export class DecalManager {
 
     if (dirtyGeom && this.backend) {
       this._releaseDecalMesh(d);
-      d.gpuMesh = this._buildProjectedGridMesh(x, y, z, radius, d.yawRad, sampleHeight);
+      d.gpuMesh = this._buildProjectedGridMesh(x, y, z, effRadius, d.yawRad, sampleHeight);
     }
     return d;
   }

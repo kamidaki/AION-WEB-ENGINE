@@ -79,11 +79,41 @@ export const serverSelectMethods = {
     };
 
     if (srvDlg) {
-      const { items } = this.resolveDialogLayout(srvDlg, vw, vh, {
+      const { dialogRect, items } = this.resolveDialogLayout(srvDlg, vw, vh, {
         refScreenW: 1920,
         refScreenH: 1080,
         skipNames: new Set(['serverList_origin', 'security_button'])
       });
+
+      // Dynamically expand the central server panel vertically to fit all server cards unclipped (Aion0000/Aion0005 parity)
+      const sc = dialogRect?.scale || Math.min(vw / 1920, vh / 1080);
+      const srvBgItem = items.find((it) => it.name === 'server_list_bg');
+      const mainGridItem = items.find((it) => it.name === 'main_grid');
+      if (srvBgItem && mainGridItem && srvBgItem.refH < 460) {
+        const targetRefH = Math.max(496, Math.min(548, 37 + 34 + Math.max(3, this._lastServers.length) * 116 + 76));
+        const deltaRefH = targetRefH - srvBgItem.refH;
+        const deltaTopPx = Math.round(((vh - targetRefH * sc) * 0.48) - srvBgItem.y);
+        const shiftNames = new Set([
+          'server_container', 'server_list_bg', 'main_grid', 'server_status_container',
+          'server_stat_Green', 'server_stat_Yellow', 'server_stat_Orange', 'server_stat_Red', 'server_stat_Gray',
+          'server_text_01', 'server_text_02', 'server_text_03', 'server_text_04', 'server_text_05'
+        ]);
+        for (const it of items) {
+          if (!shiftNames.has(it.name)) continue;
+          it.y += deltaTopPx;
+          if (it.name === 'server_container' || it.name === 'server_list_bg') {
+            it.refH = targetRefH;
+            it.h = targetRefH * sc;
+          } else if (it.name === 'main_grid') {
+            it.refH += deltaRefH;
+            it.h += deltaRefH * sc;
+          } else {
+            // Legend container & its child orbs/labels move to bottom of expanded frame
+            it.y += deltaRefH * sc;
+          }
+        }
+      }
+
       const widgets = this._mountResolvedDialogItems(wrap, items, {
         onButtonClick: (item, btn) => {
           if (item.name === 'quit_button') {
@@ -109,9 +139,18 @@ export const serverSelectMethods = {
 
       const gridEl = widgets.get('main_grid') || widgets.get('server_grid');
       const startBtn = widgets.get('start_button');
+      const startBtnTxt = widgets.get('start_button_txt');
       if (startBtn) {
         startBtn.id = 'cry-ui-btn-server-enter';
         if (selectedId == null) startBtn.disabled = true;
+      }
+      if (startBtnTxt && startBtn) {
+        startBtnTxt.style.pointerEvents = 'auto';
+        startBtnTxt.style.cursor = 'pointer';
+        startBtnTxt.addEventListener('click', (e) => {
+          e.stopPropagation();
+          startBtn.click();
+        });
       }
       const prevTxt = widgets.get('create_prev_txt');
       if (prevTxt && lastServerId > 0) {
@@ -119,11 +158,30 @@ export const serverSelectMethods = {
         lbl.textContent = this._cleanDisplayText(this.tr('STR_LOBBY_SERVER__LAST_SERVER')) || 'Último servidor';
       }
 
+      const bgTitleEl = widgets.get('server_list_bg')?.querySelector?.('.cry-ui-widget-text');
+      if (bgTitleEl) {
+        bgTitleEl.style.color = '#d8e6f4';
+        bgTitleEl.style.fontSize = `${Math.max(11, Math.round(16 * sc))}px`;
+        bgTitleEl.style.fontWeight = '600';
+      }
+      for (const tName of ['server_text_01', 'server_text_02', 'server_text_03', 'server_text_04', 'server_text_05']) {
+        const el = widgets.get(tName);
+        if (!el) continue;
+        el.style.overflow = 'visible';
+        const inner = el.querySelector?.('.cry-ui-widget-text');
+        if (inner) {
+          inner.style.fontSize = `${Math.max(9, Math.round(13.5 * sc))}px`;
+          inner.style.overflow = 'visible';
+          inner.style.color = '#dce8f2';
+        }
+      }
+
       const cardUpSkin = this._resolvePresetSkin('origin_server_dialog', 'up', '0') || 'origin_server_up';
       const cardOverSkin = this._resolvePresetSkin('origin_server_dialog', 'over', '1') || 'origin_server_over';
       const cardSelSkin = this._resolvePresetSkin('server_seleted', 'up', '0') || 'server_seleted';
       const charInfoSkin = this._resolvePresetSkin('Server_character_info', 'up', '0') || 'v2_Server_character_info_01';
       const lastLoginText = this._cleanDisplayText(this.tr('STR_LOBBY_SERVER__LAST_LOGIN')) || 'Último login';
+      const cardHeightPx = Math.max(66, Math.round(112 * sc));
 
       if (gridEl) {
         gridEl.classList.add('cry-ui-xml-server-grid');
@@ -148,14 +206,17 @@ export const serverSelectMethods = {
             card.type = 'button';
             card.className = `cry-ui-server-card cry-ui-server-row${isSelected ? ' selected' : ''}${srv.online ? '' : ' offline'}`;
             card.dataset.serverId = String(srv.id);
+            card.style.height = `${cardHeightPx}px`;
+            card.style.minHeight = `${cardHeightPx}px`;
 
             const bgUrl = cardSkin ? this.renderSkinDataUrl(cardSkin, 497, 112) : null;
             const overUrl = hoverSkin ? this.renderSkinDataUrl(hoverSkin, 497, 112) : bgUrl;
-            const selFrameUrl = isSelected && cardSelSkin ? this.renderSkinDataUrl(cardSelSkin, 497, 116) : null;
+            const selFrameUrl = isSelected && cardSelSkin ? this.renderSkinDataUrl(cardSelSkin, 497, 112) : null;
+            const activeBgUrl = isSelected ? (overUrl || bgUrl) : bgUrl;
             if (selFrameUrl) {
-              card.style.backgroundImage = `url("${selFrameUrl}")${bgUrl ? `, url("${bgUrl}")` : ''}`;
-            } else if (bgUrl) {
-              card.style.backgroundImage = `url("${bgUrl}")`;
+              card.style.backgroundImage = `url("${selFrameUrl}")${activeBgUrl ? `, url("${activeBgUrl}")` : ''}`;
+            } else if (activeBgUrl) {
+              card.style.backgroundImage = `url("${activeBgUrl}")`;
             }
             if (!isSelected && overUrl && bgUrl) {
               card.addEventListener('mouseenter', () => { card.style.backgroundImage = `url("${overUrl}")`; });
@@ -168,13 +229,6 @@ export const serverSelectMethods = {
             lastEl.className = 'cry-ui-server-card-lastlogin';
             lastEl.textContent = isLastLogin ? lastLoginText : '';
             topRow.appendChild(lastEl);
-
-            if ((Number(srv.bits) & 0x0400) !== 0) {
-              const badge = document.createElement('span');
-              badge.className = 'cry-ui-server-card-badge';
-              badge.textContent = 'Classic 5.0';
-              topRow.appendChild(badge);
-            }
 
             const nameCol = document.createElement('div');
             nameCol.className = 'cry-ui-server-card-name';
@@ -203,8 +257,8 @@ export const serverSelectMethods = {
             if (charIconUrl) {
               const img = document.createElement('span');
               img.style.display = 'inline-block';
-              img.style.width = '16px';
-              img.style.height = '16px';
+              img.style.width = '14px';
+              img.style.height = '14px';
               img.style.backgroundImage = `url("${charIconUrl}")`;
               img.style.backgroundSize = '100% 100%';
               charCol.appendChild(img);
@@ -223,12 +277,14 @@ export const serverSelectMethods = {
 
             card.addEventListener('click', (e) => {
               e.stopPropagation();
+              this._playUiClickSound();
               selectedId = srv.id;
               if (startBtn) startBtn.disabled = false;
               renderRows();
             });
             card.addEventListener('dblclick', (e) => {
               e.stopPropagation();
+              this._playUiClickSound();
               selectedId = srv.id;
               tryEnterServer(srv, startBtn);
             });

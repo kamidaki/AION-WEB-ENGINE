@@ -3,12 +3,12 @@
 // Eliminates per-hit texture churn by sharing one GPU glyph atlas texture across all floating combat numbers.
 
 const SCT_PRESETS = {
-  hit:    { px: 28, worldScale: 0.011, color: [1.0, 0.96, 0.88], ttl: 1.15, rise: 1.45, pop: 1.12 },
-  recv:   { px: 28, worldScale: 0.011, color: [1.0, 0.36, 0.32], ttl: 1.15, rise: 1.35, pop: 1.10 },
-  crit:   { px: 38, worldScale: 0.014, color: [1.0, 0.82, 0.18], ttl: 1.55, rise: 1.85, pop: 1.65 },
-  heal:   { px: 28, worldScale: 0.011, color: [0.38, 0.96, 0.52], ttl: 1.25, rise: 1.50, pop: 1.18 },
-  mana:   { px: 26, worldScale: 0.010, color: [0.42, 0.78, 1.0], ttl: 1.15, rise: 1.35, pop: 1.10 },
-  status: { px: 28, worldScale: 0.011, color: [0.85, 0.88, 0.96], ttl: 1.15, rise: 1.25, pop: 1.20 }
+  hit:    { px: 32, worldScale: 0.016, color: [1.0, 0.96, 0.88], ttl: 1.55, rise: 1.35, pop: 1.18 },
+  recv:   { px: 32, worldScale: 0.016, color: [1.0, 0.36, 0.32], ttl: 1.55, rise: 1.30, pop: 1.15 },
+  crit:   { px: 42, worldScale: 0.022, color: [1.0, 0.84, 0.18], ttl: 1.85, rise: 1.70, pop: 1.65 },
+  heal:   { px: 32, worldScale: 0.017, color: [0.34, 1.0, 0.52], ttl: 1.75, rise: 1.40, pop: 1.24 },
+  mana:   { px: 30, worldScale: 0.015, color: [0.42, 0.80, 1.0], ttl: 1.55, rise: 1.30, pop: 1.15 },
+  status: { px: 32, worldScale: 0.016, color: [0.95, 0.86, 0.45], ttl: 1.65, rise: 1.20, pop: 1.25 }
 };
 
 export class CombatTextManager {
@@ -23,7 +23,9 @@ export class CombatTextManager {
   }
 
   _syncAtlasTexture(expectedVersion) {
-    if (!this.backend?.createTextureFromRGBA || !this.wasmClient?.fontAtlasGetTextureData) return;
+    if (!this.backend || !this.wasmClient?.fontAtlasGetTextureData) return;
+    const hasTexApi = typeof this.backend.createTextureFromRGBA === 'function' || typeof this.backend.createRawTexture === 'function';
+    if (!hasTexApi) return;
     if (this.atlasGpuTex && this.uploadedAtlasVersion === expectedVersion) return;
 
     const texData = this.wasmClient.fontAtlasGetTextureData();
@@ -33,12 +35,17 @@ export class CombatTextManager {
       this.backend.deleteTexture(this.atlasGpuTex);
       this.atlasGpuTex = null;
     }
-    this.atlasGpuTex = this.backend.createTextureFromRGBA(texData.rgba, texData.width, texData.height, { srgb: true });
+    this.atlasGpuTex = typeof this.backend.createTextureFromRGBA === 'function'
+      ? this.backend.createTextureFromRGBA(texData.rgba, texData.width, texData.height, { srgb: true })
+      : this.backend.createRawTexture({ width: texData.width, height: texData.height, rgbaData: texData.rgba, bcFormat: 0 });
     this.uploadedAtlasVersion = texData.version;
   }
 
   _buildTextMesh(layout, presetScale) {
-    if (!this.backend?.createVertexBuffer || !this.backend?.createIndexBuffer) return null;
+    if (!this.backend) return null;
+    const canAlloc = (typeof this.backend.createVertexBuffer === 'function' && typeof this.backend.createIndexBuffer === 'function')
+      || typeof this.backend.createBuffer === 'function';
+    if (!canAlloc) return null;
     const quads = Array.isArray(layout?.quads) ? layout.quads : [];
     if (quads.length === 0) return null;
 
@@ -78,11 +85,19 @@ export class CombatTextManager {
       indices[ii++] = baseV + 1; indices[ii++] = baseV + 2; indices[ii++] = baseV + 3;
     }
 
+    const gpuVertexBuffer = typeof this.backend.createVertexBuffer === 'function'
+      ? this.backend.createVertexBuffer(verts)
+      : this.backend.createBuffer('vertex', verts, 'static');
+    const gpuIndexBuffer = typeof this.backend.createIndexBuffer === 'function'
+      ? this.backend.createIndexBuffer(indices)
+      : this.backend.createBuffer('index', indices, 'static');
     return {
-      gpuVertexBuffer: this.backend.createVertexBuffer(verts),
-      gpuIndexBuffer: this.backend.createIndexBuffer(indices),
+      gpuVertexBuffer,
+      gpuIndexBuffer,
+      vertexCount: quads.length * 4,
       vertexStride: 32,
       indexCount: indices.length,
+      indexType: 16,
       indexFormat: 'uint16'
     };
   }
@@ -187,6 +202,7 @@ export class CombatTextManager {
         depthWrite: false,
         twoSided: true,
         unlit: true,
+        unlitMode: 1.0,
         ignoreFog: 1.0,
         ambientColor: e.color,
         selfIllum: 1.5,

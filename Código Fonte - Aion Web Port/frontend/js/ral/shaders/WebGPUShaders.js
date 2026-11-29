@@ -119,20 +119,52 @@ fn acesToneMap(x: vec3<f32>) -> vec3<f32> {
   return clamp((sx * (a * sx + b)) / (sx * (c * sx + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// CryEngine / Khronos PBR Neutral tone mapper: preserves exact albedo/artwork contrast & saturation in [0..0.76]
+// without ACES midtone washout while smoothly compressing HDR bloom & emissive highlights above 0.76.
+fn cryNeutralToneMap(x: vec3<f32>) -> vec3<f32> {
+  var col = sanitizeHdr(x);
+  let startComp = 0.76;
+  let peak = max(col.r, max(col.g, col.b));
+  if (peak < startComp) {
+    return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+  let d = 1.0 - startComp;
+  let newPeak = 1.0 - (d * d) / (peak + d - startComp);
+  col = col * (newPeak / max(peak, 1e-5));
+  let g = 1.0 / (0.15 * (peak - newPeak) + 1.0);
+  return clamp(mix(vec3<f32>(newPeak), col, g), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn finishOutput(hdrLinear: vec3<f32>, alpha: f32) -> vec4<f32> {
   let cleanHdr = sanitizeHdr(hdrLinear);
   if (u.cascadeParams.w > 0.5) {
     return vec4<f32>(cleanHdr, alpha);
   }
-  let mapped = acesToneMap(cleanHdr * 1.15);
+  let mapped = cryNeutralToneMap(cleanHdr);
   let invGamma = 1.0 / max(u.cameraPos.w, 2.2);
   return vec4<f32>(safePow3(mapped, vec3<f32>(invGamma)), alpha);
+}
+
+fn applyFoliageSway(worldPos: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+  let shaderMode = u.fxParams.y;
+  if (shaderMode > 1.5 && shaderMode < 2.5) {
+    let t = u.fxParams.x;
+    let tipWeight = clamp(1.0 - uv.y, 0.0, 1.0);
+    let swayAmp = select(0.055, 0.14, u.materialParams.w > 1.5) * tipWeight * tipWeight;
+    let phase = worldPos.x * 0.09 + worldPos.z * 0.07 + worldPos.y * 0.05;
+    let dx = sin(t * 1.15 + phase) * swayAmp + sin(t * 2.3 + phase * 1.7) * (swayAmp * 0.35);
+    let dy = cos(t * 0.95 + phase * 1.3) * (swayAmp * 0.45);
+    return worldPos + vec3<f32>(dx, dy, dx * 0.35);
+  }
+  return worldPos;
 }
 
 @vertex
 fn vs_main_32(in: VertexInput32) -> VertexOutput {
   var out: VertexOutput;
-  let worldPos4 = u.modelMatrix * vec4<f32>(in.position, 1.0);
+  let baseWp = (u.modelMatrix * vec4<f32>(in.position, 1.0)).xyz;
+  let swayedWp = applyFoliageSway(baseWp, in.uv);
+  let worldPos4 = vec4<f32>(swayedWp, 1.0);
   out.clipPosition = u.viewProjMatrix * worldPos4;
   out.worldPos = worldPos4.xyz;
   out.worldNormal = safeNormalize((u.modelMatrix * vec4<f32>(in.normal, 0.0)).xyz, vec3<f32>(0.0, 1.0, 0.0));
@@ -145,7 +177,9 @@ fn vs_main_32(in: VertexInput32) -> VertexOutput {
 @vertex
 fn vs_main_48(in: VertexInput48) -> VertexOutput {
   var out: VertexOutput;
-  let worldPos4 = u.modelMatrix * vec4<f32>(in.position, 1.0);
+  let baseWp = (u.modelMatrix * vec4<f32>(in.position, 1.0)).xyz;
+  let swayedWp = applyFoliageSway(baseWp, in.uv);
+  let worldPos4 = vec4<f32>(swayedWp, 1.0);
   out.clipPosition = u.viewProjMatrix * worldPos4;
   out.worldPos = worldPos4.xyz;
   out.worldNormal = safeNormalize((u.modelMatrix * vec4<f32>(in.normal, 0.0)).xyz, vec3<f32>(0.0, 1.0, 0.0));
@@ -367,8 +401,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let fogLinear = safePow3(u.fogColor.rgb, vec3<f32>(2.2));
 
   if (u.materialParams.w > 0.5) {
-    let baseUnlitLinear = safePow3(texColor.rgb, vec3<f32>(2.2)) * max(u.materialFlags.w, 1.0);
-    let glowBoost = 1.0 + max(u.materialParams.z, 0.0) * 0.25;
+    var baseUnlitLinear = safePow3(texColor.rgb, vec3<f32>(2.2)) * max(u.materialFlags.w, 1.0);
+    var glowBoost = 1.0;
+    if (u.materialParams.w < 1.5) {
+      // Unlit mode 1.0 (VFX particles & floating combat text): apply per-emitter RGB tint & emissive bloom boost
+      baseUnlitLinear = baseUnlitLinear * safePow3(clamp(u.ambientColor.rgb, vec3<f32>(0.0), vec3<f32>(2.0)), vec3<f32>(2.2));
+      glowBoost = 1.0 + max(u.materialParams.z, 0.0) * 0.45;
+    }
     let unlitFogged = sanitizeHdr(mix(fogLinear, baseUnlitLinear * glowBoost, fogFactor));
     if (u.materialParams.w > 1.5 && u.cascadeParams.w < 0.5) {
       let invGammaU = 1.0 / max(u.cameraPos.w, 2.2);
@@ -403,10 +442,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let V = safeNormalize(u.cameraPos.xyz - in.worldPos, vec3<f32>(0.0, 0.0, 1.0));
   var wN = N;
   if (shaderMode > 0.5 && shaderMode < 1.5) {
-    // AION_Bg_Water: animated wave surface normals
-    let w1 = sin(in.worldPos.x * 0.45 + timeSec * 1.45) * cos(in.worldPos.z * 0.38 - timeSec * 1.10);
-    let w2 = cos(in.worldPos.x * 0.85 - timeSec * 1.95) * sin(in.worldPos.z * 0.72 + timeSec * 1.35);
-    wN = safeNormalize(vec3<f32>(w1 * 0.14 + w2 * 0.08, 1.0, w2 * 0.14 - w1 * 0.08), vec3<f32>(0.0, 1.0, 0.0));
+    // Aion_System_WaterVolume / AION_Bg_Water: organic swirling liquid-mirror wave normals
+    let p = in.worldPos.xz;
+    let warp = sin(p.x * 0.24 + p.y * 0.19 + timeSec * 0.65) * 1.45;
+    let w1 = sin(p.x * 0.42 + warp + timeSec * 1.15) * cos(p.y * 0.34 - timeSec * 0.85);
+    let w2 = cos(p.x * 0.82 - p.y * 0.52 + timeSec * 1.45) * sin(p.y * 0.68 + warp * 0.6 + timeSec * 0.95);
+    let w3 = sin((p.x - p.y) * 1.35 + timeSec * 1.80) * 0.35;
+    wN = safeNormalize(vec3<f32>(w1 * 0.28 + w2 * 0.16 + w3 * 0.08, 1.0, w2 * 0.32 - w1 * 0.18 + w3 * 0.08), vec3<f32>(0.0, 1.0, 0.0));
   }
   let H = safeNormalize(L + V, L);
 
@@ -524,13 +566,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   var finalAlpha = outAlpha;
   var waterColor = vec3<f32>(0.0);
   if (shaderMode > 0.5 && shaderMode < 1.5) {
-    // AION_Bg_Water: deep absorption + Fresnel sky reflection + sun glitter
-    let deepWater = vec3<f32>(0.025, 0.14, 0.22);
-    let shallowWater = vec3<f32>(0.07, 0.34, 0.40);
-    let waterBody = mix(shallowWater, deepWater, clamp(max(dot(wN, V), 0.0), 0.0, 1.0));
-    let waterSunGlint = u.sunColor.rgb * (pow(max(dot(wN, H), 1e-5), 192.0) * 1.45 * csmShadow);
-    waterColor = (waterBody * (ambient + diffuse) + mix(vec3<f32>(0.0), envColor * 0.85, fresnel) + waterSunGlint);
-    finalAlpha = clamp(0.46 + 0.48 * fresnel, 0.46, 0.96);
+    // Aion_System_WaterVolume: deep indigo-teal body + high-contrast swirling mirror-horizon ripples
+    let deepWater = vec3<f32>(0.012, 0.032, 0.075);
+    let shallowWater = vec3<f32>(0.055, 0.145, 0.245);
+    let viewSlope = clamp(max(dot(wN, V), 0.0), 0.0, 1.0);
+    let waterBody = mix(shallowWater, deepWater, viewSlope);
+    let rippleBand = smoothstep(0.08, 0.44, reflDir.y);
+    let crestRibbon = pow(clamp(1.0 - abs(reflDir.y - 0.24) * 3.8, 0.0, 1.0), 2.2);
+    let darkReflect = vec3<f32>(0.015, 0.025, 0.055);
+    let brightReflect = mix(vec3<f32>(0.38, 0.56, 0.78), vec3<f32>(0.78, 0.88, 0.98), crestRibbon);
+    let stylizedEnv = mix(darkReflect, brightReflect, rippleBand);
+    let waterEnv = mix(stylizedEnv, envColor * 0.95 + brightReflect * 0.35, select(0.18, 0.45, u.extraFlags.y > 0.5));
+    let waterSunGlint = u.sunColor.rgb * (pow(max(dot(wN, H), 1e-5), 160.0) * 1.35 * csmShadow);
+    waterColor = (waterBody * (ambient + diffuse * 0.85) + waterEnv * (0.28 + 0.72 * fresnel) + waterSunGlint);
+    finalAlpha = clamp(0.84 + 0.14 * fresnel, 0.84, 0.98);
   } else if (shaderMode > 3.5 && shaderMode < 4.5) {
     envReflect = envReflect + (envColor * 0.4 + u.sunColor.rgb * 0.28) * fresnel;
   }
@@ -628,13 +677,18 @@ fn fs_kawase_up(in: FsOut) -> @location(0) vec4<f32> {
 fn fs_hdr_composite(in: FsOut) -> @location(0) vec4<f32> {
   let sceneCol = sanitizePost(textureSample(t_src, s_lin, in.uv).rgb);
   let bloomCol = sanitizePost(textureSample(t_bloom, s_lin, in.uv).rgb) * p.intensity;
-  let hdr = sanitizePost(sceneCol + bloomCol) * 1.15;
-  let a = 2.51;
-  let b = 0.03;
-  let c = 2.43;
-  let d = 0.59;
-  let e = 0.14;
-  let mapped = clamp((hdr * (a * hdr + b)) / (hdr * (c * hdr + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+  var hdr = sanitizePost(sceneCol + bloomCol);
+  let startComp = 0.76;
+  let peak = max(hdr.r, max(hdr.g, hdr.b));
+  var mapped = hdr;
+  if (peak >= startComp) {
+    let d = 1.0 - startComp;
+    let newPeak = 1.0 - (d * d) / (peak + d - startComp);
+    let scaled = hdr * (newPeak / max(peak, 1e-5));
+    let g = 1.0 / (0.15 * (peak - newPeak) + 1.0);
+    mapped = mix(vec3<f32>(newPeak), scaled, g);
+  }
+  mapped = clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
   let invGamma = 1.0 / max(p.gamma, 2.2);
   return vec4<f32>(pow(max(mapped, vec3<f32>(1e-5)), vec3<f32>(invGamma)), 1.0);
 }

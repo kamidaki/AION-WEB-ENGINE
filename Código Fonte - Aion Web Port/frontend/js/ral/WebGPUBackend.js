@@ -446,7 +446,7 @@ export class WebGPUBackend extends IRenderBackend {
     if (!this.postPipelines || this.bloomTargets.length < 5 || !this.hdrResolveView) return;
     const [bt0, bt1, bt2, btUp4, btUp2] = this.bloomTargets;
 
-    const runPostPass = (slotIdx, pipeline, srcView, bloomView, targetView, texW, texH, threshold = 1.15, intensity = 0.42) => {
+    const runPostPass = (slotIdx, pipeline, srcView, bloomView, targetView, texW, texH, threshold = 0.92, intensity = 0.30) => {
       const pData = new Float32Array([1 / Math.max(1, texW), 1 / Math.max(1, texH), threshold, intensity, this._lastGamma, 0, 0, 0]);
       const uOff = slotIdx * 256;
       this.device.queue.writeBuffer(this.postUniformBuffer, uOff, pData);
@@ -470,14 +470,14 @@ export class WebGPUBackend extends IRenderBackend {
 
     const sw = Math.max(1, this.canvas.width);
     const sh = Math.max(1, this.canvas.height);
-    runPostPass(0, this.postPipelines.prefilter, this.hdrResolveView, null, bt0.view, sw, sh, 1.15, 0.42);
+    runPostPass(0, this.postPipelines.prefilter, this.hdrResolveView, null, bt0.view, sw, sh, 0.92, 0.30);
     runPostPass(1, this.postPipelines.down, bt0.view, null, bt1.view, bt0.w, bt0.h);
     runPostPass(2, this.postPipelines.down, bt1.view, null, bt2.view, bt1.w, bt1.h);
     runPostPass(3, this.postPipelines.up, bt2.view, null, btUp4.view, bt2.w, bt2.h);
     runPostPass(4, this.postPipelines.up, btUp4.view, null, btUp2.view, btUp4.w, btUp4.h);
 
     const swapView = this.context.getCurrentTexture().createView();
-    runPostPass(5, this.postPipelines.composite, this.hdrResolveView, btUp2.view, swapView, sw, sh, 1.15, 0.42);
+    runPostPass(5, this.postPipelines.composite, this.hdrResolveView, btUp2.view, swapView, sw, sh, 0.92, 0.30);
   }
 
   endFrame() {

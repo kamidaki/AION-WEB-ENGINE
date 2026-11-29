@@ -83,9 +83,14 @@ export const charSelectMethods = {
           if (item.name === 'start_button') {
             if (this._selectedCharObjectId == null) return;
             persistSelectedChar(this._selectedCharObjectId);
+            const chStart = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId) || null;
             btn.disabled = true;
             const sent = this.protocol?.enterWorld(this._selectedCharObjectId);
-            if (sent === false) btn.disabled = false;
+            if (sent === false) {
+              btn.disabled = false;
+            } else {
+              this.onEnterWorldRequested?.(chStart);
+            }
           } else if (item.name === 'select_new') {
             this._openCreateCharacterModal();
           } else if (item.name === 'select_delete') {
@@ -120,7 +125,35 @@ export const charSelectMethods = {
       const startBtn = widgets.get('start_button');
       const delBtn = widgets.get('select_delete');
       const restoreBtn = widgets.get('select_restore');
+      const newTxtEl = widgets.get('select_new_txt');
       if (startBtn) startBtn.id = 'cry-ui-btn-enter-world';
+      if (newTxtEl) {
+        const curTop = parseFloat(newTxtEl.style.top) || 0;
+        newTxtEl.style.top = `${Math.round(curTop + 5 * (dialogRect.scale || 0.7))}px`;
+        newTxtEl.style.pointerEvents = 'auto';
+        newTxtEl.style.cursor = 'pointer';
+        newTxtEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this._playUiClickSound();
+          this._openCreateCharacterModal();
+        });
+      }
+      // Make bottom-left icon labels clickable as well
+      const labelForward = [
+        ['create_exit_txt', 'quit_button'],
+        ['create_option_txt', 'lobby_option'],
+        ['create_back_txt', 'select_server'],
+        ['create_team_txt', 'lobby_credit']
+      ];
+      for (const [txtName, btnName] of labelForward) {
+        const tEl = widgets.get(txtName);
+        const bEl = widgets.get(btnName);
+        if (tEl && bEl) {
+          tEl.style.pointerEvents = 'auto';
+          tEl.style.cursor = 'pointer';
+          tEl.addEventListener('click', (e) => { e.stopPropagation(); bEl.click(); });
+        }
+      }
 
       const syncActionButtons = () => {
         const curSel = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId) || null;
@@ -144,8 +177,15 @@ export const charSelectMethods = {
       if (listEl) {
         listEl.classList.add('cry-ui-xml-char-list');
         const scale = dialogRect.scale || 0.7;
-        const cardH = Math.max(46, Math.round(70 * scale));
-        const wingW = Math.round(186 * scale);
+        // Flush right edge cleanly to viewport right margin (Aion0003/Aion0006 parity)
+        listEl.style.left = `${Math.max(0, vw - Math.round(586 * scale))}px`;
+        listEl.style.width = `${Math.round(586 * scale)}px`;
+        listEl.style.padding = `${Math.round(6 * scale)}px 0`;
+        const cardH = Math.max(44, Math.round(68 * scale));
+        const plateNormalW = Math.round(376 * scale);
+        const plateSelectedW = Math.round(416 * scale);
+        const wingW = Math.round(166 * scale);
+        const lvlWord = this._cleanDisplayText(this.tr('STR_LEVEL')) || 'Nível';
 
         const renderCards = () => {
           listEl.innerHTML = '';
@@ -154,29 +194,28 @@ export const charSelectMethods = {
             const card = document.createElement('button');
             card.type = 'button';
             card.style.height = `${cardH}px`;
+            card.style.justifyContent = 'flex-end';
             card.dataset.slotIndex = String(slotIdx);
 
             if (!ch) {
               card.className = 'cry-ui-char-slot empty';
-              const spacer = document.createElement('div');
-              spacer.className = 'cry-ui-char-slot-spacer';
-              spacer.style.width = `${wingW}px`;
               const mainWrap = document.createElement('div');
               mainWrap.className = 'cry-ui-char-slot-plate';
+              mainWrap.style.flex = '0 0 auto';
+              mainWrap.style.width = `${plateNormalW}px`;
               const bgUrl = slotUpSkin ? this.renderSkinDataUrl(slotUpSkin, 376, 70) : null;
               if (bgUrl) {
                 mainWrap.style.backgroundImage = `url("${bgUrl}")`;
                 mainWrap.style.backgroundSize = '100% 100%';
               }
               const emptyCol = document.createElement('div');
-              emptyCol.className = 'cry-ui-char-slot-main';
-              emptyCol.style.alignItems = 'center';
+              emptyCol.className = 'cry-ui-char-slot-main cry-ui-char-slot-empty-text';
               emptyCol.textContent = emptySlotText;
               mainWrap.appendChild(emptyCol);
-              card.appendChild(spacer);
               card.appendChild(mainWrap);
               card.addEventListener('click', (e) => {
                 e.stopPropagation();
+                this._playUiClickSound();
                 this._openCreateCharacterModal();
               });
               listEl.appendChild(card);
@@ -185,25 +224,30 @@ export const charSelectMethods = {
 
             const isSel = ch.objectId === this._selectedCharObjectId;
             const labels = charLabels.get(ch.objectId) || {};
+            const isPendingDel = Number(ch.deletionTime) > 0;
             card.className = `cry-ui-char-slot${isSel ? ' selected' : ''}`;
             card.dataset.objectId = String(ch.objectId);
 
-            const infoCol = document.createElement('div');
-            infoCol.className = 'cry-ui-char-slot-info';
-            infoCol.style.width = `${wingW}px`;
-            if (slotInfoSkin) {
-              const iUrl = this.renderSkinDataUrl(slotInfoSkin, 210, 70);
-              if (iUrl) {
-                infoCol.style.backgroundImage = `url("${iUrl}")`;
-                infoCol.style.backgroundSize = '100% 100%';
+            // Only show the left info wing when character has a status condition (e.g. pending deletion), matching Aion0003-0010
+            if (isPendingDel) {
+              const infoCol = document.createElement('div');
+              infoCol.className = 'cry-ui-char-slot-info';
+              infoCol.style.width = `${wingW}px`;
+              if (slotInfoSkin) {
+                const iUrl = this.renderSkinDataUrl(slotInfoSkin, 210, 70);
+                if (iUrl) {
+                  infoCol.style.backgroundImage = `url("${iUrl}")`;
+                  infoCol.style.backgroundSize = '100% 100%';
+                }
               }
+              infoCol.textContent = 'Exclusão pendente';
+              card.appendChild(infoCol);
             }
-            infoCol.textContent = Number(ch.deletionTime) > 0
-              ? 'Exclusão pendente'
-              : (labels.worldName || '');
 
             const plate = document.createElement('div');
             plate.className = 'cry-ui-char-slot-plate';
+            plate.style.flex = '0 0 auto';
+            plate.style.width = `${isSel ? plateSelectedW : plateNormalW}px`;
             const skName = isSel ? slotSelSkin : slotUpSkin;
             const bgUrl = skName ? this.renderSkinDataUrl(skName, isSel ? 396 : 376, isSel ? 74 : 70) : null;
             if (bgUrl) {
@@ -223,19 +267,20 @@ export const charSelectMethods = {
             bodyCol.className = 'cry-ui-char-slot-main';
             const top = document.createElement('div');
             top.className = 'cry-ui-char-stat';
-            top.textContent = `Lv.${ch.level || 1} ${labels.className || ''}`.trim();
+            top.textContent = `${lvlWord} ${ch.level || 1}`;
             const desc = document.createElement('div');
             desc.className = 'cry-ui-char-desc';
             desc.textContent = ch.name || `#${ch.objectId}`;
+            desc.title = `${labels.className || ''} — ${labels.worldName || ''}`.trim();
             bodyCol.appendChild(top);
             bodyCol.appendChild(desc);
 
             plate.appendChild(emblemEl);
             plate.appendChild(bodyCol);
-            card.appendChild(infoCol);
             card.appendChild(plate);
             card.addEventListener('click', (e) => {
               e.stopPropagation();
+              this._playUiClickSound();
               this._selectedCharObjectId = ch.objectId;
               persistSelectedChar(ch.objectId);
               if (typeof this.onEnterCharSelect === 'function') {
@@ -245,11 +290,16 @@ export const charSelectMethods = {
             });
             card.addEventListener('dblclick', (e) => {
               e.stopPropagation();
+              this._playUiClickSound();
               this._selectedCharObjectId = ch.objectId;
               persistSelectedChar(ch.objectId);
               if (startBtn) startBtn.disabled = true;
               const sent = this.protocol?.enterWorld(ch.objectId);
-              if (sent === false && startBtn) startBtn.disabled = false;
+              if (sent === false) {
+                if (startBtn) startBtn.disabled = false;
+              } else {
+                this.onEnterWorldRequested?.(ch);
+              }
             });
             listEl.appendChild(card);
           }

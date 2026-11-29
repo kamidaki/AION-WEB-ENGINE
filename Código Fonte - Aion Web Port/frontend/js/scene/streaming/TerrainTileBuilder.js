@@ -264,9 +264,10 @@ export const terrainTileBuilderMethods = {
       };
       const packed = new Uint8Array(vc * 48);
       const dv = new DataView(packed.buffer);
-      packed.set(new Uint8Array(v.buffer, v.byteOffset, vc * 32));
+      const vBytes = new Uint8Array(v.buffer, v.byteOffset, vc * 32);
       for (let vi = 0; vi < vc; vi++) {
         const off = vi * 48;
+        packed.set(vBytes.subarray(vi * 32, vi * 32 + 32), off);
         dv.setInt16(off + 32, 32767, true);
         dv.setInt16(off + 34, 0, true);
         dv.setInt16(off + 36, 0, true);

@@ -137,15 +137,18 @@ export function buildXmlDialogWindow(renderer, {
   const dfh = Math.max(90, rawH || fallbackHeight);
   const flagsDlg = String(dialogNode.attrs?.flag || '').toLowerCase();
   const isTransparent = flagsDlg.includes('transparent');
-  const scale = Math.max(0.52, Math.min(1.0, (vw - 24) / dfw, (vh - 24) / dfh));
+  const maxAvailW = Math.max(300, vw - 24);
+  const maxAvailH = Math.max(220, vh - 86);
+  const scale = Math.max(0.50, Math.min(1.0, maxAvailW / dfw, maxAvailH / dfh));
   const scaledW = Math.round(dfw * scale);
   const scaledH = Math.round(dfh * scale);
 
   const alignType = String(dialogNode.attrs?.align_type || dialogNode.attrs?.h_pos_align || '').toLowerCase();
   let dlgX = Math.round((vw - scaledW) * 0.5);
-  if (alignType === 'left') dlgX = Math.max(14, Math.min(vw - scaledW - 14, Math.round(dfx * scale)));
-  else if (alignType === 'right') dlgX = Math.max(14, vw - scaledW - 22);
-  let dlgY = Math.max(14, Math.min(vh - scaledH - 14, Math.round((vh - scaledH) * 0.48)));
+  if (alignType === 'left') dlgX = Math.round(dfx * scale);
+  else if (alignType === 'right') dlgX = vw - scaledW - 18;
+  dlgX = Math.max(10, Math.min(vw - scaledW - 10, dlgX));
+  let dlgY = Math.max(10, Math.min(vh - scaledH - 68, Math.round((vh - 64 - scaledH) * 0.46)));
 
   const win = document.createElement('div');
   win.id = id;

@@ -16,7 +16,9 @@ export const sceneRemoteEntityMethods = {
       visibleItems: Array.isArray(charInfo.visibleItems) ? charInfo.visibleItems : [],
       animState: this.animationController?.state || AnimState.IDLE,
       scale: 0.01,
-      appearance: charInfo.appearance || null
+      appearance: charInfo.appearance || null,
+      useNewInstance: true,
+      useGpuSkinning: true
     });
     if (!skinned?.ok || !Array.isArray(skinned.slots) || skinned.slots.length === 0) {
       return false;
@@ -233,6 +235,7 @@ export const sceneRemoteEntityMethods = {
             gpuMesh: part.gpuMesh,
             gpuTexture: part.gpuTexture,
             gpuMaterial: part.gpuMaterial,
+            gpuSubmeshes: part.gpuSubmeshes || null,
             shaderName: part.shaderName || 'Illum',
             specLevel: part.specLevel ?? 0.32,
             specShininess: part.specShininess ?? 36.0,
@@ -299,32 +302,53 @@ export const sceneRemoteEntityMethods = {
             };
             const md = rp.materialBundle || {};
             const upTex = (d) => (d && typeof this.backend.createRawTexture === 'function') ? this.backend.createRawTexture(d) : null;
-            const diffuse = upTex(md.diffuse);
-            const normal = upTex(md.normal);
-            const specular = upTex(md.specular);
-            const emissive = upTex(md.emissive);
-            const tint = md.tint || null;
-            const tintMask = (tint && (tint.skin || tint.hair || tint.dye)) ? upTex(md.tintMask) : null;
-            const gpuMaterial = (diffuse || normal || specular || emissive)
-              ? {
-                  diffuse: diffuse || emissive,
-                  normal,
-                  specular,
-                  emissive,
-                  tintMask,
-                  tintSkin: tintMask ? tint.skin : null,
-                  tintHair: tintMask ? tint.hair : null,
-                  tintDye: tintMask ? tint.dye : null,
-                  shaderName: md.shaderName || '',
-                  specularLevel: md.specLevel ?? 0.32,
-                  shininess: md.specShininess ?? 36.0,
-                  emissiveStrength: md.selfIllum ?? 0.0
-                }
+            const upMat = (mDesc) => {
+              const d = upTex(mDesc?.diffuse);
+              const n = upTex(mDesc?.normal);
+              const s = upTex(mDesc?.specular);
+              const e = upTex(mDesc?.emissive);
+              const t = mDesc?.tint || null;
+              const tm = (t && (t.skin || t.hair || t.dye)) ? upTex(mDesc?.tintMask) : null;
+              return {
+                diffuse: d,
+                gpuMaterial: (d || n || s || e)
+                  ? {
+                      diffuse: d || e,
+                      normal: n,
+                      specular: s,
+                      emissive: e,
+                      tintMask: tm,
+                      tintSkin: tm ? t.skin : null,
+                      tintHair: tm ? t.hair : null,
+                      tintDye: tm ? t.dye : null,
+                      shaderName: mDesc?.shaderName || '',
+                      specularLevel: mDesc?.specLevel ?? 0.32,
+                      shininess: mDesc?.specShininess ?? 36.0,
+                      emissiveStrength: mDesc?.selfIllum ?? 0.0
+                    }
+                  : null
+              };
+            };
+            const mainMat = upMat(md);
+            const gpuSubmeshes = Array.isArray(rp.submeshes) && rp.submeshes.length > 0
+              ? rp.submeshes.map((sm) => {
+                  const smMb = sm.materialBundle || md;
+                  const smUp = upMat(smMb);
+                  return {
+                    firstIndex: sm.firstIndex,
+                    indexCount: sm.indexCount,
+                    gpuTexture: smUp.diffuse || mainMat.diffuse,
+                    gpuMaterial: smUp.gpuMaterial || mainMat.gpuMaterial,
+                    twoSided: smMb?.twoSided !== false,
+                    alphaTest: smMb?.alphaTest ?? (md.alphaTest ?? 0.0)
+                  };
+                })
               : null;
             return {
               gpuMesh,
-              gpuTexture: diffuse,
-              gpuMaterial,
+              gpuTexture: mainMat.diffuse,
+              gpuMaterial: mainMat.gpuMaterial,
+              gpuSubmeshes,
               shaderName: md.shaderName || rp.mesh?.material?.shaderName || 'Illum',
               specLevel: md.specLevel ?? 0.32,
               specShininess: md.specShininess ?? 36.0,
@@ -377,14 +401,22 @@ export const sceneRemoteEntityMethods = {
 
       const resolvedNpcName = ent.isNpc ? (this.wasmClient?.resolveNpcDisplayName?.(ent) || '') : '';
       const cleanNpcName = (resolvedNpcName && !/^#\d+$/.test(resolvedNpcName)) ? resolvedNpcName : '';
-      const labelText = cleanNpcName || ent.name || `#${ent.objectId}`;
+      const rawLabelText = cleanNpcName || ent.name || `#${ent.objectId}`;
+      const labelText = rawLabelText.normalize ? rawLabelText.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : rawLabelText;
       const cacheKey = `${ent.isNpc ? 'n' : 'p'}:${labelText}`;
       let plateEntry = this._remotePlateCache.get(cacheKey);
       if (!plateEntry && this.wasmClient?.renderTextRgba && typeof this.backend.createRawTexture === 'function') {
-        const texDesc = this.wasmClient.renderTextRgba(labelText, 22, ent.isNpc ? 0xFFF2C266 : 0xFF7CEEFF);
+        const texDesc = this.wasmClient.renderTextRgba(labelText, 22, ent.isNpc ? 0x63F2C4FF : 0x84FF3AFF);
         if (texDesc && texDesc.rgbaData) {
-          const h = 0.28;
-          const hw = h * (texDesc.width / Math.max(1, texDesc.height)) * 0.5;
+          const cleanRgba = new Uint8Array(texDesc.rgbaData);
+          for (let pi = 0; pi < cleanRgba.length; pi += 4) {
+            if (cleanRgba[pi] === 6 && cleanRgba[pi + 1] === 14 && cleanRgba[pi + 2] === 24 && cleanRgba[pi + 3] === 165) {
+              cleanRgba[pi] = 0; cleanRgba[pi + 1] = 0; cleanRgba[pi + 2] = 0; cleanRgba[pi + 3] = 0;
+            }
+          }
+          const cleanTexDesc = { ...texDesc, rgbaData: cleanRgba };
+          const h = 0.26;
+          const hw = h * (cleanTexDesc.width / Math.max(1, cleanTexDesc.height)) * 0.5;
           const hh = h * 0.5;
           const pv = new Float32Array([
             -hw, -hh, 0, 0, 0, 1, 0, 1,
@@ -393,7 +425,7 @@ export const sceneRemoteEntityMethods = {
             -hw,  hh, 0, 0, 0, 1, 0, 0
           ]);
           const pi = new Uint32Array([0, 1, 2, 0, 2, 3]);
-          const gpuTex = this.backend.createRawTexture(texDesc);
+          const gpuTex = this.backend.createRawTexture(cleanTexDesc);
           plateEntry = {
             gpuMesh: {
               vertexCount: 4,
@@ -421,6 +453,11 @@ export const sceneRemoteEntityMethods = {
           specLevel: 0.0,
           specShininess: 1.0,
           selfIllum: 1.35,
+          unlit: true,
+          isTransparent: true,
+          depthWrite: false,
+          opacity: 0.99,
+          alphaTest: 0.04,
           modelMatrix: pm,
           isBillboard: true,
           billboardAnchor: [wx, gY + 2.15, wz],
@@ -508,7 +545,7 @@ export const sceneRemoteEntityMethods = {
     } else if (this.wasmClient && this.wasmTerrainMesh) {
       sampled = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, wx, wz);
     }
-    if (Number.isFinite(sampled) && sampled !== 0 && (!Number.isFinite(fallbackY) || Math.abs(fallbackY) < 0.01 || Math.abs(sampled - fallbackY) <= 2.5)) {
+    if (Number.isFinite(sampled) && sampled !== 0 && (!Number.isFinite(fallbackY) || Math.abs(fallbackY) < 0.01 || Math.abs(sampled - fallbackY) <= 0.45)) {
       gY = sampled;
     }
     return gY;
@@ -671,7 +708,7 @@ export const sceneRemoteEntityMethods = {
       for (let i = 0; i < group.items.length; i++) {
         const it = group.items[i];
         it._isMoving = isMoving;
-        if (!it.isBillboard) {
+        if (!it.isBillboard && !it.isAttachment) {
           it.basePosY = st.wy;
           if (it.modelMatrix && it.modelMatrix !== group.primaryMatrix) {
             const im = it.modelMatrix;

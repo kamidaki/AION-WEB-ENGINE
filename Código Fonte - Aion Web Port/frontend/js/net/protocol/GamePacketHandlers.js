@@ -134,10 +134,40 @@ export const gamePacketHandlerMethods = {
         this.onWorldEntities(world.entities, ev);
       }
     } else if (ev.type === 'SM_TARGET_SELECTED' || ev.type === 'SM_TARGET_UPDATE') {
+      const enrichTarget = (rawObj) => {
+        const oid = Number(rawObj?.objectId || rawObj?.targetObjectId || 0);
+        if (!oid) return null;
+        if (this.selectedChar && Number(this.selectedChar.objectId) === oid) {
+          return {
+            ...rawObj,
+            objectId: oid,
+            name: this.selectedChar.name || '',
+            level: Number(rawObj?.level || this.playerStats?.level || this.selectedChar.level || 1),
+            isNpc: false,
+            isSelf: true
+          };
+        }
+        const worldEnts = this.wasm?.getWorldEntities?.()?.entities || [];
+        const match = worldEnts.find((e) => Number(e?.objectId) === oid) || null;
+        if (!match) return { ...rawObj, objectId: oid };
+        const resName = match.isNpc ? (this.wasm?.resolveNpcDisplayName?.(match) || '') : (match.name || '');
+        const cleanName = (resName && !/^#\d+$/.test(resName)) ? resName : (match.name || '');
+        return {
+          ...match,
+          ...rawObj,
+          objectId: oid,
+          name: cleanName || rawObj?.name || '',
+          level: Number(rawObj?.level || match.level || 1),
+          x: Number.isFinite(Number(match.x)) ? Number(match.x) : Number(rawObj?.x || 0),
+          y: Number.isFinite(Number(match.y)) ? Number(match.y) : Number(rawObj?.y || 0),
+          z: Number.isFinite(Number(match.z)) ? Number(match.z) : Number(rawObj?.z || 0),
+          isNpc: Boolean(match.isNpc)
+        };
+      };
       if (ev.type === 'SM_TARGET_SELECTED') {
-        this.selectedTarget = ev.objectId ? ev : null;
+        this.selectedTarget = ev.objectId ? enrichTarget(ev) : null;
       } else if (this.selectedChar && ev.playerObjectId === this.selectedChar.objectId) {
-        this.selectedTarget = ev.targetObjectId ? { ...(this.selectedTarget || {}), objectId: ev.targetObjectId } : null;
+        this.selectedTarget = ev.targetObjectId ? enrichTarget({ ...(this.selectedTarget || {}), objectId: ev.targetObjectId }) : null;
       }
       this.onTargetChanged?.(this.selectedTarget, ev);
     } else if (ev.type === 'SM_PLAYER_SPAWN') {

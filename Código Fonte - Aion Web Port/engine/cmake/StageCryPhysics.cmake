@@ -41,6 +41,25 @@ file(READ "${CRYPHYS_WASM_DIR}/physicalentity.cpp" _phys_pe)
 string(REPLACE "new (CPhysicalEntity*[m_nCollidersAlloc+=8])" "new CPhysicalEntity*[m_nCollidersAlloc+=8]" _phys_pe "${_phys_pe}")
 file(WRITE "${CRYPHYS_WASM_DIR}/physicalentity.cpp" "${_phys_pe}")
 
+file(READ "${CRYPHYS_WASM_DIR}/trimesh.cpp" _phys_tm)
+string(REPLACE "volumes[nTrees++] = (pTrees[nTrees]=pTree)->Build(this);" "pTrees[nTrees]=pTree; volumes[nTrees] = pTree->Build(this); nTrees++;" _phys_tm "${_phys_tm}")
+string(REPLACE "volumes[nTrees++] = (pTrees[nTrees]=pTree)->Build(this)*1.01f;" "pTrees[nTrees]=pTree; volumes[nTrees] = pTree->Build(this)*1.01f; nTrees++;" _phys_tm "${_phys_tm}")
+string(REPLACE "volumes[nTrees++] = (pTrees[nTrees]=pTree)->Build(this)*favorAABB;" "pTrees[nTrees]=pTree; volumes[nTrees] = pTree->Build(this)*favorAABB; nTrees++;" _phys_tm "${_phys_tm}")
+file(WRITE "${CRYPHYS_WASM_DIR}/trimesh.cpp" "${_phys_tm}")
+
+file(READ "${CRYPHYS_WASM_DIR}/cylindergeom.cpp" _phys_cg)
+string(REPLACE "com[nPieces++] = axes.z*(z0*0.5f*V[nPieces]);" "com[nPieces] = axes.z*(z0*0.5f*V[nPieces]); nPieces++;" _phys_cg "${_phys_cg}")
+string(REPLACE "com[nPieces++] = axes.x*((2.0f/3)*cube(yb)*(h-z0)) + axes.z*((h+z0)*0.5f*V[nPieces]);" "com[nPieces] = axes.x*((2.0f/3)*cube(yb)*(h-z0)) + axes.z*((h+z0)*0.5f*V[nPieces]); nPieces++;" _phys_cg "${_phys_cg}")
+file(WRITE "${CRYPHYS_WASM_DIR}/cylindergeom.cpp" "${_phys_cg}")
+
+file(READ "${CRYPHYS_WASM_DIR}/linunprojectionchecks.cpp" _phys_lu)
+string(REPLACE "idedgedst[ndst++] = idedgedst[ndst]&-bInside | iedge&~-bInside;" "idedgedst[ndst] = (idedgedst[ndst]&-bInside) | (iedge&~-bInside); ndst++;" _phys_lu "${_phys_lu}")
+file(WRITE "${CRYPHYS_WASM_DIR}/linunprojectionchecks.cpp" "${_phys_lu}")
+
+file(READ "${CRYPHYS_WASM_DIR}/physicalworld.cpp" _phys_pw)
+string(REPLACE "m_pPhysicsStreamer->GetForeignName(pcurobj->m_pForeignData,pcurobj->m_iForeignData,pcurobj->m_iForeignFlags)" "(m_pPhysicsStreamer ? m_pPhysicsStreamer->GetForeignName(pcurobj->m_pForeignData,pcurobj->m_iForeignData,pcurobj->m_iForeignFlags) : \"Unknown\")" _phys_pw "${_phys_pw}")
+file(WRITE "${CRYPHYS_WASM_DIR}/physicalworld.cpp" "${_phys_pw}")
+
 set(CRYPHYSICS_SOURCES
   "${CRYPHYS_WASM_DIR}/aabbtree.cpp"
   "${CRYPHYS_WASM_DIR}/articulatedentity.cpp"

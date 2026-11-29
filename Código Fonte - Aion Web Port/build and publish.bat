@@ -21,7 +21,7 @@ set "PKG_DIR=%DOCS_TOOLS_DIR%\pacotes"
 set "REPORT_DIR=%DOCS_TOOLS_DIR%\relatorios"
 set "CALLER_CWD=%CD%"
 
-set "APP_VERSION=1.2.8"
+set "APP_VERSION=1.2.9"
 for /f "usebackq delims=" %%V in (`node -e "const fs=require('fs'),p=require('path');try{const j=JSON.parse(fs.readFileSync(p.join(process.argv[1],'package.json'),'utf8'));if(j.version)process.stdout.write(String(j.version));}catch{}" "%SRC_ROOT%"`) do set "APP_VERSION=%%V"
 
 set "REPORT_FILE=%REPORT_DIR%\relatorio-build-v%APP_VERSION%.md"

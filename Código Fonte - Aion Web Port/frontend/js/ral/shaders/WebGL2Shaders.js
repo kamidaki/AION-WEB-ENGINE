@@ -14,6 +14,9 @@ layout(location = 8) in vec4 aVColor;
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
+uniform float uTime;
+uniform float uShaderMode;
+uniform float uUnlitMode;
 
 out vec3 vWorldNormal;
 out vec3 vWorldPos;
@@ -23,6 +26,14 @@ out vec4 vVColor;
 
 void main() {
   vec4 worldPos = uModel * vec4(aPosition, 1.0);
+  if (uShaderMode > 1.5 && uShaderMode < 2.5) {
+    float tipWeight = clamp(1.0 - aUV.y, 0.0, 1.0);
+    float swayAmp = (uUnlitMode > 1.5 ? 0.14 : 0.055) * tipWeight * tipWeight;
+    float phase = worldPos.x * 0.09 + worldPos.z * 0.07 + worldPos.y * 0.05;
+    float dx = sin(uTime * 1.15 + phase) * swayAmp + sin(uTime * 2.3 + phase * 1.7) * (swayAmp * 0.35);
+    float dy = cos(uTime * 0.95 + phase * 1.3) * (swayAmp * 0.45);
+    worldPos.xyz += vec3(dx, dy, dx * 0.35);
+  }
   vWorldPos = worldPos.xyz;
   vec3 wn = mat3(uModel) * aNormal;
   float wnLen = length(wn);
@@ -216,12 +227,26 @@ vec3 sanitizeHdr(vec3 c) {
   return clamp(safe, vec3(0.0), vec3(65504.0));
 }
 
+vec3 cryNeutralToneMap(vec3 x) {
+  vec3 col = sanitizeHdr(x);
+  const float startComp = 0.76;
+  float peak = max(col.r, max(col.g, col.b));
+  if (peak < startComp) {
+    return clamp(col, 0.0, 1.0);
+  }
+  float d = 1.0 - startComp;
+  float newPeak = 1.0 - (d * d) / (peak + d - startComp);
+  col *= newPeak / max(peak, 1e-5);
+  float g = 1.0 / (0.15 * (peak - newPeak) + 1.0);
+  return clamp(mix(vec3(newPeak), col, g), 0.0, 1.0);
+}
+
 vec4 finishOut(vec3 hdrLinear, float alpha) {
   vec3 cleanHdr = sanitizeHdr(hdrLinear);
   if (uCascadeParams.w > 0.5) {
     return vec4(cleanHdr, alpha);
   }
-  vec3 mapped = acesToneMap(cleanHdr * 1.15);
+  vec3 mapped = cryNeutralToneMap(cleanHdr);
   float invGamma = 1.0 / max(uGamma, 2.2);
   return vec4(safePow3(mapped, vec3(invGamma)), alpha);
 }
@@ -308,7 +333,11 @@ void main() {
 
   if (uUnlitMode > 0.5) {
     vec3 baseUnlitLinear = safePow3(texColor.rgb, vec3(2.2));
-    float glowBoost = 1.0 + max(uEmissiveStrength, 0.0) * 0.25;
+    float glowBoost = 1.0;
+    if (uUnlitMode < 1.5) {
+      baseUnlitLinear *= safePow3(clamp(uAmbientColor, 0.0, 2.0), vec3(2.2));
+      glowBoost = 1.0 + max(uEmissiveStrength, 0.0) * 0.45;
+    }
     vec3 unlitFogged = sanitizeHdr(mix(fogLinear, baseUnlitLinear * glowBoost, fogFactor));
     if (uUnlitMode > 1.5 && uCascadeParams.w < 0.5) {
       float invGammaU = 1.0 / max(uGamma, 2.2);
@@ -345,9 +374,12 @@ void main() {
   vec3 V = safeNormalize(uCameraPos - vWorldPos, vec3(0.0, 0.0, 1.0));
   vec3 wN = N;
   if (uShaderMode > 0.5 && uShaderMode < 1.5) {
-    float w1 = sin(vWorldPos.x * 0.45 + uTime * 1.45) * cos(vWorldPos.z * 0.38 - uTime * 1.10);
-    float w2 = cos(vWorldPos.x * 0.85 - uTime * 1.95) * sin(vWorldPos.z * 0.72 + uTime * 1.35);
-    wN = safeNormalize(vec3(w1 * 0.14 + w2 * 0.08, 1.0, w2 * 0.14 - w1 * 0.08), vec3(0.0, 1.0, 0.0));
+    vec2 p = vWorldPos.xz;
+    float warp = sin(p.x * 0.24 + p.y * 0.19 + uTime * 0.65) * 1.45;
+    float w1 = sin(p.x * 0.42 + warp + uTime * 1.15) * cos(p.y * 0.34 - uTime * 0.85);
+    float w2 = cos(p.x * 0.82 - p.y * 0.52 + uTime * 1.45) * sin(p.y * 0.68 + warp * 0.6 + uTime * 0.95);
+    float w3 = sin((p.x - p.y) * 1.35 + uTime * 1.80) * 0.35;
+    wN = safeNormalize(vec3(w1 * 0.28 + w2 * 0.16 + w3 * 0.08, 1.0, w2 * 0.32 - w1 * 0.18 + w3 * 0.08), vec3(0.0, 1.0, 0.0));
   }
   vec3 H = safeNormalize(L + V, L);
 
@@ -450,12 +482,18 @@ void main() {
   float finalAlpha = outAlpha;
   vec3 litLinear = vec3(0.0);
   if (uShaderMode > 0.5 && uShaderMode < 1.5) {
-    vec3 deepWater = vec3(0.025, 0.14, 0.22);
-    vec3 shallowWater = vec3(0.07, 0.34, 0.40);
+    vec3 deepWater = vec3(0.012, 0.032, 0.075);
+    vec3 shallowWater = vec3(0.055, 0.145, 0.245);
     vec3 waterBody = mix(shallowWater, deepWater, clamp(max(dot(wN, V), 0.0), 0.0, 1.0));
-    vec3 waterSunGlint = uSunColor * (pow(max(dot(wN, H), 1e-5), 192.0) * 1.45 * csmShadow);
-    litLinear = waterBody * (ambient + diffuse) + mix(vec3(0.0), envColor * 0.85, fresnel) + waterSunGlint;
-    finalAlpha = clamp(0.46 + 0.48 * fresnel, 0.46, 0.96);
+    float rippleBand = smoothstep(0.08, 0.44, reflDir.y);
+    float crestRibbon = pow(clamp(1.0 - abs(reflDir.y - 0.24) * 3.8, 0.0, 1.0), 2.2);
+    vec3 darkReflect = vec3(0.015, 0.025, 0.055);
+    vec3 brightReflect = mix(vec3(0.38, 0.56, 0.78), vec3(0.78, 0.88, 0.98), crestRibbon);
+    vec3 stylizedEnv = mix(darkReflect, brightReflect, rippleBand);
+    vec3 waterEnv = mix(stylizedEnv, envColor * 0.95 + brightReflect * 0.35, uHasEnvCube > 0.5 ? 0.45 : 0.18);
+    vec3 waterSunGlint = uSunColor * (pow(max(dot(wN, H), 1e-5), 160.0) * 1.35 * csmShadow);
+    litLinear = waterBody * (ambient + diffuse * 0.85) + waterEnv * (0.28 + 0.72 * fresnel) + waterSunGlint;
+    finalAlpha = clamp(0.84 + 0.14 * fresnel, 0.84, 0.98);
   } else {
     if (uShaderMode > 3.5 && uShaderMode < 4.5) {
       envReflect += (envColor * 0.4 + uSunColor * 0.28) * fresnel;
@@ -609,9 +647,19 @@ vec3 sanitizePost(vec3 c) {
   return clamp(safe, vec3(0.0), vec3(65504.0));
 }
 void main() {
-  vec3 hdr = (sanitizePost(texture(uSrc, vUV).rgb) + sanitizePost(texture(uBloom, vUV).rgb) * uIntensity) * 1.15;
+  vec3 hdr = sanitizePost(texture(uSrc, vUV).rgb) + sanitizePost(texture(uBloom, vUV).rgb) * uIntensity;
   hdr = max(hdr, vec3(0.0));
-  vec3 mapped = clamp((hdr * (2.51 * hdr + 0.03)) / (hdr * (2.43 * hdr + 0.59) + 0.14), 0.0, 1.0);
+  const float startComp = 0.76;
+  float peak = max(hdr.r, max(hdr.g, hdr.b));
+  vec3 mapped = hdr;
+  if (peak >= startComp) {
+    float d = 1.0 - startComp;
+    float newPeak = 1.0 - (d * d) / (peak + d - startComp);
+    vec3 scaled = hdr * (newPeak / max(peak, 1e-5));
+    float g = 1.0 / (0.15 * (peak - newPeak) + 1.0);
+    mapped = mix(vec3(newPeak), scaled, g);
+  }
+  mapped = clamp(mapped, 0.0, 1.0);
   fragColor = vec4(pow(max(mapped, vec3(1e-5)), vec3(1.0 / max(uGamma, 2.2))), 1.0);
 }
 `;

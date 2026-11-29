@@ -303,6 +303,9 @@ export class AionScene {
     if (this.vfxSystem) {
       this.vfxSystem.backend = newBackend;
       this.vfxSystem.unitQuadMesh = null;
+      this.vfxSystem.textures = {};
+      this.vfxSystem._customTextures?.clear?.();
+      this.vfxSystem._texturesPromise = null;
       this.vfxSystem._texCache?.clear?.();
     }
     if (this.worldStreamer) {
@@ -358,6 +361,10 @@ export class AionScene {
         }
       }
       this._remoteAnimInstances.clear();
+    }
+    if (this.wasmLocalAnimHandle > 0) {
+      this.wasmClient?.destroyAnimInstance?.(this.wasmLocalAnimHandle);
+      this.wasmLocalAnimHandle = 0;
     }
     if (Array.isArray(this.wasmSceneItems)) {
       const freed = new Set();

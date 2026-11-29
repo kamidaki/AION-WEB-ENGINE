@@ -29,6 +29,10 @@ export const cryUiAssetCatalogMethods = {
     if (cached !== undefined) return cached;
 
     const candidates = [
+      `data/skills/${clean}.dds`,
+      `skills/${clean}.dds`,
+      `data/items/${clean}.dds`,
+      `items/${clean}.dds`,
       `textures/ui/icons/${clean}.dds`,
       `textures/ui/itemicon/${clean}.dds`,
       `textures/ui/skillicon/${clean}.dds`,
@@ -80,6 +84,15 @@ export const cryUiAssetCatalogMethods = {
         }
         return '';
       }
+      const CREATE_DESC_FALLBACKS = {
+        STR_LOBBY_CREATE_DESCRIPTION_PRESET_01: 'Recomendado',
+        STR_LOBBY_CREATE_DESCRIPTION_PRESET_02: 'Avançado',
+        STR_LOBBY_CREATE_DESCRIPTION_PRESET_BODY: 'Predefinição física',
+        STR_LOBBY_CREATE_DESCRIPTION_DRESSUP: 'Prévia',
+        STR_LOBBY_CREATE_DESCRIPTION_ROTATION: 'Girar',
+        STR_LOBBY_CREATE_DESCRIPTION_MOUSE: 'Roda: Aproximar/Afastar'
+      };
+      if (CREATE_DESC_FALLBACKS[raw]) return CREATE_DESC_FALLBACKS[raw];
       const key = raw === 'STR_LOBBY_CHARACTER__TITLE' ? 'STR_LOBBY_SELECT__TITLE' : raw;
       const resolved = this.wasm.lookupString(key);
       if (resolved && resolved !== key) return resolved;
@@ -88,8 +101,25 @@ export const cryUiAssetCatalogMethods = {
   },
 
   _cleanDisplayText(txt) {
-    const clean = String(txt || '').trim();
+    let clean = String(txt || '').trim();
     if (!clean || /^STR_[A-Z0-9_]+$/i.test(clean)) return '';
+    if (/[\uAC00-\uD7AF]/.test(clean)) return '';
+    clean = clean
+      .replace(/\[%[^\]]+\]\s*/g, '')
+      .replace(/&lt;br\s*\/?&gt;|<br\s*\/?>/gi, ' ')
+      .replace(/&lt;\/?font[^&]*&gt;|<\/?font[^>]*>/gi, '')
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, '&')
+      .replace(/InventÁrio/g, 'Inventário')
+      .replace(/NÚmero/g, 'Número')
+      .replace(/VariÁvel/g, 'Variável')
+      .replace(/MissÕes/g, 'Missões')
+      .replace(/InformaçÕes/g, 'Informações')
+      .replace(/ProprietÁrio/g, 'Proprietário')
+      .replace(/ConteÚdo/g, 'Conteúdo')
+      .replace(/\bTtulo\b/g, 'Título')
+      .replace(/\s+/g, ' ')
+      .trim();
     return clean;
   },
 
@@ -165,11 +195,11 @@ export const cryUiAssetCatalogMethods = {
       return 15;
     };
     const remaining = preloadFiles
-      .filter((f) => !seenFiles.has(f))
+      .filter((f) => !seenFiles.has(f) && !(preloadOrder.length > 0 && /(?:^|\/)v4_lobby\.xml$/i.test(f)))
       .sort((a, b) => (weight(a) - weight(b)) || a.localeCompare(b));
-    ordered.push(...remaining);
+    const finalOrder = preloadOrder.length > 0 ? [...remaining, ...ordered] : [...ordered, ...remaining];
 
-    for (const file of ordered) {
+    for (const file of finalOrder) {
       const dec = await this.wasm.decodeXmlFromPakAsync(file);
       if (!dec?.ok || !dec.tree) continue;
       this._indexSkinTree(dec.tree);
@@ -254,7 +284,9 @@ export const cryUiAssetCatalogMethods = {
   _collectRequiredTexturesFromTree(node, texSet = new Set()) {
     if (!node || typeof node !== 'object') return texSet;
     const flags = String(node.attrs?.flag || '').toLowerCase();
-    if (flags.includes('not_visible')) return texSet;
+    // Top-level <Dialog> / <Screen> nodes in UI_Create.xml & UI_Game.xml carry flag="not_visible"
+    // because they start hidden until opened; never skip them when collecting textures.
+    if (flags.includes('not_visible') && node.tag !== 'Dialog' && node.tag !== 'Screen') return texSet;
 
     const addSkinTex = (skinName) => {
       const sk = this.skins.get(skinName);

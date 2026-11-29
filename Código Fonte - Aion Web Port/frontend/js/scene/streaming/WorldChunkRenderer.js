@@ -329,13 +329,28 @@ export const worldChunkRendererMethods = {
     return best;
   },
 
-  updatePhysicsAround(worldPos = [0, 0, 0]) {
+  updatePhysicsAround(worldPos = [0, 0, 0], options = {}) {
     if (!this.wasm || (typeof this.wasm.registerPhysicsTriMesh !== 'function' && typeof this.wasm.registerPhysicsEntityObb !== 'function')) {
       return { registered: 0, unregistered: 0 };
     }
     const wx = Number(worldPos[0]) || 0;
     const wy = Number(worldPos[1]) || 0;
     const wz = Number(worldPos[2]) || 0;
+    const force = Boolean(options.force);
+    const budgetMs = Number.isFinite(Number(options.budgetMs)) ? Math.max(0.5, Number(options.budgetMs)) : 2.5;
+    const regRadius = Number.isFinite(Number(options.radius)) ? Math.max(16, Number(options.radius)) : 44.0;
+    const unregRadius = regRadius + 18.0;
+    const regRadiusSq = regRadius * regRadius;
+    const unregRadiusSq = unregRadius * unregRadius;
+
+    const loadedGeoms = this.stats?.loadedGeoms || 0;
+    if (!force && !this._physHasPendingInRadius && this._lastPhysScanPos && this._lastPhysGeomCount === loadedGeoms) {
+      const scanDist = Math.hypot(wx - this._lastPhysScanPos[0], wz - this._lastPhysScanPos[2]);
+      if (scanDist < 2.5) return { registered: 0, unregistered: 0 };
+    }
+    this._lastPhysScanPos = [wx, wy, wz];
+    this._lastPhysGeomCount = loadedGeoms;
+    this._physHasPendingInRadius = false;
 
     if (this.h32Path && this._h32Ready && this.wasm.buildTerrainRegionFromH32FromPak && this.wasm.module?._aion_phys_register_last_terrain) {
       const movedDist = this._physTerrainCenter
@@ -365,11 +380,33 @@ export const worldChunkRendererMethods = {
         }
         this._physChunkEntities.delete(key);
         this._physRegisteredChunks.delete(key);
+      } else if (list.length > 0) {
+        let writeIdx = 0;
+        for (let i = 0; i < list.length; i++) {
+          const rec = list[i];
+          const m = rec.inst?.modelMatrix;
+          const dx = m ? (m[12] - wx) : 0;
+          const dz = m ? (m[14] - wz) : 0;
+          if (m && (dx * dx + dz * dz) > unregRadiusSq) {
+            this.wasm.unregisterPhysicsEntity?.(rec.entityId);
+            rec.inst._physEntityId = -1;
+            unregistered++;
+          } else {
+            list[writeIdx++] = rec;
+          }
+        }
+        list.length = writeIdx;
+        if (writeIdx === 0) {
+          this._physChunkEntities.delete(key);
+          this._physRegisteredChunks.delete(key);
+        }
       }
     }
 
-    for (let dz = -this.physicsRadiusChunks; dz <= this.physicsRadiusChunks; dz++) {
-      for (let dx = -this.physicsRadiusChunks; dx <= this.physicsRadiusChunks; dx++) {
+    const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    let budgetExceeded = false;
+    for (let dz = -this.physicsRadiusChunks; dz <= this.physicsRadiusChunks && !budgetExceeded; dz++) {
+      for (let dx = -this.physicsRadiusChunks; dx <= this.physicsRadiusChunks && !budgetExceeded; dx++) {
         const key = `${pcx + dx},${pcz + dz}`;
         const chunk = this.chunks.get(key);
         if (!chunk) continue;
@@ -377,6 +414,12 @@ export const worldChunkRendererMethods = {
         for (let i = 0; i < chunk.instances.length; i++) {
           const inst = chunk.instances[i];
           if (!inst || inst.isVegetation || (Number.isFinite(inst._physEntityId) && inst._physEntityId >= 0)) continue;
+          const m = inst.modelMatrix;
+          if (m) {
+            const ix = m[12] - wx;
+            const iz = m[14] - wz;
+            if ((ix * ix + iz * iz) > regRadiusSq) continue;
+          }
           const geom = this.geomCache.get(inst.geomPath);
           if (!geom || geom.status !== 'ready' || !geom.mesh) continue;
           let entId = -1;
@@ -389,7 +432,6 @@ export const worldChunkRendererMethods = {
               -1
             ) ?? -1;
           } else if (inst.isCollisionOnly && geom.localBounds && typeof this.wasm.registerPhysicsEntityObb === 'function') {
-            const m = inst.modelMatrix;
             const lb = geom.localBounds;
             const lcx = (lb[0] + lb[3]) * 0.5, lcy = (lb[1] + lb[4]) * 0.5, lcz = (lb[2] + lb[5]) * 0.5;
             const cx = m[0] * lcx + m[4] * lcy + m[8] * lcz + m[12];
@@ -419,6 +461,12 @@ export const worldChunkRendererMethods = {
             }
             list.push({ inst, entityId: entId, geomPath: inst.geomPath });
             registered++;
+          }
+          const elapsed = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0;
+          if (elapsed >= budgetMs) {
+            budgetExceeded = true;
+            this._physHasPendingInRadius = true;
+            break;
           }
         }
         if (list?.length) this._physRegisteredChunks.add(key);

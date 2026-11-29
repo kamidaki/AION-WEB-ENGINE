@@ -70,11 +70,12 @@ export const scenePhysicsMovementMethods = {
       this.decalManager?.removeDecal?.('target_ring');
       return false;
     }
-    const st = this._remoteSnapshotState?.get(objId);
-    const wx = st ? st.wx : (Number(target?.x) || 0);
-    const wz = st ? st.wz : -(Number(target?.y) || 0);
-    const wy = st ? st.wy : (Number(target?.z) || this.charPos[1]);
-    const colorRgb = target?.isNpc ? [246, 98, 74] : [255, 212, 92];
+    const isSelf = Boolean(this.localPlayerObjectId && objId === Number(this.localPlayerObjectId));
+    const st = isSelf ? null : this._remoteSnapshotState?.get(objId);
+    const wx = isSelf ? this.charPos[0] : (st ? st.wx : (Number(target?.x) || 0));
+    const wz = isSelf ? this.charPos[2] : (st ? st.wz : -(Number(target?.y) || 0));
+    const wy = isSelf ? this.charPos[1] : (st ? st.wy : (Number(target?.z) || this.charPos[1]));
+    const colorRgb = isSelf ? [116, 232, 134] : (target?.isNpc ? [246, 98, 74] : [255, 212, 92]);
     this.decalManager?.upsertDecal?.('target_ring', {
       x: wx,
       y: wy,
@@ -106,6 +107,8 @@ export const scenePhysicsMovementMethods = {
 
   spawnCombatText({ text = '', objectId = 0, x = null, y = null, z = null, kind = 'hit' } = {}) {
     if (!this.combatTextManager || !text) return null;
+    if (!this.combatTextManager.wasmClient && this.wasmClient) this.combatTextManager.wasmClient = this.wasmClient;
+    if (!this.combatTextManager.backend && this.backend) this.combatTextManager.backend = this.backend;
     let tx = Number(x);
     let ty = Number(y);
     let tz = Number(z);
@@ -304,6 +307,7 @@ export const scenePhysicsMovementMethods = {
     this._jumpLatch = jumpPressed;
 
     const useLivingPhysics = Boolean(
+      !this._suspendLivingPhysics &&
       this.engineMode === 'WASM_CRYENGINE' &&
       this.wasmClient?.initialized &&
       this.wasmClient.hasLivingPlayer?.() &&
@@ -452,14 +456,16 @@ export const scenePhysicsMovementMethods = {
         const nowMoveMs = performance.now();
         if (typeof this.onWasmPlayerMoved === 'function' && (!this._lastNetMoveSentMs || (nowMoveMs - this._lastNetMoveSentMs) >= 200)) {
           this._lastNetMoveSentMs = nowMoveMs;
-          const aionHeading = Math.round((((this.charRotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
+          const aionAngle = this.charRotY - Math.PI * 0.5;
+          const aionHeading = Math.round((((aionAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
           this.onWasmPlayerMoved(this.charPos[0], -this.charPos[2], this.charPos[1], aionHeading, 0xE0, this._flyMode || 0);
         }
       } else if (this._wasMovingLocally) {
         this._wasMovingLocally = false;
         this._lastNetMoveSentMs = 0;
         if (typeof this.onWasmPlayerMoved === 'function') {
-          const aionHeading = Math.round((((this.charRotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
+          const aionAngle = this.charRotY - Math.PI * 0.5;
+          const aionHeading = Math.round((((aionAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
           this.onWasmPlayerMoved(this.charPos[0], -this.charPos[2], this.charPos[1], aionHeading, 0x00, this._flyMode || 0);
         }
       }

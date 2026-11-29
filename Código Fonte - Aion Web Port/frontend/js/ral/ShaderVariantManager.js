@@ -62,7 +62,7 @@ export class ShaderVariantManager {
     const raw = String(shaderName || '').toLowerCase();
     if (hints?.isTerrainArray) return ShaderMode.TERRAIN_SPLAT;
     if (raw.includes('water') || raw.includes('ocean') || raw.includes('river')) return ShaderMode.WATER;
-    if (raw.includes('vegetation') || raw.includes('leaves') || raw.includes('foliage') || raw.includes('grass')) {
+    if (raw.includes('vegetation') || raw.includes('leaves') || raw.includes('foliage') || raw.includes('grass') || raw.includes('deform')) {
       return ShaderMode.VEGETATION;
     }
     if (raw.includes('beam') || raw.includes('particle') || raw.includes('additive') || raw.includes('fx')) {

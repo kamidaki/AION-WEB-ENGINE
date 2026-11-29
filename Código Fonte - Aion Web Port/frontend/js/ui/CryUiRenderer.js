@@ -65,8 +65,8 @@ export class CryUiRenderer {
     this.textureCanvases = new Map();
     this.spriteDataUrls = new Map();
     this._iconDataUrls = new Map();
-    this._maxTextureCanvases = 64;
-    this._maxSpriteDataUrls = 512;
+    this._maxTextureCanvases = 192;
+    this._maxSpriteDataUrls = 768;
     this._maxIconDataUrls = 256;
     this._zIndexCounter = 3300;
     this.fontLoaded = false;

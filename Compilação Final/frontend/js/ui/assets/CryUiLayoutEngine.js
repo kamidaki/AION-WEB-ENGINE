@@ -167,24 +167,46 @@ export const cryUiLayoutEngineMethods = {
       const skUp = this._resolvePresetSkin(item.preset, preferredState) || this._resolvePresetSkin(item.preset, 'bg');
       const skOver = this._resolvePresetSkin(item.preset, 'over') || skUp;
       const skDown = this._resolvePresetSkin(item.preset, 'down') || skOver;
+      const skSel = this._resolvePresetSkin(item.preset, 'selected') || skOver;
       const upUrl = skUp ? this.renderSkinDataUrl(skUp, w, h) : null;
       const overUrl = skOver ? this.renderSkinDataUrl(skOver, w, h) : upUrl;
       const downUrl = skDown ? this.renderSkinDataUrl(skDown, w, h) : overUrl;
+      const selUrl = skSel ? this.renderSkinDataUrl(skSel, w, h) : overUrl;
       if (upUrl) {
         el.style.backgroundImage = `url("${upUrl}")`;
         el.style.backgroundSize = '100% 100%';
         el.style.border = 'none';
         el.style.backgroundColor = 'transparent';
+        el._crySkins = { upUrl, overUrl, downUrl, selUrl };
         if (item.kind === 'button' || item.kind === 'tabbutton') {
-          el.addEventListener('mouseenter', () => { if (overUrl) el.style.backgroundImage = `url("${overUrl}")`; });
-          el.addEventListener('mouseleave', () => { if (upUrl) el.style.backgroundImage = `url("${upUrl}")`; });
+          const restUrl = () => ((el.classList?.contains?.('selected') || el.classList?.contains?.('active')) && selUrl) ? selUrl : upUrl;
+          el.addEventListener('mouseenter', () => {
+            const u = (el.classList?.contains?.('selected') || el.classList?.contains?.('active')) ? (selUrl || overUrl) : overUrl;
+            if (u) el.style.backgroundImage = `url("${u}")`;
+          });
+          el.addEventListener('mouseleave', () => {
+            const u = restUrl();
+            if (u) el.style.backgroundImage = `url("${u}")`;
+          });
           el.addEventListener('mousedown', () => { if (downUrl) el.style.backgroundImage = `url("${downUrl}")`; });
-          el.addEventListener('mouseup', () => { if (overUrl || upUrl) el.style.backgroundImage = `url("${overUrl || upUrl}")`; });
+          el.addEventListener('mouseup', () => {
+            const u = (el.classList?.contains?.('selected') || el.classList?.contains?.('active')) ? (selUrl || overUrl) : (overUrl || upUrl);
+            if (u) el.style.backgroundImage = `url("${u}")`;
+          });
         }
         return true;
       }
     }
     return false;
+  },
+
+  setButtonSelectedSkin(btn, isSelected) {
+    if (!btn) return;
+    btn.classList?.toggle?.('selected', Boolean(isSelected));
+    const sk = btn._crySkins;
+    if (!sk) return;
+    const url = isSelected ? (sk.selUrl || sk.overUrl || sk.upUrl) : sk.upUrl;
+    if (url) btn.style.backgroundImage = `url("${url}")`;
   },
 
   setGaugeValue(gaugeEl, ratio, labelText = null) {
@@ -310,7 +332,8 @@ export const cryUiLayoutEngineMethods = {
         let absY = py + fy;
         let sx = dlgX + absX * scale;
         let sy = dlgY + absY * scale;
-        if (node === dialogNode && isFullScreen) {
+        const isRootLevel = node === dialogNode || (node.attrs?.type === 'containerex' && !node.attrs?.name);
+        if (isRootLevel && isFullScreen) {
           const ha = ch.attrs?.h_pos_align;
           const va = ch.attrs?.v_pos_align;
           if (ha === 'right') sx = viewportW - Math.max(8, (dfw - fx - fw) * scale) - fw * scale;
@@ -324,9 +347,10 @@ export const cryUiLayoutEngineMethods = {
           absY = (sy - dlgY) / scale;
         }
         const rawColor = ch.attrs?.text_color;
-        const parsedColor = (rawColor === '0.0,0.0,0.0,1.0' && isFullScreen)
+        const keepAuthenticBlack = ch.attrs?.text === 'STR_LOBBY_SELECT__TITLE';
+        const parsedColor = (rawColor === '0.0,0.0,0.0,1.0' && isFullScreen && !keepAuthenticBlack)
           ? '#f0edd4'
-          : parseColorRgba(rawColor, undefined, this.colorTable);
+          : (keepAuthenticBlack ? '#11151c' : parseColorRgba(rawColor, undefined, this.colorTable));
         const skinChild = (ch.children || []).find((gc) => gc.tag === 'Skin');
         items.push({
           kind,
@@ -567,9 +591,24 @@ export const cryUiLayoutEngineMethods = {
         lbl.className = 'cry-ui-widget-text';
         lbl.textContent = cleanLabel;
         lbl.style.color = item.textColor;
+        if (item.textKey === 'STR_LOBBY_SELECT__TITLE') {
+          lbl.style.textShadow = '0 1px 4px rgba(255, 255, 255, 0.40)';
+        }
         lbl.style.fontSize = `${item.fontSize}px`;
         lbl.style.fontFamily = fontStack;
         lbl.style.justifyContent = item.halign === 'right' ? 'flex-end' : item.halign === 'left' ? 'flex-start' : 'center';
+        lbl.style.alignItems = item.valign === 'top' ? 'flex-start' : item.valign === 'bottom' ? 'flex-end' : 'center';
+        if (item.valign === 'top') {
+          lbl.style.paddingTop = `${Math.max(4, Math.round(7 * (item.h / Math.max(1, item.refH || item.h))))}px`;
+        }
+        if (item.flags.includes('truncate')) {
+          lbl.style.whiteSpace = 'nowrap';
+          lbl.style.overflow = 'hidden';
+          lbl.style.textOverflow = 'ellipsis';
+          lbl.style.display = 'block';
+          lbl.style.lineHeight = `${Math.max(14, Math.round(item.h))}px`;
+          lbl.style.textAlign = item.halign === 'right' ? 'right' : item.halign === 'left' ? 'left' : 'center';
+        }
         div.appendChild(lbl);
       }
       container.appendChild(div);

@@ -134,6 +134,24 @@ export const sceneCameraMethods = {
     let closestT = Infinity;
 
     const allEntities = [...this.worldEntities];
+    const seenPickIds = new Set();
+    for (const ent of (this._lastRemoteEntities || [])) {
+      const oid = Number(ent?.objectId || 0);
+      if (!oid || (this.localPlayerObjectId && oid === Number(this.localPlayerObjectId)) || seenPickIds.has(oid)) continue;
+      seenPickIds.add(oid);
+      const snap = this._remoteSnapshotState?.get(oid);
+      const wx = snap ? snap.wx : (Number(ent.x) || 0);
+      const wy = snap ? snap.wy : (Number(ent.z) || this.charPos?.[1] || 0);
+      const wz = snap ? snap.wz : -(Number(ent.y) || 0);
+      allEntities.push({
+        ...ent,
+        id: oid,
+        objectId: oid,
+        category: ent.isNpc ? (ent.isHostile ? 'hostile_npc' : 'npc') : 'player',
+        position: [wx, wy, wz],
+        radius: Math.max(1.25, Number(ent.boundRadius) || 1.35)
+      });
+    }
     for (const [peerId, peer] of this.remotePlayers.entries()) {
       if (peerId !== this.sessionId && Array.isArray(peer.position)) {
         allEntities.push({
@@ -251,15 +269,118 @@ export const sceneCameraMethods = {
     return this.backend?.type === 'WebGPU';
   },
 
+  _projectWorldToCanvas(wx, wy, wz, sw, sh) {
+    const m = this.viewProjMatrix;
+    if (!m || m.length < 16) return null;
+    const cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
+    const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
+    const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+    if (!Number.isFinite(cw) || cw <= 0.05) return null;
+    return [((cx / cw) * 0.5 + 0.5) * sw, (0.5 - (cy / cw) * 0.5) * sh];
+  },
+
+  captureFrontPortraitSnapshot() {
+    if (!this.canvas || typeof document === 'undefined') return false;
+    const sw = this.canvas.width || 1280;
+    const sh = this.canvas.height || 720;
+    if (sw <= 0 || sh <= 0) return false;
+    const px = Number(this.charPos?.[0]) || 0;
+    const py = Number(this.charPos?.[1]) || 0;
+    const pz = Number(this.charPos?.[2]) || 0;
+    const feetPt = this._projectWorldToCanvas(px, py, pz, sw, sh);
+    const headPt = this._projectWorldToCanvas(px, py + 1.56, pz, sw, sh);
+    const crownPt = this._projectWorldToCanvas(px, py + 1.84, pz, sw, sh);
+    let sx, sy, side;
+    let bx, by, bw, bh;
+    if (headPt && crownPt && feetPt && Math.abs(feetPt[1] - crownPt[1]) >= 40) {
+      const bodyPx = Math.abs(feetPt[1] - crownPt[1]);
+      side = Math.max(36, Math.min(Math.round(sh * 0.24), Math.round(bodyPx * 0.28)));
+      sx = Math.max(0, Math.min(sw - side, Math.round(headPt[0] - side * 0.5)));
+      sy = Math.max(0, Math.min(sh - side, Math.round(headPt[1] - side * 0.42)));
+      bh = Math.max(120, Math.min(sh, Math.round(bodyPx * 1.18)));
+      bw = Math.min(sw, Math.round(bh * (256 / 384)));
+      bx = Math.max(0, Math.min(sw - bw, Math.round(headPt[0] - bw * 0.5)));
+      by = Math.max(0, Math.min(sh - bh, Math.round(crownPt[1] - bodyPx * 0.09)));
+    } else {
+      side = Math.round(Math.min(sw, sh) * 0.14);
+      sx = Math.max(0, Math.round((sw - side) * 0.5));
+      sy = Math.max(0, Math.round(sh * 0.27));
+      bh = Math.round(sh * 0.62);
+      bw = Math.round(bh * (256 / 384));
+      bx = Math.max(0, Math.round((sw - bw) * 0.5));
+      by = Math.max(0, Math.round(sh * 0.18));
+    }
+    try {
+      const snap = this._cachedHudPortraitCanvas || document.createElement('canvas');
+      snap.width = 128;
+      snap.height = 128;
+      const sctx = snap.getContext('2d');
+      if (!sctx) return false;
+      sctx.clearRect(0, 0, 128, 128);
+      sctx.drawImage(this.canvas, sx, sy, side, side, 0, 0, 128, 128);
+      const sample = sctx.getImageData(64, 64, 1, 1).data;
+      if (!sample || sample[3] < 16 || (sample[0] === 0 && sample[1] === 0 && sample[2] === 0)) return false;
+      this._cachedHudPortraitCanvas = snap;
+
+      const bodySnap = this._cachedFullBodyPortraitCanvas || document.createElement('canvas');
+      bodySnap.width = 256;
+      bodySnap.height = 384;
+      const bctx = bodySnap.getContext('2d');
+      if (bctx) {
+        bctx.clearRect(0, 0, 256, 384);
+        bctx.drawImage(this.canvas, bx, by, bw, bh, 0, 0, 256, 384);
+        this._cachedFullBodyPortraitCanvas = bodySnap;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
   _blitPortraitNow(targetCanvas) {
     if (!targetCanvas || !this.canvas || typeof targetCanvas.getContext !== 'function') return false;
     const ctx = targetCanvas.getContext('2d');
     if (!ctx) return false;
+    const tw = Math.max(1, targetCanvas.width || 240);
+    const th = Math.max(1, targetCanvas.height || 340);
+    const isSmallHudPortrait = tw <= 128 && th <= 128;
+    if (isSmallHudPortrait && this._cachedHudPortraitCanvas) {
+      try {
+        ctx.clearRect(0, 0, tw, th);
+        ctx.save();
+        if (typeof ctx.beginPath === 'function' && typeof ctx.arc === 'function' && typeof ctx.clip === 'function') {
+          ctx.beginPath();
+          ctx.arc(tw * 0.5, th * 0.5, Math.min(tw, th) * 0.48, 0, Math.PI * 2);
+          ctx.closePath();
+          ctx.clip();
+        }
+        ctx.drawImage(this._cachedHudPortraitCanvas, 0, 0, 128, 128, 0, 0, tw, th);
+        ctx.restore();
+        return true;
+      } catch { }
+    }
+    if (!isSmallHudPortrait && this._cachedFullBodyPortraitCanvas) {
+      try {
+        ctx.clearRect(0, 0, tw, th);
+        const grad = typeof ctx.createRadialGradient === 'function'
+          ? ctx.createRadialGradient(tw * 0.5, th * 0.42, tw * 0.1, tw * 0.5, th * 0.5, Math.max(tw, th) * 0.65)
+          : null;
+        if (grad) {
+          grad.addColorStop(0, '#162233');
+          grad.addColorStop(1, '#070c14');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, tw, th);
+        }
+        const scale = Math.min(tw / 256, th / 384);
+        const dw = Math.round(256 * scale);
+        const dh = Math.round(384 * scale);
+        ctx.drawImage(this._cachedFullBodyPortraitCanvas, 0, 0, 256, 384, Math.round((tw - dw) * 0.5), Math.round((th - dh) * 0.5), dw, dh);
+        return true;
+      } catch { }
+    }
     const sw = this.canvas.width || 1280;
     const sh = this.canvas.height || 720;
     if (sw <= 0 || sh <= 0) return false;
-    const tw = Math.max(1, targetCanvas.width || 240);
-    const th = Math.max(1, targetCanvas.height || 340);
     const targetAspect = tw / th;
     const cropH = Math.min(sh, Math.round(sh * 0.72));
     const cropW = Math.min(sw, Math.round(cropH * targetAspect));
@@ -289,9 +410,76 @@ export const sceneCameraMethods = {
     this._pendingPortraitCanvases.clear();
   },
 
+  applyCustomZoom(targetZoomT = 0, durationSec = 0.22) {
+    const pair = this._customCameraPair;
+    if (!pair || !pair.full || !pair.zoom) return;
+    const t = Math.max(0, Math.min(1, Number(targetZoomT) || 0));
+    pair.zoomT = t;
+    const f = pair.full;
+    const z = pair.zoom;
+    const pos = [
+      f.pos[0] + (z.pos[0] - f.pos[0]) * t,
+      f.pos[1] + (z.pos[1] - f.pos[1]) * t,
+      f.pos[2] + (z.pos[2] - f.pos[2]) * t
+    ];
+    let dx = f.dir[0] + (z.dir[0] - f.dir[0]) * t;
+    let dy = f.dir[1] + (z.dir[1] - f.dir[1]) * t;
+    let dz = f.dir[2] + (z.dir[2] - f.dir[2]) * t;
+    const dLen = Math.hypot(dx, dy, dz) || 1.0;
+    const fovRad = (Number(f.fovRad) || 0.78) + ((Number(z.fovRad) || 0.42) - (Number(f.fovRad) || 0.78)) * t;
+    this.setCameraPresetSmooth({
+      ...f,
+      pos,
+      dir: [dx / dLen, dy / dLen, dz / dLen],
+      fovRad
+    }, durationSec);
+  },
+
+  setCameraPresetSmooth(targetPreset, durationSec = 0.45) {
+    if (!targetPreset || !Array.isArray(targetPreset.pos) || !Array.isArray(targetPreset.dir)) return;
+    if (!this.wasmCameraPreset || durationSec <= 0.01) {
+      this._camLerp = null;
+      this.wasmCameraPreset = { ...targetPreset, pos: [...targetPreset.pos], dir: [...targetPreset.dir] };
+      return;
+    }
+    const cur = this.wasmCameraPreset;
+    this._camLerp = {
+      fromPos: [...cur.pos],
+      fromDir: [...cur.dir],
+      fromFov: Number(cur.fovRad) || 1.0472,
+      toPreset: { ...targetPreset, pos: [...targetPreset.pos], dir: [...targetPreset.dir] },
+      startMs: (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+      durationMs: Math.max(50, durationSec * 1000)
+    };
+  },
+
   _updateCameraMatrices(width, height) {
     const aspect = Math.max(1, width) / Math.max(1, height);
     const zeroToOneDepth = this.isZeroToOneDepth();
+
+    if (this._camLerp && this.wasmCameraPreset) {
+      const nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      const rawT = Math.max(0, Math.min(1, (nowMs - this._camLerp.startMs) / this._camLerp.durationMs));
+      const t = rawT * rawT * (3 - 2 * rawT);
+      const to = this._camLerp.toPreset;
+      const p0 = this._camLerp.fromPos;
+      const d0 = this._camLerp.fromDir;
+      const lx = d0[0] + (to.dir[0] - d0[0]) * t;
+      const ly = d0[1] + (to.dir[1] - d0[1]) * t;
+      const lz = d0[2] + (to.dir[2] - d0[2]) * t;
+      const dLen = Math.hypot(lx, ly, lz) || 1.0;
+      this.wasmCameraPreset = {
+        ...to,
+        pos: [
+          p0[0] + (to.pos[0] - p0[0]) * t,
+          p0[1] + (to.pos[1] - p0[1]) * t,
+          p0[2] + (to.pos[2] - p0[2]) * t
+        ],
+        dir: [lx / dLen, ly / dLen, lz / dLen],
+        fovRad: this._camLerp.fromFov + ((Number(to.fovRad) || 1.0472) - this._camLerp.fromFov) * t
+      };
+      if (rawT >= 1.0) this._camLerp = null;
+    }
 
     if (this.activeCutscene && this._activeCutsceneState?.playing && this._activeCutsceneState.hasCamera) {
       const cs = this._activeCutsceneState;
@@ -344,14 +532,14 @@ export const sceneCameraMethods = {
         let halfTanY = halfTanX / safeAspect;
         if (cp.maxHalfTanY > 0) halfTanY = Math.min(halfTanY, cp.maxHalfTanY);
         if (cp.maxHalfTanX > 0) halfTanY = Math.min(halfTanY, cp.maxHalfTanX / safeAspect);
-        vFov = Math.max(0.35, Math.min(1.65, 2.0 * Math.atan(halfTanY)));
+        vFov = Math.max(0.20, Math.min(1.65, 2.0 * Math.atan(halfTanY)));
       } else {
         vFov = rawFov;
         if (cp.maxHalfTanY > 0 || cp.maxHalfTanX > 0) {
           let halfTanY = Math.tan(vFov * 0.5);
           if (cp.maxHalfTanY > 0) halfTanY = Math.min(halfTanY, cp.maxHalfTanY);
           if (cp.maxHalfTanX > 0) halfTanY = Math.min(halfTanY, cp.maxHalfTanX / safeAspect);
-          vFov = Math.max(0.35, Math.min(1.65, 2.0 * Math.atan(halfTanY)));
+          vFov = Math.max(0.20, Math.min(1.65, 2.0 * Math.atan(halfTanY)));
         }
       }
       Mat4.perspective(this.projMatrix, vFov, aspect, cp.near || 0.5, cp.far || 6000.0, zeroToOneDepth);
@@ -389,7 +577,7 @@ export const sceneCameraMethods = {
         this.target,
         [dirX, dirY, dirZ],
         orbitDist,
-        { minDist: 0.75, radiusPad: 0.25, smoothAlpha: 0.2, resetHistory: Boolean(this._springCamReset) }
+        { minDist: 1.8, radiusPad: 0.28, smoothAlpha: 0.22, resetHistory: Boolean(this._springCamReset) }
       );
       this._springCamReset = false;
       if (spring && Array.isArray(spring.cameraPos)) {
@@ -409,7 +597,7 @@ export const sceneCameraMethods = {
       }
     }
 
-    Mat4.perspective(this.projMatrix, 55.0 * (Math.PI / 180.0), aspect, 0.5, 8000.0, zeroToOneDepth);
+    Mat4.perspective(this.projMatrix, 55.0 * (Math.PI / 180.0), aspect, 0.25, 8000.0, zeroToOneDepth);
     Mat4.lookAt(this.viewMatrix, [eyeX, eyeY, eyeZ], this.target, [0, 1, 0]);
     Mat4.multiply(this.viewProjMatrix, this.projMatrix, this.viewMatrix);
   },

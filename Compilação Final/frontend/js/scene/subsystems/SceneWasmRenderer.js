@@ -177,14 +177,23 @@ export const sceneWasmRendererMethods = {
       }
       if (this.decalManager) {
         if (this.selectedTargetObjectId) {
-          const tgtSt = this._remoteSnapshotState?.get(this.selectedTargetObjectId);
-          if (tgtSt) {
+          if (this.localPlayerObjectId && this.selectedTargetObjectId === Number(this.localPlayerObjectId)) {
             this.decalManager.upsertDecal('target_ring', {
-              x: tgtSt.wx,
-              y: tgtSt.wy,
-              z: tgtSt.wz,
-              sampleHeight: (x, z) => this._sampleRemoteGroundY(x, z, tgtSt.wy, false)
+              x: this.charPos[0],
+              y: this.charPos[1],
+              z: this.charPos[2],
+              sampleHeight: (x, z) => this._sampleRemoteGroundY(x, z, this.charPos[1], false)
             });
+          } else {
+            const tgtSt = this._remoteSnapshotState?.get(this.selectedTargetObjectId);
+            if (tgtSt) {
+              this.decalManager.upsertDecal('target_ring', {
+                x: tgtSt.wx,
+                y: tgtSt.wy,
+                z: tgtSt.wz,
+                sampleHeight: (x, z) => this._sampleRemoteGroundY(x, z, tgtSt.wy, false)
+              });
+            }
           }
         }
         this.decalManager.update(animDt, (x, z) => this._sampleRemoteGroundY(x, z, this.charPos[1], false));
@@ -291,14 +300,27 @@ export const sceneWasmRendererMethods = {
           } else if (item.isAttachment) {
             const parentMat = item.isLocalAttachment ? localCharWorldMatrix : item.parentModelMatrix;
             if (parentMat) {
+              const effHandle = rAnim ? (rAnim.handle || rAnim.cachedModelRef?.initialHandle || 0) : item.animHandle;
               const targetBone = item.attachBone || item.activeBone || 'Rhand_bone';
-              const bm = (item.animHandle >= 0 && this.wasmClient?.getInstanceBoneMatrix)
-                ? this.wasmClient.getInstanceBoneMatrix(item.animHandle, targetBone, this._attachmentTmpBoneMat)
-                : null;
-              if (bm) {
+              const isOffOrShield = /shield|lhand|lback/i.test(targetBone);
+              const readBone = (bn) => {
+                if (!this.wasmClient?.getInstanceBoneMatrix) return null;
+                if (effHandle > 0) return this.wasmClient.getInstanceBoneMatrix(effHandle, bn, this._attachmentTmpBoneMat);
+                if (item.isLocalAttachment && effHandle === 0) return this.wasmClient.getInstanceBoneMatrix(0, bn, this._attachmentTmpBoneMat);
+                return null;
+              };
+              let bm = readBone(targetBone);
+              if (!bm || Math.abs(bm[13]) < 0.25) {
+                bm = readBone(isOffOrShield ? 'Bip01 L Hand' : 'Bip01 R Hand') || bm;
+              }
+              if (bm && Math.abs(bm[13]) >= 0.25) {
                 Mat4.multiply(item.modelMatrix, parentMat, bm);
               } else {
-                item.modelMatrix.set(parentMat);
+                const fb = this._attachmentTmpBoneMat || new Float32Array(16);
+                fb.set(isOffOrShield
+                  ? [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0.36, 1.02, 0.14, 1]
+                  : [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, -0.36, 0.96, 0.08, 1]);
+                Mat4.multiply(item.modelMatrix, parentMat, fb);
               }
             }
           } else if (item.isSkinned && !item.isCga && !item.entityObjectId) {
@@ -479,8 +501,9 @@ export const sceneWasmRendererMethods = {
             specularStrength: item.specLevel ?? wasmLighting.specularStrength ?? 0.32,
             shininess: item.specShininess ?? wasmLighting.shininess ?? 36.0,
             emissiveStrength: item.selfIllum ?? 0.75,
+            ambientColor: item.ambientColor || wasmLighting.ambientColor,
             ignoreFog: Number.isFinite(item.ignoreFog) ? item.ignoreFog : (item.unlit ? 1.0 : 0.0),
-            unlitMode: item.unlit ? 2.0 : 0.0,
+            unlitMode: Number.isFinite(item.unlitMode) ? item.unlitMode : (item.unlit ? 2.0 : 0.0),
             depthWrite: item.depthWrite !== false,
             additive: Boolean(item.additive),
             alphaTest: Number(item.alphaTest || 0.0),
@@ -528,6 +551,11 @@ export const sceneWasmRendererMethods = {
       this._lastFrameDrawCalls = totalDrawCalls;
       this.metrics.drawCalls = totalDrawCalls;
       this.backend.endFrame();
+      if (this.wasmCameraPreset && this.animationSystem?.slots?.length > 0 && !this._frontPortraitCaptured) {
+        if (this.captureFrontPortraitSnapshot?.()) {
+          this._frontPortraitCaptured = true;
+        }
+      }
       this._flushPendingPortraits();
       return;
     }

@@ -80,7 +80,8 @@ export const wasmVfsMethods = {
 
   async _fetchRangeBytes(url, start, end) {
     const res = await fetch(url, {
-      headers: { Range: `bytes=${start}-${end}` }
+      headers: { Range: `bytes=${start}-${end}` },
+      cache: 'no-store'
     });
     if (res.status !== 206 && res.status !== 200) {
       throw new Error(`Range HTTP ${res.status} for ${url}`);

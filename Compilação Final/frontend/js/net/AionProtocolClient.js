@@ -53,6 +53,8 @@ export class AionProtocolClient {
     this.onCharacterDeleted = options.onCharacterDeleted || (() => {});
     this.onPlayerSpawn = options.onPlayerSpawn || (() => {});
     this.onPlayerStats = options.onPlayerStats || (() => {});
+    this.onTargetChanged = options.onTargetChanged || (() => {});
+    this.onServerPositionCorrection = options.onServerPositionCorrection || (() => {});
     this._hasWorldEntitiesListener = typeof options.onWorldEntities === 'function';
     this.onWorldEntities = options.onWorldEntities || (() => {});
     this.onWorldSnapshot = typeof options.onWorldSnapshot === 'function' ? options.onWorldSnapshot : null;

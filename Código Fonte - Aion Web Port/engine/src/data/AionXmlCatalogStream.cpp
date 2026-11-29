@@ -38,6 +38,23 @@ static void ExtractNpcFromNodeTree(const BinXmlNode& node, uint32_t& indexed) {
   if (EqualsAsciiLower(node.tag, "npc_client")) {
     CompactNpcEntry npc;
     for (const auto& ch : node.children) {
+      if (EqualsAsciiLower(ch.tag, "appearance")) {
+        for (const auto& ap : ch.children) {
+          if (ap.text.empty()) continue;
+          if (EqualsAsciiLower(ap.tag, "pc_type")) npc.pcType = ap.text;
+          else if (EqualsAsciiLower(ap.tag, "face_type")) npc.faceType = static_cast<uint16_t>(std::strtoul(ap.text.c_str(), nullptr, 10));
+          else if (EqualsAsciiLower(ap.tag, "hair_type")) npc.hairType = static_cast<uint16_t>(std::strtoul(ap.text.c_str(), nullptr, 10));
+          else if (EqualsAsciiLower(ap.tag, "face_color")) npc.faceColor = ap.text;
+          else if (EqualsAsciiLower(ap.tag, "hair_color")) npc.hairColor = ap.text;
+        }
+        continue;
+      }
+      if (EqualsAsciiLower(ch.tag, "visible_equipments")) {
+        for (const auto& eq : ch.children) {
+          if (!eq.tag.empty() && !eq.text.empty()) npc.equipNames.emplace_back(AsciiLower(eq.tag), eq.text);
+        }
+        continue;
+      }
       if (ch.text.empty()) continue;
       if (EqualsAsciiLower(ch.tag, "id")) npc.id = static_cast<uint32_t>(std::strtoul(ch.text.c_str(), nullptr, 10));
       else if (EqualsAsciiLower(ch.tag, "name")) npc.name = ch.text;
@@ -129,8 +146,51 @@ static bool StreamIndexBinXmlCatalog(const uint8_t* data, size_t len, bool isIte
       if (fFlags & 0x04) {
         uint32_t cc = 0;
         if (!ReadVarint(data, len, cur, cc)) return false;
-        for (uint32_t c = 0; c < cc; ++c) {
-          if (!SkipBinXmlSubtree(data, len, cur, 3)) return false;
+        const std::string subParent = (wantedEntry && !isItems) ? ReadUtf16StringFromTable(tbl, strBytes, fTagIdx) : std::string();
+        const bool wantAppearance = !subParent.empty() && EqualsAsciiLower(subParent, "appearance");
+        const bool wantEquips = !subParent.empty() && EqualsAsciiLower(subParent, "visible_equipments");
+        if (wantAppearance || wantEquips) {
+          for (uint32_t c = 0; c < cc && cur < len; ++c) {
+            uint32_t cTagIdx = 0;
+            if (!ReadVarint(data, len, cur, cTagIdx) || cur >= len) return false;
+            const uint8_t cFlags = data[cur++];
+            std::string cVal;
+            if (cFlags & 0x01) {
+              uint32_t cTxtIdx = 0;
+              if (!ReadVarint(data, len, cur, cTxtIdx)) return false;
+              cVal = ReadUtf16StringFromTable(tbl, strBytes, cTxtIdx);
+            }
+            if (cFlags & 0x02) {
+              uint32_t cac = 0;
+              if (!ReadVarint(data, len, cur, cac) || cac > 4096) return false;
+              for (uint32_t a = 0; a < cac; ++a) {
+                uint32_t k = 0, v = 0;
+                if (!ReadVarint(data, len, cur, k) || !ReadVarint(data, len, cur, v)) return false;
+              }
+            }
+            if (cFlags & 0x04) {
+              uint32_t gcc = 0;
+              if (!ReadVarint(data, len, cur, gcc)) return false;
+              for (uint32_t g = 0; g < gcc; ++g) {
+                if (!SkipBinXmlSubtree(data, len, cur, 4)) return false;
+              }
+            }
+            if (cVal.empty()) continue;
+            const std::string cTag = ReadUtf16StringFromTable(tbl, strBytes, cTagIdx);
+            if (wantAppearance) {
+              if (EqualsAsciiLower(cTag, "pc_type")) npc.pcType = std::move(cVal);
+              else if (EqualsAsciiLower(cTag, "face_type")) npc.faceType = static_cast<uint16_t>(std::strtoul(cVal.c_str(), nullptr, 10));
+              else if (EqualsAsciiLower(cTag, "hair_type")) npc.hairType = static_cast<uint16_t>(std::strtoul(cVal.c_str(), nullptr, 10));
+              else if (EqualsAsciiLower(cTag, "face_color")) npc.faceColor = std::move(cVal);
+              else if (EqualsAsciiLower(cTag, "hair_color")) npc.hairColor = std::move(cVal);
+            } else {
+              npc.equipNames.emplace_back(AsciiLower(cTag), std::move(cVal));
+            }
+          }
+        } else {
+          for (uint32_t c = 0; c < cc; ++c) {
+            if (!SkipBinXmlSubtree(data, len, cur, 3)) return false;
+          }
         }
       }
       if (!wantedEntry || val.empty()) continue;
@@ -427,6 +487,23 @@ const char* XmlLookupNpcJson(uint32_t npcId) {
   out += ",\"cursorType\":"; AppendJsonEscaped(out, e.cursorType);
   out += ",\"scale\":" + std::to_string(e.scale);
   out += ",\"titleDesc\":" + std::to_string(e.titleDesc);
+  if (!e.pcType.empty()) {
+    out += ",\"pcType\":"; AppendJsonEscaped(out, e.pcType);
+    out += ",\"faceType\":" + std::to_string(e.faceType);
+    out += ",\"hairType\":" + std::to_string(e.hairType);
+    if (!e.faceColor.empty()) { out += ",\"faceColor\":"; AppendJsonEscaped(out, e.faceColor); }
+    if (!e.hairColor.empty()) { out += ",\"hairColor\":"; AppendJsonEscaped(out, e.hairColor); }
+  }
+  if (!e.equipNames.empty()) {
+    out += ",\"equipments\":{";
+    for (size_t i = 0; i < e.equipNames.size(); ++i) {
+      if (i > 0) out.push_back(',');
+      AppendJsonEscaped(out, e.equipNames[i].first);
+      out.push_back(':');
+      AppendJsonEscaped(out, e.equipNames[i].second);
+    }
+    out.push_back('}');
+  }
   out.push_back('}');
   g_catalogJsonTmp = std::move(out);
   return g_catalogJsonTmp.c_str();

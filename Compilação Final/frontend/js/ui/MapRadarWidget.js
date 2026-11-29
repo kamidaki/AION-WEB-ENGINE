@@ -102,12 +102,66 @@ export class MapRadarWidget {
       if (!target) continue;
       try {
         await this.wasm.ensureAllEntryLayersAvailable?.(target);
-        const tex = await this.wasm.loadDdsFromPakAsync(target);
+        const tex = await this.wasm.loadDdsFromPakAsync(target, { wantRgbaFallback: true });
         const canvas = this._rgbaToCanvas(tex);
         if (canvas) return { canvas, path: target };
       } catch {}
     }
     return { canvas: null, path: '' };
+  }
+
+  async _buildNewmapTiledCanvas(lvl) {
+    if (!lvl || !this.wasm || typeof this.wasm.loadDdsFromPakAsync !== 'function' || typeof document === 'undefined') {
+      return { canvas: null, path: '' };
+    }
+    const probePaths = [`textures/ui/newmap/${lvl}/${lvl}_000.dds`, `textures/ui/newmap/${lvl}/${lvl}_004.dds`];
+    try {
+      await this.wasm.locateAndMountMissingPaks?.(probePaths);
+    } catch {}
+    const ddsEntries = typeof this.wasm.listEntries === 'function' ? (this.wasm.listEntries('.dds') || []) : [];
+    const prefix = `textures/ui/newmap/${lvl}/${lvl}_`;
+    const numbered = [];
+    for (const e of ddsEntries) {
+      const low = String(e || '').replace(/\\/g, '/').toLowerCase();
+      if (!low.startsWith(prefix)) continue;
+      const m = new RegExp(`^textures/ui/newmap/${lvl}/${lvl}_(\\d{3})\\.dds$`).exec(low);
+      if (m) numbered.push({ idx: Number(m[1]), entry: e });
+    }
+    if (numbered.length === 0) return { canvas: null, path: '' };
+    numbered.sort((a, b) => a.idx - b.idx);
+    const maxIdx = numbered[numbered.length - 1].idx;
+    const gridN = maxIdx >= 9 ? 4 : (maxIdx >= 4 ? 3 : (maxIdx >= 1 ? 2 : 1));
+    const totalTiles = gridN * gridN;
+    const tileMap = new Map(numbered.filter((t) => t.idx < totalTiles).map((t) => [t.idx, t.entry]));
+    if (tileMap.size === 0) return { canvas: null, path: '' };
+
+    const outSize = gridN >= 3 ? 1024 : 512;
+    const tileStep = outSize / gridN;
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outSize;
+    outCanvas.height = outSize;
+    const ctx = outCanvas.getContext?.('2d');
+    if (!ctx) return { canvas: null, path: '' };
+    ctx.fillStyle = '#0c1622';
+    ctx.fillRect(0, 0, outSize, outSize);
+
+    let drawn = 0;
+    // Authentic Aion Classic newmap tiles are column-major: col = floor(idx / N), row = idx % N
+    const pairs = [...tileMap.entries()];
+    await Promise.all(pairs.map(async ([idx, entry]) => {
+      try {
+        await this.wasm.ensureAllEntryLayersAvailable?.(entry);
+        const tex = await this.wasm.loadDdsFromPakAsync(entry, { wantRgbaFallback: true });
+        const tileCv = this._rgbaToCanvas(tex);
+        if (!tileCv || tileCv._isVirtual) return;
+        const col = Math.floor(idx / gridN);
+        const row = idx % gridN;
+        ctx.drawImage(tileCv, col * tileStep, row * tileStep, tileStep + 0.5, tileStep + 0.5);
+        drawn++;
+      } catch {}
+    }));
+    if (drawn === 0) return { canvas: null, path: '' };
+    return { canvas: outCanvas, path: `textures/ui/newmap/${lvl}/${lvl}_000..${String(totalTiles - 1).padStart(3, '0')}.dds` };
   }
 
   async ensureContinentMapLoadedAsync(regionKey = 'light') {
@@ -153,22 +207,23 @@ export class MapRadarWidget {
       const candidates = [];
       if (lvl) {
         candidates.push(
-          `textures/ui/newmap/${lvl}/${lvl}_a.dds`,
-          `textures/ui/newmap/${lvl}/${lvl}_004.dds`,
           `textures/ui/zonemap/${upperLvl}_map.dds`,
           `textures/ui/zonemap/${lvl}_map.dds`,
           `textures/ui/zonemap/${lvl}.dds`,
-          `levels/${lvl}/${lvl}_map.dds`
+          `levels/${lvl}/${lvl}_map.dds`,
+          `textures/ui/newmap/${lvl}/${lvl}_004.dds`,
+          `textures/ui/newmap/${lvl}/${lvl}_a.dds`
         );
       }
       candidates.push('textures/ui/worldmap_globe.dds');
 
-      const [{ canvas, path }, maskRes] = await Promise.all([
-        this._findAndLoadDdsCanvas(candidates),
+      const [tiledRes, maskRes] = await Promise.all([
+        lvl ? this._buildNewmapTiledCanvas(lvl) : Promise.resolve({ canvas: null, path: '' }),
         this._maskCanvas
           ? Promise.resolve({ canvas: this._maskCanvas })
           : this._findAndLoadDdsCanvas(['textures/ui/v3_radar_mask.dds'])
       ]);
+      const { canvas, path } = tiledRes?.canvas ? tiledRes : await this._findAndLoadDdsCanvas(candidates);
       if (maskRes?.canvas && !this._maskCanvas) {
         this._maskCanvas = maskRes.canvas;
       }
@@ -192,6 +247,7 @@ export class MapRadarWidget {
   attachToRadarContainer(radarWrapEl, radarWidgetEl = null) {
     if (typeof document === 'undefined' || (!radarWrapEl && !radarWidgetEl)) return null;
     const host = radarWidgetEl || radarWrapEl;
+    this._hasXmlFrame = Boolean(radarWidgetEl && radarWrapEl && radarWidgetEl !== radarWrapEl);
     if (this.radarCanvas && this.radarCanvas.parentNode === host) return this.radarCanvas;
 
     const canvas = document.createElement('canvas');
@@ -327,9 +383,22 @@ export class MapRadarWidget {
         }
 
         const rad = ((Number(playerYawDeg) || 0) * Math.PI) / 180;
+        // Authentic CryEngine radar camera vision cone (Aion0020 parity)
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(rad);
+        if (typeof ctx.createRadialGradient === 'function') {
+          const coneGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 0.92);
+          coneGrad.addColorStop(0, 'rgba(218, 232, 248, 0.28)');
+          coneGrad.addColorStop(1, 'rgba(218, 232, 248, 0.0)');
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, r * 0.92, -Math.PI * 0.5 - 0.48, -Math.PI * 0.5 + 0.48);
+          ctx.closePath();
+          ctx.fillStyle = coneGrad;
+          ctx.fill();
+        }
+
         ctx.beginPath();
         ctx.moveTo(0, -6);
         ctx.lineTo(4.5, 5);
@@ -351,10 +420,12 @@ export class MapRadarWidget {
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.fillStyle = '#f5da88';
-        ctx.font = 'bold 9px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('N', cx, 11);
+        if (!this._hasXmlFrame) {
+          ctx.fillStyle = '#f5da88';
+          ctx.font = 'bold 9px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('N', cx, 11);
+        }
       }
     }
 

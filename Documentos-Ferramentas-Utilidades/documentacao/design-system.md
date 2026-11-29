@@ -4,7 +4,7 @@ Versão em inglês: [English version](./design-system.en.md)
 
 ---
 
-## 1. Identidade Visual Unificada (Release 1.2.8)
+## 1. Identidade Visual Unificada (Release 1.2.9)
 
 Todos os pontos de contato do projeto compartilham a identidade visual original (**Lost Academy Group** — **AION WEB ENGINE**):
 
@@ -15,7 +15,7 @@ Todos os pontos de contato do projeto compartilham a identidade visual original 
   - `CompanyName`: `Lost Academy Group`
   - `ProductName`: `AION WEB ENGINE`
   - `FileDescription`: `AION WEB ENGINE — Desktop Control Center & Runtime Server`
-  - `ProductVersion` / `FileVersion`: `1.2.8.0`
+  - `ProductVersion` / `FileVersion`: `1.2.9.0`
 
 ---
 
@@ -38,4 +38,4 @@ Todos os pontos de contato do projeto compartilham a identidade visual original 
 2. **Textos Visíveis em Português do Brasil (`PT-BR`)** no Launcher Desktop e no Painel `/admin`.
 3. **Telemetria Real Sem Mascaramento:** Métricas de CPU/RAM do painel refletem exclusivamente os processos reais (`Aion Web Engine.exe` + `node.exe`) sem clamps artificiais.
 4. **Fidelidade Autêntica PAK In-World:** Todas as telas, HUD e janelas do jogo são renderizadas a partir dos ativos `.pak` (`UI_*.xml` + texturas `.dds`) via `CryUiRenderer.js` e `CryPakDialogChrome.js` (`js/ui/{assets,pak,screens,hud,dialogs}/`), sem janelas genéricas HTML descaracterizadas.
-5. **CSS Modular por Camada:** [`frontend/css/style.css`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/css/style.css) compõe `8` módulos temáticos em `frontend/css/modules/` (`base`, `cursors`, `shell-controls`, `mobile-controls`, `overlays`, `cry-lobby-ui`, `cry-hud`, `cry-pak-dialogs`), enquanto [`frontend/admin/admin.css`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/admin/admin.css) compõe `3` módulos em `frontend/admin/styles/` (`base`, `dashboard`, `responsive`).
+5. **CSS Modular por Camada:** [`frontend/css/style.css`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/css/style.css) compõe `9` módulos temáticos em `frontend/css/modules/` (`base`, `cursors`, `shell-controls`, `mobile-controls`, `overlays`, `cry-lobby-ui`, `cry-char-create`, `cry-hud`, `cry-pak-dialogs`), enquanto [`frontend/admin/admin.css`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/admin/admin.css) compõe `3` módulos em `frontend/admin/styles/` (`base`, `dashboard`, `responsive`).

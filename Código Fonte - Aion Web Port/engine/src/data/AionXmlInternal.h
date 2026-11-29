@@ -43,6 +43,12 @@ struct CompactNpcEntry {
   std::string mesh;
   std::string uiType;
   std::string cursorType;
+  std::string pcType;
+  std::string faceColor;
+  std::string hairColor;
+  uint16_t faceType = 1;
+  uint16_t hairType = 1;
+  std::vector<std::pair<std::string, std::string>> equipNames;
   int32_t scale = 100;
   uint32_t titleDesc = 0;
 };

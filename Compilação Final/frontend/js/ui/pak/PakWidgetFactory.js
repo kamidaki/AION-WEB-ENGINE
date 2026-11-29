@@ -3,6 +3,7 @@
 
 import {
   parseRect,
+  parsePair,
   parseColorRgba,
   isCheckboxWidget,
   getWidgetBgSkin,
@@ -89,6 +90,22 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       registerWidget(name, el);
       if (typeof onWidgetCreated === 'function') onWidgetCreated(ch, el);
       mountNode(ch, el, tabGroup, 0, 0);
+      // Compact visible tabbuttons from tab_offset & auto-fit localized labels cleanly (matches native CUiTab)
+      const [tabOffX, tabOffY] = parsePair(ch.attrs?.tab_offset, [4, 0]);
+      let cursorX = Math.round(tabOffX * scale);
+      const tabTop = Math.round(tabOffY * scale);
+      for (const tabEl of (el.children || [])) {
+        if (tabEl.dataset?.xmlKind !== 'tabbutton') continue;
+        const txt = String(tabEl.textContent || '');
+        const fs = parseFloat(tabEl.style.fontSize) || Math.round(12 * scale);
+        const origW = parseFloat(tabEl.style.width) || Math.round(78 * scale);
+        const estW = txt ? Math.ceil(txt.length * fs * 0.60 + 20 * scale) : origW;
+        const finalW = Math.max(origW, estW);
+        tabEl.style.left = `${cursorX}px`;
+        tabEl.style.top = `${tabTop}px`;
+        tabEl.style.width = `${finalW}px`;
+        cursorX += Math.max(1, finalW - 1);
+      }
       continue;
     }
 
@@ -244,13 +261,15 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       continue;
     }
 
-    // 6. Standard Button (can have child icon/label widgets like system_menu_dialog tiles!)
+    // 6. Standard Button (can have child icon/label widgets like system_menu_dialog tiles or expand toggles!)
     if (kind === 'button') {
+      const isExpandToggle = String(ch.attrs?.preset || '').toLowerCase().includes('expand');
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'cry-ui-button cry-pak-btn';
+      btn.className = isExpandToggle ? 'cry-ui-button cry-pak-btn cry-pak-expand-btn' : 'cry-ui-button cry-pak-btn';
       if (name) btn.dataset.xmlWidget = name;
       btn.dataset.xmlKind = 'button';
+      if (isExpandToggle) btn.dataset.expanded = 'false';
       btn.style.left = `${sx}px`;
       btn.style.top = `${sy}px`;
       btn.style.width = `${sw}px`;
@@ -258,11 +277,27 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       btn.style.color = txtColor;
       btn.style.fontSize = `${fontSize}px`;
       btn.style.fontFamily = fontStack;
-      if (cleanTxt) btn.textContent = cleanTxt;
+      if (isExpandToggle) {
+        const lblSpan = document.createElement('span');
+        lblSpan.className = 'cry-pak-expand-label';
+        lblSpan.textContent = cleanTxt;
+        const iconSpan = document.createElement('span');
+        iconSpan.className = 'cry-pak-expand-arrow';
+        iconSpan.textContent = '>';
+        btn.appendChild(lblSpan);
+        btn.appendChild(iconSpan);
+        btn._setExpanded = (expanded) => {
+          btn.dataset.expanded = expanded ? 'true' : 'false';
+          btn.classList?.toggle?.('expanded', Boolean(expanded));
+          iconSpan.textContent = expanded ? 'v' : '>';
+        };
+      } else if (cleanTxt) {
+        btn.textContent = cleanTxt;
+      }
 
-      const upSk = getWidgetBgSkin(renderer, ch, 'up', '0');
-      const overSk = getWidgetBgSkin(renderer, ch, 'over', '0') || upSk;
-      const downSk = getWidgetBgSkin(renderer, ch, 'down', '0') || overSk;
+      const upSk = isExpandToggle ? null : getWidgetBgSkin(renderer, ch, 'up', '0');
+      const overSk = isExpandToggle ? null : (getWidgetBgSkin(renderer, ch, 'over', '0') || upSk);
+      const downSk = isExpandToggle ? null : (getWidgetBgSkin(renderer, ch, 'down', '0') || overSk);
       const upUrl = upSk ? renderer.renderSkinDataUrl(upSk, fw, fh) : null;
       const overUrl = overSk ? renderer.renderSkinDataUrl(overSk, fw, fh) : upUrl;
       const downUrl = downSk ? renderer.renderSkinDataUrl(downSk, fw, fh) : overUrl;
@@ -290,7 +325,12 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         renderer?._playUiClickSound?.();
-        if (typeof onButtonClick === 'function') onButtonClick({ name, kind, action: ch.attrs?.action || '', rawNode: ch }, btn, e);
+        if (isExpandToggle && typeof btn._setExpanded === 'function') {
+          btn._setExpanded(btn.dataset.expanded !== 'true');
+        }
+        if (typeof onButtonClick === 'function') {
+          onButtonClick({ name, kind, checked: isExpandToggle ? btn.dataset.expanded === 'true' : undefined, action: ch.attrs?.action || '', rawNode: ch }, btn, e);
+        }
       });
       parentEl.appendChild(btn);
       registerWidget(name, btn);
@@ -468,6 +508,7 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
     div.className = `cry-pak-widget cry-pak-kind-${kind}${isScrollKind ? ' cry-pak-scrollable' : ''}`;
     if (name) div.dataset.xmlWidget = name;
     div.dataset.xmlKind = kind;
+    div.dataset.xmlHeight = String(sh);
     div.style.left = `${sx}px`;
     div.style.top = `${sy}px`;
     div.style.width = `${sw}px`;
@@ -476,6 +517,7 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
     applySkinnedSurface(renderer, div, sk, fw, fh);
 
     if (cleanTxt && (kind === 'static' || kind === 'staticex' || kind === 'image')) {
+      const isMulti = flags.includes('wordwrap') || flags.includes('multiline');
       const lbl = document.createElement('div');
       lbl.className = 'cry-ui-widget-text';
       lbl.textContent = cleanTxt;
@@ -483,9 +525,16 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       lbl.style.fontSize = `${fontSize}px`;
       lbl.style.fontFamily = fontStack;
       lbl.style.justifyContent = halign === 'right' ? 'flex-end' : halign === 'left' ? 'flex-start' : 'center';
-      if (flags.includes('wordwrap') || flags.includes('multiline')) {
+      if (isMulti) {
         lbl.style.whiteSpace = 'normal';
         lbl.style.alignItems = 'flex-start';
+      } else {
+        lbl.style.whiteSpace = 'nowrap';
+        lbl.style.padding = '0 2px';
+        if (!sk) {
+          div.style.overflow = 'visible';
+          lbl.style.overflow = 'visible';
+        }
       }
       div.appendChild(lbl);
     }
@@ -495,6 +544,19 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
     if (typeof onWidgetCreated === 'function') onWidgetCreated(ch, div);
     if ((ch.children || []).some((gc) => gc.tag === 'Widget')) {
       mountNode(ch, div, tabGroup, 0, 0);
+    }
+    if (String(ch.attrs?.rearrange || '').toLowerCase() === 'true') {
+      const gapPx = Math.round((Number(ch.attrs?.space) || 0) * scale);
+      div._rearrangeChildren = () => {
+        let curY = 0;
+        for (const childEl of (div.children || [])) {
+          if (childEl.style?.display === 'none') continue;
+          childEl.style.top = `${curY}px`;
+          const childH = Number(childEl.dataset?.xmlHeight) || parseFloat(childEl.style?.height) || 0;
+          curY += childH + gapPx;
+        }
+      };
+      div._rearrangeChildren();
     }
   }
   };

@@ -48,6 +48,9 @@ export const npcTradeDialogMethods = {
       btn.className = 'cry-pak-action-btn cry-ui-chain-btn';
       btn.textContent = act.label;
       btn.addEventListener('click', () => {
+        if (/armaz|warehouse|deposito|legion.*bank/i.test(act.label || '') || act.actionId === 26 || act.actionId === 27 || act.actionId === 56) {
+          this._warehouseOpenRequested = true;
+        }
         this.protocol?.sendDialogSelect?.(
           vm.targetObjectId,
           act.actionId,
@@ -250,6 +253,12 @@ export const npcTradeDialogMethods = {
   // ---------- 8. Warehouse (ui/game/warehouse_dialog.xml) ----------
   handleWarehouseUpdate(whEv) {
     if (!whEv) return null;
+    const isAlreadyOpen = Boolean(this._gameplayWindows?.has?.('cry-ui-warehouse-window'));
+    // GameServer sends SM_WAREHOUSE_INFO silently during initial login sync; only open the UI on explicit request or refresh.
+    if (!isAlreadyOpen && !whEv.explicitOpen && !this._warehouseOpenRequested) {
+      return null;
+    }
+    this._warehouseOpenRequested = false;
     const whType = Number(whEv.warehouseType || 0);
     const rec = this._createPakDialogWindow(
       'cry-ui-warehouse-window',

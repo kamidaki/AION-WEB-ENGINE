@@ -225,6 +225,45 @@ export const sceneInputMethods = {
       }
     });
 
+    const isOverCustomizerPanel = (e) => {
+      const el = e?.target;
+      if (!el || el === this.canvas) return false;
+      if (typeof el.closest === 'function') {
+        return Boolean(el.closest('#settings-modal, #diagnostic-modal, #blocker-modal, #cry-ui-custom_menu, #cry-ui-preset, #cry-ui-voice_preset, #corner-controls-bar, button, input, select, textarea, .cry-hsv-picker, .cry-body-preset-grid, .cry-ui-preset-thumb, .cry-ui-msgbox'));
+      }
+      return false;
+    };
+
+    window.addEventListener('mousedown', (e) => {
+      if (!this._customCameraPair || e.button !== 0) return;
+      if (isOverCustomizerPanel(e)) return;
+      this._customSpinning = true;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+    });
+
+    window.addEventListener('wheel', (e) => {
+      if (this._customCameraPair) {
+        if (isOverCustomizerPanel(e)) return;
+        e.preventDefault();
+        const step = e.deltaY < 0 ? 0.25 : -0.25;
+        this.applyCustomZoom?.((this._customCameraPair.zoomT || 0) + step, 0.22);
+        return;
+      }
+      if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
+      const el = e?.target;
+      if (el && el !== this.canvas && typeof el.closest === 'function') {
+        if (el.closest('#settings-modal, #diagnostic-modal, #blocker-modal, .cry-pak-dialog, .cry-ui-chat-host, .cry-ui-chat-log, .cry-ui-msgbox, .cry-ui-dialog-layer, .cry-ui-create-layer, textarea, select')) {
+          return;
+        }
+      }
+      e.preventDefault();
+      this.wasmClient?.feedMouseWheel?.(e.deltaY);
+      const stepDist = Math.sign(e.deltaY) * Math.min(2.4, Math.max(0.6, Math.abs(e.deltaY) * 0.012));
+      this.distance = Math.max(2.5, Math.min(45.0, (Number(this.distance) || 7.5) + stepDist));
+      this._recordInputLatency(e);
+    }, { passive: false });
+
     // Immediate, unthrottled MouseDown handler
     this.canvas.addEventListener('mousedown', (e) => {
       if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
@@ -253,6 +292,13 @@ export const sceneInputMethods = {
 
     // Immediate, ZERO-THROTTLE MouseMove handler with zero-reflow rect cache & frame-coalesced hover pick
     window.addEventListener('mousemove', (e) => {
+      if (this._customSpinning) {
+        const dx = e.clientX - (this.lastMouseX || e.clientX);
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+        this.charRotY = (this.charRotY || 0) + dx * 0.014;
+        return;
+      }
       if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
 
       const rect = this._getCachedCanvasRect();
@@ -302,6 +348,10 @@ export const sceneInputMethods = {
 
     // Immediate MouseUp & 3D World Ground Click-to-Move handler (Requirement 2)
     window.addEventListener('mouseup', (e) => {
+      if (this._customSpinning) {
+        this._customSpinning = false;
+        return;
+      }
       if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
 
       const wasDragging = this.isDragging;
@@ -356,13 +406,6 @@ export const sceneInputMethods = {
         this.onWorldEntityInteract(hit);
       }
     });
-
-    this.canvas.addEventListener('wheel', (e) => {
-      if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
-      e.preventDefault();
-      this.distance = Math.max(3.0, Math.min(80.0, this.distance + e.deltaY * 0.025));
-      this._recordInputLatency(e);
-    }, { passive: false });
 
     const isGameKeyboardTarget = () => {
       if (!this.hasInputFocus()) return false;
@@ -620,12 +663,6 @@ export const sceneInputMethods = {
         this.pickWasmWorldAtClientXY(e.clientX, e.clientY);
       }
     }, sigOpt);
-    this.canvas.addEventListener('wheel', (e) => {
-      if (this.engineMode !== 'WASM_CRYENGINE' || this._isWasmCameraLocked()) return;
-      e.preventDefault();
-      this.wasmClient?.feedMouseWheel?.(e.deltaY);
-      this.distance = Math.max(2.0, Math.min(90.0, this.distance + e.deltaY * 0.01));
-    }, wheelOpt);
   }
 
 };

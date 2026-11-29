@@ -615,8 +615,8 @@ int32_t PhysicsCreateLivingPlayer(float x, float y, float z, float radius, float
 
   const float r = std::max(0.2f, std::min(radius, 2.0f));
   const float h = std::max(0.9f, std::min(height, 4.0f));
-  const float hh = std::max(0.25f, (h - 2.0f * r) * 0.5f);
-  const float stepHover = 0.15f;
+  const float stepHover = 0.42f;
+  const float hh = std::max(0.20f, (h - stepHover - 2.0f * r) * 0.5f);
 
   pe_player_dimensions pdim;
   pdim.heightPivot = 0.0f;
@@ -633,10 +633,10 @@ int32_t PhysicsCreateLivingPlayer(float x, float y, float z, float radius, float
   pdyn.kAirResistance = 0.25f;
   pdyn.gravity = 18.0f;
   pdyn.mass = 80.0f;
-  pdyn.minSlideAngle = 38.0f;
-  pdyn.maxClimbAngle = 52.0f;
-  pdyn.maxJumpAngle = 55.0f;
-  pdyn.minFallAngle = 70.0f;
+  pdyn.minSlideAngle = 48.0f;
+  pdyn.maxClimbAngle = 60.0f;
+  pdyn.maxJumpAngle = 62.0f;
+  pdyn.minFallAngle = 72.0f;
   pdyn.bSwimming = 0;
   pdyn.bActive = 1;
   g_livingEnt->SetParams(&pdyn);
@@ -746,7 +746,7 @@ bool PhysicsComputeCameraSpringArm(
   const vectorf cryPivot = ToCry(pivW);
   const vectorf cryRay = ToCry(dirW) * effDesired;
 
-  ray_hit hits[2];
+  ray_hit hits[8];
   std::memset(hits, 0, sizeof(hits));
   const int nHits = world->RayWorldIntersection(
     cryPivot,
@@ -754,7 +754,7 @@ bool PhysicsComputeCameraSpringArm(
     ent_terrain | ent_static | ent_sleeping_rigid | ent_rigid,
     rwi_stop_at_pierceable | rwi_ignore_noncolliding,
     hits,
-    2,
+    8,
     g_livingEnt,
     nullptr
   );
@@ -762,10 +762,23 @@ bool PhysicsComputeCameraSpringArm(
   float bestHitDist = 1e12f;
   int bestIdx = -1;
   for (int i = 0; i < nHits; ++i) {
-    if (hits[i].pCollider && hits[i].dist >= 0.0f && hits[i].dist < bestHitDist) {
-      bestHitDist = hits[i].dist;
-      bestIdx = i;
+    if (!hits[i].pCollider || hits[i].dist < 0.0f || hits[i].dist >= bestHitDist) continue;
+    // Camera rays pass through walk-only invisible barriers (nowalk_obstacle without nocamera)
+    // and dynamic character/NPC proxy boxes (id == 100 or id >= 2000).
+    if (!hits[i].bTerrain && hits[i].pCollider != g_terrainEnt) {
+      auto it = g_entLookup.find(hits[i].pCollider);
+      if (it != g_entLookup.end()) {
+        const auto& entRec = g_entities[it->second];
+        if (entRec.id == 100 || entRec.id >= 2000) continue;
+        std::string low = entRec.label;
+        for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (low.find("nowalk_obstacle") != std::string::npos && low.find("nocamera") == std::string::npos) {
+          continue;
+        }
+      }
     }
+    bestHitDist = hits[i].dist;
+    bestIdx = i;
   }
 
   float targetDist = effDesired;

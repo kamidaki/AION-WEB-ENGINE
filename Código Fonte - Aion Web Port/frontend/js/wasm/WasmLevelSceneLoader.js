@@ -112,31 +112,45 @@ export const wasmLevelSceneMethods = {
       (isLoginScene ? (cameraSources.find((c) => /^camera_login_07$/i.test(c.Name || '')) || cameraSources.find((c) => /^camera_login/i.test(c.Name || '')) || cameraSources[0]) : null) ||
       null;
 
-    let cameraPreset = null;
-    if (activeCamRaw && activeCamRaw.Pos) {
-      const p = activeCamRaw.Pos.split(',').map(Number);
-      const a = (activeCamRaw.Angles || '0,0,90').split(',').map(Number);
-      if (p.length >= 3 && p.every(Number.isFinite)) {
-        const pitchRad = (Number(a[0]) || 0) * (Math.PI / 180.0);
-        const yawRad = (Number(a[2]) || 0) * (Math.PI / 180.0);
-        // CryEngine CameraSource looks along -Y_cry at Angles=(0,0,0), turning +X at Yaw=+90
-        const fxCry = Math.sin(yawRad) * Math.cos(pitchRad);
-        const fyCry = -Math.cos(yawRad) * Math.cos(pitchRad);
-        const fzCry = -Math.sin(pitchRad);
-        const fovRad = Number(activeCamRaw.FOV);
-        cameraPreset = {
-          name: activeCamRaw.Name || 'Camera_Login_07',
-          pos: [p[0], p[2], -p[1]],
-          dir: [fxCry, fzCry, -fyCry],
-          fovRad: Number.isFinite(fovRad) && fovRad > 0.2 ? fovRad : 1.5708,
-          fovIsHorizontal: true,
-          near: 0.5,
-          far: Math.max(4000, Number(activeTimeEnv.view_dist) * 2.5 || 5000),
-          allowOrbit: !isLoginScene,
-          disableHoverParallax: isLoginScene
-        };
+    const buildCameraPreset = (rawCam) => {
+      if (!rawCam || !rawCam.Pos) return null;
+      const p = rawCam.Pos.split(',').map(Number);
+      const a = (rawCam.Angles || '0,0,90').split(',').map(Number);
+      if (p.length < 3 || !p.every(Number.isFinite)) return null;
+      const pitchRad = (Number(a[0]) || 0) * (Math.PI / 180.0);
+      const yawRad = (Number(a[2]) || 0) * (Math.PI / 180.0);
+      // CryEngine CameraSource looks along -Y_cry at Angles=(0,0,0), turning +X at Yaw=+90
+      const fxCry = Math.sin(yawRad) * Math.cos(pitchRad);
+      const fyCry = -Math.cos(yawRad) * Math.cos(pitchRad);
+      const fzCry = -Math.sin(pitchRad);
+      const rawFov = Number(rawCam.FOV);
+      const isRaceCamera = /^camera_race/i.test(rawCam.Name || '');
+      // CryEngine Camera_Race_* 80-deg FOV frames the winged heroes & curved backdrop slightly tighter in 16:9
+      const effFovRad = Number.isFinite(rawFov) && rawFov > 0.2
+        ? (isRaceCamera ? (2.0 * Math.atan(Math.tan(rawFov * 0.5) * 0.78)) : rawFov)
+        : 1.5708;
+      return {
+        name: rawCam.Name || 'Camera_Login_07',
+        pos: [p[0], p[2], -p[1]],
+        dir: [fxCry, fzCry, -fyCry],
+        fovRad: effFovRad,
+        fovIsHorizontal: true,
+        near: 0.35,
+        far: Math.max(4000, Number(activeTimeEnv.view_dist) * 2.5 || 5000),
+        allowOrbit: !isLoginScene,
+        disableHoverParallax: isLoginScene
+      };
+    };
+
+    const camerasByName = {};
+    if (isLoginScene) {
+      for (const cs of cameraSources) {
+        if (!cs?.Name) continue;
+        const built = buildCameraPreset(cs);
+        if (built) camerasByName[cs.Name.toLowerCase()] = built;
       }
     }
+    const cameraPreset = buildCameraPreset(activeCamRaw);
 
     const parseRgb255 = (str, fallback) => {
       if (!str) return fallback;
@@ -147,13 +161,56 @@ export const wasmLevelSceneMethods = {
     const sunAttrs = sunMatch ? this._parseXmlAttrMap(sunMatch[1]) : {};
     const sunVecRaw = (sunAttrs.SunVector || '0.64,0.71,0.29').split(',').map(Number);
     const fogEnd = Math.max(100, Number(activeTimeEnv.fog_end) || 1200);
-    const environmentLighting = {
-      sunDir: sunVecRaw.length >= 3 ? [sunVecRaw[0], Math.abs(sunVecRaw[2]) || 0.35, -sunVecRaw[1]] : [0.58, 0.45, -0.68],
-      sunColor: parseRgb255(activeTimeEnv.env_color, [0.95, 0.85, 0.72]),
-      ambientColor: [0.42, 0.46, 0.54],
-      fogColor: parseRgb255(activeTimeEnv.fog_color, [0.85, 0.80, 0.72]),
-      fogDensity: Number((0.45 / fogEnd).toFixed(6))
-    };
+    const isRaceTimeEnv = isLoginScene && /^race_new$/i.test(activeTimeEnv.name || '');
+    const isClassStageCam = isLoginScene && /^camera_(?:light|dark)_/i.test(cameraPreset?.name || '');
+    const isCustomStageCam = isLoginScene && /^camera_custom/i.test(cameraPreset?.name || '');
+    let environmentLighting;
+    if (isRaceTimeEnv) {
+      environmentLighting = {
+        // Front-lit key light facing the +X_web winged showcase heroes (Aion0011..0013 parity)
+        sunDir: [-0.74, 0.48, -0.47],
+        sunColor: [1.14, 1.06, 1.00],
+        ambientColor: [0.56, 0.52, 0.55],
+        fogColor: parseRgb255(activeTimeEnv.fog_color, [0.25, 0.20, 0.20]),
+        fogDensity: Number((0.18 / fogEnd).toFixed(6))
+      };
+    } else if (isCustomStageCam && cameraPreset?.dir) {
+      // Dark gothic customizer studio lighting: crisp overhead + front key on character & lotus dais (Aion0017..0019)
+      const cd = cameraPreset.dir;
+      const sx = -cd[0] * 0.62 + cd[2] * 0.28;
+      const sy = 0.72;
+      const sz = -cd[2] * 0.62 - cd[0] * 0.28;
+      const sLen = Math.hypot(sx, sy, sz) || 1.0;
+      environmentLighting = {
+        sunDir: [sx / sLen, sy / sLen, sz / sLen],
+        sunColor: [1.08, 1.10, 1.18],
+        ambientColor: [0.26, 0.30, 0.40],
+        fogColor: [0.02, 0.03, 0.06],
+        fogDensity: 0.016
+      };
+    } else if (isClassStageCam && cameraPreset?.dir) {
+      // Nocturnal blue temple lighting matching CH_CL_Select_LF (fog 15,26,66; env 193,242,253; Aion0014..0016)
+      const cd = cameraPreset.dir;
+      const sx = -cd[0] * 0.70 + cd[2] * 0.36;
+      const sy = 0.56;
+      const sz = -cd[2] * 0.70 - cd[0] * 0.36;
+      const sLen = Math.hypot(sx, sy, sz) || 1.0;
+      environmentLighting = {
+        sunDir: [sx / sLen, sy / sLen, sz / sLen],
+        sunColor: [0.80, 0.90, 1.08],
+        ambientColor: [0.18, 0.25, 0.44],
+        fogColor: parseRgb255(activeTimeEnv.fog_color, [0.059, 0.102, 0.259]),
+        fogDensity: 0.024
+      };
+    } else {
+      environmentLighting = {
+        sunDir: sunVecRaw.length >= 3 ? [sunVecRaw[0], Math.abs(sunVecRaw[2]) || 0.35, -sunVecRaw[1]] : [0.58, 0.45, -0.68],
+        sunColor: parseRgb255(activeTimeEnv.env_color, [0.95, 0.85, 0.72]),
+        ambientColor: [0.42, 0.46, 0.54],
+        fogColor: parseRgb255(activeTimeEnv.fog_color, [0.85, 0.80, 0.72]),
+        fogDensity: Number((0.45 / fogEnd).toFixed(6))
+      };
+    }
 
     // 2. Dynamically mount & load SkyBox + SkyDome referenced by TimeEnvOption
     const skyboxFaces = [];
@@ -181,7 +238,12 @@ export const wasmLevelSceneMethods = {
           f34 ? this.loadDdsFromPakAsync(f34) : null,
           f5 ? this.loadDdsFromPakAsync(f5) : null
         ]);
-        skyboxFaces.push(...this._buildCrySkyboxFaces(t12, t34, t5));
+        const builtFaces = this._buildCrySkyboxFaces(t12, t34, t5);
+        if (isClassStageCam) {
+          // CH_CL_Select_LF fogs the distant skybox (view_dist=50, fog_end=100) into deep midnight navy blue
+          for (const bf of builtFaces) bf.ignoreFog = 0.0;
+        }
+        skyboxFaces.push(...builtFaces);
       }
     }
 
@@ -222,9 +284,22 @@ export const wasmLevelSceneMethods = {
       const focusPos = Array.isArray(options?.focusPos) && options.focusPos.length >= 3
         ? options.focusPos
         : (cameraPreset?.pos || [0, 0, 0]);
-      const isSelectCam = isLoginScene && /^camera_select/i.test(cameraPreset?.name || '');
+      const camNameStr = cameraPreset?.name || '';
+      const isSelectCam = isLoginScene && /^camera_select/i.test(camNameStr);
+      const isRaceCam = isLoginScene && /^camera_race/i.test(camNameStr);
+      const isClassCam = isLoginScene && /^camera_(?:light|dark)_/i.test(camNameStr);
+      const isCustomCam = isLoginScene && /^camera_custom/i.test(camNameStr);
       const hasV5SelectRoom = isSelectCam && brushScene.geoms.some((g) => /login_c50_select/i.test(g || ''));
-      const maxBrushDist = isSelectCam ? 16.0 : (isLoginScene ? 750.0 : 300.0);
+      const maxBrushDist = isSelectCam
+        ? 16.0
+        : isCustomCam
+          ? 14.0
+          : isRaceCam
+            ? 80.0
+            : isClassCam
+              ? 110.0
+              : (isLoginScene ? 750.0 : 300.0);
+      const brushLimit = isClassCam ? 140 : (isLoginScene ? 48 : 160);
       const nearby = [];
       for (let i = 0; i < brushScene.instances.length; i++) {
         const inst = brushScene.instances[i];
@@ -238,11 +313,13 @@ export const wasmLevelSceneMethods = {
         const dz = inst.modelMatrix[14] - focusPos[2];
         const dist = Math.hypot(dx, dy, dz);
         if (dist <= maxBrushDist) {
-          nearby.push({ inst, geomPath, dist });
+          // Prioritize temple architecture/skybox/floor ahead of foliage bushes in Select Class
+          const prio = isClassCam && /na_d_bush/i.test(geomPath) ? 1 : 0;
+          nearby.push({ inst, geomPath, dist, prio });
         }
       }
-      nearby.sort((a, b) => a.dist - b.dist);
-      const activeInstances = nearby.slice(0, isLoginScene ? 48 : 160);
+      nearby.sort((a, b) => (a.prio - b.prio) || (a.dist - b.dist));
+      const activeInstances = nearby.slice(0, brushLimit);
       if (activeInstances.length > 0) {
         onProgress?.(`RESOLVENDO ${activeInstances.length} OBJETOS DE ${levelName.toUpperCase()}...`);
         const uniqueGeoms = [...new Set(activeInstances.map((x) => x.geomPath))];
@@ -289,7 +366,8 @@ export const wasmLevelSceneMethods = {
           const mb = matBundles.get(geomPath) || {};
           const shader = String(mb.shaderName || mesh.material?.shaderName || '');
           const opacity = mb.opacity ?? mesh.material?.opacity ?? 1.0;
-          const isUnlitBg = /nolight|sky|aion_bg_/i.test(shader);
+          const isUnlitBg = /nolight|sky/i.test(shader);
+          const isClassBackdropWall = isClassCam && /loginskybox/i.test(geomPath);
           const isTransparent =
             opacity < 0.999 ||
             (mb.diffuse && mb.diffuse.bcFormat === 4) ||
@@ -306,7 +384,7 @@ export const wasmLevelSceneMethods = {
             animDuration: mesh.isCga ? (mesh.duration || 1.0) : 0,
             bonePalette: mesh.isCga ? mesh.bonePalette : null,
             unlit: isUnlitBg,
-            ignoreFog: isUnlitBg ? 1.0 : 0.0,
+            ignoreFog: (isUnlitBg && !isClassBackdropWall) ? 1.0 : 0.0,
             isTransparent,
             depthWrite: !isTransparent,
             alphaTest: mesh.material?.alphaTest || 0.0,
@@ -383,30 +461,55 @@ export const wasmLevelSceneMethods = {
       null;
 
     const charSelectAnchors = {};
+    const customAnchors = {};
+    const raceShowcaseEntities = [];
+    const classAnchors = {};
     const particleEmitters = [];
     const deferredLights = [];
     if (missionXmlText) {
       if (isLoginScene) {
-        for (const m of missionXmlText.matchAll(/<Entity\s+([^>]*Name="Character_Position_(?:LSelect|DSelect)"[^>]*?)\/?>/gi)) {
+        for (const m of missionXmlText.matchAll(/<Entity\b([^>]*Name="(?:Character_Position_|CLASS_Position_)[^"]*"[^>]*)>([\s\S]*?)<\/Entity>/gi)) {
           const ea = this._parseXmlAttrMap(m[1]);
           const p = (ea.Pos || '').split(',').map(Number);
           const a = (ea.Angles || '0,0,180').split(',').map(Number);
-          if (p.length >= 3 && p.every(Number.isFinite)) {
-            const key = /LSelect/i.test(ea.Name || '') ? 'light' : 'dark';
-            charSelectAnchors[key] = {
-              pos: [p[0], p[2], -p[1]],
-              yawRad: ((Number(a[2]) || 0) * Math.PI) / 180.0
-            };
+          if (p.length < 3 || !p.every(Number.isFinite)) continue;
+          const webPos = [p[0], p[2], -p[1]];
+          const yawRad = ((Number(a[2]) || 0) * Math.PI) / 180.0;
+          const anglesDeg = [Number(a[0]) || 0, Number(a[1]) || 0, Number(a[2]) || 0];
+          const nm = ea.Name || '';
+          if (/^Character_Position_(?:LSelect|DSelect)$/i.test(nm)) {
+            charSelectAnchors[/LSelect/i.test(nm) ? 'light' : 'dark'] = { pos: webPos, yawRad, anglesDeg };
+          } else if (/^Character_Position_(?:Lcustom|Dcustom)$/i.test(nm)) {
+            customAnchors[/Lcustom/i.test(nm) ? 'light' : 'dark'] = { pos: webPos, yawRad, anglesDeg };
+          } else if (/^Character_Position_(?:L_New|D_New)$/i.test(nm)) {
+            const pMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
+            const pa = pMatch ? this._parseXmlAttrMap(pMatch[1]) : {};
+            raceShowcaseEntities.push({
+              name: nm,
+              side: /L_New/i.test(nm) ? 'light' : 'dark',
+              pos: webPos,
+              yawRad,
+              anglesDeg,
+              modelPath: String(pa.object_Model || '').replace(/\\/g, '/').toLowerCase()
+            });
+          } else if (/^CLASS_Position_[LD]\d+$/i.test(nm)) {
+            classAnchors[nm.toUpperCase()] = { pos: webPos, yawRad, anglesDeg };
           }
         }
       }
 
       const camPos = cameraPreset?.pos || (Array.isArray(options?.focusPos) ? options.focusPos : null);
       const isSelectMode = Boolean(wantCamName && /^camera_select/i.test(wantCamName));
-      const isLoginCamera = Boolean(isLoginScene && !isSelectMode);
+      const isRaceMode = Boolean(wantCamName && /^camera_race/i.test(wantCamName));
+      const isClassMode = Boolean(wantCamName && /^camera_(?:light|dark)_/i.test(wantCamName));
+      const isCustomMode = Boolean(wantCamName && /^camera_custom/i.test(wantCamName));
+      const isLoginCamera = Boolean(isLoginScene && !isSelectMode && !isRaceMode && !isClassMode && !isCustomMode);
       const layerMatchesContext = (layerName = '') => {
         if (!isLoginScene) return true;
-        if (isSelectMode) return /^(?:select_fx|select_\[race\]|select_\[class\]|customization|fx)$/i.test(layerName);
+        if (isSelectMode) return /^(?:select_fx|select_\[character\]|fx)$/i.test(layerName);
+        if (isRaceMode) return /^select_\[race\]$/i.test(layerName);
+        if (isClassMode) return /^select_\[class\]$/i.test(layerName);
+        if (isCustomMode) return /^customization$/i.test(layerName);
         if (isLoginCamera) return /^(?:login_screen|fx)$/i.test(layerName) || /login/i.test(layerName);
         return true;
       };
@@ -417,6 +520,7 @@ export const wasmLevelSceneMethods = {
         const dz = posArr[2] - camPos[2];
         return (dx * dx + dy * dy + dz * dz) <= maxR * maxR;
       };
+      const focusMaxR = isCustomMode ? 24 : (isRaceMode ? 45 : (isClassMode ? 80 : (isSelectMode ? 120 : (isLoginScene ? 450 : 280))));
 
       for (const m of missionXmlText.matchAll(/<Entity\b([^>]*EntityClass="ParticleEffect"[^>]*)>([\s\S]*?)<\/Entity>/gi)) {
         const ea = this._parseXmlAttrMap(m[1]);
@@ -424,8 +528,8 @@ export const wasmLevelSceneMethods = {
         const p = (ea.Pos || '').split(',').map(Number);
         if (p.length < 3 || !p.every(Number.isFinite)) continue;
         const webPos = [p[0], p[2], -p[1]];
-        if (!layerMatchesContext(layer) && !withinFocus(webPos, 160)) continue;
-        if (!withinFocus(webPos, isLoginScene ? 450 : 280)) continue;
+        if (!layerMatchesContext(layer)) continue;
+        if (!withinFocus(webPos, focusMaxR)) continue;
 
         const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
         const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
@@ -448,8 +552,9 @@ export const wasmLevelSceneMethods = {
         const p = (ea.Pos || '').split(',').map(Number);
         if (p.length < 3 || !p.every(Number.isFinite)) continue;
         const webPos = [p[0], p[2], -p[1]];
-        if (!layerMatchesContext(layer) && !withinFocus(webPos, 160)) continue;
-        if (!withinFocus(webPos, isLoginScene ? 450 : 280)) continue;
+        const dlMaxR = isSelectMode ? 220 : focusMaxR;
+        if (!layerMatchesContext(layer) && !(isSelectMode && withinFocus(webPos, dlMaxR))) continue;
+        if (!withinFocus(webPos, dlMaxR)) continue;
 
         const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
         const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
@@ -462,18 +567,67 @@ export const wasmLevelSceneMethods = {
           : clr;
         const mult = Number(pa.DiffuseMultiplier);
         const outerR = Number(pa.OuterRadius);
+        const isSmallRedRim = isClassMode && normColor[0] > 0.75 && normColor[1] < 0.45 && (outerR || 2) <= 3.0;
         deferredLights.push({
           name: ea.Name || 'DeferredLight',
           layer,
           pos: webPos,
-          color: normColor,
-          intensity: Number.isFinite(mult) && mult > 0 ? mult : 1.0,
+          color: isSmallRedRim ? [0.52, 0.72, 1.0] : normColor,
+          intensity: (Number.isFinite(mult) && mult > 0 ? mult : 1.0) * (isSmallRedRim ? 0.35 : 1.0),
           radius: Number.isFinite(outerR) && outerR > 0 ? outerR : 8.0
         });
       }
     }
 
+    const ambientSpots = [];
+    if (missionXmlText) {
+      const camPos = cameraPreset?.pos || (Array.isArray(options?.focusPos) ? options.focusPos : null);
+      const isSelectMode = Boolean(wantCamName && /^camera_select/i.test(wantCamName));
+      const isLoginCamera = Boolean(isLoginScene && !isSelectMode);
+      for (const m of missionXmlText.matchAll(/<Entity\b([^>]*EntityClass="SoundSpot"[^>]*)>([\s\S]*?)<\/Entity>/gi)) {
+        const ea = this._parseXmlAttrMap(m[1]);
+        const layer = ea.Layer || '';
+        if (isLoginCamera && !/login|ambient/i.test(layer)) continue;
+        if (isSelectMode && !/select|ambient/i.test(layer)) continue;
+        const p = (ea.Pos || '').split(',').map(Number);
+        if (p.length < 3 || !p.every(Number.isFinite)) continue;
+        const webPos = [p[0], p[2], -p[1]];
+        if (camPos) {
+          const dist = Math.hypot(webPos[0] - camPos[0], webPos[1] - camPos[1], webPos[2] - camPos[2]);
+          if (dist > 140) continue;
+        }
+        const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
+        const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
+        if (pa.bPlay === '0' || pa.bEnabled === '0') continue;
+        const rawFile = String(pa.sndSoundFile || pa.sndsound || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+        if (!rawFile) continue;
+        const volRaw = Number(pa.iVolume);
+        const volume = Number.isFinite(volRaw) ? Math.max(0.05, Math.min(1.0, volRaw > 1 ? (volRaw / 255.0) : volRaw)) : 0.35;
+        ambientSpots.push({
+          name: ea.Name || 'SoundSpot',
+          layer,
+          pos: webPos,
+          path: rawFile.toLowerCase(),
+          volume: Math.min(0.42, volume * 0.65),
+          loop: pa.bLoop !== '0',
+          minDist: Math.max(2, Number(pa.InnerRadius) || 8),
+          maxDist: Math.max(20, Number(pa.OuterRadius) || 80)
+        });
+      }
+      if (ambientSpots.length > 0) {
+        await this.locateAndMountMissingPaks(ambientSpots.map((s) => s.path), null);
+      }
+    }
+
     const visAreas = this._parseVisAreasFromMissionXml(missionXmlText);
+    const waterVolumeProps = this._buildWaterVolumePropsFromMissionXml(
+      missionXmlText,
+      isLoginScene ? (cameraPreset?.pos || (Array.isArray(options?.focusPos) ? options.focusPos : null)) : null,
+      isLoginScene ? 220 : 1e9
+    );
+    if (waterVolumeProps.length > 0) {
+      worldProps.push(...waterVolumeProps);
+    }
 
     return {
       levelName,
@@ -482,9 +636,14 @@ export const wasmLevelSceneMethods = {
       rawObjectsScene: objectsScene,
       visAreas,
       cameraPreset,
+      camerasByName,
       charSelectAnchors,
+      customAnchors,
+      raceShowcaseEntities,
+      classAnchors,
       particleEmitters,
       deferredLights,
+      ambientSpots,
       environmentLighting,
       skyboxFaces,
       skydome,
@@ -495,6 +654,64 @@ export const wasmLevelSceneMethods = {
         musicTrack
       }
     };
+  },
+
+  _buildWaterVolumePropsFromMissionXml(missionXmlText, focusPos = null, maxDist = 220) {
+    if (!missionXmlText) return [];
+    const out = [];
+    let volIdx = 0;
+    for (const m of missionXmlText.matchAll(/<Object\b([^>]*Type="WaterVolume"[^>]*)>([\s\S]*?)<\/Object>/gi)) {
+      const attrs = this._parseXmlAttrMap(m[1]);
+      if (attrs.WaterRender === '0') continue;
+      const pts = [];
+      for (const pm of m[2].matchAll(/<Point\b([^>]+?)\/?>/gi)) {
+        const pa = this._parseXmlAttrMap(pm[1]);
+        const coords = (pa.Pos || '').split(',').map(Number);
+        if (coords.length >= 3 && coords.every(Number.isFinite)) {
+          pts.push([coords[0], coords[2], -coords[1]]);
+        }
+      }
+      if (pts.length < 3) continue;
+      let cx = 0, cy = 0, cz = 0;
+      for (const p of pts) { cx += p[0]; cy += p[1]; cz += p[2]; }
+      cx /= pts.length; cy /= pts.length; cz /= pts.length;
+      if (focusPos) {
+        const d = Math.hypot(cx - focusPos[0], cy - focusPos[1], cz - focusPos[2]);
+        if (d > maxDist) continue;
+      }
+      const verts = [];
+      const indices = [];
+      const uvScale = 0.08;
+      verts.push(cx, cy, cz, 0, 1, 0, cx * uvScale, cz * uvScale);
+      for (const p of pts) {
+        verts.push(p[0], p[1], p[2], 0, 1, 0, p[0] * uvScale, p[2] * uvScale);
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const next = (i + 1) % pts.length;
+        indices.push(0, i + 1, next + 1);
+      }
+      const identityMat = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+      out.push({
+        id: `water_volume_${volIdx++}_${attrs.Name || 'wv'}`,
+        name: attrs.Name || 'WaterVolume',
+        label: attrs.Name || 'WaterVolume',
+        mesh: {
+          vertices: new Float32Array(verts),
+          indices: new Uint32Array(indices),
+          material: { shaderName: 'Aion_System_WaterVolume', opacity: 0.92, twoSided: true }
+        },
+        materialBundle: { shaderName: 'Aion_System_WaterVolume', opacity: 0.92, twoSided: true },
+        modelMatrix: identityMat,
+        unlit: false,
+        ignoreFog: 0.0,
+        isTransparent: true,
+        depthWrite: false,
+        twoSided: true,
+        alphaTest: 0.0,
+        opacity: 0.92
+      });
+    }
+    return out;
   },
 
   _parseVisAreasFromMissionXml(missionXmlText) {
