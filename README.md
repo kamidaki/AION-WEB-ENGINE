@@ -39,6 +39,19 @@ Versão em inglês: [English version](Documentos-Ferramentas-Utilidades/document
   <img src="https://github.com/user-attachments/assets/e4f33f69-b05e-4616-82c9-3bc00f1b6880" width="49%" />
 </p>
 
+
+**Evolução atual do Aion Web Engine dentro do Jogo:**
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/1592f1e8-e1b5-4d17-a22f-a0cd61374bfc" width="49%" />
+  <img src="https://github.com/user-attachments/assets/1592f1e8-e1b5-4d17-a22f-a0cd61374bfc" width="49%" />
+</p>
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/1592f1e8-e1b5-4d17-a22f-a0cd61374bfc" width="49%" />
+  <img src="https://github.com/user-attachments/assets/1592f1e8-e1b5-4d17-a22f-a0cd61374bfc" width="49%" />
+</p>
+
 ## 1. Identificação e Propósito do Projeto
 
 O **AION WEB PORT — AION WEB ENGINE** (Release atual **`1.2.9`**, mantido pelo **Lost Academy Group** em [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE)) é uma engenharia de portabilidade completa da arquitetura cliente **CryEngine 1 / Aion Classic 5.0** para navegadores modernos, acompanhada de um **Host Web Port Autoritativo** em Node.js e um **Controlador Desktop** nativo em Rust (`Aion Web Engine.exe`).
