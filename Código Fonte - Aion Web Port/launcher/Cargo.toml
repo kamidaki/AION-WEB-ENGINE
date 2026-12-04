@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
-tray-icon = { version = "0.26", default-features = false, features = ["ksni"] }
+tray-icon = { version = "0.27", default-features = false, features = ["ksni"] }
 sysinfo = "0.40"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
