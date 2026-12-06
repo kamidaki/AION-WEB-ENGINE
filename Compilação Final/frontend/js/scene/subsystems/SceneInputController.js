@@ -188,6 +188,12 @@ export const sceneInputMethods = {
           navigator.keyboard.lock(['Escape']).catch?.(() => {});
         }
       } else {
+        // Release any held movement keys cleanly on fullscreen exit to avoid stuck input
+        this.activeKeys.clear();
+        this.activeButtons.clear();
+        if (this.wasmClient && typeof this.wasmClient.setInputState === 'function') {
+          try { this.wasmClient.setInputState(0, 0, 0, 0, 0); } catch {}
+        }
         if (navigator.keyboard && typeof navigator.keyboard.unlock === 'function') {
           navigator.keyboard.unlock();
         }
@@ -421,7 +427,8 @@ export const sceneInputMethods = {
 
     const isGameKeyboardTarget = () => {
       if (!this.hasInputFocus()) return false;
-      if (window.app?.isAnyModalOpen?.() || window.app?.isAfk) return false;
+      const appRef = window.aionApp || window.app;
+      if (appRef?.isAnyModalOpen?.() || appRef?.isAfk) return false;
       const active = document.activeElement;
       if (!active) return true;
       const tag = (active.tagName || '').toUpperCase();
@@ -451,13 +458,14 @@ export const sceneInputMethods = {
 
       if (e.code === 'F11') {
         e.preventDefault();
-        window.app?.toggleFullscreen?.();
+        (window.aionApp || window.app)?.toggleFullscreen?.();
         return;
       }
 
       if (e.code === 'Escape') {
-        if (window.app?.isAnyModalOpen?.()) {
-          window.app.closeAllModals();
+        const appRef = window.aionApp || window.app;
+        if (appRef?.isAnyModalOpen?.()) {
+          appRef.closeAllModals();
           e.stopImmediatePropagation?.();
           return;
         }
@@ -471,7 +479,7 @@ export const sceneInputMethods = {
         this.moveDestination = null;
       }
 
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(e.code)) {
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10'].includes(e.code)) {
         e.preventDefault();
       }
       if (e.code === 'Tab' && !e.altKey) {

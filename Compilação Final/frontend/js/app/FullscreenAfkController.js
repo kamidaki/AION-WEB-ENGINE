@@ -70,6 +70,15 @@ export const fullscreenAfkMethods = {
         this.scene.hasWindowFocus = true;
         this.scene.resumeRendering();
       }
+
+      // Keep Options -> Graphics window mode selector synced with live fullscreen state
+      const winModeSel = typeof document !== 'undefined'
+        ? document.querySelector('#cry-ui-options-window select[data-xml-widget="cb_window_mode"]')
+        : null;
+      if (winModeSel) {
+        winModeSel.value = this.isFullscreen() ? '1' : '0';
+      }
+      this._dismissFullscreenToast?.();
     };
 
     if (this.btnFullscreen) {
@@ -100,16 +109,29 @@ export const fullscreenAfkMethods = {
 
     const target = document.getElementById('app-container') || document.documentElement;
     if (!isFs) {
+      if (this.platformInfo?.isDiscord) {
+        this.showFullscreenPromptToast?.('Tela Cheia controlada pelo container do Discord Activity.');
+        return;
+      }
+      const onFsDenied = () => {
+        this.showFullscreenPromptToast?.();
+      };
       if (target.requestFullscreen) {
         target.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
           target.requestFullscreen().catch(() => {
-            document.documentElement.requestFullscreen?.().catch(() => {});
+            if (document.documentElement.requestFullscreen) {
+              document.documentElement.requestFullscreen().catch(onFsDenied);
+            } else {
+              onFsDenied();
+            }
           });
         });
       } else if (target.webkitRequestFullscreen) {
-        target.webkitRequestFullscreen();
+        try { target.webkitRequestFullscreen(); } catch { onFsDenied(); }
       } else if (target.mozRequestFullScreen) {
-        target.mozRequestFullScreen();
+        try { target.mozRequestFullScreen(); } catch { onFsDenied(); }
+      } else {
+        onFsDenied();
       }
     } else {
       if (document.exitFullscreen) {
@@ -119,6 +141,37 @@ export const fullscreenAfkMethods = {
       } else if (document.mozCancelFullScreen) {
         document.mozCancelFullScreen();
       }
+    }
+  },
+
+  showFullscreenPromptToast(customMsg = null) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    this._dismissFullscreenToast?.();
+    const toast = document.createElement('div');
+    toast.id = 'aion-fullscreen-toast';
+    toast.className = 'aion-fs-toast';
+    toast.setAttribute('role', 'status');
+    toast.textContent = customMsg || 'Pressione F11 ou clique aqui para ativar Tela Cheia';
+    toast.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._dismissFullscreenToast?.();
+      this.toggleFullscreen();
+    });
+    document.body.appendChild(toast);
+    this._fsToastEl = toast;
+    this._fsToastTimer = setTimeout(() => this._dismissFullscreenToast?.(), 6000);
+    if (this._fsToastTimer?.unref) this._fsToastTimer.unref();
+    return toast;
+  },
+
+  _dismissFullscreenToast() {
+    if (this._fsToastTimer) {
+      clearTimeout(this._fsToastTimer);
+      this._fsToastTimer = null;
+    }
+    if (this._fsToastEl) {
+      this._fsToastEl.remove();
+      this._fsToastEl = null;
     }
   },
 
@@ -159,14 +212,18 @@ export const fullscreenAfkMethods = {
   },
 
   async _initAfkSystem() {
+    if (this.afkOverlay) {
+      this.afkOverlay.style.display = 'none';
+    }
     try {
       const res = await fetch('/api/config/afk');
       if (res.ok) {
         const data = await res.json();
         if (data.ok) {
-          this.afkEnabled = data.enabled !== false;
+          // Etapa 8 (OPT-01): Never trigger intrusive 30s dimming overlay during active gameplay
+          this.afkEnabled = false;
           this.afkDisconnectEnabled = data.disconnectEnabled === true;
-          this.afkTimeoutMs = (data.timeoutSeconds || 30) * 1000;
+          this.afkTimeoutMs = Math.max(300000, (data.timeoutSeconds || 300) * 1000);
           this.afkOverlayOpacity = data.overlayOpacity || 0.80;
         }
       }
@@ -218,6 +275,9 @@ export const fullscreenAfkMethods = {
   _enterAfk() {
     if (this.isAfk || !this.scene || this._worldTransitionInProgress) return;
     if (this.isFullscreen()) return;
+    if (!this.afkOverlayForced && (!this.afkEnabled || this.cryUi?._currentScreenMode === 'in_world')) {
+      return;
+    }
     this.isAfk = true;
     console.log('[Aion Web] Inactivity detected. Entering AFK/IDLE power-saving mode.');
 

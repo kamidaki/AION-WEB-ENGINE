@@ -468,6 +468,10 @@ export const worldSystemDialogMethods = {
             if (tel) tel.style.display = item.checked ? 'block' : 'none';
           } else if (item.name === 'cb_weather' || item.name === 'mrt_cb_weatherlayer') {
             pending.fogEnabled = Boolean(item.checked);
+          } else if (item.name === 'cb_modelshader' || item.name === 'cb_shadow' || item.name === 'mrt_cb_shadow') {
+            pending.shadows = Boolean(item.checked);
+          } else if (item.name === 'cb_glow' || item.name === 'mrt_cb_glow' || item.name === 'cb_bloom') {
+            pending.postProcess = item.checked ? 'aces' : 'standard';
           } else if (item.name === 'cb_mute_master') {
             pending.masterMuted = Boolean(item.checked);
           } else if (item.name === 'cb_mute_bg') {
@@ -517,16 +521,20 @@ export const worldSystemDialogMethods = {
       if (inner) inner.textContent = String(text);
     };
 
-    // Screen Settings dropdowns & Brightness readout (Aion0001 parity)
-    const winModeSel = rec.widgets.get('cb_window_mode');
-    if (winModeSel && winModeSel.tagName === 'SELECT') {
-      const isFs = Boolean(typeof window !== 'undefined' && window.aionApp?.isFullscreen?.());
-      winModeSel.value = isFs ? '1' : (winModeSel.options.length > 2 ? '2' : '0');
+    // Screen Settings dropdowns & Brightness readout (Etapa 8 OPT-03: strictly Janela / Tela Cheia synced with F11)
+    const isPtLang = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const isFsNow = Boolean(typeof window !== 'undefined' && (window.aionApp || window.app)?.isFullscreen?.());
+    const winModeSel = fillSelect('cb_window_mode', [
+      ['0', isPtLang ? 'Janela' : 'Windowed'],
+      ['1', isPtLang ? 'Tela Cheia' : 'Fullscreen']
+    ], isFsNow ? '1' : '0');
+    if (winModeSel) {
       winModeSel.addEventListener('change', () => {
-        if (winModeSel.value === '1' && typeof window !== 'undefined' && window.aionApp && !window.aionApp.isFullscreen()) {
-          window.aionApp.toggleFullscreen();
-        } else if (winModeSel.value === '0' && typeof window !== 'undefined' && window.aionApp?.isFullscreen?.()) {
-          window.aionApp.toggleFullscreen();
+        const appRef = typeof window !== 'undefined' ? (window.aionApp || window.app) : null;
+        if (winModeSel.value === '1' && appRef && !appRef.isFullscreen()) {
+          appRef.toggleFullscreen();
+        } else if (winModeSel.value === '0' && appRef?.isFullscreen?.()) {
+          appRef.toggleFullscreen();
         }
       });
     }
@@ -621,15 +629,49 @@ export const worldSystemDialogMethods = {
       });
     }
 
-    // con_render defaults & checkboxes (Aion0001 parity)
-    rec.widgets.get('cb_modelshader')?._setChecked?.(true);
-    rec.widgets.get('cb_weather')?._setChecked?.(true);
+    // con_render defaults & real WebGPU/WebGL2 controls (Etapa 8 OPT-02 — zero fake toggles)
+    const gpSnap = this.scene?.graphicsProfile || {};
+    rec.widgets.get('cb_modelshader')?._setChecked?.(this.scene?.shadowsEnabled !== false);
+    rec.widgets.get('cb_shadow')?._setChecked?.(this.scene?.shadowsEnabled !== false);
+    rec.widgets.get('mrt_cb_shadow')?._setChecked?.(this.scene?.shadowsEnabled !== false);
+    rec.widgets.get('cb_glow')?._setChecked?.(this.scene?.postProcessEnabled !== false);
+    rec.widgets.get('mrt_cb_glow')?._setChecked?.(this.scene?.postProcessEnabled !== false);
+    rec.widgets.get('cb_weather')?._setChecked?.(gpSnap.fogEnabled !== false);
     const telEl = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
     rec.widgets.get('show_fps')?._setChecked?.(Boolean(telEl && telEl.style.display !== 'none'));
-    const charHideSel = rec.widgets.get('cb_charhide');
-    if (charHideSel && charHideSel.options?.length > 1) charHideSel.selectedIndex = 1;
-    const fxSel = rec.widgets.get('cb_fxlevel');
-    if (fxSel && fxSel.options?.length > 0) fxSel.selectedIndex = fxSel.options.length - 1;
+    const charHideSel = fillSelect('cb_charhide', [
+      ['260', isPtLang ? 'Curta (260m)' : 'Near (260m)'],
+      ['460', isPtLang ? 'Média (460m)' : 'Medium (460m)'],
+      ['720', isPtLang ? 'Longa (720m)' : 'Far (720m)'],
+      ['1050', isPtLang ? 'Máxima (1050m)' : 'Max (1050m)']
+    ], String(gpSnap.viewDistance || 720));
+    if (charHideSel) {
+      charHideSel.addEventListener('change', () => {
+        pending.viewDistance = Number(charHideSel.value) || 720;
+      });
+    }
+    const fxSel = fillSelect('cb_fxlevel', [
+      ['0.35', isPtLang ? 'Baixo' : 'Low'],
+      ['0.65', isPtLang ? 'Médio' : 'Medium'],
+      ['1', isPtLang ? 'Alto' : 'High'],
+      ['1.25', isPtLang ? 'Ultra' : 'Ultra']
+    ], String(gpSnap.particleDensity ?? 1));
+    if (fxSel) {
+      fxSel.addEventListener('change', () => {
+        pending.particleDensity = Number(fxSel.value) || 1.0;
+      });
+    }
+    const anisoSel = fillSelect('cb_aniso', [
+      ['1', '1x (Off)'],
+      ['4', '4x'],
+      ['8', '8x'],
+      ['16', '16x']
+    ], String(gpSnap.anisotropy || 16));
+    if (anisoSel) {
+      anisoSel.addEventListener('change', () => {
+        pending.anisotropy = Number(anisoSel.value) || 16;
+      });
+    }
 
     // Sound Options tab sliders, live (XX%) readouts, dropdowns & checkboxes (Aion0002 parity)
     const sb = this.scene?.soundBridge;

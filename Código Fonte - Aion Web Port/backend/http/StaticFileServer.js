@@ -90,6 +90,9 @@ export function serveStaticAsset(req, res, pathname, { rootDir, publicDir, wasmF
       'ETag': `"${stats.size.toString(16)}-${stats.mtimeMs.toString(16)}"`,
       'Last-Modified': stats.mtime.toUTCString()
     };
+    if (ext === '.html') {
+      headers['Content-Security-Policy'] = "frame-ancestors 'self' https://discord.com https://*.discord.com https://*.discordsays.com";
+    }
 
     if (req.headers['if-none-match'] === headers['ETag']) {
       res.writeHead(304, headers);

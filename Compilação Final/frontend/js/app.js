@@ -13,6 +13,13 @@ import { CryEngineWasmClient } from './wasm/CryEngineWasmClient.js?v=etapa8';
 import { resolveEngineProfile } from './profiles/EngineProfileRegistry.js';
 import { GraphicsProfileManager } from './config/GraphicsProfileManager.js';
 import { LoadingScreenManager } from './ui/LoadingScreenManager.js';
+import { detectPlatformRuntime } from './platform/PlatformRuntimeDetector.js';
+import { DiscordActivityBridge } from './platform/DiscordActivityBridge.js';
+import { AndroidWebViewBridge } from './platform/AndroidWebViewBridge.js';
+import {
+  evaluateBrowserCompatibility,
+  renderCompatibilityBlockerScreen
+} from './app/BrowserCompatibilityGate.js';
 
 import { hardwareDiagnosticsMethods } from './app/HardwareDiagnostics.js';
 import { audioGovernanceMethods } from './app/AudioGovernance.js';
@@ -81,9 +88,18 @@ class AionApp {
     this.afkOverlay = document.getElementById('afk-idle-overlay');
     this.afkTimeoutMs = 30000;
     this.afkOverlayOpacity = 0.80;
-    this.afkEnabled = true;
+    this.afkEnabled = false;
+    this.afkOverlayForced = false;
     this.afkTimer = null;
     this.isAfk = false;
+
+    this.platformInfo = detectPlatformRuntime();
+    this.discordBridge = new DiscordActivityBridge(this.platformInfo);
+    this.androidBridge = new AndroidWebViewBridge(this.platformInfo);
+    this.compatibilityReport = null;
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.dataset.platformRuntime = this.platformInfo.runtime;
+    }
 
     this.audioElements = new Set();
     this.audioContexts = new Set();
@@ -108,6 +124,25 @@ class AionApp {
 
     this._loadSavedSettings();
     window.aionApp = this;
+    window.app = this;
+    this.discordBridge.init();
+    this.androidBridge.init({
+      onBack: () => {
+        if (this.cryUi?.closeAllGameplayWindows) {
+          this.cryUi.closeAllGameplayWindows();
+          return true;
+        }
+        return false;
+      },
+      onPause: () => {
+        this.scene?.pauseRendering?.();
+        this._handleAudioFocus?.();
+      },
+      onResume: () => {
+        this.scene?.resumeRendering?.();
+        this.resumeAudio?.();
+      }
+    });
     this._startupInitiated = false;
     this._startupInProgress = false;
     this._startupCompleted = false;
@@ -141,6 +176,17 @@ class AionApp {
       this._setProgress(15, 'INICIALIZANDO SUBSISTEMAS GRÁFICOS...');
       this.capabilities = await detectCapabilities();
       console.log('[Aion Web] Detected Capabilities:', this.capabilities);
+
+      // Etapa 9 — Pre-boot Compatibility Gate (executes BEFORE heavy WASM/PAK loading)
+      this.compatibilityReport = evaluateBrowserCompatibility(this.capabilities, {
+        platform: this.platformInfo
+      });
+      if (!this.compatibilityReport.compatible) {
+        this._startupInProgress = false;
+        if (this.loadingScreen) this.loadingScreen.style.display = 'none';
+        renderCompatibilityBlockerScreen(this.compatibilityReport);
+        return;
+      }
 
       if (this.modalRendererSelect) {
         if (!this.capabilities.webgpuAvailable) {

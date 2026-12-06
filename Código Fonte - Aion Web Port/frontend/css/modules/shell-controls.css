@@ -7,17 +7,18 @@
   position: fixed;
   top: 10px;
   left: 12px;
-  display: flex;
+  display: none !important;
+  visibility: hidden !important;
   align-items: center;
   gap: 8px;
   z-index: 1000;
   pointer-events: none;
-  opacity: 0.16;
+  opacity: 0 !important;
   transition: opacity 0.22s ease;
 }
 
 .corner-controls-bar:hover {
-  opacity: 0.96;
+  opacity: 0 !important;
 }
 
 /* Responsive repositioning on mobile/touchscreens to avoid collision with virtual joystick */
@@ -59,13 +60,14 @@
   }
 }
 
-/* Guarantee corner controls remain visible and active during fullscreen */
+/* Etapa 8 (OPT-01): External corner controls remain hidden in windowed and fullscreen modes; Settings & Fullscreen live in native Options -> Graphics + F11 */
 #app-container:fullscreen .corner-controls-bar,
-:fullscreen .corner-controls-bar {
-  display: flex !important;
-  visibility: visible !important;
-  opacity: 1 !important;
-  z-index: 1000 !important;
+:fullscreen .corner-controls-bar,
+#corner-controls-bar {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
 }
 
 .corner-hud-btn {

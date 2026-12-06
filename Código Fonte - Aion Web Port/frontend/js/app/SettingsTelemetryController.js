@@ -141,7 +141,18 @@ export const settingsTelemetryMethods = {
     if (this.graphicsProfileManager) {
       if (graphics !== 'CUSTOM') {
         this.graphicsProfileManager.selectPreset(graphics);
-      } else {
+      }
+      const customFields = ['renderScale', 'fogEnabled', 'shadows', 'postProcess', 'particleDensity', 'viewDistance', 'anisotropy'];
+      let appliedOverride = false;
+      if (ov) {
+        for (const key of customFields) {
+          if (ov[key] !== undefined && ov[key] !== null) {
+            this.graphicsProfileManager.setCustomOption(key, ov[key]);
+            appliedOverride = true;
+          }
+        }
+      }
+      if (!appliedOverride && graphics === 'CUSTOM') {
         if (this.modalRenderScale) {
           this.graphicsProfileManager.setCustomOption('renderScale', Number(this.modalRenderScale.value) / 100);
         }

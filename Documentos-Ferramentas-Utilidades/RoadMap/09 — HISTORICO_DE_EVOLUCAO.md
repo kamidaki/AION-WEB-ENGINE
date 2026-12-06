@@ -74,5 +74,19 @@
 - **Validação ao vivo & automatizada:**
   - `253/253` testes passando em `npm test` (incluindo `gameplay_camera_anim_combat.test.js` com cobertura dos 15 estados, colisão de câmera, fila max-2, deduplicação e `disposeRemoteEntityCaches`).
   - Evidências visuais reais: Sanctum (`step_390_shot_1`, `42 FPS`, zero spam), Poeta combate real (`step_400_shot_1`, `34 FPS`, danos e críticos reais via `SM_ATTACK`), Inggison otimizado (`step_26_shot_1`, VRAM caiu de `943.6 MB / 6279T` para `125.3 MB / 471T` e draw calls de `1564` para `226`), Inggison Training Dummy combate real (`step_18_shot_1`, `.moveto 1310 403 549` instantâneo, `Training Dummy` em `12.3m`, `Doom Lure I` consumindo MP `230->163`, crítico `2917`, EXP bar em `y=795..801` / `1280x800`, zero `Ab1_1011_Mistoff_Set_Li`), retorno `Inggison -> Sanctum` (`step_24_shot_1`, VRAM limpa de `234.0 MB` para `105.6 MB`, `0` erros de console).
+- **Estado:** `APROVADO` (commit `7bd7c1a`).
+
+---
+
+## Fase 4 — `Options -> Graphics` Nativo Real, Remoção de `shell-controls`/AFK, `F11`, Isolamento de Input, Gate Pré-Boot e Adaptadores Multiplataforma (`APROVADO`)
+
+- **Data:** 2026-12-06
+- **Decisões & ações:**
+  - **Remoção de Ícones Flutuantes & Overlay AFK (`OPT-01`):** `#corner-controls-bar` ocultado em todas as telas e modos (`shell-controls.css`), mantendo compatibilidade estrutural dos testes; overlay intrusivo `"CLIQUE NA TELA PARA RETOMAR"` desativado durante gameplay ativo (`FullscreenAfkController.js`) + toast discreto `.aion-fs-toast` quando o navegador bloqueia auto-fullscreen por política de gesto.
+  - **`Options -> Graphics` Nativo Real & `F11` (`OPT-02`, `OPT-03`, `OPT-04`):** `cb_window_mode` restrito a `Windowed / Fullscreen` (`Janela / Tela Cheia`) sincronizado em tempo real com `fullscreenchange` e `F11` (corrigido `window.aionApp || window.app`); controles reais ligados ao motor WebGPU/WebGL2 (`shadows`, `postProcess`, `particleDensity`, `viewDistance`, `anisotropy`, `renderScale`, `fogEnabled`, `show_fps`, `cb_engine_select`) sem controles falsos (`WorldSystemDialogs.js`, `SettingsTelemetryController.js`, `GraphicsProfileManager.js`); isolamento de teclas `F1`–`F10`/`Tab`/`Space`/`Backspace` e limpeza de teclas presas na saída de tela cheia (`SceneInputController.js`).
+  - **Gate Pré-Boot & Adaptadores Multiplataforma (`PLAT-01`, `PLAT-02`):** criados `BrowserCompatibilityGate.js` (executado em `app.js` antes de WASM/PAKs, rejeitando WebGL 1 e falta de WASM/BigInt64/WebSocket com tela clara `#aion-compat-gate-screen`), `PlatformRuntimeDetector.js` (Desktop, Discord Activity, Mobile Browser, APK Android WebView), `DiscordActivityBridge.js` (`/.proxy`), `AndroidWebViewBridge.js` (imersivo/landscape/lifecycle/back) e header `Content-Security-Policy: frame-ancestors 'self' https://discord.com https://*.discord.com https://*.discordsays.com` em `StaticFileServer.js`.
+- **Validação ao vivo & automatizada:**
+  - `44/44` testes passando em `options_gate_platform.test.js`, `botw_interaction_audit_suite.test.js`, `fullscreen_audio_mobile_viewport_audit.test.js`, `webport_requirements.test.js` e `architecture_modularity.test.js`.
+  - Captura ao vivo `step_43_shot_1_fase4_options_graphics_clean.png`: canto superior esquerdo 100% limpo (`#corner-controls-bar` e `#afk-idle-overlay` invisíveis), `html[data-platform-runtime="desktop-web"]`, `Options -> Graphics` nativo com `Windowed / Fullscreen`, `cb_charhide=460` + `cb_fxlevel=0.65` aplicados ao vivo alterando `Perfil: HIGH -> CUSTOM (1.00x)` rodando a **`126–135 FPS`** em WebGPU com `0` erros de console.
 - **Estado:** `APROVADO`
-- **Próxima fase:** Execução imediata da **Fase 4** (`Options -> Graphics` nativo, remoção dos ícones externos `shell-controls` e overlay AFK, `Fullscreen / Windowed` + `F11`, isolamento de input, `BrowserCompatibilityGate.js` pré-boot e adaptadores multiplataforma).
+- **Próxima fase:** Execução imediata da **Fase 5** (Pipeline reproduzível `L10N/MOB` sem tocar `L10N/BRA`, HUD Mobile Touch-First inspirada na referência asiática e container APK Android WebView).

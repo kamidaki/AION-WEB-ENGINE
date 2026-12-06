@@ -338,6 +338,17 @@ export class GraphicsProfileManager {
       if (Number.isFinite(Number(s.vramBudgetMb)) && typeof scene.worldStreamer?.setVramBudgetBytes === 'function') {
         scene.worldStreamer.setVramBudgetBytes(Number(s.vramBudgetMb) * 1024 * 1024);
       }
+      if (Number.isFinite(Number(s.particleDensity)) && scene.vfxSystem) {
+        scene.vfxSystem.particleDensity = Math.max(0.1, Math.min(2.0, Number(s.particleDensity)));
+      }
+      if (Number.isFinite(Number(s.viewDistance))) {
+        const vd = Math.max(180, Math.min(1600, Number(s.viewDistance)));
+        if (scene.visibilityCuller) scene.visibilityCuller.maxDrawDistance = vd;
+        if (scene.charLodManager && typeof scene.charLodManager.setLODDistances === 'function') {
+          const factor = Math.max(0.55, Math.min(1.4, vd / 720));
+          scene.charLodManager.setLODDistances(15 * factor, 35 * factor, 70 * factor);
+        }
+      }
       if (scene.lighting) {
         scene.lighting.fogDensity = s.fogEnabled === false ? 0.0 : scene.lighting.fogDensity;
       }
