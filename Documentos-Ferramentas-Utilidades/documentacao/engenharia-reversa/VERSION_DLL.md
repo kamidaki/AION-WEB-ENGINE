@@ -8,7 +8,7 @@ Versão em inglês: [English version](./VERSION_DLL.en.md)
 
 - **Arquivo Auditado (Externo / Somente Leitura em Cliente de Desenvolvimento):** `Version.dll` (proxy DLL Win64 x86_64)
 - **SHA-256 Verificado via REA:** `1325a5fafcccd1e470b6b18c0cf18dfd70b310464b121ea403192ce757834da2`
-- **Status na Arquitetura Browser-Native:** **ADAPTADO PARA WEB** via camada limpa multi-versão em [`WebCompatibilityAdapter.js`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/js/net/WebCompatibilityAdapter.js) (zero DLL nativa necessária no navegador ou repositório).
+- **Status na Arquitetura Browser-Native:** **PARCIALMENTE ADAPTADO PARA WEB** via camada limpa multi-versão em [`WebCompatibilityAdapter.js`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/js/net/WebCompatibilityAdapter.js) (zero DLL nativa necessária no navegador ou repositório). **Pendência registrada:** auditoria integral função-a-função do código-fonte C++ completo da `Version.dll` do emulador (hooks, patches, pacotes, condições e matriz completa de equivalência) prevista na Etapa 4 do RoadMap.
 
 ---
 

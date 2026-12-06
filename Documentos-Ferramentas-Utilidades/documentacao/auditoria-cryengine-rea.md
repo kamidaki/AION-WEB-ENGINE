@@ -27,7 +27,7 @@ A análise quantitativa entre os módulos C/C++ de referência (`744` arquivos f
 
 A inspeção via **REA (Reverse Engineer Anything)** e **Ghidra 12.1.4** sobre os binários nativos de 64 bits de referência (mantidos em cliente externo de desenvolvimento e nunca presentes no repositório) fundamentou as implementações fiéis da engine web:
 - **`Cry3DEngine.dll`:** Constante exata **`STYPE_HOLE = 0x3Fu`** validada na decodificação de furos `.h32` e lógica de recintos em `CVisAreaManager`, reproduzida em `TerrainH32.cpp` e `CryPhysicsSceneAion.cpp`.
-- **`CrySystem.dll` (offset `0xed3d8`):** Decodificador stream bit-exato de diálogos HTML criptografados com cabeçalho `0x81`, portado para `XmlDecodeDialogHtmlBytes` em `AionXmlAion.cpp`.
+- **`CrySystem.dll` (offset `0xed3d8`):** Decodificador stream bit-exato de diálogos HTML criptografados com cabeçalho `0x81`, portado para `XmlDecodeDialogHtmlBytes` em `engine/src/data/AionXmlHtmlStream.cpp`.
 - **`ScriptDLL64.dll` (`21,7 MB`, `25.231` classes RTTI) e `Game.dll` (`31,7 MB`):** Confirmou-se que os scripts nativos atuam essencialmente na amarração entre diálogos `.xhtml`, páginas de missão e `CM_DIALOG_SELECT` (`0x00F4`), permitindo substituição completa clean-room em WASM + JS.
 - **`Version.dll` (`1325a5fafcccd1e470b6b18c0cf18dfd70b310464b121ea403192ce757834da2`):** Auditoria completa documentada em [`engenharia-reversa/VERSION_DLL.md`](./engenharia-reversa/VERSION_DLL.md), adaptada em [`WebCompatibilityAdapter.js`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/js/net/WebCompatibilityAdapter.js).
 

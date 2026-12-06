@@ -9,14 +9,14 @@ Versão em inglês: [English version](./indice.en.md)
 
 ---
 
-## 1. As 4 Macro-Fases Oficiais e Estado Atual (Release 1.2.9)
+## 1. As 4 Macro-Fases Oficiais e Estado Real (Release 1.2.9)
 
-| Macro-Fase | Definição | Estado Atual | Documentação Associada |
+| Macro-Fase | Definição | Estado Real | Documentação Associada |
 | :---: | :--- | :---: | :--- |
-| **Fase 1** | Fazer a portabilidade web funcionar 100% | **Concluída** (Etapas 1–7 em C++/WASM + WebGPU/WebGL2 + UI XML) | [`arquitetura.md`](./arquitetura.md), [`backends-renderizacao.md`](./backends-renderizacao.md), [`auditoria-cryengine-rea.md`](./auditoria-cryengine-rea.md) |
-| **Fase 2** | Modificar para que só o Host precise do Client | **Concluída** (`HOST_VFS_AUTHORITATIVE`, Range 206 + `ETag`) | [`configuracao.md`](./configuracao.md), [`compatibilidade-clientes.md`](./compatibilidade-clientes.md) |
-| **Fase 3** | Garantir que o jogador final só precisará acessar a URL para jogar | **Concluída** (Service Worker `/sw.js`, cache OPFS/IndexedDB, zero-install) | [`plataforma-navegador.md`](./plataforma-navegador.md), [`integracao-web.md`](./integracao-web.md) |
-| **Fase 4** | Garantir operação como MMORPG completo no navegador igual ao Windows | **Validada em Escopo Core** (Login/Game/Chat `:10241`, Domínios A–H, multi-sessão isolada) | [`matriz-validacao.md`](./matriz-validacao.md), [`engenharia-reversa/compatibilidade-emulador.md`](./engenharia-reversa/compatibilidade-emulador.md) |
+| **Fase 1** | Fazer a portabilidade web funcionar 100% | **Core Implementado / Paridade em Evolução** (Engine WASM + WebGPU/WebGL2 + Lobby + HUD base ativos; pendentes `Fly Gauge` real, sub-abas de Perfil, `font/`/XML completo, visibilidade condicional e auditoria integral de `Version.dll`) | [`arquitetura.md`](./arquitetura.md), [`backends-renderizacao.md`](./backends-renderizacao.md), [`auditoria-cryengine-rea.md`](./auditoria-cryengine-rea.md) |
+| **Fase 2** | Modificar para que só o Host precise do Client | **Concluída** (`HOST_VFS_AUTHORITATIVE`, Range 206 + `ETag`, suporte EU `ENG` e `BRA`) | [`configuracao.md`](./configuracao.md), [`compatibilidade-clientes.md`](./compatibilidade-clientes.md) |
+| **Fase 3** | Garantir que o jogador final só precisará acessar a URL para jogar | **Implementada no Desktop / Pendente Multiplataforma** (Service Worker `/sw.js`, OPFS/IndexedDB ativos no Desktop; pendentes gate pré-boot de compatibilidade, Discord Activity, `L10N/MOB` mobile e contêiner APK WebView) | [`plataforma-navegador.md`](./plataforma-navegador.md), [`integracao-web.md`](./integracao-web.md) |
+| **Fase 4** | Garantir operação como MMORPG completo no navegador igual ao Windows | **Em Evolução Contínua** (Login/Game/Chat `:10241` e Domínios A–H operando; pendentes testes reais de combate em `Poeta`/`Inggison`, paridade de animações, configurações gráficas nativas, isolamento estrito de input e HUD mobile dedicada) | [`matriz-validacao.md`](./matriz-validacao.md), [`engenharia-reversa/compatibilidade-emulador.md`](./engenharia-reversa/compatibilidade-emulador.md) |
 
 ---
 

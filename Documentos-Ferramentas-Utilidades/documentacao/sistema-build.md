@@ -48,6 +48,6 @@ flowchart TD
 
 Execuções consecutivas de `build and publish.bat`:
 1. Recompilam os alvos sem gravar binários em `Código Fonte - Aion Web Port/frontend/`.
-2. Executam `npm test` e `cargo test` **antes** de promover qualquer arquivo.
+2. Promovem `.staging-build` transacionalmente com backup automático (`:rollback_final`) e executam `cargo test`, `npm test` e `ConfigManager.runAutomatedAudit()`, revertendo integralmente `Compilação Final/` caso qualquer validação falhe.
 3. Limpam arquivos obsoletos da staging e sincronizam `Compilação Final/` preservando a árvore compilada limpa e reprodutível.
 4. Gravarem o relatório de execução com hashes SHA-256 em [`Documentos-Ferramentas-Utilidades/relatorios/`](../relatorios/).

@@ -6,7 +6,7 @@ Versão em inglês: [English version](./compatibilidade-emulador.en.md)
 
 ## 1. Handshake `CM_LOGIN` (`ncotp = 0x57454250` `'WEBP'`)
 
-No bloco criptografado RSA-1024 de `CM_LOGIN`, o módulo [`AionNetAion.cpp`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/src/AionNetAion.cpp) grava `ncotp = 0x57454250` (`"WEBP"` em ASCII) para identificar sessões do navegador no LoginServer sem exigir injeção Win32 em servidor ou cliente nativo no navegador.
+No bloco criptografado RSA-1024 de `CM_LOGIN`, o módulo [`AionNetLogin.cpp`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/src/net/AionNetLogin.cpp) grava `ncotp = 0x57454250` (`"WEBP"` em ASCII) para identificar sessões do navegador no LoginServer sem exigir injeção Win32 em servidor ou cliente nativo no navegador.
 
 ---
 

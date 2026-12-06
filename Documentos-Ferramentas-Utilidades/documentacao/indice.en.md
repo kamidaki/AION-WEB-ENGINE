@@ -9,14 +9,14 @@ English version: [Portuguese version](./indice.md)
 
 ---
 
-## 1. Official 4 Macro-Phases & Current State (Release 1.2.9)
+## 1. Official 4 Macro-Phases & Real Status (Release 1.2.9)
 
-| Macro-Phase | Definition | Current Status | Related Documentation |
+| Macro-Phase | Definition | Real Status | Related Documentation |
 | :---: | :--- | :---: | :--- |
-| **Phase 1** | Achieve 100% browser-native portability | **Completed** (Stages 1–7 in C++/WASM + WebGPU/WebGL2 + XML UI) | [`arquitetura.en.md`](./arquitetura.en.md), [`backends-renderizacao.en.md`](./backends-renderizacao.en.md), [`auditoria-cryengine-rea.en.md`](./auditoria-cryengine-rea.en.md) |
-| **Phase 2** | Host-exclusive client holding | **Completed** (`HOST_VFS_AUTHORITATIVE`, Range 206 + `ETag`) | [`configuracao.en.md`](./configuracao.en.md), [`compatibilidade-clientes.en.md`](./compatibilidade-clientes.en.md) |
-| **Phase 3** | URL-only zero-install access for end players | **Completed** (Service Worker `/sw.js`, OPFS/IndexedDB cache) | [`plataforma-navegador.en.md`](./plataforma-navegador.en.md), [`integracao-web.en.md`](./integracao-web.en.md) |
-| **Phase 4** | Full browser MMORPG parity matching Windows CryEngine | **Core Validated** (Login/Game/Chat `:10241`, Domains A–H, isolated multi-session) | [`matriz-validacao.en.md`](./matriz-validacao.en.md), [`engenharia-reversa/compatibilidade-emulador.en.md`](./engenharia-reversa/compatibilidade-emulador.en.md) |
+| **Phase 1** | Achieve 100% browser-native portability | **Core Implemented / Parity Evolving** (WASM Engine + WebGPU/WebGL2 + Lobby + base HUD live; pending live `Fly Gauge`, Profile sub-tabs, full XML/`font/` fidelity, conditional HUD visibility, and full `Version.dll` source audit) | [`arquitetura.en.md`](./arquitetura.en.md), [`backends-renderizacao.en.md`](./backends-renderizacao.en.md), [`auditoria-cryengine-rea.en.md`](./auditoria-cryengine-rea.en.md) |
+| **Phase 2** | Host-exclusive client holding | **Completed** (`HOST_VFS_AUTHORITATIVE`, Range 206 + `ETag`, EU `ENG` & `BRA` support) | [`configuracao.en.md`](./configuracao.en.md), [`compatibilidade-clientes.en.md`](./compatibilidade-clientes.en.md) |
+| **Phase 3** | URL-only zero-install access for end players | **Desktop Active / Multiplatform Pending** (`/sw.js`, OPFS/IndexedDB live on Desktop; pending pre-boot compatibility gate, Discord Activity, `L10N/MOB` mobile pack & Android WebView APK container) | [`plataforma-navegador.en.md`](./plataforma-navegador.en.md), [`integracao-web.en.md`](./integracao-web.en.md) |
+| **Phase 4** | Full browser MMORPG parity matching Windows CryEngine | **In Continuous Evolution** (Login/Game/Chat `:10241` & Domains A–H active; pending live `Poeta`/`Inggison` combat & animation validation, native graphics/fullscreen controls, strict input isolation, and touch-first mobile HUD) | [`matriz-validacao.en.md`](./matriz-validacao.en.md), [`engenharia-reversa/compatibilidade-emulador.en.md`](./engenharia-reversa/compatibilidade-emulador.en.md) |
 
 ---
 

@@ -27,7 +27,7 @@ A camada gráfica está modularizada em [`frontend/js/ral/`](../../Código%20Fon
 
 ## 2. Materiais AION, Tinting e Governança de VRAM
 
-- **Sub-materiais `MTL_MULTI` (`0x0747`) e `twoSided`:** Achamento global de folhas em [`CryStaticModelAion.cpp`](../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/src/CryStaticModelAion.cpp), filtragem de proxies `NoDraw`/`col` na malha visual com extração separada de triângulos físicos e suporte `cullBackPipeline` em folhagens/armaduras.
+- **Sub-materiais `MTL_MULTI` (`0x0747`) e `twoSided`:** Achamento global de folhas em [`CryStaticModelAion.cpp`](../../Código%20Fonte%20-%20Aion%20Web%20Port/engine/src/graphics/CryStaticModelAion.cpp), filtragem de proxies `NoDraw`/`col` na malha visual com extração separada de triângulos físicos e suporte `cullBackPipeline` em folhagens/armaduras.
 - **Tinting `<diffuse>_mask.dds` Bilateral:** Cor de pele (`skinRGB` Half-Lambert SSS), cabelo (`hairRGB` Kajiya-Kay anisotrópico) e tintura de equipamentos (`dyeColor`) aplicados para o jogador local e personagens remotos (`SM_PLAYER_INFO`).
 - **Terreno `.h32` + `<VisArea>`/`<Portal>`:** Splatting por `SurfaceTypes` em `Texture2DArray`, supressão autêntica de furos de caverna (`STYPE_HOLE = 0x3Fu`) no renderizador e na física, e transição de iluminação indoor em recintos `<VisArea>`.
 - **Evicção LRU de VRAM (`WorldStreamingManager.js`):** Contagem de referências (`refCount` em `geomCache` e `_texRefMap`) e descarte automático via `backend.deleteBuffer()` / `deleteTexture()` para evitar crescimento ilimitado de memória de GPU em longas sessões.
