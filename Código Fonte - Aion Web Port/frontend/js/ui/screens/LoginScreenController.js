@@ -140,6 +140,11 @@ export const loginScreenMethods = {
         btn.style.color = item.textColor;
         btn.style.fontSize = `${item.fontSize}px`;
         btn.style.fontFamily = fontStack;
+        const isBottomBtn = bottomBarNames.has(item.name);
+        if (isBottomBtn) {
+          btn.style.whiteSpace = 'nowrap';
+          btn.style.fontSize = `${Math.min(item.fontSize, 11)}px`;
+        }
 
         const upSkin = this._resolvePresetSkin(item.preset, 'up') || item.skin;
         const overSkin = this._resolvePresetSkin(item.preset, 'over') || upSkin;
@@ -157,6 +162,7 @@ export const loginScreenMethods = {
         btn.addEventListener('mouseenter', () => {
           if (overUrl) btn.style.backgroundImage = `url("${overUrl}")`;
           btn.style.color = item.textOverColor;
+          this._playUiHoverSound?.();
         });
         btn.addEventListener('mouseleave', () => {
           if (upUrl) btn.style.backgroundImage = `url("${upUrl}")`;
@@ -652,7 +658,7 @@ export const loginScreenMethods = {
     return { ok: true, mode: this._currentScreenMode, path: virtualPath, nodeCount: dec.nodeCount || 0 };
   },
 
-  showMessageBox({ title = 'AION', message = '', okText = null, onConfirm = null } = {}) {
+  showMessageBox({ title = 'AION', message = '', okText = null, cancelText = null, onConfirm = null } = {}) {
     if (typeof document === 'undefined') return null;
     this.dismissMessageBox();
 
@@ -661,8 +667,8 @@ export const loginScreenMethods = {
     backdrop.id = 'cry-ui-msgbox-backdrop';
     backdrop.className = 'cry-ui-msgbox-backdrop';
 
-    const boxW = 360;
-    const boxH = 190;
+    const boxW = 384;
+    const boxH = title ? 176 : 148;
     const box = document.createElement('div');
     box.className = 'cry-ui-msgbox';
     box.style.width = `${boxW}px`;
@@ -675,32 +681,68 @@ export const loginScreenMethods = {
       box.style.backgroundSize = '100% 100%';
     }
 
-    const titleEl = document.createElement('div');
-    titleEl.className = 'cry-ui-msgbox-title';
-    titleEl.textContent = title;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'cry-ui-msgbox-close';
+    closeBtn.textContent = '×';
+    closeBtn.setAttribute?.('aria-label', 'Close');
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._playUiCloseSound?.();
+      this.dismissMessageBox();
+    });
+    box.appendChild(closeBtn);
+
+    if (title) {
+      const titleEl = document.createElement('div');
+      titleEl.className = 'cry-ui-msgbox-title';
+      titleEl.textContent = title;
+      box.appendChild(titleEl);
+    }
 
     const msgEl = document.createElement('div');
     msgEl.className = 'cry-ui-msgbox-body';
     msgEl.textContent = message;
 
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'cry-ui-msgbox-actions';
+
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cry-ui-msgbox-ok cry-ui-button';
     btn.textContent = okText || this.tr('STR_LOBBY_LOGIN__OK') || 'OK';
-    const btnBg = this.renderSkinDataUrl('lobby_button_default_up', 100, 26);
+    const btnBg = this.renderSkinDataUrl('lobby_button_default_up', 84, 26);
     if (btnBg) {
       btn.style.backgroundImage = `url("${btnBg}")`;
       btn.style.backgroundSize = '100% 100%';
     }
+    btn.addEventListener('mouseenter', () => { this._playUiHoverSound?.(); });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      this._playUiCloseSound?.();
       this.dismissMessageBox();
       if (typeof onConfirm === 'function') onConfirm();
     });
+    actionsRow.appendChild(btn);
 
-    box.appendChild(titleEl);
+    if (typeof onConfirm === 'function') {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'cry-ui-msgbox-cancel cry-ui-button';
+      cancelBtn.textContent = cancelText || this.tr('STR_LOBBY_LOGIN__CANCEL') || 'Cancel';
+      cancelBtn.addEventListener('mouseenter', () => { this._playUiHoverSound?.(); });
+      cancelBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._playUiCloseSound?.();
+        this.dismissMessageBox();
+      });
+      actionsRow.appendChild(cancelBtn);
+    }
+
+    this._playUiSound?.('info', 0.62);
+
     box.appendChild(msgEl);
-    box.appendChild(btn);
+    box.appendChild(actionsRow);
     backdrop.appendChild(box);
     parent.appendChild(backdrop);
     this._activeModalEl = backdrop;

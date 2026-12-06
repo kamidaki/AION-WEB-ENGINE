@@ -248,11 +248,11 @@ export class VfxParticleSystem {
                 : isRaceKindFx
                   ? (/dark/i.test(lowerEffect) ? [1.0, 0.24, 0.10] : [0.88, 0.72, 1.0])
                   : isMainPillarBeam
-                    ? (/light/i.test(lowerEffect) ? [0.65, 0.92, 1.0] : [0.42, 0.88, 1.0])
+                    ? (/dark/i.test(lowerEffect) ? [1.0, 0.30, 0.24] : [0.65, 0.92, 1.0])
                     : isVerticalBeam
-                      ? [0.46, 0.86, 1.0]
+                      ? (/dark/i.test(lowerEffect) ? [0.95, 0.32, 0.24] : [0.46, 0.86, 1.0])
                       : (isClassMagicFx || isStageBeamFx)
-                        ? [0.48, 0.78, 1.0]
+                        ? (/dark/i.test(lowerEffect) ? [0.96, 0.42, 0.32] : [0.48, 0.78, 1.0])
                         : isTinyMote
                           ? [0.46, 0.74, 1.0]
                           : isLight

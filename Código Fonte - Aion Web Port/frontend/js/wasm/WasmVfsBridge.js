@@ -29,6 +29,7 @@ export const wasmVfsMethods = {
       const totalEntries = m._aion_pak_get_entry_count();
       if (ok) {
         this.mountedPaks.push({ name: pakName, bindRoot, priority, sizeBytes: bytes.byteLength, mode: 'memory' });
+        this._invalidateEntryIndex();
       }
       return { ok: Boolean(ok), totalEntries, mode: 'memory' };
     } finally {
@@ -59,6 +60,7 @@ export const wasmVfsMethods = {
     try {
       m.HEAPU8.set(bytes, ptr);
       const ok = this._withCStr(virtualPath, (vp) => m._aion_pak_register_loose_file(vp, ptr, bytes.byteLength));
+      if (ok) this._invalidateEntryIndex();
       return { ok: Boolean(ok), bytes: bytes.byteLength };
     } finally {
       m._free(ptr);
@@ -198,6 +200,7 @@ export const wasmVfsMethods = {
         cdBytes: cdRecord.cdBytes.byteLength,
         mode: 'stream-range'
       });
+      this._invalidateEntryIndex();
     }
     return { ok: Boolean(ok), totalEntries: m._aion_pak_get_entry_count(), mode: 'stream-range' };
   },
@@ -243,6 +246,7 @@ export const wasmVfsMethods = {
         cdBytes: cdBytes.byteLength,
         mode: 'file-slice'
       });
+      this._invalidateEntryIndex();
     }
     return { ok: Boolean(ok), totalEntries: m._aion_pak_get_entry_count(), mode: 'file-slice' };
   },
@@ -383,20 +387,61 @@ export const wasmVfsMethods = {
     this._cafResolveCache = null;
     this.mountedPaks = [];
     this.streamSources.clear();
+    this._invalidateEntryIndex();
+  },
+
+  _invalidateEntryIndex() {
+    this._entryIndexCache = null;
+    if (this._missingLocateCache) this._missingLocateCache.clear();
+  },
+
+  _ensureEntryIndex() {
+    if (!this.module) {
+      return { count: 0, all: [], lowerSet: new Set(), byExt: new Map(), ddsByFull: new Map(), ddsByBase: new Map(), ddsList: [] };
+    }
+    const count = this.module._aion_pak_get_entry_count();
+    if (this._entryIndexCache && this._entryIndexCache.count === count) {
+      return this._entryIndexCache;
+    }
+    const all = new Array(count);
+    const lowerSet = new Set();
+    const byExt = new Map();
+    const ddsByFull = new Map();
+    const ddsByBase = new Map();
+    const ddsList = [];
+    for (let i = 0; i < count; i++) {
+      const name = this.module.UTF8ToString(this.module._aion_pak_get_entry_name(i));
+      all[i] = name;
+      const low = name.toLowerCase();
+      lowerSet.add(low);
+      const dot = low.lastIndexOf('.');
+      if (dot >= 0) {
+        const ext = low.slice(dot);
+        let bucket = byExt.get(ext);
+        if (!bucket) { bucket = []; byExt.set(ext, bucket); }
+        bucket.push(name);
+        if (ext === '.dds') {
+          if (!ddsByFull.has(low)) ddsByFull.set(low, name);
+          const slash = low.lastIndexOf('/');
+          const base = slash >= 0 ? low.slice(slash + 1) : low;
+          if (base && !ddsByBase.has(base)) ddsByBase.set(base, name);
+          ddsList.push({ orig: name, low, base });
+        }
+      }
+    }
+    this._entryIndexCache = { count, all, lowerSet, byExt, ddsByFull, ddsByBase, ddsList };
+    return this._entryIndexCache;
   },
 
   listEntries(extFilter = null) {
     if (!this.module) return [];
-    const count = this.module._aion_pak_get_entry_count();
-    const entries = [];
-    const extLower = extFilter ? String(extFilter).toLowerCase() : null;
-    for (let i = 0; i < count; i++) {
-      const name = this.module.UTF8ToString(this.module._aion_pak_get_entry_name(i));
-      if (!extLower || name.toLowerCase().endsWith(extLower)) {
-        entries.push(name);
-      }
-    }
-    return entries;
+    const idx = this._ensureEntryIndex();
+    if (!extFilter) return idx.all.slice();
+    const extLower = String(extFilter).toLowerCase();
+    const exactBucket = idx.byExt.get(extLower);
+    if (exactBucket) return exactBucket.slice();
+    if (extLower.startsWith('.') && extLower.indexOf('.', 1) === -1) return [];
+    return idx.all.filter((name) => name.toLowerCase().endsWith(extLower));
   },
 
 
@@ -415,7 +460,11 @@ export const wasmVfsMethods = {
     await this.init();
 
     const cfg = await this.loadClientConfig();
-    const activeLang = String(options.language || cfg?.activeLanguage || 'bra').trim().toLowerCase();
+    const availLangs = Array.isArray(cfg?.l10nLanguages) ? cfg.l10nLanguages.map((l) => String(l).trim().toLowerCase()) : [];
+    const reqLang = String(options.language || cfg?.activeLanguage || 'bra').trim().toLowerCase();
+    const activeLang = (availLangs.length > 0 && !availLangs.includes(reqLang))
+      ? String(cfg?.activeLanguage || availLangs[0] || reqLang).trim().toLowerCase()
+      : reqLang;
     let mountedCount = 0;
     let availablePaks = [];
     const looseEntries = [];
@@ -520,8 +569,12 @@ export const wasmVfsMethods = {
     }
 
     const defaultUiSound = oggEntries.find((e) => /(?:^|\/)01open\.ogg$/i.test(e)) || oggEntries[0] || null;
-    const defaultMusicTrack = oggEntries.find((e) => /login_bgm-light\.ogg$/i.test(e))
-      || oggEntries.find((e) => /login_bgm-main\.ogg$/i.test(e))
+    const defaultUiClose = oggEntries.find((e) => /(?:^|\/)01close\.ogg$/i.test(e)) || defaultUiSound;
+    const defaultUiHover = oggEntries.find((e) => /(?:^|\/)alert_rollover_a\.ogg$/i.test(e)) || null;
+    const defaultUiError = oggEntries.find((e) => /(?:^|\/)alert_failed_a\.ogg$/i.test(e)) || defaultUiClose;
+    const defaultUiInfo = oggEntries.find((e) => /(?:^|\/)alert_info_a\.ogg$/i.test(e)) || defaultUiSound;
+    const defaultMusicTrack = oggEntries.find((e) => /login_bgm-main\.ogg$/i.test(e))
+      || oggEntries.find((e) => /login_bgm-light\.ogg$/i.test(e))
       || null;
 
     let externalMaterials = [];
@@ -615,6 +668,10 @@ export const wasmVfsMethods = {
       fontSystem,
       audioCatalog: {
         uiClick: defaultUiSound,
+        uiClose: defaultUiClose,
+        uiHover: defaultUiHover,
+        uiError: defaultUiError,
+        uiInfo: defaultUiInfo,
         musicTrack: defaultMusicTrack
       },
       luaInit
@@ -624,11 +681,15 @@ export const wasmVfsMethods = {
   async locateAndMountMissingPaks(virtualPaths = [], onProgress = null) {
     await this.init();
     const m = this.module;
-    const exactEntries = new Set((this.listEntries('') || []).map((e) => String(e || '').toLowerCase()));
+    const idx = this._ensureEntryIndex();
+    const exactEntries = idx.lowerSet;
+    if (!this._missingLocateCache) this._missingLocateCache = new Set();
     const cleanWanted = [];
+    const seenWanted = new Set();
     for (const raw of (Array.isArray(virtualPaths) ? virtualPaths : [])) {
       const clean = String(raw || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-      if (!clean) continue;
+      if (!clean || seenWanted.has(clean) || this._missingLocateCache.has(clean)) continue;
+      seenWanted.add(clean);
       // Exact full-path check prevents C++ basename fallback (e.g. levels/login/mission_mission0.xml)
       // from shadowing another level's PAK (e.g. levels/lf1/mission_mission0.xml).
       const existsExact = clean.includes('/')
@@ -650,6 +711,10 @@ export const wasmVfsMethods = {
         if (json?.ok && json.matches) matches = json.matches;
       }
     } catch { }
+
+    for (const reqPath of cleanWanted) {
+      if (!matches[reqPath]) this._missingLocateCache.add(reqPath);
+    }
 
     let mounted = 0;
     const uniquePaks = new Map();

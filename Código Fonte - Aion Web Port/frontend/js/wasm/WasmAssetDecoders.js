@@ -457,6 +457,17 @@ export const wasmAssetDecoderMethods = {
       }
     }
 
+    const musicLibraries = [];
+    const musBlockMatch = text.match(/<MusicLibrary>([\s\S]*?)<\/MusicLibrary>/i);
+    if (musBlockMatch) {
+      for (const lm of musBlockMatch[1].matchAll(/<Library\s+([^>]+?)\/?>/gi)) {
+        const la = this._parseXmlAttrMap(lm[1]);
+        if (la.File) {
+          musicLibraries.push({ file: la.File.replace(/\\/g, '/').trim(), name: la.Name || '' });
+        }
+      }
+    }
+
     return {
       name: attrs.Name || clean,
       unitSize,
@@ -465,7 +476,8 @@ export const wasmAssetDecoderMethods = {
       mapWorldSize: xSize * unitSize,
       waterLevel: Number(attrs.WaterLevel) || 0,
       vegetationFiles,
-      surfaceTypes
+      surfaceTypes,
+      musicLibraries
     };
   },
 
@@ -491,10 +503,22 @@ export const wasmAssetDecoderMethods = {
         await this.locateAndMountMissingPaks?.(locateMissing);
       }
     }
-    const allDds = ddsEntries || this.listEntries('.dds');
+    const vfsIdx = (!ddsEntries && typeof this._ensureEntryIndex === 'function') ? this._ensureEntryIndex() : null;
+    const allDds = ddsEntries || (vfsIdx ? null : this.listEntries('.dds'));
     const findMatch = (candidate) => {
       if (!candidate) return null;
       const cleanFull = String(candidate).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (vfsIdx) {
+        const exact = vfsIdx.ddsByFull.get(cleanFull);
+        if (exact) return exact;
+        if (cleanFull.includes('/mesh/')) {
+          const alt = vfsIdx.ddsByFull.get(cleanFull.replace('/mesh/', '/texture/'));
+          if (alt) return alt;
+        }
+        const slash = cleanFull.lastIndexOf('/');
+        const base = slash >= 0 ? cleanFull.slice(slash + 1) : cleanFull;
+        return vfsIdx.ddsByBase.get(base) || null;
+      }
       const exactFull = allDds.find((e) => e.toLowerCase() === cleanFull);
       if (exactFull) return exactFull;
       const texAlt = cleanFull.includes('/mesh/') ? cleanFull.replace('/mesh/', '/texture/') : null;
@@ -504,6 +528,15 @@ export const wasmAssetDecoderMethods = {
       }
       const base = cleanFull.split('/').pop();
       return allDds.find((e) => e.replace(/\\/g, '/').split('/').pop().toLowerCase() === base) || null;
+    };
+    const findDdsPredicate = (fn) => {
+      if (vfsIdx) {
+        for (let i = 0; i < vfsIdx.ddsList.length; i++) {
+          if (fn(vfsIdx.ddsList[i].low)) return vfsIdx.ddsList[i].orig;
+        }
+        return null;
+      }
+      return allDds.find((e) => fn(e.toLowerCase())) || null;
     };
 
     const mtl = cgfMesh?.material || {};
@@ -519,10 +552,9 @@ export const wasmAssetDecoderMethods = {
       diffPath =
         findMatch(`${stemOnly}.dds`) ||
         findMatch(`${baseStemOnly}.dds`) ||
-        allDds.find((e) => {
-          const b = e.toLowerCase();
-          return (b.includes(stemOnly) || b.includes(baseStemOnly)) && !/_ddn\.dds$|_sp\.dds$|_illum\.dds$|_ilum\.dds$|_mask\.dds$|_matid\.dds$/i.test(b);
-        }) ||
+        findDdsPredicate((b) =>
+          (b.includes(stemOnly) || b.includes(baseStemOnly)) && !/_ddn\.dds$|_sp\.dds$|_illum\.dds$|_ilum\.dds$|_mask\.dds$|_matid\.dds$/i.test(b)
+        ) ||
         null;
     }
 
@@ -532,19 +564,19 @@ export const wasmAssetDecoderMethods = {
     const normPath =
       (diffBase && findMatch(diffBase + '_ddn.dds')) ||
       findMatch(mtl.normalTex) ||
-      (stemBase ? allDds.find((e) => e.toLowerCase().startsWith(stemBase) && e.toLowerCase().endsWith('_ddn.dds')) : null) ||
+      (stemBase ? findDdsPredicate((b) => b.startsWith(stemBase) && b.endsWith('_ddn.dds')) : null) ||
       null;
 
     let specPath =
       (diffBase && findMatch(diffBase + '_sp.dds')) ||
       findMatch(mtl.specularTex) ||
-      (stemBase ? allDds.find((e) => e.toLowerCase().startsWith(stemBase) && e.toLowerCase().endsWith('_sp.dds')) : null) ||
+      (stemBase ? findDdsPredicate((b) => b.startsWith(stemBase) && b.endsWith('_sp.dds')) : null) ||
       null;
 
     let illumPath =
       (diffBase && findMatch(diffBase + '_illum.dds')) ||
       findMatch(mtl.emissiveTex) ||
-      (stemBase ? allDds.find((e) => e.toLowerCase().startsWith(stemBase) && e.toLowerCase().endsWith('_illum.dds')) : null) ||
+      (stemBase ? findDdsPredicate((b) => b.startsWith(stemBase) && b.endsWith('_illum.dds')) : null) ||
       null;
 
     // AION Classic 5.0 character/armor shaders (aion_ch_face / aion_char_lux / aion_ch_overlay / objects/pc/)
@@ -614,14 +646,13 @@ export const wasmAssetDecoderMethods = {
         await this.locateAndMountMissingPaks?.([...batchRefs]);
       }
     }
-    const resolvedDds = ddsEntries || this.listEntries('.dds');
     const bundles = [];
     for (const sm of subs) {
       const pseudoMesh = {
         name: cgfMesh.name,
         material: { ...(cgfMesh.material || {}), ...(sm.material || {}) }
       };
-      const bundle = await this.loadMaterialBundleForMesh(pseudoMesh, sm.material?.diffuseTex || null, resolvedDds, true);
+      const bundle = await this.loadMaterialBundleForMesh(pseudoMesh, sm.material?.diffuseTex || null, ddsEntries, true);
       bundle.twoSided = sm.material?.twoSided;
       bundle.additive = sm.material?.additive;
       bundles.push(bundle);

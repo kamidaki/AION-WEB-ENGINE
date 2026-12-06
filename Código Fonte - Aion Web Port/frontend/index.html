@@ -297,20 +297,25 @@
       </div>
     </div>
 
-    <!-- Minimal Authentic Loading Screen (Requirement 1 & Sheikah Theme) -->
+    <!-- Minimal Authentic Loading Screen (Requirement 1 & Official Aion Splash/Loading DDS) -->
     <div id="loading-screen" class="loading-screen-overlay">
+      <img id="splash-client-artwork" src="/api/vfs/file?path=Textures/loading/Splash01.bmp" alt="" class="splash-client-artwork" onload="this.classList.add('loaded'); this.parentElement && this.parentElement.classList.add('has-client-artwork', 'is-splash-bmp');" onerror="this.style.display='none';" />
       <div class="splash-logo-container">
         <img src="/assets/logo.png" alt="Aion Web Engine" class="splash-logo" id="splash-logo" />
         <div class="splash-branding">Lost Academy Group</div>
         <div class="splash-subbranding">Aion Web Engine</div>
       </div>
       <div class="minimal-footer-loader">
+        <div id="loading-tip-text" class="aion-loading-tip" style="display: none;"></div>
         <div id="loading-status-text" class="cinzel-status-text">INICIALIZANDO SUBSISTEMAS...</div>
         <div class="minimal-progress-track">
           <div id="loading-progress-bar" class="minimal-progress-fill"></div>
         </div>
       </div>
     </div>
+
+    <!-- Smooth CryEngine Stage Crossfade Transition Curtain -->
+    <div id="stage-transition-curtain" class="stage-transition-curtain" style="display: none;"></div>
 
     <!-- AFK Inactivity & Power-Saving IDLE Overlay (Requirement 12) -->
     <div id="afk-idle-overlay" class="afk-idle-overlay" style="display: none;">

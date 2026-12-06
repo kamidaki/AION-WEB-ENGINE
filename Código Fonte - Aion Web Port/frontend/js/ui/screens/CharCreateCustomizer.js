@@ -40,20 +40,28 @@ export const charCreateCustomizerMethods = {
       if (!el) return;
       const inner = el.querySelector?.('.cry-ui-widget-text') || el;
       inner.textContent = String(txt);
+      inner.style.fontSize = '11px';
+      inner.style.justifyContent = 'center';
+      inner.style.color = '#e4ebf4';
     };
+
+    const isBraLang = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+    const customizerWords = isBraLang
+      ? { hair: 'Cabelo', face: 'Rosto', decor: 'Decor', tattoo: 'Tattoo', contour: 'Contorno', voice: 'Voz', none: 'Nenhuma', expr: 'Expressão' }
+      : { hair: 'Hair', face: 'Face', decor: 'Decor', tattoo: 'Tattoo', contour: 'Contour', voice: 'Voice', none: 'None', expr: 'Expression' };
 
     const syncLabelsAndSliders = () => {
       const f1Val = Number(app.expression ?? app.sliders?.[2] ?? 0);
       const f2Val = Number(app.tattoo ?? app.sliders?.[0] ?? 0);
       const bumpVal = Number(app.faceContour ?? app.sliders?.[1] ?? 0);
-      setStaticLabel('hair_name', `Cabelo ${Number(app.hair ?? 1)} / ${info.hairCount}`);
-      setStaticLabel('face_name', `Rosto ${Number(app.face ?? 1)} / ${info.faceCount}`);
-      setStaticLabel('feature1_name', `Decor ${f1Val + 1} / ${info.feature1Count}`);
-      setStaticLabel('feature2_name', `Tattoo ${f2Val + 1} / ${info.feature2Count}`);
-      setStaticLabel('bump_name', `Contorno ${bumpVal + 1} / ${info.bumpCount}`);
-      setStaticLabel('voice_name', `Voz ${Number(app.voice || 0) + 1} / ${info.voiceCount}`);
+      setStaticLabel('hair_name', `${customizerWords.hair} ${Number(app.hair ?? 1)} / ${info.hairCount}`);
+      setStaticLabel('face_name', `${customizerWords.face} ${Number(app.face ?? 1)} / ${info.faceCount}`);
+      setStaticLabel('feature1_name', `${customizerWords.decor} ${f1Val + 1} / ${info.feature1Count}`);
+      setStaticLabel('feature2_name', `${customizerWords.tattoo} ${f2Val + 1} / ${info.feature2Count}`);
+      setStaticLabel('bump_name', `${customizerWords.contour} ${bumpVal + 1} / ${info.bumpCount}`);
+      setStaticLabel('voice_name', `${customizerWords.voice} ${Number(app.voice || 0) + 1} / ${info.voiceCount}`);
       const exprVal = Number(app.faceExpression || 0);
-      setStaticLabel('expression_name', exprVal === 0 ? 'Nenhuma' : `Expressão ${exprVal}`);
+      setStaticLabel('expression_name', exprVal === 0 ? customizerWords.none : `${customizerWords.expr} ${exprVal}`);
 
       const hSlider = widgets.get('height_ruler');
       if (hSlider) hSlider.value = String(Math.round((Number(app.height) || 1.0) * 100));

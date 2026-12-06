@@ -75,7 +75,7 @@ export const scenePhysicsMovementMethods = {
     const wx = isSelf ? this.charPos[0] : (st ? st.wx : (Number(target?.x) || 0));
     const wz = isSelf ? this.charPos[2] : (st ? st.wz : -(Number(target?.y) || 0));
     const wy = isSelf ? this.charPos[1] : (st ? st.wy : (Number(target?.z) || this.charPos[1]));
-    const colorRgb = isSelf ? [116, 232, 134] : (target?.isNpc ? [246, 98, 74] : [255, 212, 92]);
+    const colorRgb = isSelf ? [116, 232, 134] : ((target?.isNpc && target?.isHostile) ? [246, 86, 72] : [255, 224, 96]);
     this.decalManager?.upsertDecal?.('target_ring', {
       x: wx,
       y: wy,

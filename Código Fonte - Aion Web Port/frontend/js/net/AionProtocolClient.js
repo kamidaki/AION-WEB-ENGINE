@@ -16,7 +16,7 @@ export class AionProtocolClient {
     this.servers = [];
     this.lastServerId = 0;
     this.characters = [];
-    this.maxCharacterSlots = 8;
+    this.maxCharacterSlots = 12;
     this.selectedServer = null;
     this.selectedChar = null;
     this.qunaBalance = null;

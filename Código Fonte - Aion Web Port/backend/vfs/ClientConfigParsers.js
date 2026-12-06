@@ -259,15 +259,21 @@ export function readClientConfigurationData(clientRoot) {
     } catch {}
   }
 
-  const envLang = (process.env.AION_LANGUAGE || '').trim().toUpperCase();
-  const matchedProfile = (cc ? launchProfiles.find((p) => p.cc === cc && p.lang === 'BRA') : null)
-    || launchProfiles.find((p) => p.lang === 'BRA')
-    || (cc ? launchProfiles.find((p) => p.cc === cc && p.lang) : null)
-    || launchProfiles.find((p) => p.lang);
+  const envLangRaw = (process.env.AION_LANGUAGE || '').trim().toUpperCase();
+  const envParamMatch = /-lang:([A-Za-z0-9_]+)/i.exec(process.env.AION_LANG_PARAM || '');
+  const envParamLang = envParamMatch ? envParamMatch[1].trim().toUpperCase() : '';
+  const hasLang = (code) => Boolean(code) && (l10nLanguages.length === 0 || l10nLanguages.includes(code));
+
+  const matchedProfile = (cc ? launchProfiles.find((p) => p.cc === cc && p.lang === 'BRA' && hasLang('BRA')) : null)
+    || launchProfiles.find((p) => p.lang === 'BRA' && hasLang('BRA'))
+    || (cc ? launchProfiles.find((p) => p.cc === cc && p.lang && hasLang(p.lang)) : null)
+    || launchProfiles.find((p) => p.lang && hasLang(p.lang));
+
   const activeLanguage = (
-    envLang ||
+    (hasLang(envLangRaw) ? envLangRaw : '') ||
+    (hasLang(envParamLang) ? envParamLang : '') ||
     matchedProfile?.lang ||
-    (l10nLanguages.includes('BRA') ? 'BRA' : (l10nLanguages[0] || 'ENG'))
+    (l10nLanguages.includes('BRA') ? 'BRA' : (l10nLanguages.includes('ENG') ? 'ENG' : (l10nLanguages[0] || 'ENG')))
   );
 
   let systemCfg = {};

@@ -216,6 +216,10 @@ export const sceneRemoteEntityMethods = {
                   if (newHandle > 0) {
                     cur.handle = newHandle;
                     cur.bonePalette = this.wasmClient?.getInstanceBonePalette?.(newHandle, true) || cur.bonePalette;
+                    const grp = this._remoteItemsByObjId?.get(objIdCapture);
+                    if (grp) {
+                      for (const it of grp.items) it.animHandle = newHandle;
+                    }
                   }
                 }).catch(() => {});
               }
@@ -269,6 +273,7 @@ export const sceneRemoteEntityMethods = {
             modelMatrix: new Float32Array(modelMatrix),
             parentModelMatrix: modelMatrix,
             isAttachment: true,
+            attachKind: att.kind || 'weapon',
             attachBone: att.boneName,
             activeBone: att.activeBone,
             sheathedBone: att.sheathedBone,
@@ -369,6 +374,7 @@ export const sceneRemoteEntityMethods = {
                 uploadedAtts.push({
                   ...up,
                   name: att.meshPath || att.kind,
+                  kind: att.kind,
                   boneName: att.boneName,
                   activeBone: att.activeBone,
                   sheathedBone: att.sheathedBone,

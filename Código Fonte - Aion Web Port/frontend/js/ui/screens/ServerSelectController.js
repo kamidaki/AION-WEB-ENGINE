@@ -218,10 +218,13 @@ export const serverSelectMethods = {
             } else if (activeBgUrl) {
               card.style.backgroundImage = `url("${activeBgUrl}")`;
             }
-            if (!isSelected && overUrl && bgUrl) {
-              card.addEventListener('mouseenter', () => { card.style.backgroundImage = `url("${overUrl}")`; });
-              card.addEventListener('mouseleave', () => { card.style.backgroundImage = `url("${bgUrl}")`; });
-            }
+            card.addEventListener('mouseenter', () => {
+              this._playUiHoverSound?.();
+              if (!isSelected && overUrl && bgUrl) card.style.backgroundImage = `url("${overUrl}")`;
+            });
+            card.addEventListener('mouseleave', () => {
+              if (!isSelected && overUrl && bgUrl) card.style.backgroundImage = `url("${bgUrl}")`;
+            });
 
             const topRow = document.createElement('div');
             topRow.className = 'cry-ui-server-card-top';

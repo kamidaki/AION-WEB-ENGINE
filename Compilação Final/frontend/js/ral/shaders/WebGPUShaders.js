@@ -150,11 +150,13 @@ fn applyFoliageSway(worldPos: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
   if (shaderMode > 1.5 && shaderMode < 2.5) {
     let t = u.fxParams.x;
     let tipWeight = clamp(1.0 - uv.y, 0.0, 1.0);
-    let swayAmp = select(0.055, 0.14, u.materialParams.w > 1.5) * tipWeight * tipWeight;
-    let phase = worldPos.x * 0.09 + worldPos.z * 0.07 + worldPos.y * 0.05;
-    let dx = sin(t * 1.15 + phase) * swayAmp + sin(t * 2.3 + phase * 1.7) * (swayAmp * 0.35);
-    let dy = cos(t * 0.95 + phase * 1.3) * (swayAmp * 0.45);
-    return worldPos + vec3<f32>(dx, dy, dx * 0.35);
+    let isLargeBgDeform = u.materialParams.w > 1.5;
+    let swayAmp = select(0.055, 0.48, isLargeBgDeform) * tipWeight * tipWeight;
+    let phase = worldPos.x * 0.045 + worldPos.z * 0.055 + worldPos.y * 0.035;
+    let dx = sin(t * 0.92 + phase) * swayAmp + sin(t * 1.85 + phase * 1.7) * (swayAmp * 0.32);
+    let dy = cos(t * 0.78 + phase * 1.3) * (swayAmp * 0.38);
+    let dz = sin(t * 0.85 + phase * 1.1) * (swayAmp * 0.65);
+    return worldPos + vec3<f32>(dx * 0.35, dy, dz);
   }
   return worldPos;
 }
@@ -475,8 +477,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   }
 
   let rawNdotL = dot(wN, L);
-  let nLitFactor = smoothstep(-0.15, 0.25, rawNdotL) * 0.75 + 0.25;
-  let sunVis = mix(0.26, 1.0, csmShadow) * nLitFactor;
+  let nLitFactor = smoothstep(-0.15, 0.25, rawNdotL) * 0.78 + 0.22;
+  let sunVis = mix(0.06, 1.0, csmShadow) * nLitFactor;
 
   var wrapNdotL = max(0.18, rawNdotL * 0.78 + 0.22);
   var sssScatter = vec3<f32>(0.0);
@@ -566,20 +568,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   var finalAlpha = outAlpha;
   var waterColor = vec3<f32>(0.0);
   if (shaderMode > 0.5 && shaderMode < 1.5) {
-    // Aion_System_WaterVolume: deep indigo-teal body + high-contrast swirling mirror-horizon ripples
-    let deepWater = vec3<f32>(0.012, 0.032, 0.075);
-    let shallowWater = vec3<f32>(0.055, 0.145, 0.245);
+    // Aion_System_WaterVolume: deep obsidian-navy body + high-contrast swirling mirror-ribbon ripples (Aion0000-0003 parity)
+    let deepWater = mix(vec3<f32>(0.007, 0.015, 0.038), fogLinear * 0.55, 0.45);
+    let shallowWater = mix(vec3<f32>(0.028, 0.068, 0.125), fogLinear * 1.15, 0.35);
     let viewSlope = clamp(max(dot(wN, V), 0.0), 0.0, 1.0);
     let waterBody = mix(shallowWater, deepWater, viewSlope);
-    let rippleBand = smoothstep(0.08, 0.44, reflDir.y);
-    let crestRibbon = pow(clamp(1.0 - abs(reflDir.y - 0.24) * 3.8, 0.0, 1.0), 2.2);
-    let darkReflect = vec3<f32>(0.015, 0.025, 0.055);
-    let brightReflect = mix(vec3<f32>(0.38, 0.56, 0.78), vec3<f32>(0.78, 0.88, 0.98), crestRibbon);
-    let stylizedEnv = mix(darkReflect, brightReflect, rippleBand);
-    let waterEnv = mix(stylizedEnv, envColor * 0.95 + brightReflect * 0.35, select(0.18, 0.45, u.extraFlags.y > 0.5));
-    let waterSunGlint = u.sunColor.rgb * (pow(max(dot(wN, H), 1e-5), 160.0) * 1.35 * csmShadow);
-    waterColor = (waterBody * (ambient + diffuse * 0.85) + waterEnv * (0.28 + 0.72 * fresnel) + waterSunGlint);
-    finalAlpha = clamp(0.84 + 0.14 * fresnel, 0.84, 0.98);
+    let swirlPhase = in.worldPos.x * 0.52 + in.worldPos.z * 0.38 + (wN.x * 4.2 + wN.z * 3.6) + timeSec * 0.35;
+    let ribbonWave = 0.5 + 0.5 * sin(swirlPhase * 2.1 + sin(swirlPhase * 0.85) * 1.6);
+    let rippleBand = smoothstep(0.58, 0.92, ribbonWave);
+    let crestRibbon = pow(smoothstep(0.76, 0.98, ribbonWave), 2.4);
+    let darkReflect = mix(vec3<f32>(0.008, 0.014, 0.034), fogLinear * 0.40, 0.5);
+    let brightTint = mix(vec3<f32>(0.24, 0.38, 0.58), vec3<f32>(0.62, 0.74, 0.88), crestRibbon);
+    let stylizedEnv = mix(darkReflect, brightTint, rippleBand);
+    let waterEnv = mix(stylizedEnv, envColor * 0.55 + brightTint * 0.45, select(0.14, 0.35, u.extraFlags.y > 0.5));
+    let waterSunGlint = u.sunColor.rgb * (pow(max(dot(wN, H), 1e-5), 180.0) * 1.15 * csmShadow);
+    waterColor = (waterBody * (ambient + diffuse * 0.70) + waterEnv * (0.24 + 0.68 * fresnel) + waterSunGlint);
+    finalAlpha = clamp(0.88 + 0.10 * fresnel, 0.88, 0.98);
   } else if (shaderMode > 3.5 && shaderMode < 4.5) {
     envReflect = envReflect + (envColor * 0.4 + u.sunColor.rgb * 0.28) * fresnel;
   }

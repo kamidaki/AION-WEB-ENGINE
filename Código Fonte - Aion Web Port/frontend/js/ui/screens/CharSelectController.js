@@ -52,7 +52,7 @@ export const charSelectMethods = {
       });
     }));
 
-    const maxSlots = Number(this.protocol?.maxCharacterSlots) || 8;
+    const maxSlots = Number(this.protocol?.maxCharacterSlots) || 12;
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
     const selDlg = screenTree?.children?.find((d) => d.attrs?.name === 'select_char_dialog_new') || null;
@@ -96,10 +96,14 @@ export const charSelectMethods = {
           } else if (item.name === 'select_delete') {
             const ch = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId);
             if (!ch) return;
+            const confirmPrompt = this._cleanDisplayText(this.tr('STR_LOGINSTAGE_CHOICE_CHARACTER_DELETE_CONFIRM'))
+              || this._cleanDisplayText(this.tr('STR_CHARACTER_DELETE_OBT'))
+              || 'Are you sure you want to delete this character?';
             this.showMessageBox({
-              title: this.tr('STR_LOBBY_SELECT__DELETE') || 'Delete',
-              message: `${ch.name}`,
+              title: '',
+              message: `${confirmPrompt}\n(${ch.name})`,
               okText: this.tr('STR_LOBBY_LOGIN__OK') || 'OK',
+              cancelText: this.tr('STR_CANCEL') || 'Cancel',
               onConfirm: () => this.protocol?.deleteCharacter(ch.objectId)
             });
           } else if (item.name === 'select_restore') {
@@ -177,15 +181,22 @@ export const charSelectMethods = {
       if (listEl) {
         listEl.classList.add('cry-ui-xml-char-list');
         const scale = dialogRect.scale || 0.7;
-        // Flush right edge cleanly to viewport right margin (Aion0003/Aion0006 parity)
-        listEl.style.left = `${Math.max(0, vw - Math.round(586 * scale))}px`;
-        listEl.style.width = `${Math.round(586 * scale)}px`;
-        listEl.style.padding = `${Math.round(6 * scale)}px 0`;
-        const cardH = Math.max(44, Math.round(68 * scale));
-        const plateNormalW = Math.round(376 * scale);
-        const plateSelectedW = Math.round(416 * scale);
+        // Flush right edge seamlessly to viewport right border, aligned to ui_select.xml char_menu top=89, h=888 (Aion0015-0017 parity)
+        const listW = Math.round(586 * scale);
+        const listTop = Math.round(89 * scale);
+        const listH = Math.round(888 * scale);
+        listEl.style.left = `${Math.max(0, vw - listW)}px`;
+        listEl.style.top = `${listTop}px`;
+        listEl.style.width = `${listW}px`;
+        listEl.style.height = `${listH}px`;
+        listEl.style.padding = '0';
+        listEl.style.overflowY = maxSlots > 12 ? 'auto' : 'hidden';
+        const cardH = Math.max(30, Math.floor(listH / Math.max(8, maxSlots)));
+        const plateNormalW = Math.round(392 * scale);
+        const plateSelectedW = Math.round(432 * scale);
         const wingW = Math.round(166 * scale);
-        const lvlWord = this._cleanDisplayText(this.tr('STR_LEVEL')) || 'Nível';
+        const emblemPx = Math.max(24, Math.round(48 * scale));
+        const lvlWord = this._cleanDisplayText(this.tr('STR_LEVEL')) || 'Level';
 
         const renderCards = () => {
           listEl.innerHTML = '';
@@ -203,7 +214,7 @@ export const charSelectMethods = {
               mainWrap.className = 'cry-ui-char-slot-plate';
               mainWrap.style.flex = '0 0 auto';
               mainWrap.style.width = `${plateNormalW}px`;
-              const bgUrl = slotUpSkin ? this.renderSkinDataUrl(slotUpSkin, 376, 70) : null;
+              const bgUrl = slotUpSkin ? this.renderSkinDataUrl(slotUpSkin, 396, 74) : null;
               if (bgUrl) {
                 mainWrap.style.backgroundImage = `url("${bgUrl}")`;
                 mainWrap.style.backgroundSize = '100% 100%';
@@ -213,6 +224,7 @@ export const charSelectMethods = {
               emptyCol.textContent = emptySlotText;
               mainWrap.appendChild(emptyCol);
               card.appendChild(mainWrap);
+              card.addEventListener('mouseenter', () => { this._playUiHoverSound?.(); });
               card.addEventListener('click', (e) => {
                 e.stopPropagation();
                 this._playUiClickSound();
@@ -228,7 +240,7 @@ export const charSelectMethods = {
             card.className = `cry-ui-char-slot${isSel ? ' selected' : ''}`;
             card.dataset.objectId = String(ch.objectId);
 
-            // Only show the left info wing when character has a status condition (e.g. pending deletion), matching Aion0003-0010
+            // Only show the left info wing when character has a status condition (e.g. pending deletion), matching Aion0015-0017
             if (isPendingDel) {
               const infoCol = document.createElement('div');
               infoCol.className = 'cry-ui-char-slot-info';
@@ -249,7 +261,7 @@ export const charSelectMethods = {
             plate.style.flex = '0 0 auto';
             plate.style.width = `${isSel ? plateSelectedW : plateNormalW}px`;
             const skName = isSel ? slotSelSkin : slotUpSkin;
-            const bgUrl = skName ? this.renderSkinDataUrl(skName, isSel ? 396 : 376, isSel ? 74 : 70) : null;
+            const bgUrl = skName ? this.renderSkinDataUrl(skName, 396, 74) : null;
             if (bgUrl) {
               plate.style.backgroundImage = `url("${bgUrl}")`;
               plate.style.backgroundSize = '100% 100%';
@@ -260,6 +272,8 @@ export const charSelectMethods = {
             const emblemUrl = emblemSkin ? this.renderSkinDataUrl(emblemSkin, 50, 50) : null;
             const emblemEl = document.createElement('div');
             emblemEl.className = 'cry-ui-char-emblem';
+            emblemEl.style.width = `${emblemPx}px`;
+            emblemEl.style.height = `${emblemPx}px`;
             emblemEl.dataset.classSymbol = emblemState;
             if (emblemUrl) emblemEl.style.backgroundImage = `url("${emblemUrl}")`;
 
@@ -278,6 +292,7 @@ export const charSelectMethods = {
             plate.appendChild(emblemEl);
             plate.appendChild(bodyCol);
             card.appendChild(plate);
+            card.addEventListener('mouseenter', () => { this._playUiHoverSound?.(); });
             card.addEventListener('click', (e) => {
               e.stopPropagation();
               this._playUiClickSound();

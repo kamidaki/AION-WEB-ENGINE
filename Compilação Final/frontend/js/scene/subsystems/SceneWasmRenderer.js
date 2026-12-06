@@ -301,8 +301,16 @@ export const sceneWasmRendererMethods = {
             const parentMat = item.isLocalAttachment ? localCharWorldMatrix : item.parentModelMatrix;
             if (parentMat) {
               const effHandle = rAnim ? (rAnim.handle || rAnim.cachedModelRef?.initialHandle || 0) : item.animHandle;
-              const targetBone = item.attachBone || item.activeBone || 'Rhand_bone';
-              const isOffOrShield = /shield|lhand|lback/i.test(targetBone);
+              const localAnimSt = String(this.animationController?.state || '').toUpperCase();
+              const useActiveBone = item.attachKind === 'wing'
+                ? true
+                : (item.isLocalAttachment && (localAnimSt === 'COMBAT_IDLE' || localAnimSt === 'ATTACK' || localAnimSt === 'CAST'));
+              const targetBone = item.attachKind === 'wing'
+                ? (item.attachBone || 'Wing_bone')
+                : (useActiveBone
+                    ? (item.activeBone || item.attachBone || 'Rhand_bone')
+                    : (item.sheathedBone || item.attachBone || 'Rback_bone'));
+              const isOffOrShield = /shield|lhand|lback|back_bone/i.test(targetBone);
               const readBone = (bn) => {
                 if (!this.wasmClient?.getInstanceBoneMatrix) return null;
                 if (effHandle > 0) return this.wasmClient.getInstanceBoneMatrix(effHandle, bn, this._attachmentTmpBoneMat);
@@ -311,15 +319,15 @@ export const sceneWasmRendererMethods = {
               };
               let bm = readBone(targetBone);
               if (!bm || Math.abs(bm[13]) < 0.25) {
-                bm = readBone(isOffOrShield ? 'Bip01 L Hand' : 'Bip01 R Hand') || bm;
+                bm = readBone(isOffOrShield ? 'Lback_bone' : 'Rback_bone') || readBone(isOffOrShield ? 'Bip01 L Hand' : 'Bip01 R Hand') || bm;
               }
               if (bm && Math.abs(bm[13]) >= 0.25) {
                 Mat4.multiply(item.modelMatrix, parentMat, bm);
               } else {
                 const fb = this._attachmentTmpBoneMat || new Float32Array(16);
                 fb.set(isOffOrShield
-                  ? [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0.36, 1.02, 0.14, 1]
-                  : [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, -0.36, 0.96, 0.08, 1]);
+                  ? [0, -1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0.0, 1.32, -0.15, 1]
+                  : [0.40, 0.67, -0.62, 0, 0.81, 0.06, 0.59, 0, 0.43, -0.74, -0.52, 0, 0.16, 1.10, 0.14, 1]);
                 Mat4.multiply(item.modelMatrix, parentMat, fb);
               }
             }
@@ -374,6 +382,15 @@ export const sceneWasmRendererMethods = {
         this.worldStreamer.update(eyeCam);
       }
 
+      const wantHdrPost = this.postProcessEnabled !== false && this.postProcessMode !== 'minimal' && this.postProcessMode !== 'standard';
+      // Dedicated dark-sapphire front studio pass for HUD circular face portrait & Profile [P] 3D full-body preview (zero flicker: world pass immediately overwrites swapchain)
+      if (this._needStudioPortraitCapture && !this.wasmCameraPreset && localCharWorldMatrix) {
+        this._studioPortraitWarmup = (this._studioPortraitWarmup || 0) + 1;
+        if (this._studioPortraitWarmup >= 2) {
+          this._renderStudioPortraitPass?.(opaqueItems, transparentItems, localCharWorldMatrix, wantHdrPost);
+        }
+      }
+
       // 0. 2-Cascade CSM Shadow Passes (0..28m near, 28..160m far)
       if (this.shadowsEnabled !== false && typeof this.backend.beginShadowPass === 'function') {
         const focusVec = [
@@ -408,7 +425,6 @@ export const sceneWasmRendererMethods = {
         }
       }
 
-      const wantHdrPost = this.postProcessEnabled !== false && this.postProcessMode !== 'minimal' && this.postProcessMode !== 'standard';
       this.backend.beginFrame([0.04, 0.07, 0.12, 1.0], 1.0, { postProcess: wantHdrPost });
 
       let totalDrawCalls = 0;
@@ -439,45 +455,60 @@ export const sceneWasmRendererMethods = {
         totalDrawCalls++;
       }
 
-      // 2. Render SkyDome (gently rotating horizon clouds around eye, depthWrite=false, unlit)
-      const skyAngle = animNow * 0.000012;
-      const sc = Math.cos(skyAngle);
-      const ss = Math.sin(skyAngle);
+      // 2. Render SkyDome (gently rotating multi-layer horizon clouds around eye, depthWrite=false, unlit)
+      const skyAngle = animNow * 0.000010;
       for (let i = 0; i < (this.wasmSkydomeItems?.length || 0); i++) {
         const sd = this.wasmSkydomeItems[i];
         if (!sd.gpuMesh) continue;
         const m = sd.modelMatrix;
-        m[0] = sc;  m[2] = -ss;
-        m[8] = ss;  m[10] = sc;
         m[12] = eyeCam[0];
-        m[13] = eyeCam[1] - 45.0;
+        m[13] = eyeCam[1] - 35.0;
         m[14] = eyeCam[2];
-        this.backend.drawIndexed(
-          sd.gpuMesh,
-          m,
-          this.viewProjMatrix,
-          {
-            ...wasmLighting,
-            ignoreFog: 0.75,
-            unlitMode: 2.0,
-            depthWrite: false,
-            opacity: sd.opacity ?? 0.92,
-            alphaTest: 0.0,
-            hasTexture: sd.gpuTexture ? 1.0 : 0.0
-          },
-          sd.gpuMaterial || sd.gpuTexture || null
-        );
-        totalDrawCalls++;
+        const drawDomeLayer = (ang, sub, texOrMat, opacityVal) => {
+          const sc = Math.cos(ang), ss = Math.sin(ang);
+          m[0] = sc;  m[2] = -ss;
+          m[8] = ss;  m[10] = sc;
+          this.backend.drawIndexed(
+            sd.gpuMesh,
+            m,
+            this.viewProjMatrix,
+            {
+              ...wasmLighting,
+              fogDensity: 0.0,
+              ignoreFog: 1.0,
+              unlitMode: 2.0,
+              depthWrite: false,
+              twoSided: true,
+              opacity: opacityVal,
+              alphaTest: 0.0,
+              hasTexture: texOrMat ? 1.0 : 0.0
+            },
+            texOrMat,
+            sub || null
+          );
+          totalDrawCalls++;
+        };
+        if (Array.isArray(sd.gpuSubmeshes) && sd.gpuSubmeshes.length > 0) {
+          for (let si = 0; si < sd.gpuSubmeshes.length; si++) {
+            const sm = sd.gpuSubmeshes[si];
+            const layerAng = skyAngle * (si === 0 ? 0.6 : 1.4);
+            const layerOp = si === 0 ? 1.0 : (Number.isFinite(sm.opacity) ? Math.min(0.95, sm.opacity) : 0.92);
+            drawDomeLayer(layerAng, sm, sm.gpuMaterial || sm.gpuTexture || sd.gpuMaterial || sd.gpuTexture || null, layerOp);
+          }
+        } else {
+          drawDomeLayer(skyAngle, null, sd.gpuMaterial || sd.gpuTexture || null, sd.opacity ?? 1.0);
+        }
       }
 
       // 2b. Full-map spatial streaming, terrain tiles, GPU instancing & Frustum/LOD/Hi-Z culling
       if (this.worldStreamer) {
         const visArea = this.worldStreamer.activeVisArea || this.worldStreamer.getActiveVisArea?.(eyeCam);
-        const streamerLighting = visArea && Array.isArray(visArea.ambientColor)
+        const isInteriorVis = Boolean(visArea && visArea.affectedBySun === false && Array.isArray(visArea.ambientColor));
+        const streamerLighting = isInteriorVis
           ? {
               ...wasmLighting,
-              ambientColor: visArea.ambientColor,
-              sunColor: visArea.affectedBySun === false ? [0.15, 0.15, 0.15] : wasmLighting.sunColor
+              ambientColor: visArea.ambientColor.map((c) => Math.max(0.06, Math.pow(Math.max(0.02, Math.min(1.0, c)), 2.2) * 0.65)),
+              sunColor: [0.18, 0.18, 0.20]
             }
           : wasmLighting;
         totalDrawCalls += this.worldStreamer.render(this.backend, this.viewProjMatrix, streamerLighting, this.visibilityCuller);
@@ -551,9 +582,13 @@ export const sceneWasmRendererMethods = {
       this._lastFrameDrawCalls = totalDrawCalls;
       this.metrics.drawCalls = totalDrawCalls;
       this.backend.endFrame();
-      if (this.wasmCameraPreset && this.animationSystem?.slots?.length > 0 && !this._frontPortraitCaptured) {
-        if (this.captureFrontPortraitSnapshot?.()) {
-          this._frontPortraitCaptured = true;
+      if (!this._frontPortraitCaptured && this.wasmCameraPreset && /camera_select|camera_custom/i.test(this.wasmCameraPreset.name || '')) {
+        const hasLocalChar = this.wasmSceneItems?.some((it) => it.isLocalSkinnedCharacter);
+        if (hasLocalChar) {
+          this._portraitWarmupFrames = (this._portraitWarmupFrames || 0) + 1;
+          if (this._portraitWarmupFrames >= 3 && this.captureFrontPortraitSnapshot?.()) {
+            this._frontPortraitCaptured = true;
+          }
         }
       }
       this._flushPendingPortraits();

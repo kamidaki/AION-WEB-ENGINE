@@ -269,8 +269,8 @@ export const sceneCameraMethods = {
     return this.backend?.type === 'WebGPU';
   },
 
-  _projectWorldToCanvas(wx, wy, wz, sw, sh) {
-    const m = this.viewProjMatrix;
+  _projectWorldToCanvas(wx, wy, wz, sw, sh, vpMatrix = null) {
+    const m = vpMatrix || this.viewProjMatrix;
     if (!m || m.length < 16) return null;
     const cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
     const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
@@ -279,62 +279,211 @@ export const sceneCameraMethods = {
     return [((cx / cw) * 0.5 + 0.5) * sw, (0.5 - (cy / cw) * 0.5) * sh];
   },
 
-  captureFrontPortraitSnapshot() {
+  _capturePortraitFromCurrentCanvas(vpMatrix = null, opts = null) {
     if (!this.canvas || typeof document === 'undefined') return false;
     const sw = this.canvas.width || 1280;
     const sh = this.canvas.height || 720;
     if (sw <= 0 || sh <= 0) return false;
-    const px = Number(this.charPos?.[0]) || 0;
-    const py = Number(this.charPos?.[1]) || 0;
-    const pz = Number(this.charPos?.[2]) || 0;
-    const feetPt = this._projectWorldToCanvas(px, py, pz, sw, sh);
-    const headPt = this._projectWorldToCanvas(px, py + 1.56, pz, sw, sh);
-    const crownPt = this._projectWorldToCanvas(px, py + 1.84, pz, sw, sh);
+    const px = Number(opts?.cx ?? this.charPos?.[0]) || 0;
+    const py = Number(opts?.feetY ?? this.charPos?.[1]) || 0;
+    const pz = Number(opts?.cz ?? this.charPos?.[2]) || 0;
+    const charH = Number(opts?.charHeight) || 1.76;
+    const feetPt = this._projectWorldToCanvas(px, py, pz, sw, sh, vpMatrix);
+    const headPt = this._projectWorldToCanvas(px, py + charH * 0.87, pz, sw, sh, vpMatrix);
+    const crownPt = this._projectWorldToCanvas(px, py + charH * 1.03, pz, sw, sh, vpMatrix);
     let sx, sy, side;
     let bx, by, bw, bh;
     if (headPt && crownPt && feetPt && Math.abs(feetPt[1] - crownPt[1]) >= 40) {
       const bodyPx = Math.abs(feetPt[1] - crownPt[1]);
-      side = Math.max(36, Math.min(Math.round(sh * 0.24), Math.round(bodyPx * 0.28)));
+      side = Math.max(40, Math.min(Math.round(sh * 0.30), Math.round(bodyPx * 0.27)));
       sx = Math.max(0, Math.min(sw - side, Math.round(headPt[0] - side * 0.5)));
-      sy = Math.max(0, Math.min(sh - side, Math.round(headPt[1] - side * 0.42)));
-      bh = Math.max(120, Math.min(sh, Math.round(bodyPx * 1.18)));
-      bw = Math.min(sw, Math.round(bh * (256 / 384)));
+      sy = Math.max(0, Math.min(sh - side, Math.round(headPt[1] - side * 0.44)));
+      bh = Math.max(140, Math.min(sh, Math.round(bodyPx * 1.14)));
+      bw = Math.min(sw, Math.round(bh * (320 / 480)));
       bx = Math.max(0, Math.min(sw - bw, Math.round(headPt[0] - bw * 0.5)));
-      by = Math.max(0, Math.min(sh - bh, Math.round(crownPt[1] - bodyPx * 0.09)));
+      by = Math.max(0, Math.min(sh - bh, Math.round(crownPt[1] - bodyPx * 0.07)));
     } else {
-      side = Math.round(Math.min(sw, sh) * 0.14);
+      side = Math.round(Math.min(sw, sh) * 0.16);
       sx = Math.max(0, Math.round((sw - side) * 0.5));
-      sy = Math.max(0, Math.round(sh * 0.27));
-      bh = Math.round(sh * 0.62);
-      bw = Math.round(bh * (256 / 384));
+      sy = Math.max(0, Math.round(sh * 0.24));
+      bh = Math.round(sh * 0.72);
+      bw = Math.round(bh * (320 / 480));
       bx = Math.max(0, Math.round((sw - bw) * 0.5));
-      by = Math.max(0, Math.round(sh * 0.18));
+      by = Math.max(0, Math.round(sh * 0.14));
     }
     try {
-      const snap = this._cachedHudPortraitCanvas || document.createElement('canvas');
+      const snap = document.createElement('canvas');
       snap.width = 128;
       snap.height = 128;
       const sctx = snap.getContext('2d');
       if (!sctx) return false;
       sctx.clearRect(0, 0, 128, 128);
       sctx.drawImage(this.canvas, sx, sy, side, side, 0, 0, 128, 128);
-      const sample = sctx.getImageData(64, 64, 1, 1).data;
-      if (!sample || sample[3] < 16 || (sample[0] === 0 && sample[1] === 0 && sample[2] === 0)) return false;
-      this._cachedHudPortraitCanvas = snap;
+      const probes = [[64, 64], [52, 56], [76, 56], [64, 80], [64, 42]];
+      let hasNonZero = false;
+      for (const [qx, qy] of probes) {
+        const d = sctx.getImageData(qx, qy, 1, 1).data;
+        if (d && d[3] >= 16 && (d[0] > 4 || d[1] > 4 || d[2] > 4)) {
+          hasNonZero = true;
+          break;
+        }
+      }
+      if (!hasNonZero) return false;
 
-      const bodySnap = this._cachedFullBodyPortraitCanvas || document.createElement('canvas');
-      bodySnap.width = 256;
-      bodySnap.height = 384;
+      const bodySnap = document.createElement('canvas');
+      bodySnap.width = 320;
+      bodySnap.height = 480;
       const bctx = bodySnap.getContext('2d');
       if (bctx) {
-        bctx.clearRect(0, 0, 256, 384);
-        bctx.drawImage(this.canvas, bx, by, bw, bh, 0, 0, 256, 384);
+        bctx.clearRect(0, 0, 320, 480);
+        bctx.drawImage(this.canvas, bx, by, bw, bh, 0, 0, 320, 480);
+        if (opts?.requireForeground) {
+          const bg = bctx.getImageData(6, 6, 1, 1).data;
+          let hasFg = false;
+          for (const [fx, fy] of [[160, 140], [160, 220], [160, 300], [140, 200], [180, 200]]) {
+            const p = bctx.getImageData(fx, fy, 1, 1).data;
+            const diff = Math.abs(p[0] - bg[0]) + Math.abs(p[1] - bg[1]) + Math.abs(p[2] - bg[2]);
+            if (diff > 18) { hasFg = true; break; }
+          }
+          if (!hasFg) return false;
+        }
         this._cachedFullBodyPortraitCanvas = bodySnap;
       }
+      this._cachedHudPortraitCanvas = snap;
       return true;
     } catch {
       return false;
     }
+  },
+
+  captureFrontPortraitSnapshot() {
+    return this._capturePortraitFromCurrentCanvas(this.viewProjMatrix, null);
+  },
+
+  _renderStudioPortraitPass(opaqueItems, transparentItems, localCharWorldMatrix, wantHdrPost = true) {
+    if (!this.backend || !this.canvas || !localCharWorldMatrix) return false;
+    const sw = this.canvas.width || 1280;
+    const sh = this.canvas.height || 720;
+    if (sw <= 0 || sh <= 0) return false;
+    const localItems = [];
+    for (const bucket of [opaqueItems, transparentItems]) {
+      for (let i = 0; i < (bucket?.length || 0); i++) {
+        const it = bucket[i];
+        if (it?.gpuMesh && (it.isLocalSkinnedCharacter || it.isLocalAttachment)) {
+          localItems.push(it);
+        }
+      }
+    }
+    if (localItems.length === 0) return false;
+
+    const cx = localCharWorldMatrix[12];
+    const cy = localCharWorldMatrix[13];
+    const cz = localCharWorldMatrix[14];
+    const b = this.wasmCharBaseBounds;
+    const rawH = (b && Number.isFinite(b[4] - b[1])) ? (b[4] - b[1]) : 1.76;
+    const charHeight = Math.max(1.2, Math.min(2.4, rawH * (this.wasmLocalCharScaleMul || 1.0)));
+    const feetY = Number.isFinite(this.charPos?.[1]) ? this.charPos[1] : (cy + (b?.[1] || 0));
+    const midY = feetY + charHeight * 0.52;
+
+    let fx = localCharWorldMatrix[8];
+    let fz = localCharWorldMatrix[10];
+    const fLen = Math.hypot(fx, fz) || 1.0;
+    fx /= fLen;
+    fz /= fLen;
+    const rx = fz;
+    const rz = -fx;
+    const dist = Math.max(2.6, charHeight * 1.68);
+    const eye = [cx + fx * dist + rx * 0.14, midY + 0.08, cz + fz * dist + rz * 0.14];
+    const target = [cx, midY, cz];
+
+    const sProj = Mat4.create();
+    const sView = Mat4.create();
+    const sVP = Mat4.create();
+    Mat4.perspective(sProj, 38.0 * Math.PI / 180.0, sw / Math.max(1, sh), 0.25, 25.0, this.isZeroToOneDepth());
+    Mat4.lookAt(sView, eye, target, [0, 1, 0]);
+    Mat4.multiply(sVP, sProj, sView);
+
+    const kDirX = fx * 0.72 + rx * 0.44;
+    const kDirY = 0.52;
+    const kDirZ = fz * 0.72 + rz * 0.44;
+    const kLen = Math.hypot(kDirX, kDirY, kDirZ) || 1.0;
+    const studioLighting = {
+      sunDir: [kDirX / kLen, kDirY / kLen, kDirZ / kLen],
+      sunColor: [1.14, 1.10, 1.06],
+      ambientColor: [0.34, 0.39, 0.50],
+      fogColor: [0.024, 0.052, 0.108],
+      fogDensity: 0.0,
+      cameraPos: eye,
+      specularStrength: 0.38,
+      shininess: 44.0,
+      gamma: 2.2,
+      shadows: false,
+      envCubemap: this.envCubemapTex || null
+    };
+
+    // Deep sapphire studio clear color matching Aion Classic 5.0 Profile [P] (Aion0000.jpg)
+    this.backend.beginFrame([0.022, 0.048, 0.102, 1.0], 1.0, { postProcess: wantHdrPost });
+    for (let i = 0; i < localItems.length; i++) {
+      const item = localItems[i];
+      const baseLighting = {
+        ...studioLighting,
+        specularStrength: item.specLevel ?? 0.38,
+        shininess: item.specShininess ?? 44.0,
+        emissiveStrength: item.selfIllum ?? 0.5,
+        ignoreFog: 1.0,
+        unlitMode: 0.0,
+        depthWrite: item.depthWrite !== false,
+        additive: Boolean(item.additive),
+        alphaTest: Number(item.alphaTest || 0.0),
+        opacity: Number.isFinite(item.opacity) ? item.opacity : 1.0,
+        twoSided: item.isSkinned ? item.twoSided !== false : true,
+        shaderName: item.materialDescs?.shaderName || item.shaderName || 'Illum',
+        hasTexture: item.gpuTexture ? 1.0 : 0.0,
+        bonePalette: item.bonePalette || null
+      };
+      if (Array.isArray(item.gpuSubmeshes) && item.gpuSubmeshes.length > 0) {
+        for (const sm of item.gpuSubmeshes) {
+          this.backend.drawIndexed(
+            item.gpuMesh,
+            item.modelMatrix,
+            sVP,
+            {
+              ...baseLighting,
+              twoSided: sm.twoSided ?? baseLighting.twoSided,
+              additive: Boolean(sm.additive ?? baseLighting.additive),
+              opacity: Number.isFinite(sm.opacity) ? sm.opacity : baseLighting.opacity,
+              alphaTest: Number.isFinite(sm.alphaTest) ? sm.alphaTest : baseLighting.alphaTest,
+              hasTexture: sm.gpuTexture ? 1.0 : baseLighting.hasTexture
+            },
+            sm.gpuMaterial || sm.gpuTexture || item.gpuMaterial || item.gpuTexture || null,
+            sm
+          );
+        }
+      } else {
+        this.backend.drawIndexed(
+          item.gpuMesh,
+          item.modelMatrix,
+          sVP,
+          baseLighting,
+          item.gpuMaterial || item.gpuTexture || null
+        );
+      }
+    }
+    this.backend.endFrame();
+
+    const ok = this._capturePortraitFromCurrentCanvas(sVP, {
+      cx,
+      feetY,
+      cz,
+      charHeight,
+      requireForeground: true
+    });
+    if (ok) {
+      this._needStudioPortraitCapture = false;
+      this._frontPortraitCaptured = true;
+      this._flushPendingPortraits();
+    }
+    return ok;
   },
 
   _blitPortraitNow(targetCanvas) {
@@ -361,20 +510,34 @@ export const sceneCameraMethods = {
     }
     if (!isSmallHudPortrait && this._cachedFullBodyPortraitCanvas) {
       try {
+        const bw = this._cachedFullBodyPortraitCanvas.width || 320;
+        const bh = this._cachedFullBodyPortraitCanvas.height || 480;
         ctx.clearRect(0, 0, tw, th);
         const grad = typeof ctx.createRadialGradient === 'function'
-          ? ctx.createRadialGradient(tw * 0.5, th * 0.42, tw * 0.1, tw * 0.5, th * 0.5, Math.max(tw, th) * 0.65)
+          ? ctx.createRadialGradient(tw * 0.5, th * 0.44, tw * 0.08, tw * 0.5, th * 0.5, Math.max(tw, th) * 0.68)
           : null;
         if (grad) {
-          grad.addColorStop(0, '#162233');
-          grad.addColorStop(1, '#070c14');
+          grad.addColorStop(0, '#142640');
+          grad.addColorStop(0.65, '#0b182c');
+          grad.addColorStop(1, '#050b15');
           ctx.fillStyle = grad;
           ctx.fillRect(0, 0, tw, th);
         }
-        const scale = Math.min(tw / 256, th / 384);
-        const dw = Math.round(256 * scale);
-        const dh = Math.round(384 * scale);
-        ctx.drawImage(this._cachedFullBodyPortraitCanvas, 0, 0, 256, 384, Math.round((tw - dw) * 0.5), Math.round((th - dh) * 0.5), dw, dh);
+        const scale = Math.min(tw / bw, (th * 0.90) / bh);
+        const dw = Math.round(bw * scale);
+        const dh = Math.round(bh * scale);
+        const dx = Math.round((tw - dw) * 0.5);
+        const dy = Math.round(th * 0.08 + ((th * 0.90) - dh) * 0.5);
+        ctx.drawImage(this._cachedFullBodyPortraitCanvas, 0, 0, bw, bh, dx, dy, dw, dh);
+        // Subtle radial vignette around outer edges so the studio crop melts smoothly into the navy backdrop
+        if (typeof ctx.createRadialGradient === 'function') {
+          const vig = ctx.createRadialGradient(tw * 0.5, th * 0.52, Math.min(dw, dh) * 0.36, tw * 0.5, th * 0.52, Math.max(tw, th) * 0.58);
+          vig.addColorStop(0, 'rgba(5, 11, 21, 0)');
+          vig.addColorStop(0.75, 'rgba(5, 11, 21, 0.25)');
+          vig.addColorStop(1, 'rgba(5, 11, 21, 0.82)');
+          ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, tw, th);
+        }
         return true;
       } catch { }
     }

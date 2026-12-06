@@ -236,6 +236,7 @@ export const stageTransitionMethods = {
           this._applySettingsLive({ persist: true, overrides });
         },
         onReturnToLogin: () => {
+          this.loadingScreenManager?.playStageTransition?.(340);
           this._lastCharSelectCamKey = null;
           this._lastCharMeshKey = null;
           this._lastLobbyStage = null;
@@ -247,6 +248,7 @@ export const stageTransitionMethods = {
         }
       });
       this.cryUi.onEnterCharSelect = (chars, selChar) => {
+        this.loadingScreenManager?.playStageTransition?.(360);
         this._transitionToCharSelectScene(chars, selChar).catch((err) => {
           console.warn('[AION WEB PORT] Char select 3D notice:', err?.message || err);
         });
@@ -259,17 +261,18 @@ export const stageTransitionMethods = {
       this.cryUi.onEnterWorldRequested = (ch) => {
         this.scene?.captureFrontPortraitSnapshot?.();
         const wid = Number(ch?.mapId || 0);
-        const startSplash = (lvlName) => {
-          this.loadingScreenManager?.showForLevel?.(
-            this.wasmClient,
-            lvlName || 'ci',
-            `CARREGANDO ${(lvlName || 'MUNDO').toUpperCase()}...`
-          );
+        const isPt = /^bra$/i.test(this.wasmClient?.clientConfig?.activeLanguage || '');
+        const startSplash = (lvlName, dispName) => {
+          const zoneLabel = String(dispName || lvlName || (isPt ? 'MUNDO' : 'WORLD')).toUpperCase();
+          this.loadingScreenManager?.showForLevel?.(this.wasmClient, lvlName || 'ci', `${isPt ? 'CARREGANDO' : 'LOADING'} ${zoneLabel}...`);
         };
         if (wid > 0 && typeof this.wasmClient?.resolveWorldLevelName === 'function') {
-          this.wasmClient.resolveWorldLevelName(wid).then((lvl) => startSplash(lvl)).catch(() => startSplash('ci'));
+          Promise.all([
+            this.wasmClient.resolveWorldLevelName(wid),
+            this.wasmClient.resolveWorldDisplayName?.(wid)
+          ]).then(([lvl, disp]) => startSplash(lvl, disp)).catch(() => startSplash('ci', ''));
         } else {
-          startSplash('ci');
+          startSplash('ci', '');
         }
       };
       if (typeof window !== 'undefined') {
@@ -469,23 +472,61 @@ export const stageTransitionMethods = {
     this._lastCharMeshKey = meshKey;
     this._lastLobbyStage = stageTag;
 
+    const CLASS_PRESET_TOKEN = {
+      1: 'fighter', 2: 'knight', 4: 'assassin', 5: 'ranger',
+      7: 'wizard', 8: 'elementalist', 10: 'priest', 11: 'chanter',
+      13: 'thunderer', 16: 'monk', 19: 'lumines', 20: 'bard',
+      22: 'gunner', 25: 'runeblade'
+    };
+    const resolveClassShowcaseArmorSets = (r, g, cid) => {
+      const c = `${Number(r) === 1 ? 'd' : 'l'}${Number(g) === 0 ? 'm' : 'f'}`;
+      const id = Number(cid);
+      if (id === 19) return [`${c}rb_lumines01a`, `${c}rb_lumines02a`, `${c}rb_core01`, `${c}rb_a003`];
+      if (id === 13) return [`${c}lt_thunder01a`, `${c}lt_core01`, `${c}lt_a003`];
+      if (id === 16) return [`${c}lt_battle01a`, `${c}lt_core01`, `${c}lt_a003`];
+      if (id === 1 || id === 2) return [`${c}pl_core01`, `${c}pl_a003`, `${c}pl_a002`, `${c}pl_a001`];
+      if (id === 4 || id === 5 || id === 22) return [`${c}lt_core01`, `${c}lt_a003`, `${c}lt_a002`, `${c}lt_a001`];
+      if (id === 7 || id === 8 || id === 20) return [`${c}rb_core01`, `${c}rb_a003`, `${c}rb_a002`, `${c}rb_a001`];
+      return [`${c}ch_core01`, `${c}ch_a003`, `${c}ch_a002`, `${c}ch_a001`];
+    };
+    const resolveClassShowcaseAppearance = async (r, g, cid, baseApp) => {
+      if (stageTag !== 'class') return baseApp || null;
+      const c = `${Number(r) === 1 ? 'd' : 'l'}${Number(g) === 0 ? 'm' : 'f'}`;
+      const tok = CLASS_PRESET_TOKEN[Number(cid)] || 'fighter';
+      try {
+        const preset = await this.wasmClient.loadCustomPresetAsync?.(`${c}${tok}`);
+        if (preset) {
+          return { ...(baseApp || {}), ...preset };
+        }
+      } catch {}
+      return baseApp || null;
+    };
+
     const loadPcModelForLobby = async () => {
       if (!selChar || selChar._defaultEmpty) return null;
       try {
+        const effRace = selChar.race ?? 0;
+        const effGender = selChar.gender ?? 1;
+        const effClass = selChar.classId ?? 1;
+        const effAppearance = await resolveClassShowcaseAppearance(effRace, effGender, effClass, selChar.appearance);
+        const armorSetOverride = stageTag === 'class'
+          ? resolveClassShowcaseArmorSets(effRace, effGender, effClass)
+          : null;
         const skinned = await this.wasmClient.loadSkinnedCharacterAsync?.({
-          race: selChar.race ?? 0,
-          gender: selChar.gender ?? 1,
-          classId: selChar.classId ?? 1,
+          race: effRace,
+          gender: effGender,
+          classId: effClass,
           visibleItems: selChar.visibleItems || [],
           animState: animMode,
           scale: 0.01,
-          appearance: selChar.appearance || null,
+          appearance: effAppearance,
           armorMode: selChar._armorMode || null,
+          armorSetOverride,
           useNewInstance: true,
           useGpuSkinning: true
         });
         if (skinned?.ok && skinned.slots?.length > 0) {
-          const hVal = Number(selChar.appearance?.height);
+          const hVal = Number(effAppearance?.height ?? selChar.appearance?.height);
           skinned.heightScale = (Number.isFinite(hVal) && hVal >= 0.7 && hVal <= 1.3) ? hVal : 1.0;
           return { skinned };
         }
@@ -561,13 +602,19 @@ export const stageTransitionMethods = {
       if (Number(selChar?.classId) !== 19) {
         const oppGender = Number(selChar?.gender) === 0 ? 1 : 0;
         try {
+          const oppRace = selChar?.race ?? 0;
+          const oppClass = selChar?.classId ?? 1;
+          const oppAppearance = await resolveClassShowcaseAppearance(oppRace, oppGender, oppClass, null);
+          const oppArmorOverride = resolveClassShowcaseArmorSets(oppRace, oppGender, oppClass);
           const oppSkinned = await this.wasmClient.loadSkinnedCharacterAsync?.({
-            race: selChar?.race ?? 0,
+            race: oppRace,
             gender: oppGender,
-            classId: selChar?.classId ?? 1,
+            classId: oppClass,
             visibleItems: selChar?.visibleItems || [],
             animState: animMode,
             scale: 0.01,
+            appearance: oppAppearance,
+            armorSetOverride: oppArmorOverride,
             useNewInstance: true,
             useGpuSkinning: true
           });
@@ -662,11 +709,12 @@ export const stageTransitionMethods = {
       this.wasmClient.module?._aion_phys_reset?.();
       const worldId = spawnEv.worldId || 0;
       const levelName = await this.wasmClient.resolveWorldLevelName(worldId);
-      this.loadingScreenManager?.showForLevel?.(
-        this.wasmClient,
-        levelName || 'ci',
-        `CARREGANDO ${(levelName || 'MUNDO').toUpperCase()}...`
-      );
+      const isPt = /^bra$/i.test(this.wasmClient?.clientConfig?.activeLanguage || '');
+      const worldDisplay = (typeof this.wasmClient.resolveWorldDisplayName === 'function')
+        ? (await this.wasmClient.resolveWorldDisplayName(worldId).catch(() => ''))
+        : '';
+      const zoneLabel = String(worldDisplay || levelName || (isPt ? 'MUNDO' : 'WORLD')).toUpperCase();
+      this.loadingScreenManager?.showForLevel?.(this.wasmClient, levelName || 'ci', `${isPt ? 'CARREGANDO' : 'LOADING'} ${zoneLabel}...`);
       if (!levelName || levelName === 'login') {
         this.scene.setWasmWorldOrigin(spawnEv);
         if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
@@ -679,7 +727,7 @@ export const stageTransitionMethods = {
         `${prefix}/terrain/land_map.h32`,
         `${prefix}/terrain/cover_low_000.dds`
       ]);
-      this.loadingScreenManager?.setProgress?.(42, `CARREGANDO TERRENO DE ${levelName.toUpperCase()}...`);
+      this.loadingScreenManager?.setProgress?.(42, isPt ? `CARREGANDO TERRENO DE ${zoneLabel}...` : `LOADING TERRAIN (${zoneLabel})...`);
       const levelInfo = await this.wasmClient.parseLevelDataXml(levelName);
       const mapWorldSize = levelInfo?.mapWorldSize || 3072.0;
       const spawnCryX = Number(spawnEv.x) || 0;
@@ -721,7 +769,7 @@ export const stageTransitionMethods = {
         loadWorldPc(),
         levelH32 ? this.wasmClient.ensureEntryAvailable(levelH32) : Promise.resolve(false)
       ]);
-      this.loadingScreenManager?.setProgress?.(78, `INICIALIZANDO OBJETOS E SHADERS (${levelName.toUpperCase()})...`);
+      this.loadingScreenManager?.setProgress?.(78, isPt ? `INICIALIZANDO OBJETOS E SHADERS (${zoneLabel})...` : `INITIALIZING WORLD OBJECTS (${zoneLabel})...`);
 
       const streamer = (levelH32 || worldScene?.rawBrushScene || worldScene?.rawObjectsScene)
         ? new WorldStreamingManager({
@@ -741,7 +789,7 @@ export const stageTransitionMethods = {
       const rawSpawnZ = Number(spawnEv.z);
       let sampledGroundY = Number.isFinite(rawSpawnZ) ? rawSpawnZ : 0;
       if (streamer) {
-        await streamer.preloadNear([spawnCryX, sampledGroundY, spawnWz], 150, 72);
+        await streamer.preloadNear([spawnCryX, sampledGroundY, spawnWz], 190, 120);
         streamer.update([spawnCryX, sampledGroundY, spawnWz]);
         const h = streamer.sampleHeight(spawnCryX, spawnWz);
         if (Number.isFinite(h) && h > 0.1 && (!Number.isFinite(rawSpawnZ) || Math.abs(rawSpawnZ) < 0.01 || Math.abs(h - rawSpawnZ) <= 2.5)) {
@@ -850,7 +898,7 @@ export const stageTransitionMethods = {
       if (Number.isFinite(rawSpawnZ) && Math.abs(sampledGroundY - rawSpawnZ) > 0.5) {
         this.scene.onWasmPlayerMoved?.(spawnCryX, spawnCryY, sampledGroundY, Number(spawnEv.heading) || 0, 0xE0, 0);
       }
-      this.loadingScreenManager?.setProgress?.(100, `${levelName.toUpperCase()} PRONTO`);
+      this.loadingScreenManager?.setProgress?.(100, isPt ? `${zoneLabel} PRONTO` : `${zoneLabel} READY`);
       this.canvas?.focus?.();
       if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
     } finally {

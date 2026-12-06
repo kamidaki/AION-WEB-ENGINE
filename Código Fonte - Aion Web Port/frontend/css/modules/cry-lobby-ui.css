@@ -41,6 +41,9 @@
   justify-content: center;
   cursor: pointer;
   pointer-events: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
   background-repeat: no-repeat;
   border: 1px solid rgba(130, 155, 165, 0.35);
@@ -65,40 +68,80 @@
 }
 
 .cry-ui-msgbox {
+  position: relative;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
-  padding: 20px 26px 18px;
+  padding: 20px 22px 14px;
   color: #edf2e6;
-  text-align: center;
-  background-color: rgba(12, 22, 34, 0.92);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.75);
+  text-align: left;
+  background-color: rgba(18, 28, 44, 0.90);
+  border: 1px solid rgba(118, 152, 188, 0.52);
+  box-shadow: inset 0 0 0 1px rgba(40, 66, 98, 0.55), 0 18px 48px rgba(0, 0, 0, 0.78);
+}
+
+.cry-ui-msgbox-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: rgba(196, 214, 232, 0.85);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.cry-ui-msgbox-close:hover {
+  color: #ffffff;
 }
 
 .cry-ui-msgbox-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: #f0edd4;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .cry-ui-msgbox-body {
   font-size: 13px;
-  line-height: 1.45;
-  color: #e4ece0;
-  margin-bottom: 16px;
+  line-height: 1.48;
+  color: #e4ece8;
+  margin: 8px 0 18px;
+  white-space: pre-line;
   user-select: text !important;
   -webkit-user-select: text !important;
 }
 
-.cry-ui-msgbox-ok {
+.cry-ui-msgbox-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.cry-ui-msgbox-ok,
+.cry-ui-msgbox-cancel {
   position: relative;
-  width: 100px;
+  width: 84px;
   height: 26px;
-  font-size: 13px;
+  font-size: 12.5px;
   color: #f0f5ea;
+}
+
+.cry-ui-msgbox-ok {
+  background-color: rgba(54, 86, 134, 0.86);
+  border: 1px solid rgba(132, 174, 224, 0.55);
+}
+
+.cry-ui-msgbox-cancel {
+  background-color: rgba(24, 34, 48, 0.88);
+  border: 1px solid rgba(108, 128, 152, 0.45);
 }
 
 .cry-ui-stage-backdrop {
@@ -444,9 +487,9 @@
 .cry-ui-xml-char-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 4px;
-  overflow-y: auto;
+  gap: 0;
+  padding: 0;
+  overflow-y: hidden;
   pointer-events: auto;
 }
 
@@ -462,6 +505,11 @@
   padding: 0;
   text-align: left;
   font-family: inherit;
+  transition: filter 0.14s ease;
+}
+
+.cry-ui-char-slot:hover .cry-ui-char-slot-plate {
+  filter: brightness(1.24);
 }
 
 .cry-ui-char-slot-spacer {
@@ -473,15 +521,32 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 12px 2px 24px;
+  padding: 2px 14px 2px 30px;
   background-repeat: no-repeat;
   background-size: 100% 100%;
   box-sizing: border-box;
+  border-bottom: none;
+}
+
+.cry-ui-char-slot.empty .cry-ui-char-slot-plate {
+  opacity: 0.56;
+  filter: brightness(0.68) contrast(1.08);
+}
+
+.cry-ui-char-slot.empty:hover .cry-ui-char-slot-plate {
+  opacity: 0.92;
+  filter: brightness(1.06);
+}
+
+.cry-ui-char-slot:not(.selected):not(.empty) .cry-ui-char-slot-plate {
+  opacity: 0.78;
+  filter: brightness(0.82);
 }
 
 .cry-ui-char-slot.selected .cry-ui-char-slot-plate {
-  filter: brightness(1.12);
-  padding-left: 28px;
+  opacity: 1.0;
+  filter: brightness(1.16) drop-shadow(0 0 8px rgba(78, 186, 255, 0.42));
+  padding-left: 34px;
 }
 
 .cry-ui-char-slot-info {
@@ -504,7 +569,7 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 2px 8px;
+  padding: 1px 6px;
   min-width: 0;
 }
 
@@ -512,9 +577,9 @@
   align-items: center;
   justify-content: center;
   white-space: nowrap;
-  font-size: 10.5px;
-  color: rgba(202, 214, 226, 0.78);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+  font-size: 11px;
+  color: rgba(206, 214, 224, 0.82);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
 }
 
 .cry-ui-char-stat {
@@ -679,8 +744,9 @@
 }
 
 .loading-screen-overlay.has-client-artwork .splash-logo-container {
-  opacity: 0.16;
-  transform: scale(0.75);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.92);
   transition: opacity 0.35s ease, transform 0.35s ease;
 }
 
@@ -850,141 +916,6 @@
 .cry-ui-preset-thumb.selected {
   outline: 2px solid #f0cb6e;
   box-shadow: 0 0 10px rgba(240, 203, 110, 0.78);
-}
-
-.cry-ui-passkey-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 4200;
-  background: rgba(3, 6, 12, 0.68);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: auto;
-}
-
-.cry-ui-passkey-dialog {
-  position: relative;
-  border: 1px solid rgba(190, 165, 105, 0.65);
-  background: rgba(11, 18, 30, 0.95);
-  color: #edf2e6;
-  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.75);
-}
-
-.cry-ui-passkey-pin-dot {
-  text-align: center;
-  letter-spacing: 0.1em;
-  font-weight: 700;
-}
-
-.cry-ui-credits-box {
-  padding: 16px 22px 14px;
-  gap: 10px;
-}
-
-.cry-ui-credits-scroll {
-  width: 100%;
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px 16px;
-  background: rgba(6, 12, 20, 0.72);
-  border: 1px solid rgba(118, 146, 174, 0.25);
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  text-align: center;
-}
-
-.cry-ui-credit-team {
-  font-size: 15px;
-  font-weight: 700;
-  margin-top: 12px;
-  letter-spacing: 0.04em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
-}
-
-.cry-ui-credit-role {
-  font-size: 12px;
-  font-weight: 600;
-  margin-top: 4px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
-}
-
-.cry-ui-credit-name {
-  font-size: 12px;
-  color: #dce6ef;
-}
-
-.cry-ui-eula-box {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  background: rgba(12, 20, 30, 0.92);
-  color: #e4ece4;
-  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.82);
-  box-sizing: border-box;
-  padding: 6px 14px 12px;
-}
-
-.cry-ui-eula-title {
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  font-weight: 600;
-  color: #edece0;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
-}
-
-.cry-ui-eula-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 14px 18px;
-  margin: 6px 0 14px;
-  background: rgba(7, 13, 21, 0.68);
-  border: 1px solid rgba(98, 126, 152, 0.24);
-  text-align: left;
-  font-size: 13px;
-  line-height: 1.55;
-  color: #dde6e8;
-}
-
-.cry-ui-eula-content p {
-  margin: 0 0 10px;
-}
-
-.cry-ui-eula-heading {
-  text-decoration: underline;
-  font-weight: 600;
-  color: #f0f4f2;
-}
-
-.cry-ui-eula-link {
-  color: #e8cf6d;
-  text-decoration: none;
-  pointer-events: auto;
-}
-
-.cry-ui-eula-link:hover {
-  text-decoration: underline;
-  color: #fff0a8;
-}
-
-.cry-ui-eula-actions {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 10px;
-}
-
-.cry-ui-eula-btn {
-  position: relative !important;
-  flex: 1;
-  height: 34px;
-  font-size: 14px;
-  color: #a8b8b8;
 }
 
 

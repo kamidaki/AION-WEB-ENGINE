@@ -27,41 +27,74 @@ export const cryUiAssetCatalogMethods = {
     if (!clean || typeof document === 'undefined') return null;
     const cached = this._lruGet(this._iconDataUrls, clean);
     if (cached !== undefined) return cached;
+    if (!this._iconInflight) this._iconInflight = new Map();
+    if (this._iconInflight.has(clean)) return this._iconInflight.get(clean);
 
+    const base = `${clean.split('/').pop()}.dds`;
     const candidates = [
-      `data/skills/${clean}.dds`,
+      `items/${clean}.dds`,
       `skills/${clean}.dds`,
       `data/items/${clean}.dds`,
-      `items/${clean}.dds`,
+      `data/skills/${clean}.dds`,
       `textures/ui/icons/${clean}.dds`,
       `textures/ui/itemicon/${clean}.dds`,
       `textures/ui/skillicon/${clean}.dds`,
       `textures/ui/${clean}.dds`,
       `${clean}.dds`
     ];
-    try {
-      await this.wasm?.locateAndMountMissingPaks?.(candidates);
-    } catch { }
-    const ddsEntries = this.wasm?.listEntries?.('.dds') || [];
-    const base = `${clean.split('/').pop()}.dds`;
-    const matched = candidates.find((c) => ddsEntries.some((e) => e.replace(/\\/g, '/').toLowerCase() === c))
-      || ddsEntries.find((e) => {
+
+    const findInMountedIndex = () => {
+      const idx = this.wasm?._ensureEntryIndex?.();
+      if (idx?.ddsByFull && idx?.ddsByBase) {
+        for (const c of candidates) {
+          const hit = idx.ddsByFull.get(c);
+          if (hit) return hit;
+        }
+        const byBase = idx.ddsByBase.get(base);
+        if (byBase) return byBase;
+        return null;
+      }
+      const ddsEntries = this.wasm?.listEntries?.('.dds') || [];
+      for (const c of candidates) {
+        const hit = ddsEntries.find((e) => e.replace(/\\/g, '/').toLowerCase() === c);
+        if (hit) return hit;
+      }
+      return ddsEntries.find((e) => {
         const low = e.replace(/\\/g, '/').toLowerCase();
         return low.endsWith(`/${base}`) || low === base;
-      })
-      || null;
-    if (!matched) {
-      this._lruSet(this._iconDataUrls, clean, null, this._maxIconDataUrls);
-      return null;
-    }
-    const cv = await this._ensureDdsTextureCanvas(matched);
-    if (!cv || typeof cv.toDataURL !== 'function') {
-      this._lruSet(this._iconDataUrls, clean, null, this._maxIconDataUrls);
-      return null;
-    }
-    const url = cv.toDataURL('image/png');
-    this._lruSet(this._iconDataUrls, clean, url, this._maxIconDataUrls);
-    return url;
+      }) || null;
+    };
+
+    const p = (async () => {
+      let matched = findInMountedIndex();
+      if (!matched) {
+        try {
+          await this.wasm?.locateAndMountMissingPaks?.([
+            `items/${clean}.dds`,
+            `skills/${clean}.dds`,
+            `textures/ui/icons/${clean}.dds`,
+            `${clean}.dds`
+          ]);
+        } catch { }
+        matched = findInMountedIndex();
+      }
+      if (!matched) {
+        this._lruSet(this._iconDataUrls, clean, null, this._maxIconDataUrls);
+        return null;
+      }
+      const cv = await this._ensureDdsTextureCanvas(matched, true);
+      if (!cv || typeof cv.toDataURL !== 'function') {
+        this._lruSet(this._iconDataUrls, clean, null, this._maxIconDataUrls);
+        return null;
+      }
+      const url = cv.toDataURL('image/png');
+      this._lruSet(this._iconDataUrls, clean, url, this._maxIconDataUrls);
+      return url;
+    })().finally(() => {
+      this._iconInflight?.delete(clean);
+    });
+    this._iconInflight.set(clean, p);
+    return p;
   },
 
   tr(keyOrText) {
@@ -70,6 +103,8 @@ export const cryUiAssetCatalogMethods = {
     if (this.wasm?.lookupString && /^STR_[A-Z0-9_]+$/i.test(raw)) {
       const serverNewMatch = /^STR_SERVER_(FREE|NORMAL|CROWDED|FULL|DOWN)(?:_NEW)?$/i.exec(raw);
       if (serverNewMatch) {
+        const direct = this.wasm.lookupString(raw);
+        if (direct && direct !== raw) return direct;
         const tier = serverNewMatch[1].toUpperCase();
         const baseKey = `STR_SERVER_${tier}`;
         const resolvedBase = this.wasm.lookupString(baseKey);
@@ -84,18 +119,26 @@ export const cryUiAssetCatalogMethods = {
         }
         return '';
       }
-      const CREATE_DESC_FALLBACKS = {
+      const key = raw === 'STR_LOBBY_CHARACTER__TITLE' ? 'STR_LOBBY_SELECT__TITLE' : raw;
+      const resolved = this.wasm.lookupString(key);
+      if (resolved && resolved !== key) return resolved;
+      const isBra = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+      const CREATE_DESC_FALLBACKS = isBra ? {
         STR_LOBBY_CREATE_DESCRIPTION_PRESET_01: 'Recomendado',
         STR_LOBBY_CREATE_DESCRIPTION_PRESET_02: 'Avançado',
         STR_LOBBY_CREATE_DESCRIPTION_PRESET_BODY: 'Predefinição física',
         STR_LOBBY_CREATE_DESCRIPTION_DRESSUP: 'Prévia',
         STR_LOBBY_CREATE_DESCRIPTION_ROTATION: 'Girar',
         STR_LOBBY_CREATE_DESCRIPTION_MOUSE: 'Roda: Aproximar/Afastar'
+      } : {
+        STR_LOBBY_CREATE_DESCRIPTION_PRESET_01: 'Recommended',
+        STR_LOBBY_CREATE_DESCRIPTION_PRESET_02: 'Advanced',
+        STR_LOBBY_CREATE_DESCRIPTION_PRESET_BODY: 'Body Preset',
+        STR_LOBBY_CREATE_DESCRIPTION_DRESSUP: 'Preview',
+        STR_LOBBY_CREATE_DESCRIPTION_ROTATION: 'Rotate',
+        STR_LOBBY_CREATE_DESCRIPTION_MOUSE: 'Wheel: Zoom In/Out'
       };
       if (CREATE_DESC_FALLBACKS[raw]) return CREATE_DESC_FALLBACKS[raw];
-      const key = raw === 'STR_LOBBY_CHARACTER__TITLE' ? 'STR_LOBBY_SELECT__TITLE' : raw;
-      const resolved = this.wasm.lookupString(key);
-      if (resolved && resolved !== key) return resolved;
     }
     return raw;
   },
@@ -383,14 +426,35 @@ export const cryUiAssetCatalogMethods = {
   },
 
 
-  _playUiClickSound() {
+  _playUiSound(kind = 'click', volume = 0.72) {
     try {
-      const uiSnd = this.scene?.wasmAudioCatalog?.uiClick;
+      const cat = this.scene?.wasmAudioCatalog || {};
+      const map = {
+        click: cat.uiClick,
+        open: cat.uiClick,
+        close: cat.uiClose || cat.uiClick,
+        hover: cat.uiHover,
+        error: cat.uiError || cat.uiClose || cat.uiClick,
+        info: cat.uiInfo || cat.uiClick
+      };
+      const uiSnd = map[kind] || cat.uiClick;
       if (uiSnd && this.wasm?.playSound2D && this.scene?.soundBridge?.ctx?.state === 'running') {
-        this.wasm.playSound2D(uiSnd, 0.72, false);
+        this.wasm.playSound2D(uiSnd, volume, false);
         this.scene.soundBridge.drainWasmCommands();
       }
     } catch { }
+  },
+
+  _playUiClickSound() {
+    this._playUiSound('click', 0.72);
+  },
+
+  _playUiHoverSound() {
+    this._playUiSound('hover', 0.36);
+  },
+
+  _playUiCloseSound() {
+    this._playUiSound('close', 0.65);
   }
 
 };

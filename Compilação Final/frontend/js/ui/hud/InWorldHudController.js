@@ -231,8 +231,10 @@ export const inWorldHudMethods = {
     const subzoneEl = radarRes.widgets.get('subzone_text') || null;
     if (subzoneEl) {
       subzoneEl.style.overflow = 'hidden';
-      subzoneEl.style.paddingRight = '52px';
+      subzoneEl.style.paddingRight = '32px';
       subzoneEl.style.boxSizing = 'border-box';
+      const curW = parseFloat(subzoneEl.style.width);
+      if (Number.isFinite(curW) && curW > 0 && curW < 156) subzoneEl.style.width = '156px';
       const tEl = subzoneEl.querySelector?.('.cry-ui-widget-text');
       if (tEl) {
         tEl.textContent = zoneName;
@@ -242,6 +244,7 @@ export const inWorldHudMethods = {
         tEl.style.overflow = 'hidden';
         tEl.style.textOverflow = 'ellipsis';
         tEl.style.width = '100%';
+        tEl.style.fontSize = '11px';
       } else {
         subzoneEl.textContent = zoneName;
         subzoneEl.style.display = 'block';
@@ -302,10 +305,10 @@ export const inWorldHudMethods = {
     // 7. Chat Dialog (XML tabsheet + tabbuttons + server chat stream + chat input)
     let activeChannel = 0;
     const chatRes = mountTree(chatTree, {
-      skipNames: new Set(['ch_tab_2', 'ch_tab_3', 'ch_tab_4', 'ch_tab_5', 'ch_tab_6', 'ch_tabpage_2', 'ch_tabpage_3', 'ch_tabpage_4', 'ch_tabpage_5', 'ch_tabpage_6']),
+      skipNames: new Set(['ch_tab_2', 'ch_tab_3', 'ch_tab_4', 'ch_tab_5', 'ch_tab_6', 'ch_tabpage_2', 'ch_tabpage_3', 'ch_tabpage_4', 'ch_tabpage_5', 'ch_tabpage_6', 'chat_scroll_0', 'chat_scroll_1']),
       forceHAlign: 'left',
       forceVAlign: 'bottom',
-      bottomOffset: 108,
+      bottomOffset: 128,
       leftOffset: 8,
       onButtonClick: (item) => {
         const m = /^ch_tab_(\d+)$/.exec(item.name || '');
@@ -318,14 +321,17 @@ export const inWorldHudMethods = {
         }
       }
     });
+    const isPtLang = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
     const chatTab0 = chatRes.widgets.get('ch_tab_0');
     const chatTab1 = chatRes.widgets.get('ch_tab_1');
     if (chatTab0) {
-      chatTab0.textContent = this._cleanDisplayText(this.tr('STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_0')) || 'Todos';
+      const allStr = this._cleanDisplayText(this.tr('STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_0'));
+      chatTab0.textContent = (allStr && !/^STR_/i.test(allStr)) ? allStr : (isPtLang ? 'Todos' : 'All');
       chatTab0.style.width = '52px';
     }
     if (chatTab1) {
-      const combatLbl = this._cleanDisplayText(this.tr('STR_CHAT_GROUP_COMBAT')) || 'Combate';
+      const combatRaw = this._cleanDisplayText(this.tr('STR_CHAT_GROUP_COMBAT'));
+      const combatLbl = (combatRaw && !/^STR_/i.test(combatRaw)) ? combatRaw : (isPtLang ? 'Combate' : 'Combat');
       chatTab1.textContent = combatLbl;
       const tab0Left = parseFloat(chatTab0?.style?.left || '42') || 42;
       chatTab1.style.left = `${Math.round(tab0Left + 56)}px`;
@@ -337,10 +343,21 @@ export const inWorldHudMethods = {
       const chatHost = document.createElement('div');
       chatHost.className = 'cry-ui-chat-host';
       chatHost.style.position = 'absolute';
+      const origTop = parseFloat(tabPageEl.style.top) || 18;
+      const origH = parseFloat(tabPageEl.style.height) || 84;
+      const desiredH = Math.max(origH, 146);
+      const growH = Math.max(0, desiredH - origH);
+      if (growH > 0) {
+        const curTop = parseFloat(chatRes.wrap.style.top);
+        if (Number.isFinite(curTop)) chatRes.wrap.style.top = `${Math.max(12, curTop - growH)}px`;
+        const curWrapH = parseFloat(chatRes.wrap.style.height);
+        if (Number.isFinite(curWrapH)) chatRes.wrap.style.height = `${Math.round(curWrapH + growH)}px`;
+        if (tabPageEl !== chatRes.wrap) tabPageEl.style.height = `${Math.round(desiredH)}px`;
+      }
       chatHost.style.left = tabPageEl.style.left || '0px';
-      chatHost.style.top = tabPageEl.style.top || '26px';
-      chatHost.style.width = tabPageEl.style.width || '390px';
-      chatHost.style.height = tabPageEl.style.height || '126px';
+      chatHost.style.top = `${Math.round(origTop)}px`;
+      chatHost.style.width = `${Math.max(parseFloat(tabPageEl.style.width) || 260, 290)}px`;
+      chatHost.style.height = `${Math.round(desiredH)}px`;
       chatHost.style.pointerEvents = 'auto';
 
       const logHost = document.createElement('div');
@@ -375,6 +392,17 @@ export const inWorldHudMethods = {
               this.protocol.sendChannelChatMessage?.(firstChan, body);
             } else {
               this.protocol?.sendChat(msg, activeChannel);
+              const myName = this.protocol?.selectedChar?.name || 'Daeva';
+              if (this._pendingLocalChatEcho?.timer) clearTimeout(this._pendingLocalChatEcho.timer);
+              this._pendingLocalChatEcho = {
+                msg,
+                timer: setTimeout(() => {
+                  if (this._pendingLocalChatEcho?.msg === msg) {
+                    this._pendingLocalChatEcho = null;
+                    this.appendChatMessage?.({ senderName: myName, message: msg, kind: 'say' });
+                  }
+                }, 380)
+              };
             }
             chatInput.value = '';
           }
@@ -423,9 +451,10 @@ export const inWorldHudMethods = {
 
   _initQuickbarsState() {
     if (this._quickbars) return;
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
     const makeRow = () => new Array(12).fill(null);
     this._quickbars = [makeRow(), makeRow(), makeRow(), makeRow()];
-    this._quickbars[0][0] = { type: 'attack', label: 'Atq', skillId: 0, range: 4 };
+    this._quickbars[0][0] = { type: 'attack', label: isPt ? 'Atq' : 'Atk', skillId: 0, range: 4 };
     this._skillCooldowns = new Map();
     this._activeChainProcs = [];
     this._chainProcExpiresAt = 0;
@@ -732,8 +761,15 @@ export const inWorldHudMethods = {
     if (typeof document === 'undefined' || !this.rootEl) return;
     document.getElementById('cry-ui-zone-banner')?.remove?.();
     if (this._zoneBannerTimer) clearTimeout(this._zoneBannerTimer);
-    const title = this._cleanDisplayText(this.tr('STR_ENTER_NEUTRAL_ZONE')) || 'Você entrou na zona neutra.';
-    const sub = this._cleanDisplayText(this.tr('STR_CANT_ATTACK_ENEMY_IN_NEUTRAL_ZONE')) || 'Você não pode atacar a facção inimiga nesta região.';
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const rawTitle = this._cleanDisplayText(this.tr('STR_ENTER_NEUTRAL_ZONE'));
+    const rawSub = this._cleanDisplayText(this.tr('STR_CANT_ATTACK_ENEMY_IN_NEUTRAL_ZONE'));
+    const title = (rawTitle && !/^STR_/i.test(rawTitle))
+      ? rawTitle
+      : (isPt ? 'Você entrou na zona neutra.' : 'You have entered a neutral zone.');
+    const sub = (rawSub && !/^STR_/i.test(rawSub))
+      ? rawSub
+      : (isPt ? 'Você não pode atacar a facção inimiga nesta região.' : 'You cannot attack the enemy faction in this area.');
     const banner = document.createElement('div');
     banner.id = 'cry-ui-zone-banner';
     banner.className = 'cry-ui-zone-banner';
@@ -747,8 +783,17 @@ export const inWorldHudMethods = {
     banner.appendChild(h);
     banner.appendChild(s);
     this.rootEl.appendChild(banner);
-    this.appendChatMessage?.({ message: title });
-    this.appendChatMessage?.({ message: sub });
+    const zoneLabel = this._currentZoneInfo?.zoneName || 'Sanctum Gate';
+    const clsName = this.wasm?.resolveClassDisplayNameSync?.(this.protocol?.selectedChar?.classId) || '';
+    if (!isPt) {
+      this.appendChatMessage?.({ message: `You have joined the ${zoneLabel} region channel.`, kind: 'channel' });
+      this.appendChatMessage?.({ message: `You have joined the ${zoneLabel} trade channel.`, kind: 'channel' });
+      this.appendChatMessage?.({ message: 'You have joined the LFG Channel.', kind: 'channel' });
+      if (clsName) this.appendChatMessage?.({ message: `You have joined the ${clsName} Channel.`, kind: 'channel' });
+    } else {
+      this.appendChatMessage?.({ message: title });
+      this.appendChatMessage?.({ message: sub });
+    }
     this._zoneBannerTimer = setTimeout(() => {
       banner.style.opacity = '0';
       setTimeout(() => banner.remove(), 950);

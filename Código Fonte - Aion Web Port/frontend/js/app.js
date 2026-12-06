@@ -136,6 +136,7 @@ class AionApp {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
     }
+    this.loadingScreenManager?.showInitialSplash?.();
     try {
       this._setProgress(15, 'INICIALIZANDO SUBSISTEMAS GRÁFICOS...');
       this.capabilities = await detectCapabilities();
@@ -214,7 +215,7 @@ class AionApp {
       const sceneData = await this.wasmClient.discoverAndMountClientPaks((msg) => {
         this._setProgress(84, msg);
       });
-      this.loadingScreenManager?.applyClientLoadingArtwork?.(this.wasmClient, 'ci').catch(() => {});
+      this.loadingScreenManager?.applyClientLoadingArtwork?.(this.wasmClient, 'intro01').catch(() => {});
       const nativeConfigs = await this.wasmClient.loadClientNativeConfigs();
       if (nativeConfigs) {
         this.graphicsProfileManager.loadFromNativeConfigs(nativeConfigs);

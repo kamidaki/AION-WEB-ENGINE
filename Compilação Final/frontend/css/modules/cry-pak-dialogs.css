@@ -334,18 +334,65 @@
 
 .cry-pak-cube-grid {
   display: grid;
-  grid-template-columns: repeat(9, minmax(36px, 1fr));
-  gap: 3px;
-  padding: 4px;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 2px;
+  padding: 2px;
+  box-sizing: border-box;
+  width: 100%;
 }
 
 .cry-pak-cube-slot {
   position: relative !important;
   width: 100%;
   aspect-ratio: 1 / 1;
-  min-height: 36px;
-  background: rgba(8, 14, 24, 0.72);
-  border: 1px solid rgba(116, 138, 162, 0.34);
+  background: rgba(8, 14, 24, 0.78);
+  border: 1px solid rgba(116, 138, 162, 0.36);
+}
+
+.cry-pak-cube-lock-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 5px;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.cry-pak-cube-lock-bar {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, rgba(56, 70, 96, 0.72) 0%, rgba(36, 46, 68, 0.84) 100%);
+  border: 1px solid rgba(132, 152, 184, 0.45);
+  border-radius: 2px;
+  color: rgba(210, 224, 242, 0.78);
+  font-size: 11px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.cry-pak-lock-icon {
+  position: relative;
+  display: inline-block;
+  width: 10px;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 1.5px;
+  background: linear-gradient(180deg, #b8c6db 0%, #6d7f9b 100%);
+  border: 1px solid rgba(226, 236, 250, 0.7);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+}
+
+.cry-pak-lock-icon::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: -6px;
+  width: 6px;
+  height: 5px;
+  border: 1.5px solid #b8c6db;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
 }
 
 .cry-pak-slot-icon {
@@ -529,23 +576,53 @@
 }
 
 .cry-pak-quest-tracker {
-  color: #eee6cf;
-  font-size: 11px;
-  padding: 4px 6px;
+  color: #f4f2ea;
+  font-size: 11.5px;
+  padding: 2px 4px;
   overflow-y: auto;
   pointer-events: auto;
+  background: transparent !important;
+  border: none !important;
 }
 
-.cry-pak-tracker-header {
+.cry-pak-tracker-entry {
+  margin-bottom: 8px;
+}
+
+.cry-pak-tracker-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-weight: 700;
-  color: #f4d987;
-  text-shadow: 0 1px 2px #000;
-  margin-bottom: 4px;
+  color: #f4d35e;
+  font-size: 12px;
+  line-height: 1.25;
+  text-shadow: 0 1px 2px #000, 1px 0 2px #000, 0 0 4px rgba(0, 0, 0, 0.95);
 }
 
-.cry-pak-tracker-line {
-  margin-bottom: 3px;
-  text-shadow: 0 1px 2px #000;
+.cry-pak-tracker-diamond {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #fff3a6 0%, #e6b432 65%, #a87212 100%);
+  border: 1px solid rgba(255, 245, 190, 0.85);
+  box-shadow: 0 0 6px rgba(255, 214, 72, 0.9), 0 1px 2px #000;
+}
+
+.cry-pak-tracker-diamond.ready {
+  background: linear-gradient(135deg, #fffbd0 0%, #ffd84d 60%, #e09818 100%);
+  box-shadow: 0 0 9px rgba(255, 232, 118, 1), 0 1px 2px #000;
+}
+
+.cry-pak-tracker-obj {
+  padding-left: 14px;
+  margin-top: 2px;
+  color: #f5f6f8;
+  font-size: 11px;
+  line-height: 1.25;
+  text-shadow: 0 1px 2px #000, 1px 0 2px #000, 0 0 4px rgba(0, 0, 0, 0.95);
 }
 
 .cry-pak-tracker-empty {

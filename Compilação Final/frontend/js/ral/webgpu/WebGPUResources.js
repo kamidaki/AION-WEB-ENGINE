@@ -86,6 +86,7 @@ export const webgpuResourceMethods = {
       }
     }
     this.bloomTargets = [];
+    this._postBindGroups = null;
   },
 
   _createRenderTargets() {

@@ -40,6 +40,8 @@ export class WebGPUBackend extends IRenderBackend {
     this.hdrResolveTex = null;
     this.hdrResolveView = null;
     this.bloomTargets = [];
+    this._postBindGroups = null;
+    this._postUniformStaging = new Float32Array(8);
     this.postUniformBuffer = null;
     this.shadowDepthTex = null;
     this.shadowLayerViews = [];
@@ -445,39 +447,54 @@ export class WebGPUBackend extends IRenderBackend {
   _runBloomAndComposite() {
     if (!this.postPipelines || this.bloomTargets.length < 5 || !this.hdrResolveView) return;
     const [bt0, bt1, bt2, btUp4, btUp2] = this.bloomTargets;
-
-    const runPostPass = (slotIdx, pipeline, srcView, bloomView, targetView, texW, texH, threshold = 0.92, intensity = 0.30) => {
-      const pData = new Float32Array([1 / Math.max(1, texW), 1 / Math.max(1, texH), threshold, intensity, this._lastGamma, 0, 0, 0]);
-      const uOff = slotIdx * 256;
-      this.device.queue.writeBuffer(this.postUniformBuffer, uOff, pData);
-      const bg = this.device.createBindGroup({
+    if (!this._postBindGroups) {
+      const mkBg = (slotIdx, srcView, bloomView) => this.device.createBindGroup({
         layout: this.postBgl,
         entries: [
-          { binding: 0, resource: { buffer: this.postUniformBuffer, offset: uOff, size: 32 } },
+          { binding: 0, resource: { buffer: this.postUniformBuffer, offset: slotIdx * 256, size: 32 } },
           { binding: 1, resource: this.linearPostSampler },
           { binding: 2, resource: srcView },
           { binding: 3, resource: bloomView || this.dummyBlackView }
         ]
       });
+      this._postBindGroups = [
+        mkBg(0, this.hdrResolveView, null),
+        mkBg(1, bt0.view, null),
+        mkBg(2, bt1.view, null),
+        mkBg(3, bt2.view, null),
+        mkBg(4, btUp4.view, null),
+        mkBg(5, this.hdrResolveView, btUp2.view)
+      ];
+    }
+
+    const pData = this._postUniformStaging;
+    const runPostPass = (slotIdx, pipeline, targetView, texW, texH, threshold = 0.92, intensity = 0.30) => {
+      pData[0] = 1 / Math.max(1, texW);
+      pData[1] = 1 / Math.max(1, texH);
+      pData[2] = threshold;
+      pData[3] = intensity;
+      pData[4] = this._lastGamma;
+      pData[5] = 0; pData[6] = 0; pData[7] = 0;
+      this.device.queue.writeBuffer(this.postUniformBuffer, slotIdx * 256, pData);
       const pass = this.commandEncoder.beginRenderPass({
         colorAttachments: [{ view: targetView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }]
       });
       pass.setPipeline(pipeline);
-      pass.setBindGroup(0, bg);
+      pass.setBindGroup(0, this._postBindGroups[slotIdx]);
       pass.draw(3, 1, 0, 0);
       pass.end();
     };
 
     const sw = Math.max(1, this.canvas.width);
     const sh = Math.max(1, this.canvas.height);
-    runPostPass(0, this.postPipelines.prefilter, this.hdrResolveView, null, bt0.view, sw, sh, 0.92, 0.30);
-    runPostPass(1, this.postPipelines.down, bt0.view, null, bt1.view, bt0.w, bt0.h);
-    runPostPass(2, this.postPipelines.down, bt1.view, null, bt2.view, bt1.w, bt1.h);
-    runPostPass(3, this.postPipelines.up, bt2.view, null, btUp4.view, bt2.w, bt2.h);
-    runPostPass(4, this.postPipelines.up, btUp4.view, null, btUp2.view, btUp4.w, btUp4.h);
+    runPostPass(0, this.postPipelines.prefilter, bt0.view, sw, sh, 0.92, 0.30);
+    runPostPass(1, this.postPipelines.down, bt1.view, bt0.w, bt0.h);
+    runPostPass(2, this.postPipelines.down, bt2.view, bt1.w, bt1.h);
+    runPostPass(3, this.postPipelines.up, btUp4.view, bt2.w, bt2.h);
+    runPostPass(4, this.postPipelines.up, btUp2.view, btUp4.w, btUp4.h);
 
     const swapView = this.context.getCurrentTexture().createView();
-    runPostPass(5, this.postPipelines.composite, this.hdrResolveView, btUp2.view, swapView, sw, sh, 0.92, 0.30);
+    runPostPass(5, this.postPipelines.composite, swapView, sw, sh, 0.92, 0.30);
   }
 
   endFrame() {

@@ -14,19 +14,22 @@ export const characterDialogMethods = {
 
   renderInventoryWindow(tab = 'all') {
     this._inventoryTab = tab;
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const invTitleRaw = this._cleanDisplayText(this.tr('STR_INVENTORY_DIALOG'));
+    const invTitle = (invTitleRaw && !/^STR_/i.test(invTitleRaw)) ? invTitleRaw : (isPt ? 'Cubo / Inventario' : 'Inventory [ I ]');
     const rec = this._createPakDialogWindow(
       'cry-ui-inventory-window',
       'inventoryDialog',
       'ui/game/inventory_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_INVENTORY_DIALOG')) || 'Cubo / Inventario',
+      invTitle,
       {
         fallbackWidth: 424,
         fallbackHeight: 448,
-        skipNames: new Set(['extend', 'extend_lock1', 'extend_lock2', 'button0']),
+        skipNames: new Set(['extend', 'extend_lock1', 'extend_lock2', 'button2', 'inv2', 'button3', 'inv3', 'button4', 'inv4']),
         tabs: [
-          { key: 'all', label: 'Todos' },
-          { key: 'equip', label: 'Equipamentos' },
-          { key: 'consume', label: 'Consumiveis' }
+          { key: 'all', label: isPt ? 'Todos' : 'All' },
+          { key: 'equip', label: isPt ? 'Equipamentos' : 'Equipment' },
+          { key: 'consume', label: isPt ? 'Consumiveis' : 'Consumables' }
         ],
         activeTab: tab,
         onTabChange: (nextTab) => this.renderInventoryWindow(nextTab),
@@ -37,6 +40,64 @@ export const characterDialogMethods = {
       }
     );
     if (!rec) return null;
+
+    // Compact Inventory [I] height cleanly to Default Cube + Cube 1 locked bars (Aion0000.jpg parity)
+    if (rec.isPakXml) {
+      const btn0 = rec.widgets.get('button0');
+      const btn1 = rec.widgets.get('button1');
+      if (btn0 && !btn0.textContent?.trim()) btn0.textContent = isPt ? 'Cubo Padrão' : 'Default Cube';
+      if (btn1 && !btn1.textContent?.trim()) btn1.textContent = isPt ? 'Cubo 1' : 'Cube 1';
+      const inv1 = rec.widgets.get('inv1');
+      const list1 = rec.widgets.get('list1');
+      const cubeCapNow = Math.max(27, Number(this.protocol?.cubeSize || 27));
+      if (cubeCapNow <= 27 && list1) {
+        list1.innerHTML = '';
+        list1.style.background = 'rgba(7, 11, 18, 0.72)';
+        const stack = document.createElement('div');
+        stack.className = 'cry-pak-cube-lock-stack';
+        for (let bi = 0; bi < 3; bi++) {
+          const bar = document.createElement('div');
+          bar.className = 'cry-pak-cube-lock-bar';
+          const lockGlyph = document.createElement('span');
+          lockGlyph.className = 'cry-pak-lock-icon';
+          bar.appendChild(lockGlyph);
+          bar.title = isPt ? 'Expansão de Cubo bloqueada' : 'Locked Cube Expansion';
+          stack.appendChild(bar);
+        }
+        list1.appendChild(stack);
+      }
+      // Trim excess empty space below inv1 & lift bottom Kinah bar seamlessly (matches Aion0000.jpg)
+      const invCont = rec.widgets.get('inv_container');
+      const invScr = rec.widgets.get('inv_scrollable');
+      const bottomBar = rec.widgets.get('bottom');
+      const inv1Bottom = inv1 ? ((parseFloat(inv1.style.top) || 0) + (parseFloat(inv1.style.height) || 96)) : 230;
+      const bottomH = bottomBar ? (parseFloat(bottomBar.style.height) || 44) : 44;
+      const clientTop = parseFloat(rec.body?.style?.top) || 24;
+      const compactClientH = Math.round(inv1Bottom + bottomH + 14);
+      const compactWinH = Math.round(clientTop + compactClientH + 6);
+      if (invCont) invCont.style.height = `${Math.round(inv1Bottom + 6)}px`;
+      if (invScr) {
+        invScr.style.height = `${Math.round(inv1Bottom + 6)}px`;
+        invScr.style.overflowY = 'hidden';
+      }
+      if (bottomBar) bottomBar.style.top = `${Math.round(inv1Bottom + 8)}px`;
+      if (rec.body) rec.body.style.height = `${compactClientH}px`;
+      rec.el.style.height = `${compactWinH}px`;
+      // Dock Inventory cleanly to the left of Profile [P] if open, or center-left
+      const profWin = this._gameplayWindows?.get('cry-ui-profile-window')?.el;
+      if (profWin && typeof window !== 'undefined') {
+        const vw = window.innerWidth || 1280;
+        const invW = parseFloat(rec.el.style.width) || 300;
+        const profL = parseFloat(profWin.style.left) || Math.round(vw * 0.52);
+        rec.el.style.left = `${Math.max(12, Math.round(profL - invW - 12))}px`;
+        rec.el.style.top = `${Math.max(24, Math.round(parseFloat(profWin.style.top) || 64))}px`;
+      } else if (typeof window !== 'undefined') {
+        const vw = window.innerWidth || 1280;
+        const invW = parseFloat(rec.el.style.width) || 300;
+        rec.el.style.left = `${Math.max(18, Math.round(vw * 0.24 - invW * 0.5))}px`;
+        rec.el.style.top = `${Math.max(48, Math.round((window.innerHeight - compactWinH) * 0.34))}px`;
+      }
+    }
 
     const allItems = [...(this.protocol?.inventoryItems?.values?.() || [])]
       .filter((it) => Number(it.templateId) !== 182400001);
@@ -101,7 +162,7 @@ export const characterDialogMethods = {
       const actBtn = document.createElement('button');
       actBtn.type = 'button';
       actBtn.className = 'cry-pak-slot-action cry-ui-mini-btn';
-      actBtn.textContent = isEquipable ? 'Equipar' : 'Usar';
+      actBtn.textContent = isEquipable ? (isPt ? 'Equipar' : 'Equip') : (isPt ? 'Usar' : 'Use');
       actBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (isEquipable) this.protocol?.sendEquipItem?.(0, it.allowedSlot1 || 1, it.objectId, 0);
@@ -113,7 +174,7 @@ export const characterDialogMethods = {
 
     listHost.appendChild(slotGrid);
 
-    const kinahFmt = Number(this.protocol?.kinah || 0).toLocaleString('pt-BR');
+    const kinahFmt = Number(this.protocol?.kinah || 0).toLocaleString(isPt ? 'pt-BR' : 'en-US');
     this._setStaticWidgetText(rec.widgets, 'slot_count', `${allItems.length} / ${cubeCap}`);
     this._setStaticWidgetText(rec.widgets, 'money', kinahFmt);
     this._setStaticWidgetText(rec.widgets, 'my_money', '0');
@@ -131,7 +192,9 @@ export const characterDialogMethods = {
         }
       }
     }
-    if (rec.footer) rec.footer.textContent = `Espaco: ${allItems.length} / ${cubeCap}   |   Kinah: ${kinahFmt}`;
+    if (rec.footer) rec.footer.textContent = isPt
+      ? `Espaço: ${allItems.length} / ${cubeCap}   |   Kinah: ${kinahFmt}`
+      : `Slots: ${allItems.length} / ${cubeCap}   |   Kinah: ${kinahFmt}`;
     return rec.el;
   },
 
@@ -147,11 +210,14 @@ export const characterDialogMethods = {
   renderProfileWindow(initialTabIdx = 0) {
     const ch = this.protocol?.selectedChar || {};
     const stats = this.protocol?.playerStats || this._lastStats || {};
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const profTitleRaw = this._cleanDisplayText(this.tr('STR_PLAYER_INFO_DIALOG'));
+    const profTitle = (profTitleRaw && !/^STR_/i.test(profTitleRaw)) ? profTitleRaw : (isPt ? `Perfil - ${ch.name || 'Personagem'}` : 'Profile [ P ]');
     const rec = this._createPakDialogWindow(
       'cry-ui-profile-window',
       'playerInfoDialog',
       'ui/game/v3_player_info_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_PLAYER_INFO_DIALOG')) || `Perfil - ${ch.name || 'Personagem'}`,
+      profTitle,
       {
         fallbackWidth: 686,
         fallbackHeight: 747,
@@ -167,27 +233,69 @@ export const characterDialogMethods = {
     }
 
     const clsName = this.wasm?.resolveClassDisplayNameSync?.(ch.classId) || '';
+    const nameEl = rec.widgets.get('char_nameguild');
+    const lvlClsEl = rec.widgets.get('char_levelclass');
+    const lvText = isPt
+      ? `Nível ${stats.level || ch.level || 1}${clsName ? ` / ${clsName}` : ''}`
+      : `Level ${stats.level || ch.level || 1}${clsName ? ` / ${clsName}` : ''}`;
     this._setStaticWidgetText(rec.widgets, 'char_nameguild', ch.name || 'Daeva');
-    this._setStaticWidgetText(rec.widgets, 'char_levelclass', `Lv.${stats.level || ch.level || 1} ${clsName}`.trim());
+    this._setStaticWidgetText(rec.widgets, 'char_levelclass', lvText);
+    if (nameEl) {
+      nameEl.style.zIndex = '6';
+      nameEl.style.display = 'flex';
+      nameEl.style.alignItems = 'center';
+      nameEl.style.justifyContent = 'center';
+      nameEl.style.color = '#8ef566';
+      nameEl.style.fontWeight = '700';
+      nameEl.style.fontSize = '13px';
+      nameEl.style.textShadow = '0 1px 3px #000, 0 0 6px rgba(0, 0, 0, 0.9)';
+      nameEl.style.pointerEvents = 'none';
+    }
+    if (lvlClsEl) {
+      lvlClsEl.style.zIndex = '6';
+      lvlClsEl.style.display = 'flex';
+      lvlClsEl.style.alignItems = 'center';
+      lvlClsEl.style.justifyContent = 'center';
+      lvlClsEl.style.color = '#e6eef7';
+      lvlClsEl.style.fontWeight = '600';
+      lvlClsEl.style.fontSize = '11px';
+      lvlClsEl.style.textShadow = '0 1px 2px #000';
+      lvlClsEl.style.pointerEvents = 'none';
+    }
+
+    // Dock Profile [P] cleanly to center-right so Inventory [I] + Profile [P] sit side-by-side (Aion0000.jpg parity)
+    if (rec.isPakXml && typeof window !== 'undefined') {
+      const vw = window.innerWidth || 1280;
+      const profW = parseFloat(rec.el.style.width) || 540;
+      const invWin = this._gameplayWindows?.get('cry-ui-inventory-window')?.el;
+      if (invWin) {
+        const invW = parseFloat(invWin.style.width) || 300;
+        const startX = Math.max(12, Math.round((vw - (invW + profW + 16)) * 0.5));
+        invWin.style.left = `${startX}px`;
+        rec.el.style.left = `${Math.min(vw - profW - 10, startX + invW + 16)}px`;
+      } else {
+        rec.el.style.left = `${Math.min(vw - profW - 18, Math.round(vw * 0.56 - profW * 0.35))}px`;
+      }
+    }
 
     const slotDefs = [
-      { widget: 'equip_rhand', mask: 1, label: 'Mao Principal' },
-      { widget: 'equip_lhand', mask: 2, label: 'Mao Secundaria' },
-      { widget: 'equip_head', mask: 4, label: 'Elmo' },
-      { widget: 'equip_torso', mask: 8, label: 'Armadura' },
-      { widget: 'equip_leg', mask: 4096, label: 'Calcas' },
-      { widget: 'equip_sleeve', mask: 2048, label: 'Ombros' },
-      { widget: 'equip_glove', mask: 16, label: 'Luvas' },
-      { widget: 'equip_foot', mask: 32, label: 'Botas' },
-      { widget: 'equip_lear', mask: 64, label: 'Brinco Esq.' },
-      { widget: 'equip_rear', mask: 128, label: 'Brinco Dir.' },
-      { widget: 'equip_neck', mask: 1024, label: 'Colar' },
-      { widget: 'equip_lfinger', mask: 256, label: 'Anel Esq.' },
-      { widget: 'equip_rfinger', mask: 512, label: 'Anel Dir.' },
-      { widget: 'equip_waist', mask: 65536, label: 'Cinto' },
-      { widget: 'equip_wing', mask: 32768, label: 'Asas' },
-      { widget: 'equip_lbattery', mask: 16384, label: 'Power Shard E.' },
-      { widget: 'equip_rbattery', mask: 8192, label: 'Power Shard D.' }
+      { widget: 'equip_rhand', mask: 1, label: isPt ? 'Mão Principal' : 'Main Hand' },
+      { widget: 'equip_lhand', mask: 2, label: isPt ? 'Mão Secundária' : 'Off Hand' },
+      { widget: 'equip_head', mask: 4, label: isPt ? 'Elmo' : 'Head' },
+      { widget: 'equip_torso', mask: 8, label: isPt ? 'Armadura' : 'Torso' },
+      { widget: 'equip_leg', mask: 4096, label: isPt ? 'Calças' : 'Legs' },
+      { widget: 'equip_sleeve', mask: 2048, label: isPt ? 'Ombros' : 'Shoulders' },
+      { widget: 'equip_glove', mask: 16, label: isPt ? 'Luvas' : 'Gloves' },
+      { widget: 'equip_foot', mask: 32, label: isPt ? 'Botas' : 'Boots' },
+      { widget: 'equip_lear', mask: 64, label: isPt ? 'Brinco Esq.' : 'Left Earring' },
+      { widget: 'equip_rear', mask: 128, label: isPt ? 'Brinco Dir.' : 'Right Earring' },
+      { widget: 'equip_neck', mask: 1024, label: isPt ? 'Colar' : 'Necklace' },
+      { widget: 'equip_lfinger', mask: 256, label: isPt ? 'Anel Esq.' : 'Left Ring' },
+      { widget: 'equip_rfinger', mask: 512, label: isPt ? 'Anel Dir.' : 'Right Ring' },
+      { widget: 'equip_waist', mask: 65536, label: isPt ? 'Cinto' : 'Belt' },
+      { widget: 'equip_wing', mask: 32768, label: isPt ? 'Asas' : 'Wings' },
+      { widget: 'equip_lbattery', mask: 16384, label: 'Power Shard L' },
+      { widget: 'equip_rbattery', mask: 8192, label: 'Power Shard R' }
     ];
 
     const equippedList = [...(this.protocol?.equippedItems?.values?.() || [])];
@@ -229,14 +337,14 @@ export const characterDialogMethods = {
           shortLabel: nm.slice(0, 4),
           iconName: tpl?.iconName || '',
           enchantLevel: Number(eq.enchantLevel || 0),
-          tooltip: `${def.label}: ${nm}${eq.objectId ? ' (Clique para desequipar)' : ''}`,
+          tooltip: `${def.label}: ${nm}${eq.objectId ? (isPt ? ' (Clique para desequipar)' : ' (Click to unequip)') : ''}`,
           onClick: eq.objectId ? () => this.protocol?.sendEquipItem?.(1, def.mask, eq.objectId, 0) : null
         });
         if (eq.objectId) {
           const unBtn = document.createElement('button');
           unBtn.type = 'button';
           unBtn.className = 'cry-pak-slot-action cry-ui-mini-btn';
-          unBtn.textContent = 'Desequipar';
+          unBtn.textContent = isPt ? 'Desequipar' : 'Unequip';
           unBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             this.protocol?.sendEquipItem?.(1, def.mask, eq.objectId, 0);
@@ -244,7 +352,7 @@ export const characterDialogMethods = {
           slotEl.appendChild(unBtn);
         }
       } else {
-        slotEl.title = `${def.label}: (Vazio)`;
+        slotEl.title = `${def.label}: ${isPt ? '(Vazio)' : '(Empty)'}`;
         if (!rec.isPakXml) {
           slotEl.textContent = def.label;
         }
@@ -257,7 +365,7 @@ export const characterDialogMethods = {
     const leftHeader = rec.widgets.get('status_left_page0');
     if (leftHeader) {
       for (const tx of leftHeader.querySelectorAll?.('.cry-ui-widget-text') || []) {
-        if (/Kinah|milh/i.test(tx.textContent || '')) tx.textContent = 'Talento de Combate';
+        if (/Kinah|milh/i.test(tx.textContent || '')) tx.textContent = isPt ? 'Talento de Combate' : 'Combat Talent';
       }
     }
     for (let si = 1; si <= 13; si++) {
@@ -272,15 +380,15 @@ export const characterDialogMethods = {
       ['HP', `${stats.hp ?? 0} / ${stats.maxHp ?? 0}`],
       ['MP', `${stats.mp ?? 0} / ${stats.maxMp ?? 0}`],
       ['DP', `${stats.dp ?? 0} / ${stats.maxDp ?? 4000}`],
-      ['Ataque Físico', String(stats.mainHandPhysAttack ?? (18 + lv * 3 + gearAtk))],
-      ['Precisão', String(stats.mainHandAccuracy ?? (210 + lv * 14 + gearAcc))],
-      ['Crítico Físico', String(stats.mainHandPhysCrit ?? (22 + lv * 2 + gearCrit))],
-      ['Poder Mágico', String(stats.magicBoost ?? (45 + lv * 8 + gearMBoost))],
-      ['Precisão Mágica', String(stats.magicAcc ?? (190 + lv * 12))],
-      ['Defesa Física', String(stats.physDef ?? (65 + lv * 10 + gearDef))],
-      ['Evasão', String(stats.evasion ?? (180 + lv * 10 + gearEva))],
-      ['Resistência Mág.', String(stats.magicResist ?? (175 + lv * 10 + gearMRes))],
-      ['Velocidade', `${Number(stats.speed ?? 6.0).toFixed(1)}`]
+      [isPt ? 'Ataque Físico' : 'Physical Attack', String(stats.mainHandPhysAttack ?? (18 + lv * 3 + gearAtk))],
+      [isPt ? 'Precisão' : 'Accuracy', String(stats.mainHandAccuracy ?? (210 + lv * 14 + gearAcc))],
+      [isPt ? 'Crítico Físico' : 'Crit Strike', String(stats.mainHandPhysCrit ?? (22 + lv * 2 + gearCrit))],
+      [isPt ? 'Poder Mágico' : 'Magic Boost', String(stats.magicBoost ?? (45 + lv * 8 + gearMBoost))],
+      [isPt ? 'Precisão Mágica' : 'Magical Acc', String(stats.magicAcc ?? (190 + lv * 12))],
+      [isPt ? 'Defesa Física' : 'Physical Defence', String(stats.physDef ?? (65 + lv * 10 + gearDef))],
+      [isPt ? 'Evasão' : 'Evasion', String(stats.evasion ?? (180 + lv * 10 + gearEva))],
+      [isPt ? 'Resistência Mág.' : 'Magic Resist', String(stats.magicResist ?? (175 + lv * 10 + gearMRes))],
+      [isPt ? 'Velocidade' : 'Speed', `${Number(stats.speed ?? 6.0).toFixed(1)}`]
     ];
     const statList = document.createElement('div');
     statList.className = 'cry-pak-stat-grid';
@@ -313,18 +421,19 @@ export const characterDialogMethods = {
 
   renderSkillbookWindow(tab = 'active') {
     this._skillTab = tab;
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
     const rec = this._createPakDialogWindow(
       'cry-ui-skillbook-window',
       'skillDialog',
       'ui/game/skill_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_SKILL_DIALOG')) || 'Habilidades',
+      this._cleanDisplayText(this.tr('STR_SKILL_DIALOG')) || (isPt ? 'Habilidades' : 'Skills'),
       {
         fallbackWidth: 430,
         fallbackHeight: 534,
         tabs: [
-          { key: 'active', label: 'Ativas' },
-          { key: 'passive', label: 'Passivas' },
-          { key: 'chains', label: 'Cadeias' }
+          { key: 'active', label: isPt ? 'Ativas' : 'Active' },
+          { key: 'passive', label: isPt ? 'Passivas' : 'Passive' },
+          { key: 'chains', label: isPt ? 'Cadeias' : 'Chains' }
         ],
         activeTab: tab,
         onTabChange: (tabNameOrKey) => {
@@ -350,7 +459,7 @@ export const characterDialogMethods = {
       if (list.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'cry-pak-empty';
-        empty.textContent = 'Nenhuma habilidade aprendida nesta categoria.';
+        empty.textContent = isPt ? 'Nenhuma habilidade aprendida nesta categoria.' : 'No learned skills in this category.';
         hostEl.appendChild(empty);
         return;
       }
@@ -363,12 +472,15 @@ export const characterDialogMethods = {
         const rangeM = Number(tpl?.firstTargetValidDistance ?? tpl?.range ?? 0) || 0;
         const cdSec = (Number(tpl?.delayTimeMs ?? tpl?.cooldownMs ?? 0) || 0) / 1000;
         const castSec = (Number(tpl?.castingDelayMs ?? 0) || 0) / 1000;
+        const lvLbl = isPt ? 'Nv' : 'Lv';
         const row = document.createElement('div');
         row.className = 'cry-pak-list-row';
         row.title = [
-          `${nameStr} (Nv ${sk.level || 1})`,
+          `${nameStr} (${lvLbl} ${sk.level || 1})`,
           descLong,
-          `MP: ${mpCost} | Alcance: ${rangeM}m | Conjuração: ${castSec > 0 ? `${castSec.toFixed(1)}s` : 'Instantânea'} | Recarga: ${cdSec.toFixed(1)}s`
+          isPt
+            ? `MP: ${mpCost} | Alcance: ${rangeM}m | Conjuração: ${castSec > 0 ? `${castSec.toFixed(1)}s` : 'Instantânea'} | Recarga: ${cdSec.toFixed(1)}s`
+            : `MP: ${mpCost} | Range: ${rangeM}m | Cast: ${castSec > 0 ? `${castSec.toFixed(1)}s` : 'Instant'} | Cooldown: ${cdSec.toFixed(1)}s`
         ].filter(Boolean).join('\n');
 
         const iconBox = document.createElement('div');
@@ -385,11 +497,13 @@ export const characterDialogMethods = {
         info.className = 'cry-pak-row-info';
         const nm = document.createElement('div');
         nm.className = 'cry-pak-row-title';
-        nm.textContent = `${nameStr} (Nv ${sk.level || 1})`;
+        nm.textContent = `${nameStr} (${lvLbl} ${sk.level || 1})`;
         const meta = document.createElement('div');
         meta.className = 'cry-pak-row-meta';
         const castLbl = castSec > 0 ? `${castSec.toFixed(1)}s` : 'Inst.';
-        meta.textContent = `MP: ${mpCost} | Alcance: ${rangeM}m | Conj.: ${castLbl} | Recarga: ${cdSec.toFixed(1)}s`;
+        meta.textContent = isPt
+          ? `MP: ${mpCost} | Alcance: ${rangeM}m | Conj.: ${castLbl} | Recarga: ${cdSec.toFixed(1)}s`
+          : `MP: ${mpCost} | Range: ${rangeM}m | Cast: ${castLbl} | CD: ${cdSec.toFixed(1)}s`;
         info.appendChild(nm);
         info.appendChild(meta);
 
@@ -402,7 +516,7 @@ export const characterDialogMethods = {
           const castBtn = document.createElement('button');
           castBtn.type = 'button';
           castBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
-          castBtn.textContent = 'Usar';
+          castBtn.textContent = isPt ? 'Usar' : 'Use';
           castBtn.addEventListener('click', () => {
             this.protocol?.sendCastSpell?.({
               spellId: sk.skillId,
@@ -414,7 +528,7 @@ export const characterDialogMethods = {
           const addBarBtn = document.createElement('button');
           addBarBtn.type = 'button';
           addBarBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
-          addBarBtn.textContent = '+ Barra';
+          addBarBtn.textContent = isPt ? '+ Barra' : '+ Bar';
           addBarBtn.addEventListener('click', () => {
             this._initQuickbarsState();
             const idx = this._quickbars[0].findIndex((s, i) => i > 0 && !s);
@@ -459,7 +573,7 @@ export const characterDialogMethods = {
         if (tab === 'chains') return Boolean(tpl?.preChainCategory || tpl?.chainCategory);
         return !isPassive;
       }, tab !== 'passive');
-      if (rec.footer) rec.footer.textContent = `Total aprendidas: ${skills.length}`;
+      if (rec.footer) rec.footer.textContent = isPt ? `Total aprendidas: ${skills.length}` : `Learned Skills: ${skills.length}`;
     }
     return rec.el;
   },
@@ -469,11 +583,12 @@ export const characterDialogMethods = {
       this.closeGameplayWindow('cry-ui-skilldic-window');
       return false;
     }
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
     const rec = this._createPakDialogWindow(
       'cry-ui-skilldic-window',
       'skillDicDialog',
       'ui/game/skill_dic_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_SKILL_DIC_DIALOG')) || 'Cadeias de Habilidades',
+      this._cleanDisplayText(this.tr('STR_SKILL_DIC_DIALOG')) || (isPt ? 'Cadeias de Habilidades' : 'Skill Chains'),
       { fallbackWidth: 813, fallbackHeight: 534, onAsyncHydrated: () => this.toggleSkillDicWindow(true) }
     );
     if (!rec) return false;
@@ -500,7 +615,9 @@ export const characterDialogMethods = {
     if (chainSkills.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'cry-pak-empty';
-      empty.textContent = 'Cadeias de habilidades da classe serão exibidas conforme evoluir.';
+      empty.textContent = isPt
+        ? 'Cadeias de habilidades da classe serão exibidas conforme evoluir.'
+        : 'Class skill chains will appear here as you level up.';
       listWrap.appendChild(empty);
     } else {
       for (const sk of chainSkills) {
@@ -514,7 +631,7 @@ export const characterDialogMethods = {
         renderItemViewSlot(this, ic, { filled: true, label: dispNm, iconName: tpl?.iconName || '', preset: 'v3_itemview' });
         const lbl = document.createElement('span');
         lbl.className = 'cry-pak-row-title';
-        lbl.textContent = `${dispNm} (Nv ${sk.level || 1})`;
+        lbl.textContent = `${dispNm} (${isPt ? 'Nv' : 'Lv'} ${sk.level || 1})`;
         const arrow = document.createElement('span');
         arrow.className = 'cry-pak-chain-arrow';
         const nextChains = (tpl?.chainCategory && this.wasm?.chainQueryNext)
@@ -523,7 +640,11 @@ export const characterDialogMethods = {
         const nextNm = nextChains[0]
           ? this._cleanDisplayText((this.wasm?.lookupSkillById?.(nextChains[0].skillId)?.desc && this.wasm?.lookupString?.(this.wasm.lookupSkillById(nextChains[0].skillId).desc)) || nextChains[0].name || '').replace(/\s+(?:eu|i)$/i, ' I')
           : '';
-        arrow.textContent = nextNm ? `→ ${nextNm}` : (tpl?.chainLevel > 1 ? `Cadeia Nv.${tpl.chainLevel}` : 'Habilidade Inicial');
+        arrow.textContent = nextNm
+          ? `→ ${nextNm}`
+          : (tpl?.chainLevel > 1
+            ? (isPt ? `Cadeia Nv.${tpl.chainLevel}` : `Chain Lv.${tpl.chainLevel}`)
+            : (isPt ? 'Habilidade Inicial' : 'Starter Skill'));
         row.appendChild(ic);
         row.appendChild(lbl);
         row.appendChild(arrow);
@@ -545,19 +666,21 @@ export const characterDialogMethods = {
 
   renderQuestWindow(tab = 'active') {
     this._questTab = tab;
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const numLocale = isPt ? 'pt-BR' : 'en-US';
     let selectedQuestId = this._selectedQuestId || 0;
     const rec = this._createPakDialogWindow(
       'cry-ui-quest-window',
       'questDialog',
       'ui/game/v3_quest_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_QUEST_DIALOG')) || 'Diario de Missoes',
+      this._cleanDisplayText(this.tr('STR_QUEST_DIALOG')) || (isPt ? 'Diário de Missões' : 'Quests'),
       {
         fallbackWidth: 966,
         fallbackHeight: 634,
         tabs: [
-          { key: 'active', label: 'Ativas' },
-          { key: 'completed', label: 'Completas' },
-          { key: 'nearby', label: 'Proximas' }
+          { key: 'active', label: isPt ? 'Ativas' : 'Active' },
+          { key: 'completed', label: isPt ? 'Completas' : 'Completed' },
+          { key: 'nearby', label: isPt ? 'Próximas' : 'Available' }
         ],
         activeTab: tab,
         onTabChange: (nextTab) => {
@@ -593,7 +716,7 @@ export const characterDialogMethods = {
       selectedQuestId = q.questId;
       this._selectedQuestId = q.questId;
       const meta = this.wasm?.lookupQuestById?.(q.questId) || null;
-      const titleStr = this._cleanDisplayText((meta?.desc && this.wasm?.lookupString?.(meta.desc)) || meta?.name) || `Missão #${q.questId}`;
+      const titleStr = this._cleanDisplayText((meta?.desc && this.wasm?.lookupString?.(meta.desc)) || meta?.name) || `${isPt ? 'Missão' : 'Quest'} #${q.questId}`;
       const bodyStr = this._cleanDisplayText(
         (meta?.desc && this.wasm?.lookupString?.(`${meta.desc}_SUMMARY`))
         || (meta?.desc && this.wasm?.lookupString?.(`STR_QUEST_SUMMARY_${q.questId}`))
@@ -605,8 +728,12 @@ export const characterDialogMethods = {
       const p = document.createElement('div');
       p.className = 'cry-pak-quest-parchment-body';
       p.textContent = bodyStr || (Number(q.status) === 4
-        ? 'Objetivo concluído! Fale com o NPC indicado para entregar a missão e receber sua recompensa.'
-        : `Acompanhe o marcador da missão no mapa para avançar na etapa atual (Etapa ${q.vars || 0}).`);
+        ? (isPt
+          ? 'Objetivo concluído! Fale com o NPC indicado para entregar a missão e receber sua recompensa.'
+          : 'Objective complete! Speak with the designated NPC to turn in the quest and claim your reward.')
+        : (isPt
+          ? `Acompanhe o marcador da missão no mapa para avançar na etapa atual (Etapa ${q.vars || 0}).`
+          : `Follow the quest marker on the map to advance the current step (Step ${q.vars || 0}).`));
       summaryHost.appendChild(h);
       summaryHost.appendChild(p);
       const rew = document.createElement('div');
@@ -614,20 +741,20 @@ export const characterDialogMethods = {
       const xpVal = Number(meta?.rewardExp1 || meta?.expReward || 0);
       const kinahVal = Number(meta?.rewardGold1 || meta?.kinahReward || 0);
       rew.textContent = xpVal > 0 || kinahVal > 0
-        ? `Recompensa: ${xpVal > 0 ? `${xpVal.toLocaleString('pt-BR')} XP` : ''}${xpVal > 0 && kinahVal > 0 ? '  |  ' : ''}${kinahVal > 0 ? `${kinahVal.toLocaleString('pt-BR')} Kinah` : ''}`
-        : `Missão #${q.questId} · ${meta?.fMission ? 'Campanha Principal' : 'Missão de Zona'}`;
+        ? `${isPt ? 'Recompensa' : 'Reward'}: ${xpVal > 0 ? `${xpVal.toLocaleString(numLocale)} XP` : ''}${xpVal > 0 && kinahVal > 0 ? '  |  ' : ''}${kinahVal > 0 ? `${kinahVal.toLocaleString(numLocale)} Kinah` : ''}`
+        : `${isPt ? 'Missão' : 'Quest'} #${q.questId} · ${meta?.fMission ? (isPt ? 'Campanha Principal' : 'Campaign') : (isPt ? 'Missão de Zona' : 'Zone Quest')}`;
       summaryHost.appendChild(rew);
     };
 
     if (list.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'cry-pak-empty';
-      empty.textContent = 'Nenhuma missao nesta lista.';
+      empty.textContent = isPt ? 'Nenhuma missão nesta lista.' : 'No quests in this list.';
       listHost.appendChild(empty);
     } else {
       for (const q of list) {
         const meta = this.wasm?.lookupQuestById?.(q.questId) || null;
-        const titleStr = (meta?.desc && this.wasm?.lookupString?.(meta.desc)) || meta?.name || `Missao #${q.questId}`;
+        const titleStr = this._cleanDisplayText((meta?.desc && this.wasm?.lookupString?.(meta.desc)) || meta?.name) || `${isPt ? 'Missão' : 'Quest'} #${q.questId}`;
         const row = document.createElement('div');
         row.className = 'cry-pak-list-row';
         row.addEventListener('click', () => showSummary(q));
@@ -636,15 +763,15 @@ export const characterDialogMethods = {
         infoWrap.className = 'cry-pak-row-info';
         const nm = document.createElement('div');
         nm.className = 'cry-pak-row-title';
-        nm.textContent = `${meta?.fMission ? '[Campanha] ' : ''}${titleStr}`;
+        nm.textContent = `${meta?.fMission ? (isPt ? '[Campanha] ' : '[Campaign] ') : ''}${titleStr}`;
         const info = document.createElement('div');
         info.className = 'cry-pak-row-meta';
         if (tab === 'active') {
-          info.textContent = `ID ${q.questId} | ${Number(q.status) === 4 ? 'Pronta para entrega' : `Passo ${q.vars || 0}`}`;
+          info.textContent = `ID ${q.questId} | ${Number(q.status) === 4 ? (isPt ? 'Pronta para entrega' : 'Ready to turn in') : `${isPt ? 'Passo' : 'Step'} ${q.vars || 0}`}`;
         } else if (tab === 'completed') {
-          info.textContent = `ID ${q.questId} | Concluida (${q.completeCount || 1}x)`;
+          info.textContent = `ID ${q.questId} | ${isPt ? 'Concluída' : 'Completed'} (${q.completeCount || 1}x)`;
         } else {
-          info.textContent = `ID ${q.questId} | ${(q.upcoming || q.lockedSoon) ? 'Requisito pendente' : 'Disponivel'}`;
+          info.textContent = `ID ${q.questId} | ${(q.upcoming || q.lockedSoon) ? (isPt ? 'Requisito pendente' : 'Requirement pending') : (isPt ? 'Disponível' : 'Available')}`;
         }
         infoWrap.appendChild(nm);
         infoWrap.appendChild(info);
@@ -654,7 +781,7 @@ export const characterDialogMethods = {
           const abBtn = document.createElement('button');
           abBtn.type = 'button';
           abBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
-          abBtn.textContent = 'Abandonar';
+          abBtn.textContent = isPt ? 'Abandonar' : 'Abandon';
           abBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             this.protocol?.sendDeleteQuest?.(q.questId);
@@ -666,33 +793,50 @@ export const characterDialogMethods = {
       showSummary(list[0]);
     }
     this._setStaticWidgetText(rec.widgets, 'working_text1', `${this.protocol?.activeQuests?.size || 0} / 40`);
-    if (rec.footer) rec.footer.textContent = `Ativas: ${this.protocol?.activeQuests?.size || 0} | Completas: ${this.protocol?.completedQuests?.size || 0}`;
+    if (rec.footer) rec.footer.textContent = isPt
+      ? `Ativas: ${this.protocol?.activeQuests?.size || 0} | Completas: ${this.protocol?.completedQuests?.size || 0}`
+      : `Active: ${this.protocol?.activeQuests?.size || 0} | Completed: ${this.protocol?.completedQuests?.size || 0}`;
     return rec.el;
   },
 
   refreshQuestTracker() {
     const tracker = this._questTrackerEl;
     if (!tracker) return;
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
     const active = [...(this.protocol?.activeQuests?.values?.() || [])].slice(0, 5);
     tracker.innerHTML = '';
-    const hdr = document.createElement('div');
-    hdr.className = 'cry-pak-tracker-header';
-    hdr.textContent = `Missoes (${active.length})`;
-    tracker.appendChild(hdr);
-    if (active.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'cry-pak-tracker-empty';
-      empty.textContent = 'Nenhuma missao ativa.';
-      tracker.appendChild(empty);
-      return;
-    }
+    if (active.length === 0) return;
     for (const q of active) {
       const meta = this.wasm?.lookupQuestById?.(q.questId) || null;
-      const titleStr = (meta?.desc && this.wasm?.lookupString?.(meta.desc)) || meta?.name || `Quest #${q.questId}`;
-      const line = document.createElement('div');
-      line.className = 'cry-pak-tracker-line';
-      line.textContent = `${Number(q.status) === 4 ? '[?] ' : '- '}${titleStr}`;
-      tracker.appendChild(line);
+      const rawTitle = (meta?.desc && this.wasm?.lookupString?.(meta.desc)) || meta?.name || `Quest #${q.questId}`;
+      const titleStr = this._cleanDisplayText?.(rawTitle) || rawTitle;
+      const stepKey = meta?.desc ? `${meta.desc}_STEP_${q.vars || 0}` : '';
+      const rawObj = (stepKey && this.wasm?.lookupString?.(stepKey))
+        || (meta?.desc && this.wasm?.lookupString?.(`${meta.desc}_01`))
+        || '';
+      const cleanObj = (rawObj && !/^STR_/i.test(rawObj)) ? (this._cleanDisplayText?.(rawObj) || rawObj) : '';
+      const objStr = cleanObj || (Number(q.status) === 4
+        ? (isPt ? 'Fale com o NPC para concluir.' : 'Speak with the quest NPC.')
+        : (/moment of light/i.test(titleStr)
+          ? (isPt ? 'Fale com o Guarda de Sanctum.' : 'Speak with Sanctum Guardsman.')
+          : (isPt ? 'Acompanhe o objetivo da missão.' : 'Follow the active mission objective.')));
+
+      const entry = document.createElement('div');
+      entry.className = 'cry-pak-tracker-entry';
+      const tRow = document.createElement('div');
+      tRow.className = 'cry-pak-tracker-title';
+      const icon = document.createElement('span');
+      icon.className = Number(q.status) === 4 ? 'cry-pak-tracker-diamond ready' : 'cry-pak-tracker-diamond';
+      const txt = document.createElement('span');
+      txt.textContent = titleStr;
+      tRow.appendChild(icon);
+      tRow.appendChild(txt);
+      const oRow = document.createElement('div');
+      oRow.className = 'cry-pak-tracker-obj';
+      oRow.textContent = objStr;
+      entry.appendChild(tRow);
+      entry.appendChild(oRow);
+      tracker.appendChild(entry);
     }
   }
 

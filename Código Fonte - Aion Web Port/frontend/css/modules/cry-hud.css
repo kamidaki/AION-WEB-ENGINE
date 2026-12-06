@@ -217,38 +217,83 @@
   pointer-events: auto;
 }
 
-/* Official Classic 5.0 transparent idle chat overlay (Aion0020..0040 parity) */
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] {
-  transition: opacity 0.2s ease;
+/* Official Classic 5.0 borderless transparent idle chat overlay (Aion0000/0006/0013/0035 parity) */
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] > *:not(.cry-ui-chat-host) {
+  opacity: 0;
+  transition: opacity 0.22s ease;
 }
 
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-skin[data-xml-widget="chat_tabframe"],
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-skin[data-xml-widget^="ch_tabpage_"] {
-  opacity: 0.14;
-  transition: opacity 0.2s ease;
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover > *:not(.cry-ui-chat-host),
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within > *:not(.cry-ui-chat-host) {
+  opacity: 0.94;
 }
 
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-skin[data-xml-widget="chat_tabframe"],
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-skin[data-xml-widget^="ch_tabpage_"],
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-skin[data-xml-widget="chat_tabframe"],
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-skin[data-xml-widget^="ch_tabpage_"] {
-  opacity: 0.92;
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-host,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-log {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* Hide native scrollbar chrome when chat is idle so text floats borderlessly over the 3D scene (Aion0000/0006 parity) */
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-log {
+  scrollbar-width: none;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-log::-webkit-scrollbar {
+  width: 0px;
+  height: 0px;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-log,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-log {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(140, 168, 198, 0.5) transparent;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-log::-webkit-scrollbar,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-log::-webkit-scrollbar {
+  width: 5px;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-log::-webkit-scrollbar-thumb,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-log::-webkit-scrollbar-thumb {
+  background: rgba(132, 162, 194, 0.55);
+  border-radius: 3px;
 }
 
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-row {
-  color: #f3d879;
+  color: #f4df86;
   font-size: 11.5px;
-  line-height: 1.32;
-  text-shadow: 0 1px 2px #000, 0 0 4px #000;
+  line-height: 1.34;
+  text-shadow: 0 1px 2px #000, 1px 0 2px #000, 0 0 4px rgba(0, 0, 0, 0.92);
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-row.cry-ui-chat-channel {
+  color: #f4b7b3;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-row.cry-ui-chat-say {
+  color: #f7f9fc;
 }
 
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-input {
-  opacity: 0.22;
-  transition: opacity 0.2s ease;
+  opacity: 0;
+  transition: opacity 0.22s ease;
 }
 
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-input,
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-input {
   opacity: 0.95;
+}
+
+/* Official Classic 5.0 floating borderless Quest Tracker (Aion0006/0013/0035 parity) */
+.cry-ui-hud-dialog[data-xml-dialog="quest_indicator_dialog"] > *:not(#cry-ui-quest-tracker) {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="quest_indicator_dialog"]:hover > *:not(#cry-ui-quest-tracker) {
+  opacity: 0.72;
 }
 

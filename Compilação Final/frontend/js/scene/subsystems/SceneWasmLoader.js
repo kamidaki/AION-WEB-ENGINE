@@ -76,6 +76,10 @@ export const sceneWasmLoaderMethods = {
     this.wasmCameraPreset = cameraPreset || null;
     if (cameraPreset && /camera_select|camera_custom/i.test(cameraPreset.name || '')) {
       this._frontPortraitCaptured = false;
+      this._portraitWarmupFrames = 0;
+    } else if (!cameraPreset && animationSystem?.slots?.length > 0) {
+      this._needStudioPortraitCapture = true;
+      this._studioPortraitWarmup = 0;
     }
     this._camLerp = null;
     this._wasmLockedStatePose = Boolean(cameraPreset && /^(?:camera_login|camera_select|camera_race|camera_light_|camera_dark_|camera_custom)/i.test(cameraPreset.name || ''));
@@ -132,12 +136,13 @@ export const sceneWasmLoaderMethods = {
         name: skydome.mesh.name || 'skydome.cgf',
         vertices: skydome.mesh.vertices,
         indices: skydome.mesh.indices,
+        submeshes: skydome.submeshes || skydome.mesh.submeshes || null,
         materialDescs: skydome.materialBundle || null,
         modelMatrix: Mat4.create(),
         unlit: true,
         depthWrite: false,
-        ignoreFog: 0.72,
-        opacity: 0.92
+        ignoreFog: 1.0,
+        opacity: 1.0
       });
     }
 
@@ -317,6 +322,9 @@ export const sceneWasmLoaderMethods = {
     if (this.soundBridge && typeof this.soundBridge.setSceneAmbientSpots === 'function') {
       this.soundBridge.setSceneAmbientSpots(Array.isArray(ambientSpots) ? ambientSpots : []).catch(() => {});
     }
+    if (audioCatalog?.musicTrack && this.soundBridge && typeof this.soundBridge.setMusicTheme === 'function') {
+      this.soundBridge.setMusicTheme(audioCatalog.musicTrack, 2.0);
+    }
 
     if (fontNameplateTex && fontNameplateTex.width > 0 && fontNameplateTex.height > 0 && fontNameplateTex.rgbaData) {
       const cleanRgba = new Uint8Array(fontNameplateTex.rgbaData);
@@ -398,6 +406,16 @@ export const sceneWasmLoaderMethods = {
     }
 
     this._uploadWasmGpuResources();
+    if (this._remoteModelGpuCache) {
+      for (const entry of this._remoteModelGpuCache.values()) {
+        if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+          entry.primaryClaimed = false;
+        }
+      }
+    }
+    if (Array.isArray(this._lastRemoteEntities) && this._lastRemoteEntities.length > 0 && typeof this.setWasmRemoteEntities === 'function') {
+      this.setWasmRemoteEntities(this._lastRemoteEntities);
+    }
   },
 
 

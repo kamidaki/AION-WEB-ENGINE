@@ -68,10 +68,15 @@ export const wasmCharacterEntityMethods = {
       const isWeaponOrShield = Boolean(wType) || /main|sub|shield/.test(eqSlot) || visSlot === 1 || visSlot === 2;
       if (!isWeaponOrShield) continue;
 
-      const isShield = wType.includes('shield') || cleanM.startsWith('sh_');
+      const aType = String(itemDef.armorType || '').toLowerCase();
+      const isShield = wType.includes('shield') || aType.includes('shield') || /(?:^|\/)(?:sh_|shield_)/i.test(cleanM);
       const isOffhand = visSlot === 2 || eqSlot === 'sub' || (eqSlot === 'main_or_sub' && attachments.some((a) => a.activeBone === 'Rhand_bone'));
+      const isOneHandWaist = !isShield && /^(?:1h_|dagger|sword|mace)/.test(wType || cleanM);
       const activeBone = isShield ? 'Shield_bone' : (isOffhand ? 'Lhand_bone' : 'Rhand_bone');
-      const sheathedBone = (isShield || isOffhand) ? 'Lback_bone' : 'Rback_bone';
+      const sheathedBone = isShield
+        ? 'Back_bone'
+        : (isOneHandWaist ? (isOffhand ? 'Rwaist_bone' : 'Lwaist_bone') : (isOffhand ? 'Lback_bone' : 'Rback_bone'));
+      const isCombatAnim = animState === AnimState.COMBAT_IDLE || animState === AnimState.ATTACK || animState === AnimState.CAST;
 
       const wpnCands = cleanM.includes('/')
         ? [`${cleanM}.cgf`]
@@ -88,7 +93,7 @@ export const wasmCharacterEntityMethods = {
           attachments.push({
             kind: isShield ? 'shield' : 'weapon',
             weaponType: wType,
-            boneName: (animState === AnimState.ATTACK || animState === AnimState.RUN) ? activeBone : activeBone,
+            boneName: isCombatAnim ? activeBone : sheathedBone,
             activeBone,
             sheathedBone,
             itemId: vis.itemId,
@@ -112,6 +117,7 @@ export const wasmCharacterEntityMethods = {
     scale = 0.01,
     appearance = null,
     armorMode = null,
+    armorSetOverride = null,
     instanceHandle = 0,
     useNewInstance = false,
     useGpuSkinning = true
@@ -177,11 +183,22 @@ export const wasmCharacterEntityMethods = {
     }
 
     const armorTag = armorMode === 'light' ? 'rb' : (armorMode === 'heavy' ? 'pl' : 'ch');
+    const overrideSets = Array.isArray(armorSetOverride)
+      ? armorSetOverride.filter(Boolean)
+      : (armorSetOverride ? [String(armorSetOverride)] : []);
+    const buildSetCandidates = (partSuffixes) => {
+      const out = [];
+      for (const prefix of overrideSets) {
+        for (const suf of partSuffixes) out.push(`${meshDir}/${prefix}_${suf}.cgf`);
+      }
+      return out;
+    };
     const fallbackStarter = [
-      { slot: SLOT.body, paths: [`${meshDir}/${code}${armorTag}_a001_body.cgf`, `${meshDir}/${code}ch_a001_body.cgf`] },
-      { slot: SLOT.leg, paths: [`${meshDir}/${code}${armorTag}_a001a_leg.cgf`, `${meshDir}/${code}${armorTag}_a001_leg.cgf`, `${meshDir}/${code}ch_a001a_leg.cgf`, `${meshDir}/${code}ch_a001_leg.cgf`] },
-      { slot: SLOT.hand, paths: [`${meshDir}/${code}${armorTag}_a001a_hand.cgf`, `${meshDir}/${code}${armorTag}_a001_hand.cgf`, `${meshDir}/${code}ch_a001a_hand.cgf`, `${meshDir}/${code}ch_a001_hand.cgf`] },
-      { slot: SLOT.foot, paths: [`${meshDir}/${code}${armorTag}_a001_foot.cgf`, `${meshDir}/${code}ch_a001_foot.cgf`] }
+      { slot: SLOT.body, paths: [...buildSetCandidates(['body']), `${meshDir}/${code}${armorTag}_a001_body.cgf`, `${meshDir}/${code}ch_a001_body.cgf`] },
+      { slot: SLOT.leg, paths: [...buildSetCandidates(['leg', 'a_leg']), `${meshDir}/${code}${armorTag}_a001a_leg.cgf`, `${meshDir}/${code}${armorTag}_a001_leg.cgf`, `${meshDir}/${code}ch_a001a_leg.cgf`, `${meshDir}/${code}ch_a001_leg.cgf`] },
+      { slot: SLOT.hand, paths: [...buildSetCandidates(['hand', 'handshort']), `${meshDir}/${code}${armorTag}_a001a_hand.cgf`, `${meshDir}/${code}${armorTag}_a001_hand.cgf`, `${meshDir}/${code}ch_a001a_hand.cgf`, `${meshDir}/${code}ch_a001_hand.cgf`] },
+      { slot: SLOT.foot, paths: [...buildSetCandidates(['foot', 'footshort']), `${meshDir}/${code}${armorTag}_a001_foot.cgf`, `${meshDir}/${code}ch_a001_foot.cgf`] },
+      ...(overrideSets.length > 0 ? [{ slot: SLOT.shoulder, paths: buildSetCandidates(['shoulder']) }] : [])
     ];
     for (const fb of fallbackStarter) {
       if (!noMeshSlots.has(fb.slot) && !slotSpecs.some((s) => s.slot === fb.slot)) {
@@ -200,17 +217,22 @@ export const wasmCharacterEntityMethods = {
     ];
     await this.locateAndMountMissingPaks?.(locateTargets);
 
-    const allEntriesSet = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
+    const exactEntryByLower = new Map();
+    for (const e of (this.listEntries('.cgf') || [])) {
+      const low = e.toLowerCase();
+      if (!exactEntryByLower.has(low)) exactEntryByLower.set(low, e);
+    }
     const dedupSlots = [];
     const filledSlots = new Set();
     for (const sp of slotSpecs) {
       if (filledSlots.has(sp.slot)) continue;
-      if (allEntriesSet.has(sp.path.toLowerCase())) {
-        dedupSlots.push(sp);
+      const exactPath = exactEntryByLower.get(sp.path.toLowerCase());
+      if (exactPath) {
+        dedupSlots.push({ ...sp, path: exactPath });
         filledSlots.add(sp.slot);
       }
     }
-    if (!allEntriesSet.has(skeletonPath.toLowerCase()) || dedupSlots.length === 0) {
+    if (!exactEntryByLower.has(skeletonPath.toLowerCase()) || dedupSlots.length === 0) {
       return { ok: false, code, slots: [] };
     }
 

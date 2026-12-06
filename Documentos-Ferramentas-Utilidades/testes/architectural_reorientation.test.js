@@ -193,10 +193,13 @@ test('AION Classic 5.0 Architectural Reorientation — Tests A to F', async (t) 
       globalThis.fetch = (u, opts) => origFetch(typeof u === 'string' && u.startsWith('/') ? `http://127.0.0.1:${p2}${u}` : u, opts);
       try {
         const c2 = new CryEngineWasmClient();
-        await c2.discoverAndMountClientPaks(() => {}, { language: 'bra' });
+        const boot2 = await c2.discoverAndMountClientPaks(() => {}, { language: 'bra' });
         await c2.ensureClientCatalogsAsync();
-        assert.equal(c2.resolveClassDisplayNameSync(16), 'Lutador', 'Class 16 must resolve to Classic 5.0 Lutador, never Bard');
-        assert.equal(c2.resolveServerDisplayName(2), 'Classic Remake: Brasil');
+        const isBra = boot2.activeLanguage === 'bra';
+        assert.equal(c2.resolveClassDisplayNameSync(16), isBra ? 'Lutador' : 'Brawler', 'Class 16 must resolve to Classic 5.0 Brawler/Lutador, never Bard');
+        const srv2Name = c2.resolveServerDisplayName(2);
+        assert.ok(srv2Name && !/^Server #\d+$/i.test(srv2Name), `Expected real localized server 2 name, got ${srv2Name}`);
+        if (isBra) assert.equal(srv2Name, 'Classic Remake: Brasil');
       } finally {
         globalThis.fetch = origFetch;
         await new Promise((r) => srv2.close(r));
@@ -974,7 +977,11 @@ test('AION Classic 5.0 Architectural Reorientation — Tests A to F', async (t) 
 
     // 2. Real client PAK verification: multi-layer L10N merge, brush.lst eventThemeMask & stream eviction
     const vfs = new ClientVfsService();
-    const { items } = vfs.discoverPaks(AION_CLIENT_DIR, true, 'BRA');
+    const cfg = vfs.readClientConfiguration(AION_CLIENT_DIR);
+    const hasBra = Array.isArray(cfg.l10nLanguages) && cfg.l10nLanguages.includes('BRA');
+    const testLang = hasBra ? 'BRA' : (cfg.activeLanguage || 'ENG');
+    const langLow = testLang.toLowerCase();
+    const { items } = vfs.discoverPaks(AION_CLIENT_DIR, true, testLang);
     const wasmReal = new CryEngineWasmClient();
     await wasmReal.init();
 
@@ -1017,7 +1024,7 @@ test('AION Classic 5.0 Architectural Reorientation — Tests A to F', async (t) 
       });
     };
 
-    for (const k of ['data/strings/strings.pak', 'l10n/bra/data/data.pak', 'l10n/bra/data/z_patch001.pak', 'levels/lc1a/level.pak']) {
+    for (const k of ['data/strings/strings.pak', `l10n/${langLow}/data/data.pak`, `l10n/${langLow}/data/z_patch001.pak`, 'levels/lc1a/level.pak']) {
       const pakObj = items.find((p) => p.key === k);
       if (pakObj) mountCdStream(pakObj);
     }
@@ -1025,7 +1032,7 @@ test('AION Classic 5.0 Architectural Reorientation — Tests A to F', async (t) 
     const npcStrRes = await wasmReal.loadStringsFromPakAsync('strings/client_strings_npc.xml');
     await wasmReal.loadStringsFromPakAsync('strings/client_strings_monster.xml');
     assert.ok(npcStrRes.count > 10000, `Multi-layer client_strings_npc.xml merge must index > 10,000 strings (got ${npcStrRes.count})`);
-    assert.equal(wasmReal.lookupStringById(392030), 'Guardião Asmodiano', 'z_patch001.pak delta must merge atop data.pak PT-BR strings without shadowing 392030');
+    assert.equal(wasmReal.lookupStringById(392030), hasBra ? 'Guardião Asmodiano' : 'Asmodian Guardian', 'z_patch001.pak delta must merge atop data.pak L10N strings without shadowing 392030');
 
     // Eviction on stream-backed PAK entries
     const okCover = await wasmReal.ensureEntryAvailable('levels/lc1a/terrain/cover_low_000.dds');

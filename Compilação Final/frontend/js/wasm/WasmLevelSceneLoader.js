@@ -97,10 +97,16 @@ export const wasmLevelSceneMethods = {
       (wantTimeEnv ? timeEnvs.find((t) => (t.name || '').toLowerCase() === wantTimeEnv) : null) ||
       (isLoginScene ? timeEnvs.find((t) => /^login_07$/i.test(t.name || '')) : null) ||
       (isLoginScene ? timeEnvs.find((t) => /^login/i.test(t.name || '')) : null) ||
+      (!isLoginScene ? timeEnvs.find((t) => /daylight/i.test(t.name || '') && Boolean(t.skydome_name)) : null) ||
       timeEnvs.find((t) => /^daylight$/i.test(t.name || '')) ||
       timeEnvs.find((t) => /^default$/i.test(t.name || '')) ||
       timeEnvs[0] ||
       {};
+    if (!isLoginScene && !activeTimeEnv.skydome_name) {
+      const domeFallback = timeEnvs.find((t) => /daylight/i.test(t.name || '') && Boolean(t.skydome_name))
+        || timeEnvs.find((t) => Boolean(t.skydome_name));
+      if (domeFallback?.skydome_name) activeTimeEnv.skydome_name = domeFallback.skydome_name;
+    }
 
     const cameraSources = [];
     for (const m of missionXmlText.matchAll(/<Entity\s+([^>]*EntityClass="CameraSource"[^>]*?)\/?>/gi)) {
@@ -125,16 +131,21 @@ export const wasmLevelSceneMethods = {
       const fzCry = -Math.sin(pitchRad);
       const rawFov = Number(rawCam.FOV);
       const isRaceCamera = /^camera_race/i.test(rawCam.Name || '');
-      // CryEngine Camera_Race_* 80-deg FOV frames the winged heroes & curved backdrop slightly tighter in 16:9
+      const isSelectCamera = /^camera_select/i.test(rawCam.Name || '');
+      // CryEngine 1 CCamera derives vertical FOV linearly via fFov * (height/width): at 16:9,
+      // Camera_Select_* (1.0472 rad = 60 deg) produces vFov = 33.75 deg (halfTanY = 0.3033),
+      // framing the cathedral arch apex right behind "Character Selection" and character feet at 84%.
       const effFovRad = Number.isFinite(rawFov) && rawFov > 0.2
-        ? (isRaceCamera ? (2.0 * Math.atan(Math.tan(rawFov * 0.5) * 0.78)) : rawFov)
-        : 1.5708;
+        ? (isSelectCamera
+            ? (rawFov * (9.0 / 16.0))
+            : (isRaceCamera ? (2.0 * Math.atan(Math.tan(rawFov * 0.5) * 0.78)) : rawFov))
+        : (isSelectCamera ? (1.0472 * (9.0 / 16.0)) : 1.5708);
       return {
         name: rawCam.Name || 'Camera_Login_07',
         pos: [p[0], p[2], -p[1]],
         dir: [fxCry, fzCry, -fyCry],
         fovRad: effFovRad,
-        fovIsHorizontal: true,
+        fovIsHorizontal: !isSelectCamera,
         near: 0.35,
         far: Math.max(4000, Number(activeTimeEnv.view_dist) * 2.5 || 5000),
         allowOrbit: !isLoginScene,
@@ -162,6 +173,7 @@ export const wasmLevelSceneMethods = {
     const sunVecRaw = (sunAttrs.SunVector || '0.64,0.71,0.29').split(',').map(Number);
     const fogEnd = Math.max(100, Number(activeTimeEnv.fog_end) || 1200);
     const isRaceTimeEnv = isLoginScene && /^race_new$/i.test(activeTimeEnv.name || '');
+    const isSelectStageCam = isLoginScene && /^camera_select/i.test(cameraPreset?.name || '');
     const isClassStageCam = isLoginScene && /^camera_(?:light|dark)_/i.test(cameraPreset?.name || '');
     const isCustomStageCam = isLoginScene && /^camera_custom/i.test(cameraPreset?.name || '');
     let environmentLighting;
@@ -173,6 +185,21 @@ export const wasmLevelSceneMethods = {
         ambientColor: [0.56, 0.52, 0.55],
         fogColor: parseRgb255(activeTimeEnv.fog_color, [0.25, 0.20, 0.20]),
         fogDensity: Number((0.18 / fogEnd).toFixed(6))
+      };
+    } else if (isSelectStageCam && cameraPreset?.dir) {
+      // Character Selection Sanctuary (CH_CL_Select_LF): cool moonlit overhead-front key light
+      // pouring through the cathedral arch + crisp silver-blue ambient (Aion0015..0017 parity)
+      const cd = cameraPreset.dir;
+      const sx = -cd[0] * 0.62 - cd[2] * 0.24;
+      const sy = 0.72;
+      const sz = -cd[2] * 0.62 + cd[0] * 0.24;
+      const sLen = Math.hypot(sx, sy, sz) || 1.0;
+      environmentLighting = {
+        sunDir: [sx / sLen, sy / sLen, sz / sLen],
+        sunColor: [1.06, 1.14, 1.26],
+        ambientColor: [0.36, 0.44, 0.58],
+        fogColor: parseRgb255(activeTimeEnv.fog_color, [0.059, 0.102, 0.259]),
+        fogDensity: 0.0005
       };
     } else if (isCustomStageCam && cameraPreset?.dir) {
       // Dark gothic customizer studio lighting: crisp overhead + front key on character & lotus dais (Aion0017..0019)
@@ -189,18 +216,62 @@ export const wasmLevelSceneMethods = {
         fogDensity: 0.016
       };
     } else if (isClassStageCam && cameraPreset?.dir) {
-      // Nocturnal blue temple lighting matching CH_CL_Select_LF (fog 15,26,66; env 193,242,253; Aion0014..0016)
+      // Nocturnal temple lighting: Elyos deep midnight indigo (Aion0000-0002), Asmodian crimson-burgundy (Aion0003)
+      const isDarkClass = /^camera_dark_/i.test(cameraPreset.name || '');
       const cd = cameraPreset.dir;
       const sx = -cd[0] * 0.70 + cd[2] * 0.36;
-      const sy = 0.56;
+      const sy = 0.58;
       const sz = -cd[2] * 0.70 - cd[0] * 0.36;
       const sLen = Math.hypot(sx, sy, sz) || 1.0;
-      environmentLighting = {
+      environmentLighting = isDarkClass ? {
         sunDir: [sx / sLen, sy / sLen, sz / sLen],
-        sunColor: [0.80, 0.90, 1.08],
-        ambientColor: [0.18, 0.25, 0.44],
-        fogColor: parseRgb255(activeTimeEnv.fog_color, [0.059, 0.102, 0.259]),
-        fogDensity: 0.024
+        sunColor: [1.14, 0.94, 0.90],
+        ambientColor: [0.34, 0.14, 0.14],
+        fogColor: [0.16, 0.022, 0.018],
+        fogDensity: 0.038
+      } : {
+        sunDir: [sx / sLen, sy / sLen, sz / sLen],
+        sunColor: [1.04, 1.12, 1.24],
+        ambientColor: [0.22, 0.30, 0.48],
+        fogColor: [0.032, 0.064, 0.168],
+        fogDensity: 0.038
+      };
+    } else if (!isLoginScene) {
+      // Authentic CryEngine outdoor daylight calibration (Aion0006/Aion0013 Sanctum parity):
+      // env_color in TimeEnvOption is sRGB sky ambient tint; sky_sun_direction/height defines the directional sun.
+      const azDeg = Number(activeTimeEnv.sky_sun_direction);
+      const elDeg = Number(activeTimeEnv.sky_sun_height);
+      let sunDir;
+      if (Number.isFinite(azDeg) && Number.isFinite(elDeg)) {
+        const azRad = (azDeg * Math.PI) / 180.0;
+        const clampedEl = Math.max(28, Math.min(62, elDeg + 11));
+        const elRad = (clampedEl * Math.PI) / 180.0;
+        const cosEl = Math.cos(elRad);
+        sunDir = [Math.sin(azRad) * cosEl, Math.sin(elRad), -Math.cos(azRad) * cosEl];
+      } else {
+        sunDir = sunVecRaw.length >= 3
+          ? [sunVecRaw[0], Math.max(0.48, Math.abs(sunVecRaw[2]) || 0.55), -sunVecRaw[1]]
+          : [-0.68, 0.58, -0.44];
+      }
+      const envSrgb = parseRgb255(activeTimeEnv.env_color, [0.70, 0.75, 0.88]);
+      const toLinear = (c) => Math.pow(Math.max(0.02, Math.min(1.0, c)), 2.2);
+      const isNightEnv = /night/i.test(activeTimeEnv.time_name || activeTimeEnv.name || '');
+      const isDuskEnv = /dusk|dawn/i.test(activeTimeEnv.time_name || activeTimeEnv.name || '');
+      const ambScale = isNightEnv ? 0.20 : 0.30;
+      const ambientColor = [
+        Math.max(0.07, toLinear(envSrgb[0]) * ambScale),
+        Math.max(0.09, toLinear(envSrgb[1]) * ambScale),
+        Math.max(0.14, toLinear(envSrgb[2]) * (ambScale * 1.12))
+      ];
+      const sunColor = isNightEnv
+        ? [0.58, 0.68, 0.92]
+        : (isDuskEnv ? [1.46, 1.08, 0.84] : [1.48, 1.36, 1.18]);
+      environmentLighting = {
+        sunDir,
+        sunColor,
+        ambientColor,
+        fogColor: parseRgb255(activeTimeEnv.fog_color, [0.76, 0.78, 0.86]),
+        fogDensity: Number((0.26 / fogEnd).toFixed(6))
       };
     } else {
       environmentLighting = {
@@ -249,11 +320,19 @@ export const wasmLevelSceneMethods = {
 
     let skydome = null;
     if (activeTimeEnv.skydome_name) {
-      const domeXmlName = `${activeTimeEnv.skydome_name.split('.')[0].toLowerCase()}.xml`;
+      const domeSegs = activeTimeEnv.skydome_name.split('.');
+      const domeXmlName = `${domeSegs[0].toLowerCase()}.xml`;
+      const wantVariant = domeSegs.slice(1).join('.').toLowerCase();
+      await this.locateAndMountMissingPaks([`skydome/xml/${domeXmlName}`, `data/skydome/xml/${domeXmlName}`], onProgress);
       const xmlMatch = this.listEntries('.xml').find((e) => e.toLowerCase().endsWith(`/${domeXmlName}`) || e.toLowerCase() === domeXmlName);
       if (xmlMatch) {
         const decoded = await this.decodeXmlFromPakAsync(xmlMatch);
-        const paramsNode = decoded?.tree?.children?.find((c) => /skydome/i.test(c.tag))?.children?.find((c) => /params/i.test(c.tag));
+        const skydomeNodes = (decoded?.tree?.children || []).filter((c) => /skydome/i.test(c.tag));
+        const matchedDome =
+          (wantVariant ? skydomeNodes.find((c) => String(c.attrs?.Name || '').toLowerCase() === wantVariant) : null) ||
+          (wantVariant ? skydomeNodes.find((c) => String(c.attrs?.Name || '').toLowerCase().endsWith(domeSegs[domeSegs.length - 1].toLowerCase())) : null) ||
+          skydomeNodes[0];
+        const paramsNode = matchedDome?.children?.find((c) => /params/i.test(c.tag));
         const domeCgfPath = paramsNode?.attrs?.path?.replace(/\\/g, '/').toLowerCase();
         if (domeCgfPath) {
           onProgress?.(`MONTANDO SKYDOME: ${domeCgfPath.split('/').pop()}...`);
@@ -261,11 +340,26 @@ export const wasmLevelSceneMethods = {
           const domeMesh = await this.loadCgfFromPakAsync(domeCgfPath, 0.01);
           if (domeMesh) {
             const mtl = domeMesh.material || {};
-            const texRefs = [mtl.diffuseTex, mtl.emissiveTex].filter(Boolean);
-            await this.locateAndMountMissingPaks(texRefs, onProgress);
-            const allDds = this.listEntries('.dds');
-            const matBundle = await this.loadMaterialBundleForMesh(domeMesh, null, allDds);
-            skydome = { mesh: domeMesh, materialBundle: matBundle };
+            const texRefs = new Set([mtl.diffuseTex, mtl.emissiveTex].filter(Boolean));
+            for (const sm of (domeMesh.submeshes || [])) {
+              if (sm.material?.diffuseTex) texRefs.add(sm.material.diffuseTex);
+              if (sm.material?.emissiveTex) texRefs.add(sm.material.emissiveTex);
+            }
+            if (texRefs.size > 0) await this.locateAndMountMissingPaks([...texRefs], onProgress);
+            const subBundles = typeof this.loadSubmeshMaterialsForMesh === 'function' && (domeMesh.submeshes?.length || 0) > 1
+              ? await this.loadSubmeshMaterialsForMesh(domeMesh, null)
+              : [await this.loadMaterialBundleForMesh(domeMesh, null, null, true)];
+            const submeshes = Array.isArray(domeMesh.submeshes) && domeMesh.submeshes.length > 0
+              ? domeMesh.submeshes.map((sm, si) => ({
+                  ...sm,
+                  materialBundle: subBundles[si] || subBundles[0] || null
+                }))
+              : null;
+            skydome = {
+              mesh: domeMesh,
+              materialBundle: subBundles[0] || null,
+              submeshes
+            };
           }
         }
       }
@@ -366,12 +460,14 @@ export const wasmLevelSceneMethods = {
           const mb = matBundles.get(geomPath) || {};
           const shader = String(mb.shaderName || mesh.material?.shaderName || '');
           const opacity = mb.opacity ?? mesh.material?.opacity ?? 1.0;
-          const isUnlitBg = /nolight|sky/i.test(shader);
+          const isUnlitBg = /nolight|sky|bg_?deform/i.test(shader);
+          const isOpaqueSelectBackdrop = isSelectCam && /login_c50_select/i.test(geomPath);
           const isClassBackdropWall = isClassCam && /loginskybox/i.test(geomPath);
-          const isTransparent =
+          const isTransparent = !isOpaqueSelectBackdrop && (
             opacity < 0.999 ||
             (mb.diffuse && mb.diffuse.bcFormat === 4) ||
-            /deform|flicker|transparent|cloud/i.test(shader);
+            /deform|flicker|transparent|cloud/i.test(shader)
+          );
           worldProps.push({
             id: `brush_${inst.id}_${idx}`,
             name: geomPath,
@@ -451,14 +547,36 @@ export const wasmLevelSceneMethods = {
       }
     }
 
-    // 4. Dynamically resolve authentic Login BGM from Sounds/music if not yet mounted
-    const musicCandidates = ['sounds/music/login_bgm-main.ogg', 'sounds/music/login_bgm-light.ogg'];
+    // 4. Dynamically resolve authentic BGM: Login theme for login, MusicLibrary XML tracks for world zones
+    const musicCandidates = [];
+    if (!isLoginScene && Array.isArray(levelInfo?.musicLibraries) && levelInfo.musicLibraries.length > 0) {
+      for (const lib of levelInfo.musicLibraries) {
+        const bgmXmlPath = `${levelPrefix}/music/${String(lib.file || '').toLowerCase()}`;
+        const bgmBytes = await this.readEntryBytesAsync(bgmXmlPath);
+        if (bgmBytes && bgmBytes.byteLength > 0) {
+          const bgmText = new TextDecoder('utf-8').decode(bgmBytes);
+          for (const pm of bgmText.matchAll(/<Pattern\b[^>]*\bFilename="([^"]+\.ogg)"/gi)) {
+            const track = pm[1].replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+            if (track && !musicCandidates.includes(track)) musicCandidates.push(track);
+            if (musicCandidates.length >= 6) break;
+          }
+        }
+      }
+    }
+    if (isLoginScene || musicCandidates.length === 0) {
+      musicCandidates.push('sounds/music/login_bgm-main.ogg', 'sounds/music/login_bgm-light.ogg');
+    }
     await this.locateAndMountMissingPaks(musicCandidates, null);
     const oggs = this.listEntries('.ogg');
-    const musicTrack =
-      oggs.find((e) => /login_bgm-main\.ogg$/i.test(e)) ||
-      oggs.find((e) => /login_bgm-light\.ogg$/i.test(e)) ||
-      null;
+    const oggsByLower = new Map(oggs.map((e) => [e.toLowerCase(), e]));
+    let musicTrack = null;
+    for (const cand of musicCandidates) {
+      const hit = oggsByLower.get(cand) || oggs.find((e) => e.toLowerCase().endsWith('/' + cand.split('/').pop()));
+      if (hit) { musicTrack = hit; break; }
+    }
+    if (!musicTrack) {
+      musicTrack = oggs.find((e) => /login_bgm-main\.ogg$/i.test(e)) || oggs.find((e) => /login_bgm-light\.ogg$/i.test(e)) || null;
+    }
 
     const charSelectAnchors = {};
     const customAnchors = {};
@@ -577,6 +695,23 @@ export const wasmLevelSceneMethods = {
           radius: Number.isFinite(outerR) && outerR > 0 ? outerR : 8.0
         });
       }
+      if (isSelectMode && cameraPreset?.pos) {
+        // Inject warm sanctuary candelabra rim lights flanking the character dais (matches env_lf_fire.fire.candle positions)
+        const isDarkSelect = /dark/i.test(wantCamName || '');
+        const candleCoords = isDarkSelect
+          ? [[1407.77, 280.1, -1063.2], [1412.84, 280.1, -1062.8]]
+          : [[1427.52, 280.1, -1056.3], [1432.60, 280.1, -1056.3]];
+        for (let ci = 0; ci < candleCoords.length; ci++) {
+          deferredLights.push({
+            name: `Sanctuary_Candle_Light_${ci}`,
+            layer: 'Select_FX',
+            pos: candleCoords[ci],
+            color: [1.0, 0.68, 0.34],
+            intensity: 1.35,
+            radius: 14.0
+          });
+        }
+      }
     }
 
     const ambientSpots = [];
@@ -599,7 +734,7 @@ export const wasmLevelSceneMethods = {
         const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
         const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
         if (pa.bPlay === '0' || pa.bEnabled === '0') continue;
-        const rawFile = String(pa.sndSoundFile || pa.sndsound || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+        const rawFile = String(pa.sndSource || pa.sndSoundFile || pa.sndsound || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
         if (!rawFile) continue;
         const volRaw = Number(pa.iVolume);
         const volume = Number.isFinite(volRaw) ? Math.max(0.05, Math.min(1.0, volRaw > 1 ? (volRaw / 255.0) : volRaw)) : 0.35;
@@ -613,6 +748,12 @@ export const wasmLevelSceneMethods = {
           minDist: Math.max(2, Number(pa.InnerRadius) || 8),
           maxDist: Math.max(20, Number(pa.OuterRadius) || 80)
         });
+      }
+      const hasLoginV5Ambient = isLoginCamera && ambientSpots.some((s) => /login_ambient_5/i.test(s.layer || ''));
+      if (hasLoginV5Ambient) {
+        for (let i = ambientSpots.length - 1; i >= 0; i--) {
+          if (!/login_ambient_5/i.test(ambientSpots[i].layer || '')) ambientSpots.splice(i, 1);
+        }
       }
       if (ambientSpots.length > 0) {
         await this.locateAndMountMissingPaks(ambientSpots.map((s) => s.path), null);

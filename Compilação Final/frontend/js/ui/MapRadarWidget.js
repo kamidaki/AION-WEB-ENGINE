@@ -4,13 +4,22 @@
 // and Transparent Map canvas painter (inside transparent_map_dialog.xml host).
 
 export function computeZoneMapUv(cryX, cryY, zoneInfo = null, mapWorldSize = 3072) {
-  const w = Number(zoneInfo?.worldWidth) > 0 ? Number(zoneInfo.worldWidth) : Math.max(1, Number(mapWorldSize) || 3072);
-  const h = Number(zoneInfo?.worldHeight) > 0 ? Number(zoneInfo.worldHeight) : Math.max(1, Number(mapWorldSize) || 3072);
+  const worldW = Number(zoneInfo?.worldWidth) > 0 ? Number(zoneInfo.worldWidth) : Math.max(1, Number(mapWorldSize) || 3072);
+  const worldH = Number(zoneInfo?.worldHeight) > 0 ? Number(zoneInfo.worldHeight) : Math.max(1, Number(mapWorldSize) || 3072);
   const ox = Number(zoneInfo?.offsetX) || 0;
   const oy = Number(zoneInfo?.offsetY) || 0;
-  const u = Math.max(0, Math.min(1, (Number(cryX) - ox) / w));
-  const v = Math.max(0, Math.min(1, 1.0 - ((Number(cryY) - oy) / h)));
-  return { u, v, worldWidth: w, worldHeight: h };
+  const mapW = Number(zoneInfo?.mapWidth) || 0;
+  const mapH = Number(zoneInfo?.mapHeight) || 0;
+  // Cropped city NewMap textures (LC1/LC1a Sanctum 639m, DC1/DC1a Pandaemonium 705m) map CryEngine +X north (-V)
+  // and +Y west (-U) from the top-right (worldWidth - offsetX, worldHeight - offsetY) corner.
+  if (mapW > 0 && mapH > 0 && mapW < worldW * 0.45 && mapH < worldH * 0.45) {
+    const u = Math.max(0, Math.min(1, (worldH - oy - Number(cryY)) / mapH));
+    const v = Math.max(0, Math.min(1, (worldW - ox - Number(cryX)) / mapW));
+    return { u, v, worldWidth: mapW, worldHeight: mapH, croppedCity: true };
+  }
+  const u = Math.max(0, Math.min(1, (Number(cryX) - ox) / worldW));
+  const v = Math.max(0, Math.min(1, 1.0 - ((Number(cryY) - oy) / worldH)));
+  return { u, v, worldWidth: worldW, worldHeight: worldH, croppedCity: false };
 }
 
 const CONTINENT_DDS_MAP = {
@@ -339,12 +348,14 @@ export class MapRadarWidget {
 
         ctx.fillStyle = '#0c1622';
         ctx.fillRect(0, 0, w, h);
+        const zoomPixels = uv.croppedCity ? 184 : 190;
+        const mapWpx = cached?.width || 1024;
+        const mapHpx = cached?.height || 1024;
         if (cached?.canvas && !cached.canvas._isVirtual) {
-          const zoomPixels = 190;
-          const sx = Math.max(0, Math.min(cached.width - 1, uv.u * cached.width - zoomPixels * 0.5));
-          const sy = Math.max(0, Math.min(cached.height - 1, uv.v * cached.height - zoomPixels * 0.5));
-          const sw = Math.min(zoomPixels, cached.width - sx);
-          const sh = Math.min(zoomPixels, cached.height - sy);
+          const sx = Math.max(0, Math.min(mapWpx - 1, uv.u * mapWpx - zoomPixels * 0.5));
+          const sy = Math.max(0, Math.min(mapHpx - 1, uv.v * mapHpx - zoomPixels * 0.5));
+          const sw = Math.min(zoomPixels, mapWpx - sx);
+          const sh = Math.min(zoomPixels, mapHpx - sy);
           try {
             ctx.drawImage(cached.canvas, sx, sy, Math.max(1, sw), Math.max(1, sh), 0, 0, w, h);
           } catch {}
@@ -368,18 +379,28 @@ export class MapRadarWidget {
         for (let i = 0; i < list.length; i++) {
           const ent = list[i];
           if (!ent) continue;
-          const dx = (Number(ent.x) || 0) - cryX;
-          const dy = (Number(ent.y) || 0) - cryY;
-          const px = cx + dx * scalePxPerM;
-          const py = cy - dy * scalePxPerM;
+          let px, py;
+          if (cached?.canvas && !cached.canvas._isVirtual) {
+            const euv = computeZoneMapUv(ent.x, ent.y, cached?.zoneInfo, this.mapWorldSize);
+            px = cx + ((euv.u - uv.u) * mapWpx) * (w / zoomPixels);
+            py = cy + ((euv.v - uv.v) * mapHpx) * (h / zoomPixels);
+          } else {
+            const dx = (Number(ent.x) || 0) - cryX;
+            const dy = (Number(ent.y) || 0) - cryY;
+            px = cx + dx * scalePxPerM;
+            py = cy - dy * scalePxPerM;
+          }
           if (Math.hypot(px - cx, py - cy) > r - 3) continue;
 
           ctx.beginPath();
           ctx.fillStyle = ent.isNpc
             ? ((hasRewardQuest || hasNearbyQuest) ? '#ffd54f' : '#5ef27c')
             : '#53b8ff';
-          ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+          ctx.strokeStyle = '#09121a';
+          ctx.lineWidth = 0.8;
+          ctx.arc(px, py, 2.8, 0, Math.PI * 2);
           ctx.fill();
+          ctx.stroke();
         }
 
         const rad = ((Number(playerYawDeg) || 0) * Math.PI) / 180;
@@ -414,10 +435,16 @@ export class MapRadarWidget {
 
         ctx.restore();
 
-        ctx.strokeStyle = 'rgba(204, 174, 108, 0.78)';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(72, 168, 72, 0.85)';
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(204, 174, 108, 0.78)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 1.0, 0, Math.PI * 2);
         ctx.stroke();
 
         if (!this._hasXmlFrame) {
@@ -507,10 +534,13 @@ export class MapRadarWidget {
     if (!transparent && this.fullMapInfoEl) {
       const qActiveCnt = activeQuests instanceof Map ? activeQuests.size : 0;
       const qNearCnt = nearbyQuests instanceof Map ? nearbyQuests.size : 0;
+      const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
       const zoneTitle = this.activeContinent
         ? `Atreia (${this.activeContinent.toUpperCase()})`
-        : (this.currentZoneName || cached?.zoneInfo?.name || `Mapa ${wid}`);
-      this.fullMapInfoEl.textContent = `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Missoes Ativas: ${qActiveCnt}  |  Proximas: ${qNearCnt}`;
+        : (this.currentZoneName || cached?.zoneInfo?.name || `${isPt ? 'Mapa' : 'Map'} ${wid}`);
+      this.fullMapInfoEl.textContent = isPt
+        ? `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Missões Ativas: ${qActiveCnt}  |  Próximas: ${qNearCnt}`
+        : `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Active Quests: ${qActiveCnt}  |  Nearby: ${qNearCnt}`;
     }
   }
 

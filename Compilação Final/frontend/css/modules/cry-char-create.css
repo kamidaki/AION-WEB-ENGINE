@@ -82,10 +82,13 @@
 }
 
 .cry-ui-create-layer[data-create-step="2"] .cry-class-sidebar-back {
-  background: linear-gradient(180deg, rgba(5, 9, 17, 0.90) 0%, rgba(5, 9, 17, 0.86) 82%, rgba(5, 9, 17, 0.72) 100%) !important;
-  border-left: 1px solid rgba(110, 140, 175, 0.22) !important;
+  background: linear-gradient(180deg, rgba(4, 7, 14, 0.92) 0%, rgba(4, 7, 14, 0.88) 82%, rgba(4, 7, 14, 0.78) 100%) !important;
+  border-left: 1px solid rgba(110, 140, 175, 0.18) !important;
+  top: 0 !important;
+  right: 0 !important;
   bottom: 0 !important;
   height: auto !important;
+  width: auto !important;
 }
 
 .cry-ui-create-layer[data-create-step="2"] .cry-class-stat-bg {
@@ -137,11 +140,13 @@
 }
 
 .cry-class-role-pill.role-physical { background: linear-gradient(180deg, #9a5426, #7a3e18); }
-.cry-class-role-pill.role-magic { background: linear-gradient(180deg, #8b45a8, #6b2f86); }
-.cry-class-role-pill.role-abnormal { background: linear-gradient(180deg, #b87b24, #8c5a14); }
+.cry-class-role-pill.role-attack { background: linear-gradient(180deg, #c24242, #982c2c); }
+.cry-class-role-pill.role-magic { background: linear-gradient(180deg, #9b40a8, #782b86); }
+.cry-class-role-pill.role-abnormal { background: linear-gradient(180deg, #c97238, #9e5424); }
 .cry-class-role-pill.role-melee { background: linear-gradient(180deg, #5d8f34, #436c22); }
-.cry-class-role-pill.role-ranged { background: linear-gradient(180deg, #3c78b8, #28578c); }
-.cry-class-role-pill.role-heal { background: linear-gradient(180deg, #3c9c7e, #28755d); }
+.cry-class-role-pill.role-midrange { background: linear-gradient(180deg, #74b092, #538a6f); }
+.cry-class-role-pill.role-ranged { background: linear-gradient(180deg, #4b82b8, #32608f); }
+.cry-class-role-pill.role-heal { background: linear-gradient(180deg, #45a4b4, #2f7e8c); }
 .cry-class-role-pill.role-tank { background: linear-gradient(180deg, #4b6e9e, #314b70); }
 .cry-class-role-pill.role-buff { background: linear-gradient(180deg, #7e7838, #5c5724); }
 

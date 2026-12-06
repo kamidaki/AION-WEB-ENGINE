@@ -15,11 +15,14 @@ export const worldSystemDialogMethods = {
     const zoneName = this._hudWidgets?.zoneName || this._currentZoneInfo?.zoneName || 'Atreia';
     const levelName = this.scene?.currentLevelName || '';
 
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+    const mapTitleRaw = this._cleanDisplayText(this.tr('STR_NEW_MAP_DIALOG'));
+    const mapTitle = (mapTitleRaw && !/^STR_/i.test(mapTitleRaw)) ? mapTitleRaw : (isPt ? `Mapa - ${zoneName}` : `World Map [ M ]`);
     const rec = this._createPakDialogWindow(
       'cry-ui-worldmap-modal',
       'worldMapDialog',
       'ui/game/v3_map_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_NEW_MAP_DIALOG')) || `Mapa - ${zoneName}`,
+      mapTitle,
       {
         fallbackWidth: 1256,
         fallbackHeight: 667,
@@ -195,11 +198,12 @@ export const worldSystemDialogMethods = {
       this.closeGameplayWindow('cry-ui-system-menu-window');
       return false;
     }
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
     const rec = this._createPakDialogWindow(
       'cry-ui-system-menu-window',
       'systemMenuDialog',
       'ui/game/system_menu_dialog.xml',
-      'Menu do Jogo [ O ]',
+      isPt ? 'Menu do Jogo [ O ]' : 'Game Menu [ O ]',
       {
         fallbackWidth: 1196,
         fallbackHeight: 828,
@@ -252,7 +256,7 @@ export const worldSystemDialogMethods = {
         menu_macro_hotkey: 'U', menu_memo_hotkey: 'SHIFT+M',
         menu_devapass_hotkey: 'SHIFT+P', menu_aionlook_hotkey: 'SHIFT+R'
       };
-      const tileLabelMap = {
+      const tileLabelMap = isPt ? {
         game_menu_notice: 'Até 3 menus abaixo podem ser marcados como favoritos para acesso rápido no canto inferior direito.',
         cha_info_txt: 'Perfil (Equip.)', cha_title_txt: 'Título', cha_rank_txt: 'Rank / Comp.',
         cha_inven_txt: 'Inventário', cha_skill_txt: 'Habilidades', cha_stigma_txt: 'Estigmas',
@@ -274,9 +278,33 @@ export const worldSystemDialogMethods = {
         menu_hud_txt: 'Editar HUD', menu_ratio_txt: 'Influência',
         menu_setting_txt: 'Opções', menu_cha_select_txt: 'Sel. Personagem',
         menu_logout_txt: 'Sair'
+      } : {
+        game_menu_notice: 'Up to 3 menus below can be pinned as favorites for quick access in the bottom-right corner.',
+        cha_info_txt: 'Profile', cha_title_txt: 'Title', cha_rank_txt: 'Rank / Comp.',
+        cha_inven_txt: 'Inventory', cha_skill_txt: 'Skills', cha_stigma_txt: 'Stigma',
+        cha_pet_txt: 'Pets', cha_motion_txt: 'Motions', item_skill_enchant_txt: 'Reassign',
+        menu_mission_txt: 'Quests', menu_moros_txt: 'Moreth', menu_map_txt: 'World Map',
+        menu_storybook_txt: 'Storybook', menu_artifact_cal_txt: 'Appraiser',
+        menu_indun_txt: 'Instance Queue', menu_highcraft_txt: "Siel's Anvil",
+        menu_option_clear_txt: 'Remove Stones', menu_item_compose_txt: 'Altar',
+        menu_party_txt: 'Find Group', menu_friend_txt: 'Friends',
+        menu_personal_channel_txt: 'Private Channel', menu_ranking01_txt: 'Abyss Rank',
+        menu_ranking02_txt: 'Ranking', menu_ranking03_txt: 'Combat Talent',
+        menu_region_txt: 'Legion', menu_region_search_txt: 'Search Legion',
+        menu_force_txt: 'Alliance', menu_force_union_txt: 'League',
+        menu_macro_txt: 'Macro', menu_memo_txt: 'Memo Pad',
+        menu_channel_change_txt: 'Switch Channel', menu_schedule_txt: 'AION Today',
+        menu_reward_txt: 'Rewards', menu_gamegrade_txt: 'Usage Tier',
+        menu_devapass_txt: 'Daeva Pass', menu_aionlook_txt: 'AION Look',
+        menu_quna_txt: 'AION Shop', menu_exchange_txt: 'Global Broker',
+        menu_hud_txt: 'Edit HUD', menu_ratio_txt: 'Influence',
+        menu_setting_txt: 'Options', menu_cha_select_txt: 'Select Character',
+        menu_logout_txt: 'Quit'
       };
       const heads = rec.widgets._allByName?.get('cha_head_txt') || [];
-      const catNames = ['Personagem', 'Conteúdo', 'Comunidade', 'Suporte', 'Menu Rápido'];
+      const catNames = isPt
+        ? ['Personagem', 'Conteúdo', 'Comunidade', 'Suporte', 'Menu Rápido']
+        : ['Character', 'Content', 'Community', 'Support', 'Quick Menu'];
       heads.forEach((hEl, idx) => {
         const inner = hEl.querySelector?.('.cry-ui-widget-text') || hEl;
         if (catNames[idx]) inner.textContent = catNames[idx];

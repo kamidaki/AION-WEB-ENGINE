@@ -64,7 +64,12 @@ test('Phase 6 Authentic UI_Login.xml Renderer & Auth Flow', async (t) => {
       }
       assert.ok(optionBtn && quitBtn, 'Visible buttons declared in UI_Login.xml must be laid out');
       assert.ok(okBtn.x > 0 && okBtn.x < 1280 && okBtn.y > 0 && okBtn.y < 720);
-      assert.equal(ui.tr('STR_LOGIN_ERROR_CONNECTION_FAIL'), 'Não é possível conectar-se ao servidor de login.');
+      assert.equal(
+        ui.tr('STR_LOGIN_ERROR_CONNECTION_FAIL'),
+        boot.activeLanguage === 'bra'
+          ? 'Não é possível conectar-se ao servidor de login.'
+          : 'Cannot connect to the login server.'
+      );
     } finally {
       globalThis.fetch = origFetch;
       await new Promise((resolve) => testServer.close(resolve));

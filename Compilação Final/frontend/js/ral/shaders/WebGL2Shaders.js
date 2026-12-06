@@ -28,11 +28,12 @@ void main() {
   vec4 worldPos = uModel * vec4(aPosition, 1.0);
   if (uShaderMode > 1.5 && uShaderMode < 2.5) {
     float tipWeight = clamp(1.0 - aUV.y, 0.0, 1.0);
-    float swayAmp = (uUnlitMode > 1.5 ? 0.14 : 0.055) * tipWeight * tipWeight;
-    float phase = worldPos.x * 0.09 + worldPos.z * 0.07 + worldPos.y * 0.05;
-    float dx = sin(uTime * 1.15 + phase) * swayAmp + sin(uTime * 2.3 + phase * 1.7) * (swayAmp * 0.35);
-    float dy = cos(uTime * 0.95 + phase * 1.3) * (swayAmp * 0.45);
-    worldPos.xyz += vec3(dx, dy, dx * 0.35);
+    float swayAmp = (uUnlitMode > 1.5 ? 0.48 : 0.055) * tipWeight * tipWeight;
+    float phase = worldPos.x * 0.045 + worldPos.z * 0.055 + worldPos.y * 0.035;
+    float dx = sin(uTime * 0.92 + phase) * swayAmp + sin(uTime * 1.85 + phase * 1.7) * (swayAmp * 0.32);
+    float dy = cos(uTime * 0.78 + phase * 1.3) * (swayAmp * 0.38);
+    float dz = sin(uTime * 0.85 + phase * 1.1) * (swayAmp * 0.65);
+    worldPos.xyz += vec3(dx * 0.35, dy, dz);
   }
   vWorldPos = worldPos.xyz;
   vec3 wn = mat3(uModel) * aNormal;
@@ -400,8 +401,8 @@ void main() {
   }
 
   float rawNdotL = dot(wN, L);
-  float nLitFactor = smoothstep(-0.15, 0.25, rawNdotL) * 0.75 + 0.25;
-  float sunVis = mix(0.26, 1.0, csmShadow) * nLitFactor;
+  float nLitFactor = smoothstep(-0.15, 0.25, rawNdotL) * 0.78 + 0.22;
+  float sunVis = mix(0.06, 1.0, csmShadow) * nLitFactor;
 
   float wrapNdotL = max(0.18, rawNdotL * 0.78 + 0.22);
   vec3 sssScatter = vec3(0.0);
@@ -482,18 +483,20 @@ void main() {
   float finalAlpha = outAlpha;
   vec3 litLinear = vec3(0.0);
   if (uShaderMode > 0.5 && uShaderMode < 1.5) {
-    vec3 deepWater = vec3(0.012, 0.032, 0.075);
-    vec3 shallowWater = vec3(0.055, 0.145, 0.245);
+    vec3 deepWater = mix(vec3(0.007, 0.015, 0.038), fogLinear * 0.55, 0.45);
+    vec3 shallowWater = mix(vec3(0.028, 0.068, 0.125), fogLinear * 1.15, 0.35);
     vec3 waterBody = mix(shallowWater, deepWater, clamp(max(dot(wN, V), 0.0), 0.0, 1.0));
-    float rippleBand = smoothstep(0.08, 0.44, reflDir.y);
-    float crestRibbon = pow(clamp(1.0 - abs(reflDir.y - 0.24) * 3.8, 0.0, 1.0), 2.2);
-    vec3 darkReflect = vec3(0.015, 0.025, 0.055);
-    vec3 brightReflect = mix(vec3(0.38, 0.56, 0.78), vec3(0.78, 0.88, 0.98), crestRibbon);
-    vec3 stylizedEnv = mix(darkReflect, brightReflect, rippleBand);
-    vec3 waterEnv = mix(stylizedEnv, envColor * 0.95 + brightReflect * 0.35, uHasEnvCube > 0.5 ? 0.45 : 0.18);
-    vec3 waterSunGlint = uSunColor * (pow(max(dot(wN, H), 1e-5), 160.0) * 1.35 * csmShadow);
-    litLinear = waterBody * (ambient + diffuse * 0.85) + waterEnv * (0.28 + 0.72 * fresnel) + waterSunGlint;
-    finalAlpha = clamp(0.84 + 0.14 * fresnel, 0.84, 0.98);
+    float swirlPhase = vWorldPos.x * 0.52 + vWorldPos.z * 0.38 + (wN.x * 4.2 + wN.z * 3.6) + uTime * 0.35;
+    float ribbonWave = 0.5 + 0.5 * sin(swirlPhase * 2.1 + sin(swirlPhase * 0.85) * 1.6);
+    float rippleBand = smoothstep(0.58, 0.92, ribbonWave);
+    float crestRibbon = pow(smoothstep(0.76, 0.98, ribbonWave), 2.4);
+    vec3 darkReflect = mix(vec3(0.008, 0.014, 0.034), fogLinear * 0.40, 0.5);
+    vec3 brightTint = mix(vec3(0.24, 0.38, 0.58), vec3(0.62, 0.74, 0.88), crestRibbon);
+    vec3 stylizedEnv = mix(darkReflect, brightTint, rippleBand);
+    vec3 waterEnv = mix(stylizedEnv, envColor * 0.55 + brightTint * 0.45, uHasEnvCube > 0.5 ? 0.35 : 0.14);
+    vec3 waterSunGlint = uSunColor * (pow(max(dot(wN, H), 1e-5), 180.0) * 1.15 * csmShadow);
+    litLinear = waterBody * (ambient + diffuse * 0.70) + waterEnv * (0.24 + 0.68 * fresnel) + waterSunGlint;
+    finalAlpha = clamp(0.88 + 0.10 * fresnel, 0.88, 0.98);
   } else {
     if (uShaderMode > 3.5 && uShaderMode < 4.5) {
       envReflect += (envColor * 0.4 + uSunColor * 0.28) * fresnel;

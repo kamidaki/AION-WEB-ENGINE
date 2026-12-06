@@ -20,12 +20,12 @@ export class WorldStreamingManager {
     this.h32Path = options.h32Path || (this.levelName ? `levels/${this.levelName}/terrain/land_map.h32` : null);
     this.coverTextureDesc = options.coverTexture || null;
     this.chunkSize = Number(options.chunkSize) || 128.0;
-    this.activeRadiusChunks = Number(options.activeRadiusChunks) || 3;
-    this.evictRadiusChunks = Math.max(this.activeRadiusChunks + 2, Number(options.evictRadiusChunks) || 5);
+    this.activeRadiusChunks = Number(options.activeRadiusChunks) || 2;
+    this.evictRadiusChunks = Math.max(this.activeRadiusChunks + 2, Number(options.evictRadiusChunks) || 4);
     this.physicsRadiusChunks = Math.max(1, Number(options.physicsRadiusChunks) || 1);
     this.terrainTileVerts = Number(options.terrainTileVerts) || 33;
     this.frameBudgetMs = Number(options.frameBudgetMs) || 4.0;
-    this.maxConcurrentLoads = Number(options.maxConcurrentLoads) || 12;
+    this.maxConcurrentLoads = Number(options.maxConcurrentLoads) || 8;
     const optBudgetMb = Number(options.vramBudgetMb);
     this.vramBudgetBytes = Number.isFinite(Number(options.vramBudgetBytes))
       ? Math.max(0, Number(options.vramBudgetBytes))
@@ -203,8 +203,10 @@ export class WorldStreamingManager {
               });
               if (!this._queuedGeomSet.has(inst.geomPath)) {
                 this._queuedGeomSet.add(inst.geomPath);
-                const priorityPenalty = /levels\/common\//i.test(inst.geomPath) ? distSq : distSq + 0.5;
-                this._pendingGeomQueue.push({ geomPath: inst.geomPath, distSq: priorityPenalty });
+                const isMajorArch = /(?:buildings|structures\/(?:buildings|city)|bridge|gate|tower|wall|arch|ground)/i.test(inst.geomPath) && !/flag|banner|prop|decal/i.test(inst.geomPath);
+                const isSmallProp = /flag|banner|curtain|props|grass|bush|flower/i.test(inst.geomPath);
+                const priorityScore = isMajorArch ? (distSq * 0.35) : (isSmallProp ? (distSq + 2.5) : (distSq + 0.5));
+                this._pendingGeomQueue.push({ geomPath: inst.geomPath, distSq: priorityScore });
                 addedNewGeom = true;
               }
             } else {

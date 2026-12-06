@@ -255,6 +255,7 @@ export const worldChunkRendererMethods = {
       casts++;
     }
 
+    const isFarCascade = maxDistMeters > 60.0;
     for (const batch of this._batchPools.values()) batch.count = 0;
     for (const chunkKey of this._activeChunkKeys) {
       const chunk = this.chunks.get(chunkKey);
@@ -266,8 +267,16 @@ export const worldChunkRendererMethods = {
       for (let i = 0; i < chunk.instances.length; i++) {
         const inst = chunk.instances[i];
         if (inst.isCollisionOnly) continue;
+        const rad = Number(inst.radius) || 6.0;
+        if (isFarCascade && rad < 1.8) continue;
+        const idx = inst.wx - camPos[0];
+        const idz = inst.wz - camPos[2];
+        const reach = maxDistMeters + rad + 12.0;
+        if (idx * idx + idz * idz > reach * reach) continue;
         const geom = this.geomCache.get(inst.geomPath);
         if (!geom || geom.status !== 'ready' || !geom.gpuMesh) continue;
+        const firstMat = geom.gpuSubMaterials?.[0];
+        if (firstMat && (firstMat.unlit || firstMat.additive || (Number.isFinite(firstMat.opacity) && firstMat.opacity < 0.5))) continue;
         let pool = this._batchPools.get(inst.geomPath);
         if (!pool) {
           pool = { count: 0, capacity: 32, matrices: new Float32Array(32 * 16) };

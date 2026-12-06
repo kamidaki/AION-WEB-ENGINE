@@ -25,7 +25,8 @@ test('World H32 Region Elevation, LevelData & Client Catalogs', async () => {
 
   try {
     const client = new CryEngineWasmClient();
-    await client.discoverAndMountClientPaks(() => {}, { language: 'bra' });
+    const boot = await client.discoverAndMountClientPaks(() => {}, { language: 'bra' });
+    const isBra = boot.activeLanguage === 'bra';
 
     // 1. Dynamic worldid.xml + strings/client_strings_level.xml zone name
     const poeticCode = await client.resolveWorldLevelName(210010000);
@@ -36,8 +37,8 @@ test('World H32 Region Elevation, LevelData & Client Catalogs', async () => {
     // 2. Dynamic class name resolution from client strings / class info XML
     const glad = await client.resolveClassDisplayName(1);
     const chanter = await client.resolveClassDisplayName(11);
-    assert.equal(glad, 'Gladiador');
-    assert.equal(chanter, 'Cantor');
+    assert.equal(glad, isBra ? 'Gladiador' : 'Gladiator');
+    assert.equal(chanter, isBra ? 'Cantor' : 'Chanter');
 
     // 3. Official Character Select camera & lighting in Levels/login
     const selScene = await client.loadLevelSceneAssets('login', () => {}, {

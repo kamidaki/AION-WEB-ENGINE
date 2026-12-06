@@ -1,6 +1,6 @@
 # Relatório Técnico de Build e Publicação — AION WEB ENGINE v1.2.9
 
-- **Data UTC:** 2026-11-29T19:12:23.478Z
+- **Data UTC:** 2026-12-06T07:37:21.748Z
 - **Versão Publicada:** `1.2.9` (`webport-v1.2.9` / `v1.2.9`)
 - **Destino Standalone:** `Compilação Final/`
 - **Pacote de Distribuição:** `Documentos-Ferramentas-Utilidades/pacotes/AION-WEB-ENGINE-v1.2.9-windows-x64.zip`
@@ -12,7 +12,7 @@
 | `Compilação Final/Aion Web Engine.exe` | 11888128 | `0a09ca1bb28646049c505886585c5219e8d674973eb54a107a9080765891230c` |
 | `Compilação Final/frontend/wasm/aion_cryengine.wasm` | 2435395 | `6ef14e99393fbd9831071b712eae9fceb675eb7db05d51b5928804e9280c2a54` |
 | `Compilação Final/frontend/wasm/aion_cryengine.js` | 91402 | `a0efcf5e506f0399ce21bd4043fe4ac2fc0076469f155396b80f4a09e2e72913` |
-| `AION-WEB-ENGINE-v1.2.9-windows-x64.zip` | 20948531 | `477ed365c2209386c351b7ae00266b6b85c07af2ee9ce169e6884f18648973df` |
+| `AION-WEB-ENGINE-v1.2.9-windows-x64.zip` | 20966161 | `58d8593f246ce3889788cc04813aa0cea95214443f23055dd161029cb7148be0` |
 
 ## Validações Executadas Antes da Promoção
 - Sintaxe JavaScript validada via `node --check` em todo o `backend/` e `frontend/`.

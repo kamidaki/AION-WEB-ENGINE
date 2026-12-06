@@ -8,11 +8,16 @@ export const charCreateWizardMethods = {
     if (!ev) return;
     const ok = Boolean(ev.available || ev.code === 0);
     const candidate = this._lastCheckedNickname || '';
+    const isBra = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+    const availText = this._cleanDisplayText(this.tr('STR_MSG_CHARACTER_NAME_OK'))
+      || (isBra ? 'Nome disponível para criação.' : 'This character name is available.');
+    const takenText = this._cleanDisplayText(this.tr('STR_MSG_CHARACTER_NAME_EXIST'))
+      || (isBra ? 'Nome indisponível ou já utilizado.' : 'This character name is unavailable.');
     const msg = ok
-      ? `${candidate ? candidate + ': ' : ''}Nome disponível para criação.`
-      : (this._cleanDisplayText(this.tr('STR_MSG_CHARACTER_NAME_EXIST')) || 'Nome indisponível ou já utilizado.');
+      ? `${candidate ? candidate + ': ' : ''}${availText}`
+      : takenText;
     this.showMessageBox({
-      title: this._cleanDisplayText(this.tr('STR_LOBBY_CREATE__CUSTOM_NAME_CHECK')) || 'Verificar Nome',
+      title: this._cleanDisplayText(this.tr('STR_LOBBY_CREATE__CUSTOM_NAME_CHECK')) || (isBra ? 'Verificar Nome' : 'Check Name'),
       message: msg
     });
   },
@@ -126,25 +131,26 @@ export const charCreateWizardMethods = {
       10: '6', 11: '7', 13: '8', 16: '9', 19: '10', 22: '11', 25: '12', 20: '10'
     };
     const ROLE_TAG_STYLE = {
-      physical: { cls: 'role-physical', fallback: 'Físico' },
-      magical: { cls: 'role-magic', fallback: 'Magia' },
-      attack: { cls: 'role-physical', fallback: 'Ataque' },
-      defend: { cls: 'role-tank', fallback: 'Defesa' },
-      protect: { cls: 'role-tank', fallback: 'Proteção' },
-      heal: { cls: 'role-heal', fallback: 'Curar' },
-      buff: { cls: 'role-buff', fallback: 'Bônus' },
-      assassination: { cls: 'role-abnormal', fallback: 'Assassino' },
-      abnormal: { cls: 'role-abnormal', fallback: 'Anormal' },
-      shortdistance: { cls: 'role-melee', fallback: 'Corpo a corpo' },
-      middledistance: { cls: 'role-ranged', fallback: 'Médio alcance' },
-      longdistance: { cls: 'role-ranged', fallback: 'À distância' }
+      physical: { cls: 'role-physical', fallback: 'Physical' },
+      magical: { cls: 'role-magic', fallback: 'Magic' },
+      attack: { cls: 'role-attack', fallback: 'Attack' },
+      defend: { cls: 'role-tank', fallback: 'Defense' },
+      protect: { cls: 'role-tank', fallback: 'Protect' },
+      heal: { cls: 'role-heal', fallback: 'Heal' },
+      buff: { cls: 'role-buff', fallback: 'Buff' },
+      assassination: { cls: 'role-abnormal', fallback: 'Assassination' },
+      abnormal: { cls: 'role-abnormal', fallback: 'Abnormal' },
+      shortdistance: { cls: 'role-melee', fallback: 'Melee' },
+      middledistance: { cls: 'role-midrange', fallback: 'Mid Range' },
+      longdistance: { cls: 'role-ranged', fallback: 'Long Range' }
     };
 
-    const { items } = this.resolveDialogLayout(dlgNode, vw, vh, {
+    const { dialogRect, items } = this.resolveDialogLayout(dlgNode, vw, vh, {
       refScreenW: 1920,
       refScreenH: 1080,
       skipNames
     });
+    const dlgScale = dialogRect?.scale || Math.min(vw / 1920, vh / 1080);
 
     let previewEls = null;
     const syncWizardHighlights = (widgets) => {
@@ -186,9 +192,26 @@ export const charCreateWizardMethods = {
         const clsTitle = widgets.get('class_name_detail');
         const resolvedName = this.wasm?.resolveClassDisplayNameSync?.(state.classId) || String(state.classId);
         if (clsTitle) {
-          const lbl = clsTitle.querySelector?.('.cry-ui-widget-text');
-          if (lbl) lbl.textContent = resolvedName;
-          else clsTitle.textContent = resolvedName;
+          let lbl = clsTitle.querySelector?.('.cry-ui-widget-text');
+          if (!lbl && typeof document !== 'undefined') {
+            clsTitle.textContent = '';
+            lbl = document.createElement('div');
+            lbl.className = 'cry-ui-widget-text cry-class-title-text';
+            clsTitle.appendChild(lbl);
+          }
+          if (lbl) {
+            lbl.textContent = resolvedName;
+            lbl.style.justifyContent = 'center';
+            lbl.style.alignItems = 'center';
+            lbl.style.color = '#ffffff';
+            lbl.style.fontSize = `${Math.max(20, Math.round(36 * dlgScale))}px`;
+            lbl.style.fontFamily = '"Cinzel", "Georgia", "Times New Roman", serif';
+            lbl.style.fontWeight = '600';
+            lbl.style.letterSpacing = '0.02em';
+            lbl.style.textShadow = '0 2px 8px rgba(0, 0, 0, 0.92)';
+          } else {
+            clsTitle.textContent = resolvedName;
+          }
         }
         // Class circular emblem in right sidebar (Aion0014..0015 parity)
         const emblemEl = widgets.get('class_emblem');
@@ -303,8 +326,8 @@ export const charCreateWizardMethods = {
       state.charName = charName;
       if (charName.length < 2) {
         this.showMessageBox({
-          title: this.tr('STR_LOBBY_SELECT__CREATE_CHARACTER') || 'Criar Personagem',
-          message: this.tr('STR_MSG_INVALID_CHAR_NAME') || 'Nome do personagem inválido (mínimo 2 caracteres).'
+          title: this.tr('STR_LOBBY_SELECT__CREATE_CHARACTER') || 'Create Character',
+          message: this.tr('STR_MSG_INVALID_CHAR_NAME') || 'Invalid character name (minimum 2 characters).'
         });
         return;
       }
@@ -397,16 +420,16 @@ export const charCreateWizardMethods = {
             const valid = /^[A-Za-zÀ-ÿ]{2,16}$/.test(candidate);
             if (!valid) {
               this.showMessageBox({
-                title: this.tr('STR_LOBBY_CREATE__CUSTOM_NAME_CHECK') || 'Verificar Nome',
-                message: this.tr('STR_MSG_INVALID_CHAR_NAME') || 'Nome inválido: utilize apenas 2 a 16 letras.'
+                title: this.tr('STR_LOBBY_CREATE__CUSTOM_NAME_CHECK') || 'Check Name',
+                message: this.tr('STR_MSG_INVALID_CHAR_NAME') || 'Invalid name: use 2 to 16 letters.'
               });
               return;
             }
             this._lastCheckedNickname = candidate;
             if (!this.protocol?.checkNickname?.(candidate)) {
               this.showMessageBox({
-                title: this.tr('STR_LOBBY_CREATE__CUSTOM_NAME_CHECK') || 'Verificar Nome',
-                message: `${candidate}: formato válido para o servidor.`
+                title: this.tr('STR_LOBBY_CREATE__CUSTOM_NAME_CHECK') || 'Check Name',
+                message: `${candidate}: valid name format.`
               });
             }
             return;
@@ -448,10 +471,30 @@ export const charCreateWizardMethods = {
         }
         return fallback;
       };
-      const elyosTitle = resolveRaceLabel(['STR_LOBBY_CREATE__RACE_LIGHT', 'STR_RACE_ELYOS', 'STR_COMMON__LIGHT_RACE'], 'Elyos');
-      const asmoTitle = resolveRaceLabel(['STR_LOBBY_CREATE__RACE_DARK', 'STR_RACE_ASMODIAN', 'STR_COMMON__DARK_RACE'], 'Asmodianos');
-      const elyosLore = resolveRaceLabel(['STR_LOGINSTAGE_LIGHT_DESC', 'STR_LOBBY_CREATE_RACE_LIGHT_DESC'], 'Os Elyos são os legítimos governantes de Elysea, a metade sul do mundo partido de Atreia. Seu orgulho é a única coisa que brilha mais que sua graça.');
-      const asmoLore = resolveRaceLabel(['STR_LOGINSTAGE_DARK_DESC', 'STR_LOBBY_CREATE_RACE_DARK_DESC'], 'Os Asmodianos são os governantes de Asmodae, a metade norte do mundo partido de Atreia. Sua luta brutal pela sobrevivência tornou esta facção dura e implacável, mas conhecendo-os melhor você aprenderá a apreciar seu humor sombrio.');
+      const parseRaceHtmlDesc = async (htmlPath) => {
+        try {
+          const rawBytes = await this.wasm?.readEntryBytesAsync?.(htmlPath);
+          if (!rawBytes || rawBytes.byteLength < 12) return null;
+          const txt = (rawBytes[0] === 0xff && rawBytes[1] === 0xfe)
+            ? new TextDecoder('utf-16le').decode(rawBytes.subarray(2))
+            : new TextDecoder('utf-8').decode(rawBytes);
+          const paras = [...txt.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
+            .map((m) => this._cleanDisplayText(m[1].replace(/<[^>]+>/g, ' ').trim()))
+            .filter(Boolean);
+          if (paras.length >= 2) {
+            return { title: paras[0], body: paras.slice(1).join(' ') };
+          }
+        } catch {}
+        return null;
+      };
+      const [lightHtml, darkHtml] = await Promise.all([
+        parseRaceHtmlDesc('ui/Light_Desc.html'),
+        parseRaceHtmlDesc('ui/Dark_Desc.html')
+      ]);
+      const elyosTitle = lightHtml?.title || resolveRaceLabel(['STR_LOBBY_CREATE__RACE_LIGHT', 'STR_RACE_ELYOS', 'STR_COMMON__LIGHT_RACE'], 'Elyos');
+      const asmoTitle = darkHtml?.title || resolveRaceLabel(['STR_LOBBY_CREATE__RACE_DARK', 'STR_RACE_DARK', 'STR_COMMON__DARK_RACE'], 'Asmodian');
+      const elyosLore = lightHtml?.body || resolveRaceLabel(['STR_LOGINSTAGE_LIGHT_DESC', 'STR_LOBBY_CREATE_RACE_LIGHT_DESC'], 'The Elyos are the rightful rulers of Elysea, the southern half of the broken world of Atreia. Their pride is the only thing that shines brighter than their gracefulness.');
+      const asmoLore = darkHtml?.body || resolveRaceLabel(['STR_LOGINSTAGE_DARK_DESC', 'STR_LOBBY_CREATE_RACE_DARK_DESC'], 'Asmodians are the rulers of Asmodae, the northern half of the world of Atreia. Their brutal struggle for survival has made this faction harsh and uncompromising.');
       const populateRaceHtmlView = (hostEl, titleText, loreText, targetBtn) => {
         if (!hostEl || typeof document === 'undefined') return;
         hostEl.innerHTML = '';
@@ -479,18 +522,20 @@ export const charCreateWizardMethods = {
       if (lBtn) lBtn.addEventListener('dblclick', (e) => { e.stopPropagation(); state.race = 0; state.raceChosen = true; this._renderCreateWizardStep(2); });
       if (dBtn) dBtn.addEventListener('dblclick', (e) => { e.stopPropagation(); state.race = 1; state.raceChosen = true; this._renderCreateWizardStep(2); });
     } else if (step === 2) {
+      const maleLabel = this._cleanDisplayText(this.tr('STR_OPTION_SOUND_MALE')) || this._cleanDisplayText(this.tr('STR_TOOLTIP_MAN')) || 'Male';
+      const femaleLabel = this._cleanDisplayText(this.tr('STR_OPTION_SOUND_FEMALE')) || this._cleanDisplayText(this.tr('STR_TOOLTIP_LADY')) || 'Female';
       const menBtn = widgets.get('Lobby_men_button');
       const womenBtn = widgets.get('Lobby_women_button');
-      if (menBtn) { menBtn.title = 'Masculino'; menBtn.textContent = ''; }
-      if (womenBtn) { womenBtn.title = 'Feminino'; womenBtn.textContent = ''; }
-      // Localize the 6 Korean-placeholder stat labels (Aion0014..0015: Power, Health, Accuracy, Agility, Knowledge, Will)
+      if (menBtn) { menBtn.title = maleLabel; menBtn.setAttribute('aria-label', maleLabel); menBtn.textContent = ''; }
+      if (womenBtn) { womenBtn.title = femaleLabel; womenBtn.setAttribute('aria-label', femaleLabel); womenBtn.textContent = ''; }
+      // Localize the 6 Korean-placeholder stat labels using official client_strings_ui.xml keys (Aion0000..0003 parity)
       const statLabelDefs = [
-        ['class_attr_name_1', 'STR_POWER', 'Força'],
-        ['class_attr_name_2', 'STR_HEALTH', 'Vitalidade'],
-        ['class_attr_name_3', 'STR_ACCURACY', 'Precisão'],
-        ['class_attr_name_4', 'STR_AGILITY', 'Agilidade'],
-        ['class_attr_name_5', 'STR_KNOWLEDGE', 'Conhecimento'],
-        ['class_attr_name_6', 'STR_WILL', 'Vontade']
+        ['class_attr_name_1', 'STR_STR', 'Power'],
+        ['class_attr_name_2', 'STR_VIT', 'Health'],
+        ['class_attr_name_3', 'STR_AGI', 'Accuracy'],
+        ['class_attr_name_4', 'STR_DEX', 'Agility'],
+        ['class_attr_name_5', 'STR_KNO', 'Knowledge'],
+        ['class_attr_name_6', 'STR_WIL', 'Will']
       ];
       for (const [wName, l10nKey, fallback] of statLabelDefs) {
         const el = widgets.get(wName);
@@ -507,7 +552,7 @@ export const charCreateWizardMethods = {
         if (bgEl) bgEl.classList.add('cry-class-stat-bg');
         if (frEl) frEl.classList.add('cry-class-stat-frame');
       }
-      // Make right panel backdrop dark & rich like Aion0014..0015
+      // Make right panel backdrop flush to viewport top/right/bottom like Aion0000..0003
       const decoBack = widgets.get('create_deco_back');
       if (decoBack) decoBack.classList.add('cry-class-sidebar-back');
       // Sanitize overflowing localized text labels positioned under gender buttons in create_class_dialog
@@ -524,7 +569,7 @@ export const charCreateWizardMethods = {
             const inner = el.querySelector?.('.cry-ui-widget-text') || el;
             const rawTxt = String(inner.textContent || '').trim();
             if (rawTxt.length > 14) {
-              inner.textContent = Math.abs(left - menLeft) <= Math.abs(left - womenLeft) ? 'Masculino' : 'Feminino';
+              inner.textContent = Math.abs(left - menLeft) <= Math.abs(left - womenLeft) ? maleLabel : femaleLabel;
               inner.style.whiteSpace = 'nowrap';
               inner.style.overflow = 'hidden';
               inner.style.textOverflow = 'ellipsis';

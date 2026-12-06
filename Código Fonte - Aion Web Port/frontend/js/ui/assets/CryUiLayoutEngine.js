@@ -13,18 +13,20 @@ export const cryUiLayoutEngineMethods = {
       const decoFlags = String(deco.attrs?.flag || '').toLowerCase();
       if (!decoFlags.includes('not_visible')) {
         const [, , refW, refH] = parseRect(deco.attrs?.frame, [0, 0, 1680, 1050]);
-        const scaleW = viewportW / Math.max(1, refW);
-        const scaleBar = Math.max(0.55, Math.min(1.25, scaleW));
+        // Span decorative wing frames cleanly edge-to-edge (1634px active span inside 1680px ref)
+        const activeSpanW = Math.max(1, refW - 46);
+        const scaleX = viewportW / activeSpanW;
+        const scaleY = Math.max(0.65, Math.min(1.05, viewportH / 1050));
         const collectDeco = (node, offsetX = 0, offsetY = 0, vAlignParent = null) => {
           for (const ch of (node.children || [])) {
             if (ch.tag === 'Skin') {
               results.push({
                 kind: 'skin',
                 skin: ch.attrs?.name,
-                x: offsetX * scaleBar,
+                x: (offsetX - 23) * scaleX,
                 y: offsetY,
-                w: (node.attrs?.frame ? parseRect(node.attrs.frame)[2] : 0) * scaleBar,
-                h: (node.attrs?.frame ? parseRect(node.attrs.frame)[3] : 0) * scaleBar,
+                w: (node.attrs?.frame ? parseRect(node.attrs.frame)[2] : 0) * scaleX,
+                h: (node.attrs?.frame ? parseRect(node.attrs.frame)[3] : 0) * scaleY,
                 vAlign: vAlignParent || node.attrs?.v_pos_align || 'top'
               });
               continue;
@@ -33,21 +35,29 @@ export const cryUiLayoutEngineMethods = {
             if (chFlags.includes('not_visible')) continue;
             const [fx, fy, fw, fh] = parseRect(ch.attrs?.frame);
             const vAlign = ch.attrs?.v_pos_align || vAlignParent || 'top';
-            let baseY = offsetY + fy * scaleBar;
+            let baseY = offsetY + fy * scaleY;
             if (vAlign === 'bottom' && ch.attrs?.v_pos_align === 'bottom') {
-              baseY = viewportH - (refH - fy) * scaleBar;
+              baseY = viewportH - (refH - fy) * scaleY;
             }
             const childHasSkins = (ch.children || []).some((gc) => gc.tag === 'Skin');
             if (childHasSkins) {
               const sk = ch.children.find((gc) => gc.tag === 'Skin');
-              const xCentered = (viewportW - refW * scaleBar) * 0.5 + (offsetX + fx) * scaleBar;
+              const isCopyright = /copyright/i.test(sk.attrs?.name || '');
+              const drawW = isCopyright ? Math.min(viewportW * 0.9, fw * Math.min(1.0, viewportW / 1280)) : (fw * scaleX);
+              const drawH = isCopyright ? Math.round(fh * Math.min(1.0, viewportW / 1280)) : (fh * scaleY);
+              const drawX = isCopyright
+                ? (viewportW - drawW) * 0.5
+                : ((offsetX + fx - 23) * scaleX);
+              const drawY = isCopyright
+                ? (viewportH - drawH - 5)
+                : baseY;
               results.push({
                 kind: 'skin',
                 skin: sk.attrs?.name,
-                x: xCentered,
-                y: baseY,
-                w: fw * scaleBar,
-                h: fh * scaleBar,
+                x: drawX,
+                y: drawY,
+                w: drawW,
+                h: drawH,
                 vAlign
               });
             } else {
@@ -62,7 +72,9 @@ export const cryUiLayoutEngineMethods = {
     const loginDlg = screenTree.children.find((d) => d.attrs?.name === 'login_dialog');
     if (loginDlg) {
       const [, , refW, refH] = parseRect(loginDlg.attrs?.frame, [0, 0, 1280, 960]);
-      const scale = Math.min(viewportW / refW, viewportH / refH, 1.15);
+      // CryEngine renders UI_Login widgets at crisp 1:1 native pixel resolution on >=1280x720 screens,
+      // anchoring centered widgets to viewport middle and bottom bar buttons to viewport bottom.
+      const scale = Math.max(0.75, Math.min(1.0, viewportW / Math.max(1, refW), viewportH / 720));
       const originX = (viewportW - refW * scale) * 0.5;
       const originY = (viewportH - refH * scale) * 0.5;
 
@@ -78,8 +90,8 @@ export const cryUiLayoutEngineMethods = {
           const screenX = originX + absX * scale;
           let screenY = originY + absY * scale;
           if (ch.attrs?.v_pos_align === 'bottom' && node === loginDlg) {
-            const marginBottom = (refH - fy - fh) * scale;
-            screenY = viewportH - Math.max(marginBottom, 34 * scale) - fh * scale;
+            const marginBottom = Math.max(28, (refH - fy - fh)) * scale;
+            screenY = viewportH - marginBottom - fh * scale;
           }
 
           const skinChild = (ch.children || []).find((gc) => gc.tag === 'Skin');
@@ -96,7 +108,7 @@ export const cryUiLayoutEngineMethods = {
             textOverColor: parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color, undefined, this.colorTable),
             halign: ch.attrs?.halign || 'center',
             valign: ch.attrs?.valign || 'middle',
-            fontSize: Math.max(10, Math.round(Math.abs(Number(ch.attrs?.font_size) || 13) * scale)),
+            fontSize: Math.max(11, Math.round(Math.abs(Number(ch.attrs?.font_size) || 12) * scale)),
             tabstop: Number(ch.attrs?.tabstop) || 0,
             x: screenX,
             y: screenY,
@@ -183,6 +195,7 @@ export const cryUiLayoutEngineMethods = {
           el.addEventListener('mouseenter', () => {
             const u = (el.classList?.contains?.('selected') || el.classList?.contains?.('active')) ? (selUrl || overUrl) : overUrl;
             if (u) el.style.backgroundImage = `url("${u}")`;
+            this._playUiHoverSound?.();
           });
           el.addEventListener('mouseleave', () => {
             const u = restUrl();
@@ -340,9 +353,6 @@ export const cryUiLayoutEngineMethods = {
           else if (ha === 'left') sx = Math.max(8, fx * scale);
           if (va === 'bottom') sy = viewportH - Math.max(8, (dfh - fy - fh) * scale) - fh * scale;
           else if (va === 'top') sy = Math.max(8, fy * scale);
-          if (ha === 'left' && va === 'bottom' && (name === 'server_left_btn' || name === 'lobby_left_btn')) {
-            sx += 108;
-          }
           absX = (sx - dlgX) / scale;
           absY = (sy - dlgY) / scale;
         }
@@ -592,7 +602,9 @@ export const cryUiLayoutEngineMethods = {
         lbl.textContent = cleanLabel;
         lbl.style.color = item.textColor;
         if (item.textKey === 'STR_LOBBY_SELECT__TITLE') {
-          lbl.style.textShadow = '0 1px 4px rgba(255, 255, 255, 0.40)';
+          lbl.style.textShadow = '0 0 8px rgba(215, 238, 255, 0.55)';
+          lbl.style.fontWeight = '600';
+          lbl.style.letterSpacing = '0.02em';
         }
         lbl.style.fontSize = `${item.fontSize}px`;
         lbl.style.fontFamily = fontStack;

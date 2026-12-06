@@ -40,11 +40,18 @@ export function renderItemViewSlot(renderer, slotEl, {
   if (filled) {
     const iconLayer = document.createElement('div');
     iconLayer.className = 'cry-pak-slot-icon';
-    const glyph = shortLabel || (label ? label.replace(/[^A-Za-z0-9À-ÿ ]/g, '').trim().slice(0, 4) : '');
-    iconLayer.textContent = glyph;
+    const cleanIconKey = String(iconName || '').trim().replace(/\\/g, '/').replace(/\.dds$/i, '').toLowerCase();
+    const cachedIconUrl = (cleanIconKey && renderer?._iconDataUrls?.get?.(cleanIconKey)) || null;
+    if (cachedIconUrl) {
+      iconLayer.style.backgroundImage = `url("${cachedIconUrl}")`;
+      iconLayer.style.backgroundSize = '100% 100%';
+    } else {
+      const glyph = shortLabel || (label ? label.replace(/[^A-Za-z0-9À-ÿ ]/g, '').trim().slice(0, 4) : '');
+      iconLayer.textContent = glyph;
+    }
     slotEl.appendChild(iconLayer);
 
-    if (iconName && renderer?.resolveIconDataUrlAsync) {
+    if (!cachedIconUrl && iconName && renderer?.resolveIconDataUrlAsync) {
       renderer.resolveIconDataUrlAsync(iconName).then((iconUrl) => {
         if (iconUrl && iconLayer.parentNode === slotEl) {
           iconLayer.style.backgroundImage = `url("${iconUrl}")`;

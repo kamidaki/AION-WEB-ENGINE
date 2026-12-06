@@ -140,7 +140,8 @@ test('Phase 5 Real Login Scene Rendering Pipeline', async (t) => {
         assert.ok(ndcZ >= 0 && ndcZ <= 1, `Expected Billboard 01a inside clip depth, got ndcZ=${ndcZ}`);
 
         scene._render();
-        assert.equal(uploadedMeshes.length, 5 + 1 + loginScene.worldProps.length);
+        const skydomeDraws = Math.max(1, loginScene.skydome?.submeshes?.length || 1);
+        assert.equal(uploadedMeshes.length, 5 + skydomeDraws + loginScene.worldProps.length);
         assert.equal(uploadedMeshes[0].lighting.unlitMode, 2.0);
         assert.equal(uploadedMeshes[0].lighting.depthWrite, false);
         assert.ok(loginScene.cameraPreset.maxHalfTanX > 0.2 && loginScene.cameraPreset.maxHalfTanY > 0.2);

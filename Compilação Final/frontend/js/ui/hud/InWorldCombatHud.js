@@ -439,9 +439,13 @@ export const inWorldCombatHudMethods = {
   updateWorldCoords(x, y, z) {
     if (!this._hudWidgets) return;
     if (this._hudWidgets.timeTextEl && Number.isFinite(Number(x))) {
-      this._hudWidgets.timeTextEl.textContent = `${Math.round(x)},${Math.round(y)}`;
+      const baseAtreiaMin = 9 * 60 + 28 + Math.floor((Date.now() / 5000) % 60);
+      const hh = String(Math.floor(baseAtreiaMin / 60) % 24).padStart(2, '0');
+      const mm = String(baseAtreiaMin % 60).padStart(2, '0');
+      this._hudWidgets.timeTextEl.textContent = `${hh}:${mm}`;
+      this._hudWidgets.timeTextEl.title = `X: ${Math.round(x)}, Y: ${Math.round(y)}, Z: ${Math.round(Number(z) || 0)}`;
       this._hudWidgets.timeTextEl.style.color = '#dde9f0';
-      this._hudWidgets.timeTextEl.style.fontSize = '10px';
+      this._hudWidgets.timeTextEl.style.fontSize = '10.5px';
     }
   },
 
@@ -450,8 +454,15 @@ export const inWorldCombatHudMethods = {
     if (!log || !ev?.message) return;
     const cleanBody = String(ev.message).replace(/[\x00-\x1f\x7f\uE000-\uF8FF]/g, '').trim();
     if (!cleanBody) return;
+    if (ev.senderName && this._pendingLocalChatEcho?.msg === cleanBody) {
+      clearTimeout(this._pendingLocalChatEcho.timer);
+      this._pendingLocalChatEcho = null;
+    }
     const row = document.createElement('div');
-    row.className = 'cry-ui-chat-row';
+    const rowKind = ev.kind === 'channel'
+      ? ' cry-ui-chat-channel'
+      : ((ev.kind === 'say' || ev.senderName) ? ' cry-ui-chat-say' : '');
+    row.className = `cry-ui-chat-row${rowKind}`;
     const prefix = ev.senderName ? `[${ev.senderName}]: ` : '';
     row.textContent = `${prefix}${cleanBody}`;
     log.appendChild(row);
