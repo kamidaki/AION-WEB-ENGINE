@@ -43,8 +43,10 @@ Conforme [06 — REGRAS_DE_ACEITACAO_E_TESTES.md](./06%20—%20REGRAS_DE_ACEITAC
 ## 3. Métricas Exatas da Base de Código Atual
 
 - **Backend JS (`backend/`):** 27 módulos (todos < 510 linhas; maior: `SessionManager.js` com 505 linhas).
-- **Frontend JS (`frontend/js/`):** 97 módulos (todos < 1.000 linhas; maior: `StageTransitionController.js` com 999 linhas).
+- **Frontend JS (`frontend/js/`):** 102 módulos (todos < 1.000 linhas; maior: `StageTransitionController.js` com 999 linhas), incluindo `platform/` (Desktop, Discord Activity, Mobile Web, Android WebView), `BrowserCompatibilityGate.js`, `HudConditionManager.js`, `ProfileTabsRenderer.js`, `RemoteEntityModelQueue.js` e `MobileHudLayoutController.js`.
 - **Frontend CSS (`frontend/css/`):** 15 folhas de estilo (10 em `css/modules/` + entrypoints; maior: `cry-lobby-ui.css` com 921 linhas).
-- **Engine C/C++ (`engine/src/`):** 56 unidades de compilação exportando 377 funções WASM (`aion_cryengine.wasm`, 2.440.065 bytes, com `SM_STATS_INFO` 412B e opcodes reais `0x0099`/`0x00FE`).
-- **Testes automatizados existentes:** `253/253` (`npm test`) e `14/14` (`cargo test`), 0 achados em `ConfigManager.runAutomatedAudit('.')`, 0 ciclos de importação, 0 emojis no código-fonte.
-- **Fases do RoadMap concluídas:** Etapas 1–3, Fase 1 (`Version.dll` + WASM 412B), Fase 2 (UI/HUD + Fly Gauge + `HudConditionManager` + Diálogos Nativos) e Fase 3 (Protocolo real `0x0099`/`0x00FE`, colisão de câmera, 15 animações, `RemoteEntityModelQueue`, limpeza de VRAM em troca de mapa e combate real ao vivo em Poeta + Training Dummy de Inggison).
+- **Engine C/C++ (`engine/src/`):** 56 unidades de compilação exportando 377 funções WASM (`aion_cryengine.wasm`, SHA-256 `4461d06a0b6d13e7b67b6eb75479c11aa39ff6f17e1f1cd92f400b6563b77d28`, `SM_STATS_INFO` 412B e opcodes reais `0x0099`/`0x00FE`).
+- **Launcher Rust (`launcher/`):** `Aion Web Engine.exe` release compilado e validado (SHA-256 `0a09ca1bb28646049c505886585c5219e8d674973eb54a107a9080765891230c`).
+- **Container Mobile & `L10N/MOB`:** builder reproduzível `build_l10n_mob.mjs` (imutabilidade de `L10N/BRA`/`ENG` comprovada por SHA-256) e projeto Kotlin/Gradle `android-webview/`.
+- **Testes automatizados finais (`build and publish.bat` v1.2.9):** **`258/258` (`npm test`)** e **`14/14` (`cargo test`)**, **`0` achados** em `ConfigManager.runAutomatedAudit('.')`, 0 ciclos de importação, 0 emojis no código-fonte, 129 arquivos JS validados sintaticamente e grafo ESM completo verificado em staging.
+- **Fases do RoadMap concluídas:** Etapas 1–3, Fase 1 (`86ebfe8`), Fase 2 (`ca54465`), Fase 3 (`7bd7c1a`), Fase 4 (`fbd7d21`), Fase 5 (`56e70c4`) e Fase 6 (build final, suites completas e publicação).

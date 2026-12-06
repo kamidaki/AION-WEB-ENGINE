@@ -102,5 +102,21 @@
 - **Validação ao vivo & automatizada:**
   - `8/8` testes passando em `mobile_l10n_and_hud.test.js` + `architecture_modularity.test.js` (incluindo prova SHA-256 de imutabilidade de `L10N/BRA` e isolamento de prioridades `70/60` vs `5`).
   - Capturas ao vivo `step_61_shot_1_fase5_mobile_inventory_drawer.png` e `step_98_shot_1_fase5_mobile_hud_final.png` em `844x390` (`?platform=mobile-web`, `activeLanguage: "MOB"`): cena 3D de Sanctum amplamente livre, zero quickbar/faixa desktop residual, minimapa circular real de Sanctum, 6 ícones minimalistas, 2 arcos de skills, joystick, chat 2 linhas, `0` erros de console; confirmação explícita em `1280x720` (`desktop-web`) de zero regressão no Desktop.
-- **Estado:** `MOB-01` e `MOB-02` **`APROVADO`**; `MOB-03` **`IMPLEMENTADO`** (aguarda compilação física do APK em ambiente com Android SDK/dispositivo físico para `APROVADO`).
-- **Próxima fase:** Execução imediata da **Fase 6** (`build and publish.bat` completo, `npm test` + `cargo test` 100% PASS, consolidação final do RoadMap, commit e push final).
+- **Estado:** `MOB-01` e `MOB-02` **`APROVADO`**; `MOB-03` **`IMPLEMENTADO`** (commit `56e70c4`; aguarda compilação física do APK em ambiente com Android SDK/dispositivo físico para `APROVADO`).
+
+---
+
+## Fase 6 — Build Final (`build and publish.bat`), Suites Completas e Sign-Off de Release v1.2.9 (`APROVADO`)
+
+- **Data:** 2026-12-06
+- **Decisões & ações:**
+  - Executado integralmente o pipeline oficial `Código Fonte - Aion Web Port/build and publish.bat` (Etapas 1/9 a 9/9) com retorno `0`:
+    - Sintaxe validada em **129 arquivos JS** (`node --check`).
+    - Engine C++20/WASM compilada via Emscripten + Ninja (`aion_cryengine.wasm` SHA-256 `4461d06a0b6d13e7b67b6eb75479c11aa39ff6f17e1f1cd92f400b6563b77d28`; `aion_cryengine.js` SHA-256 `ef207856c28a37a262685281ca341f4b80a5823c3f33262c17d6d699cce3d412`) e sincronizada com `Código Fonte - Aion Web Port/frontend/wasm/`.
+    - Launcher Desktop Rust compilado em release (`Aion Web Engine.exe` SHA-256 `0a09ca1bb28646049c505886585c5219e8d674973eb54a107a9080765891230c`).
+    - Grafo ESM completo do frontend validado em staging sem imports quebrados.
+    - **`cargo test`:** 100% PASS (`14/14`).
+    - **`npm test`:** **`258/258` PASS** (`0` falhas, `0` ignorados, `0` cancelados).
+    - **`ConfigManager.runAutomatedAudit('.')`:** **`0` achados**.
+    - Gerados `Compilação Final/SHA256SUMS`, `Compilação Final/release_manifest.json`, pacote ZIP (`055fde2516c2cd3ad1bdc8fd2b5f09eff23f84ef39c297527ff7c3d90ae8f85d`) e relatório `Documentos-Ferramentas-Utilidades/relatorios/relatorio-build-v1.2.9.md`.
+- **Estado:** `APROVADO` (pronto para release e uso nas 4 plataformas suportadas).
