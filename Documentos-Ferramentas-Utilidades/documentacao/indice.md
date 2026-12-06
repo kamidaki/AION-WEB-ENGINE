@@ -25,6 +25,7 @@ Versão em inglês: [English version](./indice.en.md)
 | Categoria | Documento Principal (PT-BR) | English Companion (Opcional) |
 | :--- | :--- | :--- |
 | **Visão Geral** | [`README.md`](../../README.md) | [`en/README.en.md`](./en/README.en.md) |
+| **RoadMap Central de Evolução & Auditorias (01–12)** | [`RoadMap/03 — ROADMAP_DE_DESENVOLVIMENTO.md`](../RoadMap/03%20—%20ROADMAP_DE_DESENVOLVIMENTO.md) | [`RoadMap/01 — ESTADO_ATUAL_DO_PROJETO.md`](../RoadMap/01%20—%20ESTADO_ATUAL_DO_PROJETO.md) |
 | **Arquitetura & Renderização** | [`arquitetura.md`](./arquitetura.md) | [`arquitetura.en.md`](./arquitetura.en.md) |
 | **Sistema de Build & Publicação** | [`sistema-build.md`](./sistema-build.md) | [`sistema-build.en.md`](./sistema-build.en.md) |
 | **Backends WebGPU / WebGL2 & Shaders** | [`backends-renderizacao.md`](./backends-renderizacao.md) | [`backends-renderizacao.en.md`](./backends-renderizacao.en.md) |

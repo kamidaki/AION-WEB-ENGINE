@@ -1,0 +1,39 @@
+# 09 — Histórico de Evolução Técnica
+
+> **Registro Cronológico de Implementações, Auditorias, Decisões Arquiteturais, Testes e Resultados**
+>
+> **Referências cruzadas:** [01 — Estado Atual](./01%20—%20ESTADO_ATUAL_DO_PROJETO.md) · [02 — Funcionalidades Pendentes](./02%20—%20FUNCIONALIDADES_PENDENTES.md) · [03 — Roadmap](./03%20—%20ROADMAP_DE_DESENVOLVIMENTO.md) · [06 — Regras de Aceitação](./06%20—%20REGRAS_DE_ACEITACAO_E_TESTES.md).
+
+---
+
+## Marco 0 — Baseline v1.2.9 (Paridade Inicial Telas 1–6)
+
+- **Escopo concluído na base de código:**
+  - Fluxo pré-mundo real conectado ao emulador (Splash, Login 119 FPS, EULA, Seleção de Servidores, Seleção/Deleção 3D de Personagem, Criador 3 etapas).
+  - Entrada em Sanctum Gate (`lc1a`) a 39–49 FPS em WebGPU com índice VFS O(1), SkyDome multi-camada, Studio Portrait 3D, ícones `.dds` O(1), Inventário `[I]` 9×3 + barras cadeado `Cube 1`, Profile `[P]` aba `Info` inicial, Radar circular `NewMap` 639m e chat transparente em repouso.
+  - Validação automatizada: `120` arquivos JS checados, `247/247` `npm test`, `14/14` `cargo test`, `0` achados em `ConfigManager.runAutomatedAudit('.')`, `Compilação Final/` reconstruída com sucesso via `build and publish.bat`.
+- **Pendências identificadas após revisão rigorosa:** todas registradas em [02 — FUNCIONALIDADES_PENDENTES.md](./02%20—%20FUNCIONALIDADES_PENDENTES.md).
+
+---
+
+## Etapa 1 — Atualização Documental Integral & Versionamento (Concluída)
+
+- **Data:** 2026-12-06
+- **Decisões & ações:**
+  - Sincronizado `main` com `origin/main` (`5b536b4`, preservando integralmente as capturas oficiais adicionadas pelo usuário no `README.md`).
+  - Auditados e atualizados 16 documentos técnicos (`README.md`, `en/README.en.md`, `indice.md`, `indice.en.md`, `arquitetura.md`, `arquitetura.en.md`, `matriz-validacao.md`, `matriz-validacao.en.md`, `backends-renderizacao.md`, `plataforma-navegador.md`, `plataforma-navegador.en.md`, `sistema-build.md`, `auditoria-cryengine-rea.md`, `compatibilidade-emulador.md`, `VERSION_DLL.md`, `VERSION_DLL.en.md`).
+  - Corrigidos caminhos C++ desatualizados, contagens exatas de módulos (`135`: `120` JS + `15` CSS; `56` C/C++; `374` exports WASM), ordem de rollback em `sistema-build.md` e registro honesto de todas as pendências.
+- **Resultado:** Commit `77cba4a` (`docs(audit): atualizar documentacao tecnica com estado real, limites e lacunas de paridade`) enviado e verificado em `origin/main`, preservando intactas todas as alterações preexistentes do working tree.
+- **Estado:** `APROVADO`.
+
+---
+
+## Etapas 2, 3, 4 (Auditoria) e 11 (Pesquisa) — Auditoria Visual das 74 Capturas, Auditoria Completa dos 27 Arquivos da `Version.dll`, Pesquisa Visual Aion Mobile Asiático e RoadMap Central
+
+- **Data:** 2026-12-06
+- **Decisões & ações:**
+  - **Etapa 2:** Listados, classificados por SHA-256 e abertos visualmente **74 / 74** arquivos PNG de testes anteriores, comparados pixel a pixel contra `Aion0000.jpg` e `Aion0006.jpg`, correlacionando cada defeito ao módulo exato em [10 — AUDITORIA_VISUAL_TESTES_ANTERIORES.md](./10%20—%20AUDITORIA_VISUAL_TESTES_ANTERIORES.md).
+  - **Etapa 4 (Auditoria):** Lidos e auditados todos os **27 arquivos-fonte C++/ASM** da `Version.dll` (25 exports, hooks WinSock/Win32/D3D9/Game.dll, opcodes `0x11B`, `0x1E2`–`0x1E5`, `0x3E0`–`0x3E4`, `0x116`, `0x1A2`, 54 opcodes suprimidos global/BR e limpeza de UI), classificados nas 4 categorias obrigatórias em [11 — AUDITORIA_VERSION_DLL.md](./11%20—%20AUDITORIA_VERSION_DLL.md).
+  - **Etapa 11 (Pesquisa):** Navegação verificada em `https://aionm.web.sdo.com/Web/web1/#/pc` e no guia oficial de interface do Aion Classic Mobile (`mp.weixin.qq.com`), capturando e analisando HUD de exploração/combate, personalização de botões em 2 arcos curvos, tela de gráficos/estilo de HP bar, seleção de classe, trading post, stigma e perfil em [12 — PESQUISA_VISUAL_AION_MOBILE_ASIATICO.md](./12%20—%20PESQUISA_VISUAL_AION_MOBILE_ASIATICO.md).
+  - **Etapa 3:** Criada a pasta central `Documentos-Ferramentas-Utilidades/RoadMap/` com todos os 9 documentos obrigatórios + 3 relatórios completos de auditoria, referenciados cruzadamente.
+- **Próxima fase:** Execução imediata da **Fase 1** (`Version.dll` Clean-Room Web + base XML/`font/` do `Data.pak`), seguida das Fases 2, 3, 4, 5 e 6 conforme [03 — ROADMAP_DE_DESENVOLVIMENTO.md](./03%20—%20ROADMAP_DE_DESENVOLVIMENTO.md).
