@@ -103,7 +103,12 @@ export const charCreateWizardMethods = {
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
     const skipNames = step === 3
       ? new Set(['__saveload_buttons__', 'npc_custom', 'custom_preset', 'custom_body'])
-      : null;
+      : (step === 2 && this.protocol?.compat?.sessionState?.isClassVisible?.('class_14') === false
+        ? new Set(['class_14'])
+        : null);
+    if (step === 2 && state.classId === 20 && this.protocol?.compat?.sessionState?.isClassVisible?.('class_14') === false) {
+      state.classId = 1;
+    }
 
     const wrap = document.createElement('div');
     wrap.id = 'cry-ui-char-create';

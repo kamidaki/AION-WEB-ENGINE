@@ -170,6 +170,11 @@ AION_EXPORT void aion_net_set_session_keys(uint32_t accountId, uint32_t loginOk,
 }
 AION_EXPORT const uint8_t* aion_net_get_tx_ptr() { return aion_wasm::NetGetTxFramePtr(); }
 AION_EXPORT uint32_t aion_net_get_tx_size() { return aion_wasm::NetGetTxFrameSize(); }
+AION_EXPORT const uint8_t* aion_net_get_last_rx_plain_ptr() { return aion_wasm::NetGetLastRxPlainPtr(); }
+AION_EXPORT uint32_t aion_net_get_last_rx_plain_size() { return aion_wasm::NetGetLastRxPlainSize(); }
+AION_EXPORT uint32_t aion_net_game_build_raw_wire(uint32_t wireOp, const uint8_t* payloadPtr, uint32_t payloadLen) {
+  return aion_wasm::NetGameBuildRawWire(static_cast<uint16_t>(wireOp & 0xFFFFu), payloadPtr, payloadLen);
+}
 AION_EXPORT const char* aion_net_get_last_event_json() { return aion_wasm::NetGetLastEventJson(); }
 AION_EXPORT const char* aion_net_get_status_summary() { return aion_wasm::NetGetStatusSummary(); }
 AION_EXPORT uint32_t aion_net_get_account_id() { return aion_wasm::NetGetAccountId(); }

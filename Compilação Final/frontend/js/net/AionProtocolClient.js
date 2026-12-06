@@ -106,7 +106,14 @@ export class AionProtocolClient {
     this.onBrokerUpdate = options.onBrokerUpdate || (() => {});
     this.onSiegeUpdate = options.onSiegeUpdate || (() => {});
     this.onChatChannelUpdate = options.onChatChannelUpdate || (() => {});
+    this.onVersionDllState = options.onVersionDllState || (() => {});
+    this.onAionLookShop = options.onAionLookShop || (() => {});
+    this.onDaevaPassSync = options.onDaevaPassSync || (() => {});
+    this.onBrLobbyHud = options.onBrLobbyHud || (() => {});
+    this.onTemplateSync = options.onTemplateSync || (() => {});
+    this.onSielHammerResult = options.onSielHammerResult || (() => {});
     this.onError = options.onError || (() => {});
+    this._brClientInfoSent = false;
     this._pendingCharacters = [];
     this.playerStats = null;
     this.learnedSkills = new Map();
@@ -281,6 +288,8 @@ export class AionProtocolClient {
   disconnect() {
     this._clearTimers();
     this.disconnectChatServer();
+    this.compat?.resetServerSession?.();
+    this._brClientInfoSent = false;
     this.characters = [];
     this._pendingCharacters = [];
     this.selectedChar = null;

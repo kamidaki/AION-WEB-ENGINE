@@ -1,6 +1,14 @@
 // frontend/js/net/protocol/GameCommandBuilders.js
 // Client-to-GameServer CM_* gameplay command transmitters (combat, movement, inventory, dialog, social, mail, broker).
 
+import {
+  VDLL_OPCODES,
+  encodeAionLookBuyPayload,
+  encodeBrClientInfoPayload,
+  encodeBrItemQueryPayload
+} from '../VersionDllProtocolBridge.js';
+import { buildGlobalTradeBuyPayload } from '../WebCompatibilityAdapter.js';
+
 export const gameCommandBuilderMethods = {
   enterWorld(objectId) {
     if (!this.wasm?.initialized) return false;
@@ -93,6 +101,7 @@ export const gameCommandBuilderMethods = {
 
   sendChat(utf8Message, chatType = 0) {
     if (this.phase !== 'IN_WORLD' || !utf8Message) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x00E9)) return false;
     return this._sendFrame(this.wasm.gameBuildChat(chatType, String(utf8Message)));
   },
 
@@ -134,6 +143,7 @@ export const gameCommandBuilderMethods = {
 
   sendDeleteQuest(questId = 0) {
     if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildDeleteQuest) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x0122)) return false;
     return this._sendFrame(this.wasm.gameBuildDeleteQuest(questId));
   },
 
@@ -149,6 +159,7 @@ export const gameCommandBuilderMethods = {
 
   sendBuyItemList(sellerObjectId = 0, tradeActionId = 0, items = []) {
     if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildBuyItemList) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x00C1)) return false;
     return this._sendFrame(this.wasm.gameBuildBuyItemList(sellerObjectId, tradeActionId, items));
   },
 
@@ -171,21 +182,25 @@ export const gameCommandBuilderMethods = {
 
   sendInviteToGroup(playerName, inviteType = 0) {
     if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildInviteToGroup || !playerName) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x0113)) return false;
     return this._sendFrame(this.wasm.gameBuildInviteToGroup(inviteType, String(playerName)));
   },
 
   sendLegionAction(exOpcode = 0x08, arg1 = 0, str1 = '', str2 = '') {
     if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildLegionAction) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x00FD)) return false;
     return this._sendFrame(this.wasm.gameBuildLegionAction(exOpcode, arg1, str1, str2));
   },
 
   sendFriendAdd(targetName, message = '') {
     if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildFriendAdd || !targetName) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x013D)) return false;
     return this._sendFrame(this.wasm.gameBuildFriendAdd(String(targetName), String(message || '')));
   },
 
   sendFriendDel(targetName) {
     if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildFriendDel || !targetName) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x0102)) return false;
     return this._sendFrame(this.wasm.gameBuildFriendDel(String(targetName)));
   },
 
@@ -246,6 +261,49 @@ export const gameCommandBuilderMethods = {
 
   sendBrokerCancel(brokerObjectId = 0, brokerItemId = 0) {
     if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildBrokerCancel) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x0172)) return false;
     return this._sendFrame(this.wasm.gameBuildBrokerCancel(brokerObjectId, brokerItemId));
+  },
+
+  // ---------- Version.dll Custom Wire Builders (Charge, AionLook, TemplateSync, GlobalTrade) ----------
+
+  sendRawWirePacket(wireOp, payloadBytes = null) {
+    if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildRawWire) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(wireOp)) return false;
+    return this._sendFrame(this.wasm.gameBuildRawWire(wireOp, payloadBytes));
+  },
+
+  sendChargeSkillFire() {
+    return this.sendRawWirePacket(VDLL_OPCODES.CM_USE_CHARGE_SKILL_WIRE, null);
+  },
+
+  sendAionLookShopRequest(isPtBr = false) {
+    return this.sendRawWirePacket(VDLL_OPCODES.CM_AIONLOOK_SHOP_REQ_WIRE, encodeBrClientInfoPayload(isPtBr));
+  },
+
+  sendAionLookShopBuy(lines = []) {
+    const safe = Array.isArray(lines) ? lines : [];
+    if (safe.length === 0) return false;
+    const first = safe[0] || {};
+    if (this.compat?.sessionState && !this.compat.sessionState.canSubmitAionLookPurchase(first.goodsId || 0, first.quantity || 1, safe.length)) {
+      return false;
+    }
+    return this.sendRawWirePacket(VDLL_OPCODES.CM_AIONLOOK_SHOP_BUY_WIRE, encodeAionLookBuyPayload(safe));
+  },
+
+  sendBrClientInfo(isPtBr = false) {
+    return this.sendRawWirePacket(VDLL_OPCODES.CM_BR_CLIENT_INFO_WIRE, encodeBrClientInfoPayload(isPtBr));
+  },
+
+  sendBrItemQuery(itemIds = []) {
+    const payload = encodeBrItemQueryPayload(itemIds);
+    if (payload.byteLength <= 2) return false;
+    return this.sendRawWirePacket(VDLL_OPCODES.CM_BR_ITEM_QUERY_WIRE, payload);
+  },
+
+  sendGlobalTradeBuy(listingId, count = 1) {
+    const split = this.compat?.capabilities?.globalTrade?.splitBuyEnabled !== false;
+    const payload = buildGlobalTradeBuyPayload(listingId, count, { splitBuyEnabled: split });
+    return this.sendRawWirePacket(VDLL_OPCODES.CM_GLOBAL_TRADE_BUY_WIRE, payload);
   }
 };

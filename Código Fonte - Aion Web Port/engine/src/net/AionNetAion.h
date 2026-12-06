@@ -60,6 +60,9 @@ void NetSetSessionKeys(uint32_t accountId, uint32_t loginOk, uint32_t playOk1, u
 // TX packet frame output buffer ([2B LE totalLen][encryptedBody...])
 const uint8_t* NetGetTxFramePtr();
 uint32_t NetGetTxFrameSize();
+const uint8_t* NetGetLastRxPlainPtr();
+uint32_t NetGetLastRxPlainSize();
+uint32_t NetGameBuildRawWire(uint16_t wireOp, const uint8_t* payload, uint32_t payloadLen);
 
 // Last parsed packet event JSON & session state
 const char* NetGetLastEventJson();

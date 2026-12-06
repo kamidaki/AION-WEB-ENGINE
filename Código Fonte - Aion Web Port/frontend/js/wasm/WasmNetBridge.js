@@ -89,11 +89,35 @@ export const wasmNetMethods = {
       return {
         ok,
         event,
+        plain: ok ? this.getLastRxPlainBytes() : null,
         status: m.UTF8ToString(m._aion_net_get_status_summary()),
         stateFlags: m._aion_net_get_state_flags()
       };
     } finally {
       m._free(ptr);
+    }
+  },
+
+  getLastRxPlainBytes() {
+    if (!this.initialized || typeof this.module._aion_net_get_last_rx_plain_ptr !== 'function') return null;
+    const ptr = this.module._aion_net_get_last_rx_plain_ptr();
+    const sz = this.module._aion_net_get_last_rx_plain_size();
+    if (!ptr || !sz) return null;
+    return new Uint8Array(this.module.HEAPU8.subarray(ptr, ptr + sz));
+  },
+
+  gameBuildRawWire(wireOp, payloadBytes = null) {
+    if (!this.initialized || typeof this.module._aion_net_game_build_raw_wire !== 'function') return new Uint8Array(0);
+    const m = this.module;
+    const bytes = payloadBytes instanceof Uint8Array
+      ? payloadBytes
+      : (payloadBytes instanceof ArrayBuffer ? new Uint8Array(payloadBytes) : new Uint8Array(0));
+    const ptr = bytes.byteLength > 0 ? m._malloc(bytes.byteLength) : 0;
+    try {
+      if (ptr && bytes.byteLength > 0) m.HEAPU8.set(bytes, ptr);
+      return this._copyTxFrame(m._aion_net_game_build_raw_wire((wireOp >>> 0) & 0xFFFF, ptr, bytes.byteLength >>> 0));
+    } finally {
+      if (ptr) m._free(ptr);
     }
   },
 

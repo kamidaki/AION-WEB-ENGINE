@@ -611,5 +611,13 @@ uint32_t NetGameBuildBrokerCancel(uint32_t brokerObjId, uint32_t brokerItemId) {
   return WrapGameWireTx(0x0172u, w.buf); // CM_BROKER_CANCEL_REGISTERED (wire 0x0172 / dec 0x0080)
 }
 
+uint32_t NetGameBuildRawWire(uint16_t wireOp, const uint8_t* payload, uint32_t payloadLen) {
+  std::vector<uint8_t> body;
+  if (payload && payloadLen > 0u && payloadLen <= 65000u) {
+    body.assign(payload, payload + payloadLen);
+  }
+  return WrapGameWireTx(wireOp, body);
+}
+
 
 } // namespace aion_wasm

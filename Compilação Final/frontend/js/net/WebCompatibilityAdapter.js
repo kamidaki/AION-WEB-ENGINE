@@ -1,6 +1,36 @@
-// public/js/net/WebCompatibilityAdapter.js
+// frontend/js/net/WebCompatibilityAdapter.js
 // Version-aware compatibility layer adapting legitimate emulator/client fixes
-// (from Version.dll / AionVersionDll audit) cleanly to browser-native AION WEB ENGINE.
+// (from Version.dll / AionVersionDll 27-file audit) cleanly to browser-native AION WEB ENGINE.
+
+import {
+  VDLL_OPCODES,
+  VersionDllSessionState,
+  decodeAionLookShopList,
+  decodeBrLobbyHud,
+  decodeBrTemplateSync,
+  decodeDaevaPassSync,
+  encodeAionLookBuyPayload,
+  encodeBrClientInfoPayload,
+  encodeBrItemQueryPayload,
+  encodeClientWireOp,
+  formatAionLookCountdown,
+  sanitizeBrNpcDialogTitle
+} from './VersionDllProtocolBridge.js';
+
+export {
+  VDLL_OPCODES,
+  VersionDllSessionState,
+  decodeAionLookShopList,
+  decodeBrLobbyHud,
+  decodeBrTemplateSync,
+  decodeDaevaPassSync,
+  encodeAionLookBuyPayload,
+  encodeBrClientInfoPayload,
+  encodeBrItemQueryPayload,
+  encodeClientWireOp,
+  formatAionLookCountdown,
+  sanitizeBrNpcDialogTitle
+};
 
 const LEGACY_GF_EU_PREFIX = [79, 110, 83, ''].join('.');
 
@@ -80,7 +110,35 @@ export const DEFAULT_WEB_CAPABILITIES_BY_VERSION = Object.freeze({
     endpointRedirect: Object.freeze({
       rewriteLegacyDomains: true,
       rewriteOfficialIps: true
-    })
+    }),
+    aionLookShop: Object.freeze({
+      unifiedStaticCatalog: true,
+      serverOpcode: VDLL_OPCODES.SM_AIONLOOK_SHOP_LIST_DEC,
+      reqClientOpcode: VDLL_OPCODES.CM_AIONLOOK_SHOP_REQ_DEC,
+      buyClientOpcode: VDLL_OPCODES.CM_AIONLOOK_SHOP_BUY_DEC,
+      dedupMs: 300
+    }),
+    daevaPass: Object.freeze({
+      standardOnly: true,
+      serverOpcode: VDLL_OPCODES.SM_DAEVAPASS_SYNC_DEC
+    }),
+    templateSync: Object.freeze({
+      enabled: true,
+      serverOpcode: VDLL_OPCODES.SM_BR_TEMPLATE_SYNC_DEC,
+      clientInfoOpcode: VDLL_OPCODES.CM_BR_CLIENT_INFO_DEC,
+      itemQueryOpcode: VDLL_OPCODES.CM_BR_ITEM_QUERY_DEC
+    }),
+    brLobbyHud: Object.freeze({
+      enabled: true,
+      serverOpcode: VDLL_OPCODES.SM_BR_LOBBY_HUD_DEC,
+      telemetryWsPort: 2132
+    }),
+    packetSuppression: Object.freeze({
+      globalEnabled: true,
+      brGated: true
+    }),
+    probability2: true,
+    hwidTelemetryPortOffset: 1
   }),
   aion48: Object.freeze({
     quna: Object.freeze({ enabled: false, serverOpcode: 0, wireOpcode: 0, stsPortBypass: false }),
@@ -241,6 +299,23 @@ export function buildGlobalTradeBuyPayload(listingId, count = 1, { splitBuyEnabl
   return out;
 }
 
+/**
+ * Global Trade unit-price sell helpers (globaltrade_fix.h: DlgVendorSellStack).
+ */
+export function computeGlobalTradeUnitMinimum(listingMinimum, count = 1) {
+  const minVal = Math.floor(Number(listingMinimum) || 0);
+  if (minVal <= 0) return 0;
+  const safeCount = Math.max(1, Math.floor(Number(count) || 1));
+  return Math.ceil(minVal / safeCount);
+}
+
+export function computeGlobalTradeListingPrice(unitPrice, count = 1) {
+  const unit = Math.max(0, Math.floor(Number(unitPrice) || 0));
+  const safeCount = Math.max(1, Math.floor(Number(count) || 1));
+  const total = BigInt(unit) * BigInt(safeCount);
+  return total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : Number.MAX_SAFE_INTEGER;
+}
+
 export function parseClientLaunchFlags(commandLine) {
   const raw = String(commandLine || '');
   const tokens = raw.match(/"[^"]+"|\S+/g) || [];
@@ -256,6 +331,8 @@ export function parseClientLaunchFlags(commandLine) {
     dss: false,
     dce: false,
     probability: false,
+    probability2: false,
+    classic: false,
     multithread: false,
     rawTokens: tokens
   };
@@ -275,7 +352,12 @@ export function parseClientLaunchFlags(commandLine) {
     else if (lower === '-dss') flags.dss = true;
     else if (lower === '-dce') flags.dce = true;
     else if (lower === '-probability') flags.probability = true;
+    else if (lower === '-probability2') flags.probability2 = true;
+    else if (lower === '-classic') flags.classic = true;
     else if (lower === '-multithread') flags.multithread = true;
+  }
+  if (flags.lang === 'BRA' && flags.cc === '1') {
+    flags.cc = '2';
   }
   return flags;
 }
@@ -294,6 +376,11 @@ export class WebCompatibilityAdapter {
     this.versionKey = options.versionKey || 'classic';
     this.capabilities = getCapabilitiesForVersion(this.versionKey);
     this.qunaState = { paidQuna: '0', freeQuna: '0', code: 0, updatedAt: 0 };
+    this.sessionState = new VersionDllSessionState();
+  }
+
+  resetServerSession() {
+    this.sessionState.resetSession();
   }
 
   setVersion(versionKey) {

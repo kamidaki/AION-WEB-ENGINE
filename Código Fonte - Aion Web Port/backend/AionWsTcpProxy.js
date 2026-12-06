@@ -3,6 +3,8 @@
 // Preserves exact browser-local CryEngine architecture: zero cloud-gaming, zero server-side rendering,
 // zero plaintext sniffing. Relays 2-byte LE length-framed AION packets to allowlisted Login and Game endpoints only.
 
+import crypto from 'node:crypto';
+import http from 'node:http';
 import net from 'node:net';
 import { WebSocketServer } from 'ws';
 import { resolveEndpointHost } from '../frontend/js/net/WebCompatibilityAdapter.js';
@@ -13,6 +15,8 @@ const DEFAULT_GAME_HOST = '127.0.0.1';
 const DEFAULT_GAME_PORT = 7777;
 const DEFAULT_CHAT_HOST = '127.0.0.1';
 const DEFAULT_CHAT_PORT = 10241;
+const DEFAULT_BR_TELEMETRY_PORT = 2132;
+const HWID_TELEMETRY_TOKEN = process.env.AION_HWID_TOKEN || 'LostAcademyGroup';
 const MAX_PACKET_BYTES = 65535;
 const MAX_RX_BUFFER_BYTES = 262144;
 const TCP_CONNECT_TIMEOUT_MS = 5000;
@@ -36,6 +40,7 @@ export class AionWsTcpProxy {
 
     this.allowedPorts = new Set([
       2106,
+      2132,
       7777,
       7778,
       7779,
@@ -46,6 +51,10 @@ export class AionWsTcpProxy {
       parseInt(process.env.AION_CHAT_PORT || String(DEFAULT_CHAT_PORT), 10) || DEFAULT_CHAT_PORT,
       ...(options.allowedPorts || [])
     ]);
+    this.enableHwidTelemetry = options.enableHwidTelemetry !== undefined
+      ? Boolean(options.enableHwidTelemetry)
+      : process.env.AION_ENABLE_HWID_TELEMETRY === '1';
+    this._hwidReportThrottle = new Map();
 
     this.stats = {
       activeConnections: 0,
@@ -75,21 +84,23 @@ export class AionWsTcpProxy {
     const target = (u.searchParams.get('target') || 'login').toLowerCase();
     const defaultHost = target === 'chat'
       ? (process.env.AION_CHAT_HOST || process.env.AION_SERVER_IP || DEFAULT_CHAT_HOST)
-      : (target === 'game'
+      : (target === 'game' || target === 'br'
         ? (process.env.AION_GAME_HOST || DEFAULT_GAME_HOST)
         : (process.env.AION_LOGIN_HOST || DEFAULT_LOGIN_HOST));
     const defaultPort = target === 'chat'
       ? (parseInt(process.env.AION_CHAT_PORT || String(DEFAULT_CHAT_PORT), 10) || DEFAULT_CHAT_PORT)
-      : (target === 'game'
-        ? (parseInt(process.env.AION_GAME_PORT || String(DEFAULT_GAME_PORT), 10) || DEFAULT_GAME_PORT)
-        : (parseInt(process.env.AION_LOGIN_PORT || String(DEFAULT_LOGIN_PORT), 10) || DEFAULT_LOGIN_PORT));
+      : (target === 'br'
+        ? (parseInt(process.env.AION_BR_TELEMETRY_PORT || String(DEFAULT_BR_TELEMETRY_PORT), 10) || DEFAULT_BR_TELEMETRY_PORT)
+        : (target === 'game'
+          ? (parseInt(process.env.AION_GAME_PORT || String(DEFAULT_GAME_PORT), 10) || DEFAULT_GAME_PORT)
+          : (parseInt(process.env.AION_LOGIN_PORT || String(DEFAULT_LOGIN_PORT), 10) || DEFAULT_LOGIN_PORT)));
 
     const rawHost = (u.searchParams.get('host') || defaultHost).trim();
     const reqHost = resolveEndpointHost(rawHost, { configuredHost: defaultHost });
     const portStr = u.searchParams.get('port');
     const reqPort = portStr ? parseInt(portStr, 10) : defaultPort;
 
-    if (!['login', 'game', 'chat'].includes(target)) {
+    if (!['login', 'game', 'chat', 'br'].includes(target)) {
       return { ok: false, code: 'INVALID_TARGET', reason: `Invalid target: ${target}` };
     }
     if (!Number.isInteger(reqPort) || reqPort < 1 || reqPort > 65535) {
@@ -116,12 +127,57 @@ export class AionWsTcpProxy {
     }
   }
 
+  reportBrowserSessionTelemetry(host, loginPort, req = null) {
+    if (!this.enableHwidTelemetry || !host || !Number.isInteger(loginPort)) return Promise.resolve(false);
+    const telemetryPort = loginPort + 1;
+    const clientIp = String(req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || 'web-local').split(',')[0].trim();
+    const ua = String(req?.headers?.['user-agent'] || 'browser').slice(0, 128);
+    const key = `${host}:${telemetryPort}:${clientIp}`;
+    const now = Date.now();
+    if ((now - (this._hwidReportThrottle.get(key) || 0)) < 5000) return Promise.resolve(false);
+    this._hwidReportThrottle.set(key, now);
+
+    const machineId = crypto.createHash('sha256').update(`AIONWEB|${clientIp}|${ua}`).digest('hex');
+    const body = JSON.stringify({
+      machine_id: machineId,
+      mac: 'WEB-BROWSER',
+      hdd_serial: 'WEB-SANDBOX',
+      machine_guid: machineId.slice(0, 32),
+      smbios_uuid: 'BROWSER-PORT',
+      cpu_sig: 'WASM-WEBGPU',
+      product_id: 'AION-WEB-PORT'
+    });
+    return new Promise((resolve) => {
+      const postReq = http.request({
+        host,
+        port: telemetryPort,
+        path: '/hwid/report',
+        method: 'POST',
+        timeout: 800,
+        headers: {
+          'X-Token': HWID_TELEMETRY_TOKEN,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body)
+        }
+      }, (res) => {
+        res.resume();
+        resolve(res.statusCode >= 200 && res.statusCode < 300);
+      });
+      postReq.on('error', () => resolve(false));
+      postReq.on('timeout', () => { try { postReq.destroy(); } catch {} resolve(false); });
+      postReq.end(body);
+    });
+  }
+
   _handleConnection(ws, req) {
     const resolved = this.resolveTarget(req.url);
     if (!resolved.ok) {
       this._sendJson(ws, { type: 'PROXY_ERROR', code: resolved.code, message: resolved.reason });
       ws.close(1008, resolved.code);
       return;
+    }
+    if (resolved.target === 'login') {
+      this.reportBrowserSessionTelemetry(resolved.host, resolved.port, req).catch(() => {});
     }
 
     this.stats.activeConnections++;

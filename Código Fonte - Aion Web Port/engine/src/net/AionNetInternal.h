@@ -264,6 +264,7 @@ extern uint8_t g_gameServerKey[8];
 extern uint8_t g_gameClientKey[8];
 
 extern std::vector<uint8_t> g_txFrame;
+extern std::vector<uint8_t> g_lastRxPlain;
 extern std::string g_lastEventJson;
 extern std::string g_statusSummary;
 

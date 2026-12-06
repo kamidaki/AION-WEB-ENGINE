@@ -19,9 +19,21 @@ bool HandleGameAuthWorldPacket(uint16_t op, ByteReader& r) {
     std::snprintf(msg, sizeof(msg), "{\"type\":\"SM_VERSION_CHECK\",\"ok\":%s,\"serverId\":%u}", okCode == 0 ? "true" : "false", gsId);
     g_lastEventJson = msg;
     g_statusSummary = okCode == 0 ? "GS_VERSION_OK" : "GS_VERSION_FAIL";
-  } else if (op == 1 && r.Remaining() >= 104) { // SM_STATS_INFO
+  } else if (op == 1 && r.Remaining() >= 104) { // SM_STATS_INFO (412B Classic 5.0 full layout)
     uint32_t objId = r.ReadU32();
-    r.Skip(28); // gameTime + 12*u16 base stats/resists
+    uint32_t gameTime = r.ReadU32();
+    uint16_t power = r.ReadU16();
+    uint16_t health = r.ReadU16();
+    uint16_t accuracy = r.ReadU16();
+    uint16_t agility = r.ReadU16();
+    uint16_t knowledge = r.ReadU16();
+    uint16_t will = r.ReadU16();
+    uint16_t waterRes = r.ReadU16();
+    uint16_t windRes = r.ReadU16();
+    uint16_t earthRes = r.ReadU16();
+    uint16_t fireRes = r.ReadU16();
+    uint16_t lightRes = r.ReadU16();
+    uint16_t darkRes = r.ReadU16();
     uint16_t level = r.ReadU16();
     r.Skip(6); // 3*u16
     uint64_t expNeed = r.ReadU64();
@@ -38,15 +50,90 @@ bool HandleGameAuthWorldPacket(uint16_t op, ByteReader& r) {
     uint32_t sp = r.ReadU32();
     uint32_t maxFp = r.ReadU32();
     uint32_t fp = r.ReadU32();
-    char msg[384];
+
+    uint8_t flyState = 0, moveMask = 0;
+    uint16_t mainHandPAtk = 0, offHandPAtk = 0, pdef = 0, mAtk = 0, mresist = 0;
+    float attackRange = 1.5f, castSpeed = 1.0f;
+    uint16_t attackSpeed = 1500, evasion = 0, parry = 0, block = 0;
+    uint16_t mainHandPCrit = 0, offHandPCrit = 0, mainHandPAcc = 0, offHandPAcc = 0;
+    uint16_t magicAcc = 0, magicCrit = 0, concentration = 0, magicBoost = 0;
+    uint16_t magicSuppression = 0, healingBoost = 0, magicCritResist = 0;
+    uint16_t pCritDamReduce = 0, mCritDamReduce = 0;
+    uint32_t inventoryLimit = 27, inventorySize = 0, classId = 0, combatTalent = 0;
+    bool hasExtended = false;
+    if (r.Remaining() >= 112) {
+      hasExtended = true;
+      flyState = r.ReadU8();
+      moveMask = r.ReadU8();
+      mainHandPAtk = r.ReadU16();
+      offHandPAtk = r.ReadU16();
+      pdef = r.ReadU16();
+      mAtk = r.ReadU16();
+      mresist = r.ReadU16();
+      attackRange = r.ReadF32();
+      attackSpeed = r.ReadU16();
+      evasion = r.ReadU16();
+      parry = r.ReadU16();
+      block = r.ReadU16();
+      mainHandPCrit = r.ReadU16();
+      offHandPCrit = r.ReadU16();
+      mainHandPAcc = r.ReadU16();
+      offHandPAcc = r.ReadU16();
+      r.Skip(2); // offset 136 constant 2
+      magicAcc = r.ReadU16();
+      magicCrit = r.ReadU16();
+      r.Skip(2); // offset 142
+      castSpeed = r.ReadF32();
+      concentration = r.ReadU16();
+      magicBoost = r.ReadU16();
+      magicSuppression = r.ReadU16();
+      healingBoost = r.ReadU16();
+      magicCritResist = r.ReadU16();
+      pCritDamReduce = r.ReadU16();
+      mCritDamReduce = r.ReadU16();
+      r.Skip(2); // offset 162
+      inventoryLimit = r.ReadU32();
+      inventorySize = r.ReadU32();
+      r.Skip(8); // 172, 176
+      classId = r.ReadU32();
+      r.Skip(8); // 184, 188
+      r.Skip(16); // repose energy 192..207
+      r.Skip(4); // salvation 208 + 3 pad
+      combatTalent = r.ReadU32(); // offset 212
+    }
+
+    char msg[1536];
     std::snprintf(
       msg, sizeof(msg),
-      "{\"type\":\"SM_STATS_INFO\",\"objectId\":%u,\"level\":%u,\"exp\":%llu,\"maxExp\":%llu,\"recoverableExp\":%llu,\"hp\":%u,\"maxHp\":%u,\"mp\":%u,\"maxMp\":%u,\"dp\":%u,\"maxDp\":%u,\"sp\":%u,\"maxSp\":%u,\"fp\":%u,\"maxFp\":%u}",
-      objId, level,
+      "{\"type\":\"SM_STATS_INFO\",\"objectId\":%u,\"gameTime\":%u,\"level\":%u,"
+      "\"exp\":%llu,\"maxExp\":%llu,\"recoverableExp\":%llu,"
+      "\"hp\":%u,\"maxHp\":%u,\"mp\":%u,\"maxMp\":%u,\"dp\":%u,\"maxDp\":%u,"
+      "\"sp\":%u,\"maxSp\":%u,\"fp\":%u,\"maxFp\":%u,"
+      "\"power\":%u,\"health\":%u,\"accuracy\":%u,\"agility\":%u,\"knowledge\":%u,\"will\":%u,"
+      "\"waterResist\":%u,\"windResist\":%u,\"earthResist\":%u,\"fireResist\":%u,\"lightResist\":%u,\"darkResist\":%u,"
+      "\"hasExtended\":%s,\"flyState\":%u,\"moveMask\":%u,"
+      "\"mainHandPAtk\":%u,\"offHandPAtk\":%u,\"physicalDefence\":%u,\"magicAttack\":%u,\"magicResist\":%u,"
+      "\"attackRange\":%.3f,\"attackSpeed\":%u,\"evasion\":%u,\"parry\":%u,\"block\":%u,"
+      "\"mainHandPCrit\":%u,\"offHandPCrit\":%u,\"mainHandPAcc\":%u,\"offHandPAcc\":%u,"
+      "\"magicAccuracy\":%u,\"magicCrit\":%u,\"castSpeed\":%.3f,\"concentration\":%u,"
+      "\"magicBoost\":%u,\"magicSuppression\":%u,\"healingBoost\":%u,"
+      "\"spellResist\":%u,\"strikeResist\":%u,\"mCritDamReduce\":%u,"
+      "\"inventoryLimit\":%u,\"inventorySize\":%u,\"classId\":%u,\"combatTalent\":%u}",
+      objId, gameTime, level,
       static_cast<unsigned long long>(expShown),
       static_cast<unsigned long long>(expNeed),
       static_cast<unsigned long long>(expRec),
-      hp, maxHp, mp, maxMp, dp, maxDp, sp, maxSp, fp, maxFp
+      hp, maxHp, mp, maxMp, dp, maxDp, sp, maxSp, fp, maxFp,
+      power, health, accuracy, agility, knowledge, will,
+      waterRes, windRes, earthRes, fireRes, lightRes, darkRes,
+      hasExtended ? "true" : "false", flyState, moveMask,
+      mainHandPAtk, offHandPAtk, pdef, mAtk, mresist,
+      attackRange, attackSpeed, evasion, parry, block,
+      mainHandPCrit, offHandPCrit, mainHandPAcc, offHandPAcc,
+      magicAcc, magicCrit, castSpeed, concentration,
+      magicBoost, magicSuppression, healingBoost,
+      magicCritResist, pCritDamReduce, mCritDamReduce,
+      inventoryLimit, inventorySize, classId, combatTalent
     );
     g_lastEventJson = msg;
   } else if (op == 198) { // SM_L2AUTH_LOGIN_CHECK (0xC6)
@@ -670,12 +757,21 @@ void NetGameReset() {
   g_selectedWorldId = 0;
   std::memset(g_gameServerKey, 0, sizeof(g_gameServerKey));
   std::memset(g_gameClientKey, 0, sizeof(g_gameClientKey));
+  g_lastRxPlain.clear();
   g_worldEntities.clear();
   g_worldSnapshots.clear();
   g_worldSnapshotSeq = 0;
   g_worldSpawnSeq = 0;
   g_worldIdGen.Reset();
   g_worldEntitiesLazyJson = "[]";
+}
+
+const uint8_t* NetGetLastRxPlainPtr() {
+  return g_lastRxPlain.empty() ? nullptr : g_lastRxPlain.data();
+}
+
+uint32_t NetGetLastRxPlainSize() {
+  return static_cast<uint32_t>(g_lastRxPlain.size());
 }
 
 bool NetGameDecryptServerPacket(const uint8_t* bodyData, size_t bodyLen) {
@@ -702,6 +798,7 @@ bool NetGameDecryptServerPacket(const uint8_t* bodyData, size_t bodyLen) {
     }
   }
 
+  g_lastRxPlain = plain;
   ByteReader r{plain.data(), plain.size(), 0};
   const uint16_t wireOp = r.ReadU16();
   r.Skip(3); // static code (0x65) + flipped op

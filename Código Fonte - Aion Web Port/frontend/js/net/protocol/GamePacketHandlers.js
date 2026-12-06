@@ -1,6 +1,14 @@
 // frontend/js/net/protocol/GamePacketHandlers.js
 // GameServer WS lifecycle and authoritative SM_* packet dispatch.
 
+import {
+  VDLL_OPCODES,
+  decodeAionLookShopList,
+  decodeBrLobbyHud,
+  decodeBrTemplateSync,
+  decodeDaevaPassSync
+} from '../VersionDllProtocolBridge.js';
+
 export const gamePacketHandlerMethods = {
   connectGame({ host = null, port = null } = {}) {
     this._clearTimers();
@@ -10,6 +18,8 @@ export const gamePacketHandlerMethods = {
       try { prev.close(1000, 'Switching to GameServer'); } catch {}
     }
     this.wasm.resetGameNet();
+    this.compat?.resetServerSession?.();
+    this._brClientInfoSent = false;
     this.characters = [];
     this._pendingCharacters = [];
     this.selectedChar = null;
@@ -64,6 +74,10 @@ export const gamePacketHandlerMethods = {
     if (ev.type === 'SM_KEY') {
       this._sendFrame(this.wasm.gameBuildVersionCheck());
     } else if (ev.type === 'SM_VERSION_CHECK') {
+      if (ev.serverId && this.compat?.sessionState) {
+        this.compat.sessionState.onVersionCheckServerId(ev.serverId);
+        this.onVersionDllState?.(this.compat.sessionState.getSnapshot());
+      }
       if (ev.ok) {
         this._sendFrame(this.wasm.gameBuildL2AuthCheck());
       } else {
@@ -634,6 +648,54 @@ export const gamePacketHandlerMethods = {
       if (cur) cur.state = ev.state;
       else this.siegeLocations.set(ev.locationId, { locationId: ev.locationId, state: ev.state });
       this.onSiegeUpdate({ locations: this.siegeLocations, event: ev });
+    } else if (ev.type === 'SM_PACKET') {
+      const op = Number(ev.opcode);
+      const plain = res.plain || this.wasm?.getLastRxPlainBytes?.() || null;
+      const ss = this.compat?.sessionState;
+      if (op === VDLL_OPCODES.SM_AIONLOOK_SHOP_LIST_DEC && plain && ss) {
+        const dec = decodeAionLookShopList(plain);
+        if (dec.ok) {
+          const summary = ss.applyAionLookPacket(dec);
+          this.onAionLookShop?.({ ...dec, items: ss.aionLookItems, summary });
+          this.onVersionDllState?.(ss.getSnapshot());
+          if (!this._brClientInfoSent && typeof this.sendBrClientInfo === 'function') {
+            this._brClientInfoSent = true;
+            const isBra = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+            this.sendBrClientInfo(isBra);
+          }
+        }
+      } else if (op === VDLL_OPCODES.SM_BR_TEMPLATE_SYNC_DEC && plain && ss) {
+        const dec = decodeBrTemplateSync(plain);
+        if (dec.ok) {
+          const summary = ss.applyTemplateSyncPacket(dec);
+          this.onTemplateSync?.({ ...dec, summary });
+          this.onVersionDllState?.(ss.getSnapshot());
+        }
+      } else if (op === VDLL_OPCODES.SM_BR_LOBBY_HUD_DEC && plain && ss) {
+        const dec = decodeBrLobbyHud(plain);
+        if (dec.ok) {
+          const hud = ss.applyBrLobbyHudPacket(dec);
+          this.onBrLobbyHud?.(hud);
+        }
+      } else if (op === VDLL_OPCODES.SM_DAEVAPASS_SYNC_DEC && plain && ss) {
+        const dec = decodeDaevaPassSync(plain);
+        if (dec.ok) {
+          const dp = ss.applyDaevaPassPacket(dec);
+          this.onDaevaPassSync?.({ ...dec, state: dp });
+        }
+      } else if (op === VDLL_OPCODES.SM_SIEL_HAMMER_RESULT_DEC && ss) {
+        const status = plain && plain.byteLength >= 6 ? plain[5] : 0;
+        ss.runInSielHammerSuccessScope(() => {
+          this.onSielHammerResult?.({ ok: status === 0, status, suppressLocalStopNotice: status === 0 });
+        });
+      } else if (op === VDLL_OPCODES.SM_RESET_SKILL_COOLTIME_DEC && plain && plain.byteLength >= 8) {
+        const view = new DataView(plain.buffer, plain.byteOffset, plain.byteLength);
+        const skillId = view.getUint16(5, true);
+        const resetFlag = plain[7];
+        if (skillId > 0) {
+          this.onSkillCooldown?.({ type: 'SM_RESET_SKILL_COOLTIME', skillId, resetFlag });
+        }
+      }
     }
   }
 

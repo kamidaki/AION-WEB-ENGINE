@@ -37,3 +37,15 @@
   - **Etapa 11 (Pesquisa):** Navegação verificada em `https://aionm.web.sdo.com/Web/web1/#/pc` e no guia oficial de interface do Aion Classic Mobile (`mp.weixin.qq.com`), capturando e analisando HUD de exploração/combate, personalização de botões em 2 arcos curvos, tela de gráficos/estilo de HP bar, seleção de classe, trading post, stigma e perfil em [12 — PESQUISA_VISUAL_AION_MOBILE_ASIATICO.md](./12%20—%20PESQUISA_VISUAL_AION_MOBILE_ASIATICO.md).
   - **Etapa 3:** Criada a pasta central `Documentos-Ferramentas-Utilidades/RoadMap/` com todos os 9 documentos obrigatórios + 3 relatórios completos de auditoria, referenciados cruzadamente.
 - **Próxima fase:** Execução imediata da **Fase 1** (`Version.dll` Clean-Room Web + base XML/`font/` do `Data.pak`), seguida das Fases 2, 3, 4, 5 e 6 conforme [03 — ROADMAP_DE_DESENVOLVIMENTO.md](./03%20—%20ROADMAP_DE_DESENVOLVIMENTO.md).
+
+---
+
+## Fase 1 — Paridade Clean-Room `Version.dll`, WASM `SM_STATS_INFO` 412B e Fontes `Data.pak` (`IMPLEMENTADO`)
+
+- **Data:** 2026-12-06
+- **Decisões & ações:**
+  - **Engine WASM (`aion_cryengine.wasm`, 2.440.065 bytes, 377 exports):** expandido parser `SM_STATS_INFO` em `AionNetGameAuthWorld.cpp` de 104B para os **412 bytes completos** do Classic 5.0 (emitindo `combatTalent` no offset 212 e todos os 28 atributos reais de ataque, defesa, críticos, precisão, velocidade, resistências elementais e limites de inventário) e adicionados os 3 exports genéricos `_aion_net_get_last_rx_plain_ptr`, `_aion_net_get_last_rx_plain_size` e `_aion_net_game_build_raw_wire` para frames customizados encriptados com a cifra rolante real.
+  - **Camada Clean-Room `Version.dll` (`VersionDllProtocolBridge.js` + `WebCompatibilityAdapter.js` + `GamePacketHandlers.js` + `GameCommandBuilders.js` + `WasmNetBridge.js`):** implementados `GSID` antecipado em `SM_VERSION_CHECK`, ocultação da classe Bard (`class_14`) no `GSID === 3` (`CharCreateWizardController.js`), codecs `0x1E2` (Aion Look + dedup 300 ms + countdown 12h), `0x1E3` (Template/L10N Sync + rollback ao trocar de servidor), `0x1E4` (BR Lobby HUD), `0x1E5` (Daeva Pass Standard-Only), `0x1A2` (Siel Hammer scope), `0x48` (Charge CD), supressão de 6 opcodes globais + 48 opcodes BR (preservando `0x018F`), `CM_USE_CHARGE_SKILL` (`0x492`), cálculo unitário de Global Trade (`ceil(min/count)`, `unitPrice * count`), `-probability2` / `-lang:BRA -> -cc:2`.
+  - **Backend & Fontes (`AionWsTcpProxy.js` + `CryUiAssetCatalog.js`):** adicionado proxy WS `target=br` (`2132`), ponte opcional `POST /hwid/report` (`2107`, opt-in via `AION_ENABLE_HWID_TELEMETRY=1`) e carregamento de pesos regular/bold da fonte nativa do `Data.pak` (`font/*.ttf|otf`).
+- **Validação:** `web_compatibility_adapter.test.js` + `architecture_modularity.test.js` + `corrective_audit_suite.test.js` + `npm test` (`248/248` PASS) e `ConfigManager.runAutomatedAudit('.')` (`0` achados).
+- **Estado:** `IMPLEMENTADO` (aguardando validação visual integrada ao vivo junto à Fase 2).

@@ -8,7 +8,7 @@ Versão em inglês: [English version](./VERSION_DLL.en.md)
 
 - **Arquivo Auditado (Externo / Somente Leitura em Cliente de Desenvolvimento):** `Version.dll` (proxy DLL Win64 x86_64)
 - **SHA-256 Verificado via REA:** `1325a5fafcccd1e470b6b18c0cf18dfd70b310464b121ea403192ce757834da2`
-- **Status na Arquitetura Browser-Native:** **PARCIALMENTE ADAPTADO PARA WEB** via camada limpa multi-versão em [`WebCompatibilityAdapter.js`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/js/net/WebCompatibilityAdapter.js) (zero DLL nativa necessária no navegador ou repositório). **Pendência registrada:** auditoria integral função-a-função do código-fonte C++ completo da `Version.dll` do emulador (hooks, patches, pacotes, condições e matriz completa de equivalência) prevista na Etapa 4 do RoadMap.
+- **Status na Arquitetura Browser-Native:** **PORTADO INTEGRALMENTE PARA WEB (CLEAN-ROOM)** via [`WebCompatibilityAdapter.js`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/js/net/WebCompatibilityAdapter.js) + [`VersionDllProtocolBridge.js`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/js/net/VersionDllProtocolBridge.js) + exports WASM `aion_net_get_last_rx_plain_*` / `aion_net_game_build_raw_wire` (zero DLL nativa carregada no navegador). Auditoria completa dos 27 arquivos-fonte C++/ASM e matriz de equivalência em [`11 — AUDITORIA_VERSION_DLL.md`](../../RoadMap/11%20—%20AUDITORIA_VERSION_DLL.md).
 
 ---
 

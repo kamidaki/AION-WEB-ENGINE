@@ -277,14 +277,28 @@ export const cryUiAssetCatalogMethods = {
   async ensureAtreiaFontLoaded() {
     if (this.fontLoaded || typeof document === 'undefined' || typeof FontFace === 'undefined') return false;
     try {
-      const ttfEntries = this.wasm.listEntries('.ttf');
-      const target = ttfEntries.find((e) => /aionatreia\.ttf$/i.test(e)) || ttfEntries[0];
-      if (!target) return false;
-      const bytes = await this.wasm.readEntryBytesAsync(target);
+      const ttfEntries = this.wasm.listEntries('.ttf') || [];
+      const otfEntries = this.wasm.listEntries('.otf') || [];
+      const allFonts = [...ttfEntries, ...otfEntries];
+      const primary = allFonts.find((e) => /aionatreia\.ttf$/i.test(e))
+        || allFonts.find((e) => /(?:^|\/)font\/.+\.(?:ttf|otf)$/i.test(e))
+        || allFonts[0];
+      if (!primary) return false;
+      const bytes = await this.wasm.readEntryBytesAsync(primary);
       if (!bytes || bytes.byteLength < 1024) return false;
-      const fontFace = new FontFace(this.fontFamilyName, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      await fontFace.load();
-      document.fonts.add(fontFace);
+      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      const regularFace = new FontFace(this.fontFamilyName, buf.slice(0), { weight: '400', style: 'normal' });
+      await regularFace.load();
+      document.fonts.add(regularFace);
+      // Register bold weight alias from PAK font (or bold companion TTF if present) for crisp headers
+      const boldEntry = allFonts.find((e) => /(?:bold|bd)\.(?:ttf|otf)$/i.test(e));
+      const boldBytes = boldEntry ? await this.wasm.readEntryBytesAsync(boldEntry) : null;
+      const boldBuf = (boldBytes && boldBytes.byteLength >= 1024)
+        ? boldBytes.buffer.slice(boldBytes.byteOffset, boldBytes.byteOffset + boldBytes.byteLength)
+        : buf;
+      const boldFace = new FontFace(this.fontFamilyName, boldBuf, { weight: '700', style: 'normal' });
+      await boldFace.load().catch(() => {});
+      if (boldFace.status === 'loaded') document.fonts.add(boldFace);
       this.fontLoaded = true;
       return true;
     } catch {

@@ -31,6 +31,7 @@ bool g_inGame = false;
 uint8_t g_gameServerKey[8] = {0};
 uint8_t g_gameClientKey[8] = {0};
 std::vector<uint8_t> g_txFrame;
+std::vector<uint8_t> g_lastRxPlain;
 std::string g_lastEventJson = "{}";
 std::string g_statusSummary = "OFFLINE";
 CIDGenerator g_worldIdGen;
