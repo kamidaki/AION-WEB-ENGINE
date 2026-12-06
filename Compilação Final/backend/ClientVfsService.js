@@ -66,7 +66,10 @@ export class ClientVfsService {
     }
     const resolvedRoot = path.resolve(clientRoot);
     const cfg = this.readClientConfiguration(resolvedRoot);
-    const activeLang = String(langOverride || cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
+    let activeLang = String(langOverride || cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
+    if (activeLang === 'MOB' && !fs.existsSync(path.join(resolvedRoot, 'L10N', 'MOB'))) {
+      activeLang = String(cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
+    }
     const now = Date.now();
     if (!forceRefresh && this.pakCache.clientRoot === resolvedRoot && this.pakCache.lang === activeLang && (now - this.pakCache.timestamp) < this.cacheTtlMs) {
       return { clientRoot: resolvedRoot, activeLanguage: this.pakCache.lang, items: this.pakCache.items };
@@ -232,7 +235,10 @@ export class ClientVfsService {
     if (!clientRoot || !fs.existsSync(clientRoot)) return null;
     const resolvedRoot = path.resolve(clientRoot);
     const cfg = this.readClientConfiguration(resolvedRoot);
-    const activeLang = String(langOverride || cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
+    let activeLang = String(langOverride || cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
+    if (activeLang === 'MOB' && !fs.existsSync(path.join(resolvedRoot, 'L10N', 'MOB'))) {
+      activeLang = String(cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
+    }
     return resolveSafeVideoFile(resolvedRoot, activeLang, rawRelPath);
   }
 }

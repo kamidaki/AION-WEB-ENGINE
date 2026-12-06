@@ -241,6 +241,7 @@ export const inWorldHotkeyMethods = {
         }
       }
     }
+    this._mobileHud?.syncQuickbar?.();
   },
 
   _tickCombatHud() {
@@ -265,6 +266,14 @@ export const inWorldHotkeyMethods = {
         activeQuests: this.protocol?.activeQuests,
         flyState
       });
+      if (this._mobileHud && this.scene?.charPos) {
+        this._mobileHud.syncMinimap(
+          this._mapRadar.currentZoneName || this._currentZoneInfo?.zoneName || '',
+          this.scene.charPos[0],
+          -this.scene.charPos[2],
+          this._mapRadar.radarCanvas || null
+        );
+      }
     }
 
     if (this._activeChainProcs?.length > 0 && this._chainProcExpiresAt > 0 && now >= this._chainProcExpiresAt) {

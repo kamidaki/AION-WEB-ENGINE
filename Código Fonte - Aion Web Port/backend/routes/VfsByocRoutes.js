@@ -91,6 +91,15 @@ export async function handleVfsByocRoutes(req, res, ctx) {
   if (req.method === 'GET' && pathname === '/api/vfs/config') {
     const clientRoot = getClientRootPath();
     const cfg = clientVfsService.readClientConfiguration(clientRoot);
+    const reqPlatform = String(parsedUrl.searchParams.get('platform') || req.headers['x-aion-platform'] || '').trim().toLowerCase();
+    const reqLang = String(parsedUrl.searchParams.get('lang') || '').trim().toUpperCase();
+    const hasMobL10n = Array.isArray(cfg.l10nLanguages) && cfg.l10nLanguages.some((l) => String(l).toUpperCase() === 'MOB');
+    const isMobilePlatform = reqPlatform === 'mobile-web' || reqPlatform === 'android-webview';
+    const resolvedActiveLang = (reqLang === 'MOB' || (isMobilePlatform && !reqLang)) && hasMobL10n
+      ? 'MOB'
+      : (reqLang && Array.isArray(cfg.l10nLanguages) && cfg.l10nLanguages.some((l) => String(l).toUpperCase() === reqLang)
+          ? reqLang
+          : cfg.activeLanguage);
     const detected = clientRoot ? ClientProfileDetector.detect(clientRoot) : null;
     const engineProfile = detected?.engineProfile || ClientProfileDetector.resolveProfileAdapter('aion-classic-5.0');
     const defaultHost = String(configManager.get('AION_SERVER_IP', '127.0.0.1') || '127.0.0.1').trim();
@@ -107,6 +116,9 @@ export async function handleVfsByocRoutes(req, res, ctx) {
     sendJson(res, 200, {
       ok: true,
       ...cfg,
+      activeLanguage: resolvedActiveLang,
+      desktopBaseLanguage: cfg.activeLanguage,
+      mobileL10nAvailable: hasMobL10n,
       hostAuthoritativeVfs: configManager.isHostVfsAuthoritative(),
       urlOnlyPlay: true,
       network,

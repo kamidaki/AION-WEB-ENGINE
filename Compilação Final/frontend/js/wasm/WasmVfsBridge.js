@@ -69,7 +69,12 @@ export const wasmVfsMethods = {
 
   async loadClientConfig() {
     try {
-      const res = await fetch('/api/vfs/config');
+      const platform = (typeof window !== 'undefined' && window.aionApp?.platformInfo) || null;
+      const qs = new URLSearchParams();
+      if (platform?.runtime) qs.set('platform', platform.runtime);
+      if (platform?.preferMobileL10n) qs.set('lang', 'MOB');
+      const query = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`/api/vfs/config${query}`);
       if (!res.ok) return null;
       const cfg = await res.json();
       if (cfg && cfg.ok) {

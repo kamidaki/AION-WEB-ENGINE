@@ -88,5 +88,19 @@
 - **Validação ao vivo & automatizada:**
   - `44/44` testes passando em `options_gate_platform.test.js`, `botw_interaction_audit_suite.test.js`, `fullscreen_audio_mobile_viewport_audit.test.js`, `webport_requirements.test.js` e `architecture_modularity.test.js`.
   - Captura ao vivo `step_43_shot_1_fase4_options_graphics_clean.png`: canto superior esquerdo 100% limpo (`#corner-controls-bar` e `#afk-idle-overlay` invisíveis), `html[data-platform-runtime="desktop-web"]`, `Options -> Graphics` nativo com `Windowed / Fullscreen`, `cb_charhide=460` + `cb_fxlevel=0.65` aplicados ao vivo alterando `Perfil: HIGH -> CUSTOM (1.00x)` rodando a **`126–135 FPS`** em WebGPU com `0` erros de console.
-- **Estado:** `APROVADO`
-- **Próxima fase:** Execução imediata da **Fase 5** (Pipeline reproduzível `L10N/MOB` sem tocar `L10N/BRA`, HUD Mobile Touch-First inspirada na referência asiática e container APK Android WebView).
+- **Estado:** `APROVADO` (commit `fbd7d21`).
+
+---
+
+## Fase 5 — Pipeline `L10N/MOB` Dedicado, HUD Mobile Asiática Touch-First e Container APK Android WebView (`APROVADO` / `MOB-03` `IMPLEMENTADO`)
+
+- **Data:** 2026-12-06
+- **Decisões & ações:**
+  - **Pipeline Reproduzível `L10N/MOB` (`MOB-01`):** criado `Documentos-Ferramentas-Utilidades/ferramentas/mobile-l10n/build_l10n_mob.mjs` gerando `L10N/MOB/Data/Data.pak`, `L10N/MOB/Data/ui_mobile.pak` (`priority = 70`), `L10N/MOB/Textures/Textures.pak` e `mob_manifest.json` a partir do L10N base sem jamais alterar `L10N/BRA` ou `L10N/ENG` (comprovação SHA-256 antes e depois); wired seleção automática em `ClientVfsService.js`, `VfsByocRoutes.js` (`/api/vfs/config?platform=mobile-web&lang=MOB` → `activeLanguage: "MOB"`) e `WasmVfsBridge.js`.
+  - **HUD Mobile Touch-First Asiática (`MOB-02`):** criado `frontend/js/ui/mobile/MobileHudLayoutController.js` + estilos estritamente escopados sob `body.aion-mobile-hud-active` em `mobile-controls.css` (retrato circular + nível + HP/MP + Quest Tracker retrátil no topo esquerdo; barra retrátil `<` com 6 ícones SVG minimalistas brancos + minimapa circular com coordenadas no topo direito; joystick analógico + chat compacto 2 linhas + anel de EXP no canto inferior esquerdo; botão Attack + 2 arcos curvos com 8 slots reais de skills + Swap/Jump/Wings/Target/Interact no canto inferior direito). Corrigido conflito da regra global `canvas` de `cursors.css` via overrides `#aion-mobile-hud-root canvas.*` e guarda `srcCanvas !== this._els.miniCanvas`.
+  - **Container APK Android WebView (`MOB-03`):** criado projeto Kotlin/Gradle completo em `Código Fonte - Aion Web Port/android-webview/` (`settings.gradle.kts`, `build.gradle.kts`, `app/build.gradle.kts`, `AndroidManifest.xml`, `MainActivity.kt`, `README.md`) com modo imersivo landscape, aceleração de hardware OpenGL ES 3.0/WebGL2/WebGPU, bridge `window.AionAndroidWebView` e encaminhamento de ciclo de vida (`onPause`/`onResume`/`onBackPressed`).
+- **Validação ao vivo & automatizada:**
+  - `8/8` testes passando em `mobile_l10n_and_hud.test.js` + `architecture_modularity.test.js` (incluindo prova SHA-256 de imutabilidade de `L10N/BRA` e isolamento de prioridades `70/60` vs `5`).
+  - Capturas ao vivo `step_61_shot_1_fase5_mobile_inventory_drawer.png` e `step_98_shot_1_fase5_mobile_hud_final.png` em `844x390` (`?platform=mobile-web`, `activeLanguage: "MOB"`): cena 3D de Sanctum amplamente livre, zero quickbar/faixa desktop residual, minimapa circular real de Sanctum, 6 ícones minimalistas, 2 arcos de skills, joystick, chat 2 linhas, `0` erros de console; confirmação explícita em `1280x720` (`desktop-web`) de zero regressão no Desktop.
+- **Estado:** `MOB-01` e `MOB-02` **`APROVADO`**; `MOB-03` **`IMPLEMENTADO`** (aguarda compilação física do APK em ambiente com Android SDK/dispositivo físico para `APROVADO`).
+- **Próxima fase:** Execução imediata da **Fase 6** (`build and publish.bat` completo, `npm test` + `cargo test` 100% PASS, consolidação final do RoadMap, commit e push final).

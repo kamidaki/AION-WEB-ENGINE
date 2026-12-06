@@ -1,6 +1,8 @@
 // frontend/js/ui/hud/InWorldHudController.js
 // In-world CryEngine HUD mounting (player/target frames, XP/DP/Flight gauges, quickbars, radar & chat).
 
+import { MobileHudLayoutController } from '../mobile/MobileHudLayoutController.js';
+
 export const inWorldHudMethods = {
   async _preloadGameplayDialogsAsync() {
     const specs = [
@@ -544,6 +546,19 @@ export const inWorldHudMethods = {
 
     // Pre-decode all gameplay dialogs asynchronously so M, G, K, L, I, P, J, N, O, U, V, Options open synchronously!
     this._preloadGameplayDialogsAsync().catch(() => { });
+
+    // Etapa 10/11: Mount Asian touch-first Mobile HUD ONLY on mobile-web / android-webview runtimes
+    this._mobileHud?.destroy?.();
+    this._mobileHud = null;
+    if (typeof window !== 'undefined' && window.aionApp?.platformInfo?.isMobile) {
+      this._mobileHud = new MobileHudLayoutController(this);
+      this._mobileHud.mount(hud);
+      if (this._mapRadar && this._mobileHud._els?.miniCanvas) {
+        this._mobileHud._els.miniCanvas.width = 168;
+        this._mobileHud._els.miniCanvas.height = 168;
+        this._mapRadar.radarCanvas = this._mobileHud._els.miniCanvas;
+      }
+    }
 
     if (spawnEv) this.updateWorldCoords(spawnEv.x || 0, spawnEv.y || 0, spawnEv.z || 0);
     const latestStats = this.protocol?.playerStats || this._lastStats || stats;

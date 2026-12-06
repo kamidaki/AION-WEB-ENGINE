@@ -360,6 +360,7 @@ export const inWorldCombatHudMethods = {
       this.setGaugeValue(flyGaugeEl, Math.max(0, Math.min(1, Number(stats.fp ?? stats.maxFp) / Number(stats.maxFp))), null);
     }
     this.refreshFlyGaugeHud?.();
+    this._mobileHud?.syncStats?.(stats);
   },
 
   updateTargetFrame(target = null, ev = null) {
@@ -438,6 +439,7 @@ export const inWorldCombatHudMethods = {
       targetDistEl.style.color = '#d9e7ef';
       targetDistEl.style.fontSize = '10px';
     }
+    this._mobileHud?.syncTarget?.(mergedTgt, ev);
   },
 
   updateWorldCoords(x, y, z) {
@@ -480,8 +482,10 @@ export const inWorldCombatHudMethods = {
       : ((ev.kind === 'say' || ev.senderName) ? ' cry-ui-chat-say' : '');
     row.className = `cry-ui-chat-row${rowKind}`;
     const prefix = ev.senderName ? `[${ev.senderName}]: ` : '';
-    row.textContent = `${prefix}${cleanBody}`;
+    const lineText = `${prefix}${cleanBody}`;
+    row.textContent = lineText;
     log.appendChild(row);
+    this._mobileHud?.appendChat?.(lineText);
     while (log.children.length > 60) {
       log.removeChild(log.firstChild);
     }
