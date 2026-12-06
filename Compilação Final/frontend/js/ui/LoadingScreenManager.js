@@ -222,10 +222,13 @@ export class LoadingScreenManager {
       this.statusEl.textContent = statusText;
     }
     if (this.progressBarEl) {
+      this.progressBarEl.style.display = 'block';
+      if (this.progressBarEl.parentElement) this.progressBarEl.parentElement.style.display = 'block';
       this.progressBarEl.style.width = '18%';
     }
     this._showRandomTip();
     if (wasmClient) {
+      this._ensureProgressBarTexture(wasmClient).catch(() => {});
       this.applyClientLoadingArtwork(wasmClient, levelName).catch(() => {});
     }
   }

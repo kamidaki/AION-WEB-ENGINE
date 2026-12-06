@@ -49,3 +49,15 @@
   - **Backend & Fontes (`AionWsTcpProxy.js` + `CryUiAssetCatalog.js`):** adicionado proxy WS `target=br` (`2132`), ponte opcional `POST /hwid/report` (`2107`, opt-in via `AION_ENABLE_HWID_TELEMETRY=1`) e carregamento de pesos regular/bold da fonte nativa do `Data.pak` (`font/*.ttf|otf`).
 - **Validação:** `web_compatibility_adapter.test.js` + `architecture_modularity.test.js` + `corrective_audit_suite.test.js` + `npm test` (`248/248` PASS) e `ConfigManager.runAutomatedAudit('.')` (`0` achados).
 - **Estado:** `IMPLEMENTADO` (aguardando validação visual integrada ao vivo junto à Fase 2).
+
+---
+
+## Fase 2 — Paridade UI/HUD, Fly Gauge Real, `HudConditionManager.js` e Diálogos Nativos (`EM TESTES` / HUD `APROVADO`)
+
+- **Data:** 2026-12-06
+- **Decisões & ações:**
+  - Criado **`HudConditionManager.js`** (5 estados: `VISIBLE_ENABLED`, `VISIBLE_DISABLED`, `HIDDEN`, `CONDITIONALLY_AVAILABLE`, `TEMPORARILY_UNAVAILABLE`) e **`ProfileTabsRenderer.js`** (28 atributos reais do `SM_STATS_INFO` 412B, `Combat Talent`, abas `Stigma`/`Rank / Competition`/`Title`/`Motion`, modal `Detailed Attributes` e popover `Equipment Sets`).
+  - Substituído o anel verde estático no radar (`MapRadarWidget.js`) pelo **Fly Gauge real** em arco radial + botão interativo `fly_btn` + badge `MM:SS`; Start Bar filtrada para **5 ícones** (`GameForge`) / 3 (`BR`) sem `default_quna`; EXP Bar fina no rodapé; chat `<Enter>` com foco/blur limpo acima do retrato; HP/MP/DP compacto (`1,625/1,625`, `0/4,000`).
+  - `Inventory [ I ]` com `10,000,000` Kinah, `1,000` Quna, `charge_btn` removido e chevron `»/«` acoplando `Daeva Pass: Premium Cube` (24 slots); `Quests [ J ]` sem `ID 10153 | Step 0` nem botão duplicado; `Skills [ K ]` sem recorte inferior; `World Map [ M ]` com `Bind Points` (`return_world_grid`), 4 categorias `Show on Map` e `Nearby` real; `Game Menu [ O ]` filtrando o container `service` com reflow sem buracos; clique/duplo-clique de NPC reforçado via `_remoteSnapshotState`.
+- **Validação ao vivo & correções imediatas:** capturas `step_313`, `step_315`, `step_320`, `step_322` confirmaram HUD, Fly Gauge, 5 ícones, Chat `<Enter>`, `Combat Talent: 4,143` e os 28 atributos reais; 4 ajustes pontuais identificados visualmente (`expand` no titlebar, `equipment_change` z-index, `return_world_grid` / `show_ext_0..3` e `service` no Game Menu) foram corrigidos imediatamente e validados por `hud_condition_and_ui_parity.test.js` + `architecture_modularity.test.js` (`26/26` PASS, 0 achados de auditoria).
+- **Próxima fase:** Execução imediata da **Fase 3** (Colisão de câmera, contador `Frust`, SkyDome, 15 estados de animação e combate real ao vivo em Poeta + `DUMMY` de Inggison).

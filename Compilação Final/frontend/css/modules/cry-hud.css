@@ -71,11 +71,11 @@
 
 .cry-ui-qb-slot .cry-pak-slot-icon {
   position: absolute;
-  inset: 2px;
+  inset: 1px;
   background-repeat: no-repeat;
   background-position: center;
   background-size: 100% 100%;
-  border-radius: 2px;
+  border-radius: 1px;
   z-index: 1;
   pointer-events: none;
 }
@@ -224,7 +224,8 @@
 }
 
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover > *:not(.cry-ui-chat-host),
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within > *:not(.cry-ui-chat-host) {
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within > *:not(.cry-ui-chat-host),
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"].chat-typing > *:not(.cry-ui-chat-host) {
   opacity: 0.94;
 }
 
@@ -283,8 +284,103 @@
 }
 
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-input,
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-input {
-  opacity: 0.95;
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-input,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"].chat-typing .cry-ui-chat-input {
+  opacity: 0.96;
+}
+
+/* Authentic Bottom Full-Width EXP Bar (Aion0006.jpg parity) */
+.cry-ui-exp-bar-root {
+  position: fixed !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
+  width: 100% !important;
+  height: 6px !important;
+  background: linear-gradient(180deg, rgba(10, 15, 22, 0.92) 0%, rgba(4, 7, 12, 0.96) 100%);
+  border-top: 1px solid rgba(154, 134, 88, 0.55);
+  z-index: 3140;
+  pointer-events: none;
+}
+
+.cry-ui-exp-bar-root::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(10% - 1px),
+    rgba(0, 0, 0, 0.55) calc(10% - 1px),
+    rgba(0, 0, 0, 0.55) 10%
+  );
+  pointer-events: none;
+}
+
+/* Real Interactive Fly Gauge Wings Button */
+.cry-ui-fly-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, rgba(28, 44, 66, 0.92), rgba(10, 18, 30, 0.96));
+  border: 1.5px solid rgba(146, 174, 206, 0.55);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+}
+
+.cry-ui-fly-btn[data-fly-state="VISIBLE_DISABLED"],
+.cry-ui-fly-btn[data-fly-state="TEMPORARILY_UNAVAILABLE"] {
+  opacity: 0.62;
+  filter: grayscale(0.55);
+}
+
+.cry-ui-fly-btn.enabled {
+  border-color: rgba(114, 218, 255, 0.88);
+  box-shadow: 0 0 10px rgba(76, 204, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.cry-ui-fly-btn.flying {
+  border-color: #ffe285;
+  box-shadow: 0 0 14px rgba(102, 232, 255, 0.85), inset 0 0 8px rgba(114, 218, 255, 0.45);
+}
+
+.cry-ui-fly-btn.critical {
+  border-color: #ff5959;
+  box-shadow: 0 0 12px rgba(255, 72, 72, 0.75);
+}
+
+.cry-ui-fly-wing-svg {
+  width: 20px;
+  height: 20px;
+  fill: #a8c4df;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
+}
+
+.cry-ui-fly-btn.enabled .cry-ui-fly-wing-svg {
+  fill: #8ae8ff;
+}
+
+.cry-ui-fly-btn.flying .cry-ui-fly-wing-svg {
+  fill: #fff2b0;
+}
+
+.cry-ui-fly-time-badge {
+  position: absolute;
+  bottom: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  border-radius: 2px;
+  background: rgba(6, 12, 20, 0.88);
+  border: 1px solid rgba(118, 186, 224, 0.5);
+  color: #bceeff;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
 }
 
 /* Official Classic 5.0 floating borderless Quest Tracker (Aion0006/0013/0035 parity) */

@@ -96,6 +96,7 @@ export const dialogWindowHostMethods = {
       draggable: opts.draggable !== false,
       zIndex,
       skipNames: opts.skipNames || null,
+      allowVisibleNames: opts.allowVisibleNames || null,
       extraClass: opts.extraClass || '',
       tabs: opts.tabs || null,
       activeTab: opts.activeTab || '',

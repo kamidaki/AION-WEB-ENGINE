@@ -48,6 +48,19 @@ export const inWorldHotkeyMethods = {
         return;
       }
 
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        const chatPerm = this.hudConditions?.evaluateChatInput({ protocol: this.protocol, scene: this.scene });
+        if (!chatPerm || chatPerm.state === 'VISIBLE_ENABLED') {
+          const inp = this._hudWidgets?.chatInput || (typeof document !== 'undefined' ? document.getElementById('cry-ui-chat-input') : null);
+          if (inp) {
+            e.preventDefault();
+            this._hudWidgets?.chatWrap?.classList?.add?.('chat-typing');
+            inp.focus();
+            return;
+          }
+        }
+      }
+
       const slotIdx = codeToSlot.get(e.code);
       if (slotIdx !== undefined) {
         const barIdx = e.ctrlKey ? 2 : (e.altKey ? 1 : 0);
@@ -237,13 +250,20 @@ export const inWorldHotkeyMethods = {
     if (this._mapRadar && (this._mapRadar.radarCanvas || this._mapRadar.isFullMapOpen || this._mapRadar.isTransparentMapOpen)) {
       const worldId = Number(this._lastScreenArgs?.spawnEv?.worldId || this.protocol?.selectedChar?.mapId || this._mapRadar.currentWorldId || 0);
       const ents = this.scene?._lastRemoteEntities || this.wasm?.getWorldEntities?.()?.entities || [];
+      const flyState = this.refreshFlyGaugeHud?.() || this.hudConditions?.evaluateFlyGauge({
+        protocol: this.protocol,
+        scene: this.scene,
+        wasm: this.wasm,
+        worldId
+      }) || null;
       this._mapRadar.renderRadarFrame({
         worldId,
         playerPos: this.scene?.charPos || [0, 0, 0],
         playerYawDeg: this.scene?.charYawDeg ?? this.scene?.azimuth ?? 0,
         entities: ents,
         nearbyQuests: this.protocol?.nearbyQuests,
-        activeQuests: this.protocol?.activeQuests
+        activeQuests: this.protocol?.activeQuests,
+        flyState
       });
     }
 

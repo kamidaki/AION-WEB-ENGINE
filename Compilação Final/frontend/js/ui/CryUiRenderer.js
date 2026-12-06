@@ -23,6 +23,7 @@ import { charCreateCustomizerMethods } from './screens/CharCreateCustomizer.js';
 import { inWorldHudMethods } from './hud/InWorldHudController.js';
 import { inWorldHotkeyMethods } from './hud/InWorldHotkeyController.js';
 import { inWorldCombatHudMethods } from './hud/InWorldCombatHud.js';
+import { HudConditionManager } from './hud/HudConditionManager.js';
 import { dialogWindowHostMethods } from './dialogs/DialogWindowHost.js';
 import { characterDialogMethods } from './dialogs/CharacterDialogs.js';
 import { npcTradeDialogMethods } from './dialogs/NpcTradeDialogs.js';
@@ -68,7 +69,8 @@ export class CryUiRenderer {
     this._maxTextureCanvases = 192;
     this._maxSpriteDataUrls = 768;
     this._maxIconDataUrls = 256;
-    this._zIndexCounter = 3300;
+    this._zIndexCounter = 3420;
+    this.hudConditions = new HudConditionManager();
     this.fontLoaded = false;
     this.fontFamilyName = 'AIONAtreia';
     this._currentScreenMode = 'login';

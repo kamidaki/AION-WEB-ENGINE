@@ -172,12 +172,37 @@ export const inWorldHudMethods = {
       }
     }
 
-    // 2. Exp Bar Dialog (bottom full-width XML gauge)
-    const expRes = mountTree(expTree, { skipNames: new Set(['reward_prototype']) });
+    // 2. Exp Bar Dialog (bottom full-width XML gauge — Aion0006.jpg parity)
+    const expRes = mountTree(expTree, {
+      skipNames: new Set(['reward_prototype']),
+      forceHAlign: 'left',
+      forceVAlign: 'bottom',
+      leftOffset: 0,
+      bottomOffset: 0
+    });
+    if (expRes.wrap) {
+      expRes.wrap.classList.add('cry-ui-exp-bar-root');
+      expRes.wrap.style.left = '0px';
+      expRes.wrap.style.right = '0px';
+      expRes.wrap.style.bottom = '0px';
+      expRes.wrap.style.top = 'auto';
+      expRes.wrap.style.width = '100%';
+      expRes.wrap.style.height = '6px';
+    }
     const tempExpGaugeEl = expRes.widgets.get('temp_exp_gauge') || null;
-    if (tempExpGaugeEl) this.setGaugeValue(tempExpGaugeEl, 0, null);
+    if (tempExpGaugeEl) {
+      tempExpGaugeEl.style.left = '0px';
+      tempExpGaugeEl.style.width = '100%';
+      tempExpGaugeEl.style.height = '6px';
+      this.setGaugeValue(tempExpGaugeEl, 0, null);
+    }
     const expGaugeEl = expRes.widgets.get('exp_gauge') || null;
-    if (expGaugeEl) this.setGaugeValue(expGaugeEl, 0, null);
+    if (expGaugeEl) {
+      expGaugeEl.style.left = '0px';
+      expGaugeEl.style.width = '100%';
+      expGaugeEl.style.height = '6px';
+      this.setGaugeValue(expGaugeEl, 0, null);
+    }
 
     // 3. Authentic PAK Combat HUD (quickbar_dialog + alt/ctrl rows + skill_delay + buff_status + quest_indicator)
     this._mountAuthenticCombatHud(hud, {
@@ -228,6 +253,39 @@ export const inWorldHudMethods = {
     }
     const flyGauge2El = radarRes.widgets.get('fly_gauge02') || null;
     if (flyGauge2El) this.setGaugeValue(flyGauge2El, 0, null);
+
+    // Interactive Fly Button & Real Flight Time Badge (UI-02 + HudConditionManager)
+    const flyBtnEl = radarRes.widgets.get('fly_btn') || null;
+    let flyTimeBadgeEl = null;
+    if (flyBtnEl) {
+      flyBtnEl.classList.add('cry-ui-fly-btn');
+      flyBtnEl.style.pointerEvents = 'auto';
+      flyBtnEl.style.cursor = 'pointer';
+      flyBtnEl.style.zIndex = '6';
+      flyBtnEl.innerHTML = '<svg class="cry-ui-fly-wing-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18c-1.5-2.6-4.4-4.2-8.5-4.7 2.2-1.8 4.4-2.5 6.8-2.2-2.6-1.8-4.7-4.1-6.3-7.1 3.7 1.3 6.3 3.4 8 6.4 1.7-3 4.3-5.1 8-6.4-1.6 3-3.7 5.3-6.3 7.1 2.4-.3 4.6.4 6.8 2.2-4.1.5-7 2.1-8.5 4.7z"/></svg>';
+      flyTimeBadgeEl = document.createElement('span');
+      flyTimeBadgeEl.className = 'cry-ui-fly-time-badge';
+      flyBtnEl.appendChild(flyTimeBadgeEl);
+      flyBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const evalFly = this.hudConditions?.evaluateFlyGauge({
+          protocol: this.protocol,
+          scene: this.scene,
+          wasm: this.wasm,
+          worldId: this._currentZoneInfo?.worldId || worldId
+        });
+        if (evalFly && evalFly.state === 'VISIBLE_ENABLED') {
+          this.scene?.toggleFlightMode?.();
+          this.refreshFlyGaugeHud?.();
+        } else {
+          const isPtNow = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+          const msg = evalFly?.reason === 'REQUIRES_DAEVA_LV10'
+            ? (isPtNow ? 'Voo disponível após Ascensão Daeva (Nível 10).' : 'Flight requires Daeva Ascension (Level 10).')
+            : (isPtNow ? 'Não é possível voar nesta área.' : 'You cannot fly in this area.');
+          this.appendChatMessage?.({ message: msg });
+        }
+      });
+    }
     const subzoneEl = radarRes.widgets.get('subzone_text') || null;
     if (subzoneEl) {
       subzoneEl.style.overflow = 'hidden';
@@ -266,13 +324,21 @@ export const inWorldHudMethods = {
       timeTextEl.style.zIndex = '4';
     }
 
-    // 5. Start Dialog (Authentic bottom-right XML Game Menu & Quick Shortcuts — ZERO generic dock!)
-    mountTree(startTree, {
-      skipNames: new Set(['etc_full_mail', 'etc_shugo_mail', 'etc_express_mail', 'etc_indun_reg', 'etc_indun_wait', 'etc_gatha', 'etc_dailyquest']),
+    // 5. Start Dialog (Authentic bottom-right XML Game Menu & Quick Shortcuts governed by HudConditionManager + Version.dll)
+    const startRes = mountTree(startTree, {
+      skipNames: new Set(['default_quna', 'etc_full_mail', 'etc_shugo_mail', 'etc_express_mail', 'etc_indun_reg', 'etc_indun_wait', 'etc_gatha', 'etc_dailyquest']),
       onButtonClick: (item) => {
         const nm = item.name || '';
         if (nm === 'default_game_menu' || nm === 'start_button') {
           this.toggleSystemMenuWindow();
+        } else if (nm === 'default_highcraft') {
+          this.toggleBrokerWindow?.();
+        } else if (nm === 'default_exchange') {
+          this.toggleBrokerWindow();
+        } else if (nm === 'default_devapass') {
+          this.toggleQuestWindow();
+        } else if (nm === 'default_aionlook') {
+          this.toggleProfileWindow();
         } else if (nm === 'user_01') {
           this.toggleInventoryWindow();
         } else if (nm === 'user_02') {
@@ -285,13 +351,12 @@ export const inWorldHudMethods = {
           this.toggleLfgWindow();
         } else if (nm === 'etc_missionAchv') {
           this.toggleQuestWindow();
-        } else if (nm === 'default_exchange') {
-          this.toggleBrokerWindow();
-        } else if (nm === 'default_aionlook') {
-          this.toggleProfileWindow();
         }
       }
     });
+    this._startBarWidgets = startRes.widgets;
+    this._startBarScale = startRes.dialogRect?.scale || Math.min(vw / 1920, vh / 1080);
+    this.refreshStartBarConditions?.();
 
     // 6. Target Dialog (mounted hidden initially; activates ONLY container1)
     const targetRes = mountTree(targetTree, {
@@ -308,7 +373,7 @@ export const inWorldHudMethods = {
       skipNames: new Set(['ch_tab_2', 'ch_tab_3', 'ch_tab_4', 'ch_tab_5', 'ch_tab_6', 'ch_tabpage_2', 'ch_tabpage_3', 'ch_tabpage_4', 'ch_tabpage_5', 'ch_tabpage_6', 'chat_scroll_0', 'chat_scroll_1']),
       forceHAlign: 'left',
       forceVAlign: 'bottom',
-      bottomOffset: 128,
+      bottomOffset: 158,
       leftOffset: 8,
       onButtonClick: (item) => {
         const m = /^ch_tab_(\d+)$/.exec(item.name || '');
@@ -366,15 +431,29 @@ export const inWorldHudMethods = {
       chatHost.appendChild(logHost);
       chatLog = logHost;
 
+      let chatInputRef = null;
       const chatInput = document.createElement('input');
       chatInput.id = 'cry-ui-chat-input';
       chatInput.type = 'text';
       chatInput.className = 'cry-ui-chat-input';
       chatInput.placeholder = this.tr('STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_0') || 'Chat';
       chatInput.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+      chatInput.addEventListener('focus', () => {
+        chatRes.wrap?.classList?.add?.('chat-typing');
+      });
+      chatInput.addEventListener('blur', () => {
+        chatRes.wrap?.classList?.remove?.('chat-typing');
+      });
       chatInput.addEventListener('keydown', (e) => {
         e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          chatInput.blur();
+          this.scene?.canvas?.focus?.();
+          return;
+        }
         if (e.key === 'Enter') {
+          e.preventDefault();
           const msg = chatInput.value.trim();
           if (msg) {
             if (/^\/(invite|convidar)\s+(.+)$/i.test(msg)) {
@@ -406,11 +485,15 @@ export const inWorldHudMethods = {
             }
             chatInput.value = '';
           }
+          chatInput.blur();
           this.scene?.canvas?.focus?.();
         }
       });
       chatHost.appendChild(chatInput);
+      chatInputRef = chatInput;
       chatRes.wrap.appendChild(chatHost);
+      this._chatInputEl = chatInputRef;
+      this._chatWrapEl = chatRes.wrap;
     }
 
     this.rootEl.innerHTML = '';
@@ -432,12 +515,16 @@ export const inWorldHudMethods = {
       subzoneEl,
       timeTextEl,
       flyGaugeEl: radarRes.widgets.get('fly_gauge01') || null,
+      flyBtnEl,
+      flyTimeBadgeEl,
       targetWrap: targetRes.wrap,
       targetNameEl: targetRes.widgets.get('name') || null,
       targetLvlEl: targetRes.widgets.get('level') || null,
       targetHpGaugeEl: targetRes.widgets.get('hp_gauge') || null,
       targetDistEl: targetRes.widgets.get('target_dist') || null,
-      chatLog
+      chatLog,
+      chatWrap: this._chatWrapEl || null,
+      chatInput: this._chatInputEl || null
     };
 
     // Pre-decode all gameplay dialogs asynchronously so M, G, K, L, I, P, J, N, O, U, V, Options open synchronously!
@@ -446,7 +533,30 @@ export const inWorldHudMethods = {
     if (spawnEv) this.updateWorldCoords(spawnEv.x || 0, spawnEv.y || 0, spawnEv.z || 0);
     const latestStats = this.protocol?.playerStats || this._lastStats || stats;
     if (latestStats) this.updatePlayerStats(latestStats);
+    this.refreshFlyGaugeHud?.();
     this._refreshQuickbarSlots();
+  },
+
+  refreshStartBarConditions() {
+    return this.hudConditions?.applyStartBarLayout?.(this._startBarWidgets, this._startBarScale, {
+      protocol: this.protocol,
+      scene: this.scene,
+      wasm: this.wasm
+    }) || null;
+  },
+
+  refreshFlyGaugeHud(precomputed = null) {
+    if (!this._hudWidgets || !this.hudConditions) return null;
+    const evalFly = precomputed || this.hudConditions.evaluateFlyGauge({
+      protocol: this.protocol,
+      scene: this.scene,
+      wasm: this.wasm,
+      worldId: this._currentZoneInfo?.worldId || this.protocol?.selectedChar?.mapId || 0
+    });
+    if (this._hudWidgets.flyGaugeEl) this.setGaugeValue(this._hudWidgets.flyGaugeEl, evalFly.ratio, null);
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    this.hudConditions.applyFlyButtonVisual(this._hudWidgets, evalFly, isPt);
+    return evalFly;
   },
 
   _initQuickbarsState() {
@@ -568,9 +678,50 @@ export const inWorldHudMethods = {
       return null;
     };
 
-    const mainRes = mountQuickbarRow(quickbarTree, 0, '', 10);
-    const altRes = mountQuickbarRow(qbAltTree, 1, 'A+', 52);
-    const ctrlRes = mountQuickbarRow(qbCtrlTree, 2, 'C+', 92);
+    const mainRes = mountQuickbarRow(quickbarTree, 0, '', 12);
+    const altRes = mountQuickbarRow(qbAltTree, 1, 'A+', 54);
+    const ctrlRes = mountQuickbarRow(qbCtrlTree, 2, 'C+', 94);
+    if (mainRes?.widgets) {
+      this._quickbarPage = this._quickbarPage || 1;
+      this._quickbarLocked = Boolean(this._quickbarLocked);
+      const pageEl = mainRes.widgets.get('page');
+      const upBtn = mainRes.widgets.get('page_up');
+      const dnBtn = mainRes.widgets.get('page_down');
+      const lockBtn = mainRes.widgets.get('lock');
+      const syncPageLabel = () => {
+        if (!pageEl) return;
+        const inner = pageEl.querySelector?.('.cry-ui-widget-text') || pageEl;
+        inner.textContent = String(this._quickbarPage);
+        inner.style.color = '#f5e6ba';
+        inner.style.fontWeight = '700';
+        inner.style.justifyContent = 'center';
+      };
+      syncPageLabel();
+      if (upBtn) {
+        upBtn.style.pointerEvents = 'auto';
+        upBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this._quickbarPage = this._quickbarPage >= 4 ? 1 : this._quickbarPage + 1;
+          syncPageLabel();
+        });
+      }
+      if (dnBtn) {
+        dnBtn.style.pointerEvents = 'auto';
+        dnBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this._quickbarPage = this._quickbarPage <= 1 ? 4 : this._quickbarPage - 1;
+          syncPageLabel();
+        });
+      }
+      if (lockBtn) {
+        lockBtn.style.pointerEvents = 'auto';
+        lockBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this._quickbarLocked = !this._quickbarLocked;
+          lockBtn.classList.toggle('locked', this._quickbarLocked);
+        });
+      }
+    }
     if (mainRes?.widgets?.get('shortcut1')) {
       const m1 = mainRes.widgets.get('shortcut1');
       const mLeft = parseFloat(m1.style?.left);

@@ -320,13 +320,15 @@ export const inWorldCombatHudMethods = {
       if (txt) txt.textContent = String(stats.level);
       else lvlEl.textContent = String(stats.level);
     }
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const numLoc = isPt ? 'pt-BR' : 'en-US';
     const maxHp = Math.max(1, Number(stats.maxHp || 1));
     const curHp = Math.max(0, Number(stats.hp ?? maxHp));
-    if (hpGaugeEl) this.setGaugeValue(hpGaugeEl, curHp / maxHp, `${curHp} / ${maxHp}`);
+    if (hpGaugeEl) this.setGaugeValue(hpGaugeEl, curHp / maxHp, `${curHp.toLocaleString(numLoc)}/${maxHp.toLocaleString(numLoc)}`);
 
     const maxMp = Math.max(1, Number(stats.maxMp || 1));
     const curMp = Math.max(0, Number(stats.mp ?? maxMp));
-    if (mpGaugeEl) this.setGaugeValue(mpGaugeEl, curMp / maxMp, `${curMp} / ${maxMp}`);
+    if (mpGaugeEl) this.setGaugeValue(mpGaugeEl, curMp / maxMp, `${curMp.toLocaleString(numLoc)}/${maxMp.toLocaleString(numLoc)}`);
 
     const maxDp = Math.max(1, Number(stats.maxDp || 4000));
     const curDp = Math.max(0, Number(stats.dp ?? 0));
@@ -334,15 +336,16 @@ export const inWorldCombatHudMethods = {
     if (dpGauge2El) this.setGaugeValue(dpGauge2El, Math.max(0, Math.min(1, (curDp - 2000) / 2000)), null);
     if (dpGauge3El) this.setGaugeValue(dpGauge3El, Math.max(0, Math.min(1, (curDp - 4000) / 2000)), null);
     if (dpTextEl) {
+      const dpLabel = `${curDp.toLocaleString(numLoc)}/${maxDp.toLocaleString(numLoc)}`;
       const dpTxt = dpTextEl.querySelector?.('.cry-ui-widget-text');
       if (dpTxt) {
-        dpTxt.textContent = `${curDp} / ${maxDp}`;
+        dpTxt.textContent = dpLabel;
         dpTxt.style.justifyContent = 'center';
         dpTxt.style.color = '#ffe9a6';
         dpTxt.style.fontWeight = '700';
         dpTxt.style.textShadow = '0 1px 2px #000, 0 0 4px #000';
       } else {
-        dpTextEl.textContent = `${curDp} / ${maxDp}`;
+        dpTextEl.textContent = dpLabel;
         dpTextEl.style.color = '#ffe9a6';
         dpTextEl.style.fontSize = '10px';
         dpTextEl.style.fontWeight = '700';
@@ -356,6 +359,7 @@ export const inWorldCombatHudMethods = {
     if (flyGaugeEl && Number(stats.maxFp) > 0) {
       this.setGaugeValue(flyGaugeEl, Math.max(0, Math.min(1, Number(stats.fp ?? stats.maxFp) / Number(stats.maxFp))), null);
     }
+    this.refreshFlyGaugeHud?.();
   },
 
   updateTargetFrame(target = null, ev = null) {

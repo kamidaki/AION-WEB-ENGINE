@@ -16,6 +16,7 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
     scale,
     fontStack,
     skipNames,
+    allowVisibleNames,
     tabGroups,
     registerWidget,
     activateTab,
@@ -30,7 +31,8 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
     const name = ch.attrs?.name || '';
     if (skipNames && name && skipNames.has(name)) continue;
     const flags = String(ch.attrs?.flag || '').toLowerCase();
-    if (flags.includes('not_visible') || name === 'prototype') continue;
+    const forceVisible = Boolean(allowVisibleNames && name && allowVisibleNames.has(name));
+    if ((flags.includes('not_visible') && !forceVisible) || name === 'prototype') continue;
 
     const kind = String(ch.attrs?.type || 'static').toLowerCase();
     // Skip raw CryEngine scrollbar chrome widgets (CSS overflow-y handles scrolling cleanly)

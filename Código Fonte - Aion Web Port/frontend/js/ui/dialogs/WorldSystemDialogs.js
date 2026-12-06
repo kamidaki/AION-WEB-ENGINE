@@ -98,31 +98,60 @@ export const worldSystemDialogMethods = {
       }
     }
 
-    // Fix BRA "Exemplo" tab mistranslation for Instance tab & populate Bind Points list (Aion0038 parity)
+    // Fix BRA "Exemplo" tab mistranslation, cleanly organize collapsible Show-on-Map categories & populate Bind Points
     if (rec.isPakXml && typeof rec.el.querySelectorAll === 'function') {
       for (const tb of rec.el.querySelectorAll('.cry-pak-tabbtn')) {
         if (/^Exemplo$/i.test((tb.textContent || '').trim())) tb.textContent = 'Instância';
       }
-      const seenY = [];
-      for (const cb of rec.el.querySelectorAll('.cry-pak-checkbox')) {
-        const left = parseFloat(cb.style.left) || 0;
-        const top = parseFloat(cb.style.top) || 0;
-        if (left >= 360) continue;
-        const collides = seenY.some((sy) => Math.abs(sy - top) < 16);
-        if (collides) {
-          cb.style.display = 'none';
-        } else {
-          seenY.push(top);
+      const groupFallbacks = isPt
+        ? ['Raça / Facção', 'Geral', 'Missões', 'NPCs Funcionais']
+        : ['Owner / Faction', 'General', 'Quests', 'Function NPCs'];
+      const optScroll = rec.widgets.get('option_scroll');
+      if (optScroll) {
+        const scale = rec.dialogRect?.scale || 1;
+        const rowH = Math.max(20, Math.round(24 * scale));
+        for (let gi = 0; gi < 4; gi++) {
+          const extEl = rec.widgets.get(`show_ext_${gi}`);
+          const grpCb = rec.widgets.get(`cb_show_group_${gi}`);
+          if (extEl) {
+            extEl.style.top = `${gi * rowH}px`;
+            extEl.style.height = `${rowH}px`;
+            for (const ch of (extEl.children || [])) {
+              const nm = ch.dataset?.xmlWidget || '';
+              if (/^cb_show_\d+$/.test(nm)) ch.style.display = 'none';
+            }
+          }
+          if (grpCb) {
+            grpCb.style.display = '';
+            grpCb._setChecked?.(true);
+            const lbl = grpCb.querySelector?.('.cry-pak-checkbox-label');
+            if (lbl && !lbl.textContent?.trim()) lbl.textContent = groupFallbacks[gi];
+            else if (!lbl && !grpCb.textContent?.trim()) grpCb.textContent = groupFallbacks[gi];
+          }
         }
       }
     }
-    const bindHost = rec.widgets.get('teleport_list') || rec.widgets.get('bind_list') || null;
+    const bindHost = rec.widgets.get('return_world_grid') || rec.widgets.get('teleport_list') || rec.widgets.get('bind_list') || null;
     if (bindHost) {
       bindHost.innerHTML = '';
-      const bp = document.createElement('div');
-      bp.className = 'cry-pak-list-row';
-      bp.textContent = `${zoneName || 'Pandaemonium'}  ·  Obelisco`;
-      bindHost.appendChild(bp);
+      const defaultCity = Number(this.protocol?.selectedChar?.race || 0) === 1 ? 'Pandaemonium' : 'Sanctum';
+      const points = [
+        `${zoneName || defaultCity}  ·  ${isPt ? 'Obelisco' : 'Obelisk'}`,
+        `${defaultCity}  ·  ${isPt ? 'Capital' : 'Capital City'}`
+      ];
+      const seen = new Set();
+      for (const ptLabel of points) {
+        if (seen.has(ptLabel)) continue;
+        seen.add(ptLabel);
+        const bp = document.createElement('div');
+        bp.className = 'cry-pak-list-row';
+        bp.textContent = ptLabel;
+        bindHost.appendChild(bp);
+      }
+    }
+    const retCdEl = rec.widgets.get('txt_return_cooltime');
+    if (retCdEl) {
+      this._setStaticWidgetText(rec.widgets, 'txt_return_cooltime', isPt ? 'Retorno pronto' : 'Return Ready');
     }
 
     radar.toggleFullMap(true, {
@@ -219,10 +248,12 @@ export const worldSystemDialogMethods = {
           else if (nm === 'cha_rank') runAndClose(() => this.toggleSiegeWindow());
           else if (nm === 'cha_inven') runAndClose(() => this.toggleInventoryWindow());
           else if (nm === 'cha_skill') runAndClose(() => this.toggleSkillbookWindow('active'));
-          else if (nm === 'cha_motion') runAndClose(() => this.toggleSkillbookWindow('social'));
+          else if (nm === 'cha_motion') runAndClose(() => this.toggleProfileWindow(4));
           else if (nm === 'menu_mission') runAndClose(() => this.toggleQuestWindow());
           else if (nm === 'menu_map') runAndClose(() => this.toggleWorldMapWindow());
-          else if (nm === 'menu_personal_shop' || nm === 'menu_exchange') runAndClose(() => this.toggleBrokerWindow());
+          else if (nm === 'menu_personal_shop' || nm === 'menu_exchange' || nm === 'menu_highcraft') runAndClose(() => this.toggleBrokerWindow());
+          else if (nm === 'menu_devapass') runAndClose(() => this.toggleQuestWindow());
+          else if (nm === 'menu_aionlook') runAndClose(() => this.toggleProfileWindow(0));
           else if (nm === 'menu_party' || nm === 'menu_indun') runAndClose(() => this.toggleLfgWindow());
           else if (nm === 'menu_friend') runAndClose(() => this.toggleFriendsWindow());
           else if (nm === 'menu_region') runAndClose(() => this.toggleLegionWindow());
@@ -318,6 +349,34 @@ export const worldSystemDialogMethods = {
           inner.textContent = tileLabelMap[wName];
           inner.style.fontSize = '10.5px';
           inner.style.lineHeight = '1.15';
+        }
+      }
+      // Enforce Version.dll Global + BR Game Menu filtering & zero-gap left-to-right reflow per category
+      if (this.hudConditions) {
+        const scale = rec.dialogRect?.scale || 1;
+        const tilePitch = Math.round(118 * scale);
+        const tileStartX = Math.round(6 * scale);
+        for (const catName of ['character', 'contents', 'community', 'service', 'quick_menu']) {
+          const catEl = rec.widgets.get(catName);
+          if (!catEl) continue;
+          let colIdx = 0;
+          for (const child of (catEl.children || [])) {
+            const wNm = child.dataset?.xmlWidget || '';
+            if (!wNm || child.dataset?.xmlKind !== 'button') continue;
+            const state = this.hudConditions.evaluateSystemMenuItem(wNm, {
+              protocol: this.protocol,
+              scene: this.scene
+            });
+            if (state === 'HIDDEN') {
+              child.style.display = 'none';
+            } else {
+              child.style.display = '';
+              child.style.left = `${tileStartX + colIdx * tilePitch}px`;
+              child.disabled = state === 'TEMPORARILY_UNAVAILABLE';
+              child.style.opacity = state === 'TEMPORARILY_UNAVAILABLE' ? '0.45' : '';
+              colIdx++;
+            }
+          }
         }
       }
     }

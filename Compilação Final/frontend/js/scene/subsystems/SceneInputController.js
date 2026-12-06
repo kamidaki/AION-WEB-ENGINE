@@ -404,6 +404,18 @@ export const sceneInputMethods = {
       const hit = this.pickWorldAtScreen(e.clientX, e.clientY);
       if (hit?.entity && typeof this.onWorldEntityInteract === 'function') {
         this.onWorldEntityInteract(hit);
+        return;
+      }
+      // Fallback: if player already has an NPC targeted and double-clicks nearby, open its 0x81 dialog reliably
+      const curTargetId = Number(this.selectedTargetObjectId || this.selectedEntity?.objectId || 0);
+      if (curTargetId > 0 && curTargetId !== Number(this.localPlayerObjectId || 0) && typeof this.onWorldEntityInteract === 'function') {
+        const snap = this._remoteSnapshotState?.get?.(curTargetId) || null;
+        this.onWorldEntityInteract({
+          hit: true,
+          category: 'npc',
+          entityId: curTargetId,
+          entity: this.selectedEntity || { objectId: curTargetId, isNpc: true, hpPercent: snap?.hpPct }
+        });
       }
     });
 

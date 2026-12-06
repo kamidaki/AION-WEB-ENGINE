@@ -143,14 +143,31 @@ export const sceneCameraMethods = {
       const wx = snap ? snap.wx : (Number(ent.x) || 0);
       const wy = snap ? snap.wy : (Number(ent.z) || this.charPos?.[1] || 0);
       const wz = snap ? snap.wz : -(Number(ent.y) || 0);
-      allEntities.push({
+        allEntities.push({
         ...ent,
         id: oid,
         objectId: oid,
         category: ent.isNpc ? (ent.isHostile ? 'hostile_npc' : 'npc') : 'player',
         position: [wx, wy, wz],
-        radius: Math.max(1.25, Number(ent.boundRadius) || 1.35)
+        radius: Math.max(1.45, Number(ent.boundRadius) || 1.55)
       });
+    }
+    if (this._remoteSnapshotState && typeof this._remoteSnapshotState.entries === 'function') {
+      for (const [oidNum, snap] of this._remoteSnapshotState.entries()) {
+        const oid = Number(oidNum || 0);
+        if (!oid || (this.localPlayerObjectId && oid === Number(this.localPlayerObjectId)) || seenPickIds.has(oid)) continue;
+        seenPickIds.add(oid);
+        allEntities.push({
+          id: oid,
+          objectId: oid,
+          isNpc: snap.entityType !== 1,
+          name: snap.name || '',
+          hpPercent: snap.hpPct,
+          category: snap.entityType === 1 ? 'player' : 'npc',
+          position: [snap.wx, snap.wy, snap.wz],
+          radius: 1.55
+        });
+      }
     }
     for (const [peerId, peer] of this.remotePlayers.entries()) {
       if (peerId !== this.sessionId && Array.isArray(peer.position)) {

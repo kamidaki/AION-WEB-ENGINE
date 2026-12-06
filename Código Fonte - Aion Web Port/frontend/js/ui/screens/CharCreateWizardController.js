@@ -101,12 +101,11 @@ export const charCreateWizardMethods = {
 
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
+    const bardVisible = this.protocol?.compat?.sessionState?.isBardClassVisible?.() !== false;
     const skipNames = step === 3
       ? new Set(['__saveload_buttons__', 'npc_custom', 'custom_preset', 'custom_body'])
-      : (step === 2 && this.protocol?.compat?.sessionState?.isClassVisible?.('class_14') === false
-        ? new Set(['class_14'])
-        : null);
-    if (step === 2 && state.classId === 20 && this.protocol?.compat?.sessionState?.isClassVisible?.('class_14') === false) {
+      : (step === 2 && !bardVisible ? new Set(['class_14']) : null);
+    if (step === 2 && state.classId === 20 && !bardVisible) {
       state.classId = 1;
     }
 

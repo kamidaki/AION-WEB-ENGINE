@@ -319,7 +319,7 @@ export class MapRadarWidget {
     }
   }
 
-  renderRadarFrame({ worldId = 0, levelName = '', playerPos = [0, 0, 0], playerYawDeg = 0, entities = [], nearbyQuests = null, activeQuests = null } = {}) {
+  renderRadarFrame({ worldId = 0, levelName = '', playerPos = [0, 0, 0], playerYawDeg = 0, entities = [], nearbyQuests = null, activeQuests = null, flyState = null } = {}) {
     const wid = Number(worldId) || this.currentWorldId || 0;
     const lvl = String(levelName || this.currentLevelName || '').toLowerCase();
     const cached = (wid > 0 ? this._getZoneCache(wid) : null) || (lvl ? this._getZoneCache(lvl) : null);
@@ -435,17 +435,57 @@ export class MapRadarWidget {
 
         ctx.restore();
 
-        ctx.strokeStyle = 'rgba(72, 168, 72, 0.85)';
-        ctx.lineWidth = 2.6;
+        // Real CryEngine Fly Gauge radial perimeter ring (replaces legacy static green safe-zone ring)
+        const fRatio = Number.isFinite(Number(flyState?.ratio)) ? Math.max(0, Math.min(1, Number(flyState.ratio))) : 1.0;
+        const canFlyNow = Boolean(flyState?.canFly || flyState?.isFlying || flyState?.isGliding);
+        const isActiveFly = Boolean(flyState?.isFlying || flyState?.isGliding);
+        const isLow = flyState?.severity === 'critical' || fRatio <= 0.20;
+        const isWarn = flyState?.severity === 'warning' || (fRatio > 0.20 && fRatio <= 0.40);
+
+        // Recessed gauge track
+        ctx.strokeStyle = 'rgba(14, 24, 38, 0.86)';
+        ctx.lineWidth = 3.4;
         ctx.beginPath();
-        ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
+        ctx.arc(cx, cy, r - 0.6, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = 'rgba(204, 174, 108, 0.78)';
-        ctx.lineWidth = 1.4;
+        // Active flight energy sweep (top clockwise; dimmed metallic slate when zone restricts flight)
+        if (fRatio > 0.005) {
+          let arcColor = 'rgba(116, 154, 192, 0.44)';
+          if (canFlyNow || fRatio < 0.999) {
+            if (isLow) {
+              const pulse = 0.68 + 0.32 * Math.sin(Date.now() * 0.012);
+              arcColor = `rgba(255, 76, 76, ${pulse.toFixed(2)})`;
+            } else if (isWarn) {
+              arcColor = 'rgba(255, 186, 74, 0.94)';
+            } else {
+              arcColor = isActiveFly ? 'rgba(126, 242, 255, 0.98)' : 'rgba(72, 206, 255, 0.88)';
+            }
+          }
+          ctx.strokeStyle = arcColor;
+          ctx.lineWidth = isActiveFly ? 3.2 : 2.6;
+          ctx.lineCap = 'round';
+          const startAng = -Math.PI * 0.5;
+          const endAng = startAng + Math.PI * 2 * fRatio;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r - 0.6, startAng, endAng);
+          ctx.stroke();
+          ctx.lineCap = 'butt';
+        }
+
+        // Subtle gauge notch markers every 90 deg + authentic golden outer bezel
+        ctx.strokeStyle = 'rgba(222, 194, 128, 0.78)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(cx, cy, r + 1.0, 0, Math.PI * 2);
+        ctx.arc(cx, cy, r + 1.1, 0, Math.PI * 2);
         ctx.stroke();
+        for (let k = 0; k < 4; k++) {
+          const ang = k * Math.PI * 0.5;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * (r - 2.2), cy + Math.sin(ang) * (r - 2.2));
+          ctx.lineTo(cx + Math.cos(ang) * (r + 1.4), cy + Math.sin(ang) * (r + 1.4));
+          ctx.stroke();
+        }
 
         if (!this._hasXmlFrame) {
           ctx.fillStyle = '#f5da88';
@@ -534,13 +574,15 @@ export class MapRadarWidget {
     if (!transparent && this.fullMapInfoEl) {
       const qActiveCnt = activeQuests instanceof Map ? activeQuests.size : 0;
       const qNearCnt = nearbyQuests instanceof Map ? nearbyQuests.size : 0;
+      const npcEntCnt = Array.isArray(entities) ? entities.length : 0;
+      const nearbyTotal = Math.max(qNearCnt, npcEntCnt);
       const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
       const zoneTitle = this.activeContinent
         ? `Atreia (${this.activeContinent.toUpperCase()})`
         : (this.currentZoneName || cached?.zoneInfo?.name || `${isPt ? 'Mapa' : 'Map'} ${wid}`);
       this.fullMapInfoEl.textContent = isPt
-        ? `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Missões Ativas: ${qActiveCnt}  |  Próximas: ${qNearCnt}`
-        : `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Active Quests: ${qActiveCnt}  |  Nearby: ${qNearCnt}`;
+        ? `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Missões Ativas: ${qActiveCnt}  |  Próximos: ${nearbyTotal}`
+        : `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Active Quests: ${qActiveCnt}  |  Nearby: ${nearbyTotal}`;
     }
   }
 

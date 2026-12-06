@@ -155,7 +155,9 @@ export const stageTransitionMethods = {
         onAllianceUpdate: (aln) => this.cryUi?.updateAlliancePanel?.(aln),
         onLegionUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('legion'),
         onFriendUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('friends'),
-        onMailUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('mail'),
+        onMailUpdate: () => { this.cryUi?.refreshOpenGameplayWindows?.('mail'); this.cryUi?.refreshStartBarConditions?.(); },
+        onFlyTime: () => this.cryUi?.refreshFlyGaugeHud?.(),
+        onVersionDllState: () => { this.cryUi?.refreshStartBarConditions?.(); this.cryUi?.refreshFlyGaugeHud?.(); },
         onBrokerUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('broker'),
         onSiegeUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('siege'),
         onPlayerSpawn: (spawnEv) => {
@@ -173,7 +175,7 @@ export const stageTransitionMethods = {
         onGameTime: (gameTimeMin) => {
           if (this.scene) this.scene.serverGameTimeMinutes = gameTimeMin;
         },
-        onQunaBalance: (qunaState) => console.log('[AionProtocol] Quna Balance:', qunaState?.paidQuna || '0')
+        onQunaBalance: () => this.cryUi?.refreshOpenGameplayWindows?.('inventory')
       });
 
       Promise.resolve().then(() => Promise.all([
