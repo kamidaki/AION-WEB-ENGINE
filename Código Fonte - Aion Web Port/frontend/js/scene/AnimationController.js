@@ -11,12 +11,51 @@ export const AnimState = {
   COMBAT_IDLE: 'COMBAT_IDLE',
   ATTACK: 'ATTACK',
   JUMP: 'JUMP',
+  FALL: 'FALL',
+  LAND: 'LAND',
   CAST: 'CAST',
+  SKILL_IMPACT: 'SKILL_IMPACT',
+  HIT_REACTION: 'HIT_REACTION',
   FLY_IDLE: 'FLY_IDLE',
   FLY_RUN: 'FLY_RUN',
   GLIDE: 'GLIDE',
+  TELEPORT: 'TELEPORT',
+  INTERACT: 'INTERACT',
   DIE: 'DIE'
 };
+
+export const ANIM_STATE_PRIORITY = Object.freeze({
+  IDLE: 10,
+  LOBBY_IDLE: 10,
+  CREATE_IDLE: 10,
+  COMBAT_IDLE: 15,
+  WALK: 20,
+  RUN: 25,
+  LAND: 30,
+  JUMP: 35,
+  FALL: 36,
+  FLY_IDLE: 40,
+  FLY_RUN: 42,
+  GLIDE: 44,
+  INTERACT: 48,
+  HIT_REACTION: 52,
+  ATTACK: 60,
+  CAST: 65,
+  SKILL_IMPACT: 70,
+  TELEPORT: 85,
+  DIE: 100
+});
+
+const ONE_SHOT_ANIM_STATES = new Set([
+  AnimState.ATTACK,
+  AnimState.JUMP,
+  AnimState.LAND,
+  AnimState.SKILL_IMPACT,
+  AnimState.HIT_REACTION,
+  AnimState.TELEPORT,
+  AnimState.INTERACT,
+  AnimState.DIE
+]);
 
 export const CLASS_CREATE_ANIM_GROUP = {
   0: 'warrior',
@@ -90,7 +129,15 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
       `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`
     ];
   }
-  if (st === AnimState.RUN || st === AnimState.WALK) {
+  if (st === AnimState.WALK) {
+    return [
+      `${baseDir}/${c}_nwalk_001_loop.caf`,
+      `${baseDir}/${c}_nrun_001_loop.caf`,
+      `${baseDir}/${c}_crun_1hand_001_loop.caf`,
+      ...peacefulIdle
+    ];
+  }
+  if (st === AnimState.RUN) {
     // _nrun_001 is the normal out-of-combat run; _nrun_fast is the sprint variant.
     return [
       `${baseDir}/${c}_nrun_001_loop.caf`,
@@ -114,11 +161,43 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
       `${baseDir}/${c}_cidle_1hand_001_loop.caf`
     ];
   }
+  if (st === AnimState.SKILL_IMPACT) {
+    return [
+      `${baseDir}/${c}_cskill_1hand_001.caf`,
+      `${baseDir}/${c}_cattack_1hand_run_001.caf`,
+      `${baseDir}/${c}_cattack_hth_run_001.caf`,
+      `${baseDir}/${c}_cidle_1hand_001_loop.caf`
+    ];
+  }
+  if (st === AnimState.HIT_REACTION) {
+    return [
+      `${baseDir}/${c}_cdamage_001.caf`,
+      `${baseDir}/${c}_chit_001.caf`,
+      `${baseDir}/${c}_cidle_1hand_001_loop.caf`,
+      ...peacefulIdle
+    ];
+  }
   if (st === AnimState.JUMP) {
     return [
       `${baseDir}/${c}_cjump_air_1hand_run_001.caf`,
       `${baseDir}/${c}_cjump_air_hth_run_001.caf`,
       `${baseDir}/${c}_nidle_001_loop.caf`
+    ];
+  }
+  if (st === AnimState.FALL) {
+    return [
+      `${baseDir}/${c}_cfall_001_loop.caf`,
+      `${baseDir}/${c}_cjump_air_1hand_run_001.caf`,
+      `${baseDir}/${c}_cjump_air_hth_run_001.caf`,
+      ...peacefulIdle
+    ];
+  }
+  if (st === AnimState.LAND) {
+    return [
+      `${baseDir}/${c}_cland_001.caf`,
+      `${baseDir}/${c}_cjump_end_001.caf`,
+      `${baseDir}/${c}_nidle_001_loop.caf`,
+      ...peacefulIdle
     ];
   }
   if (st === AnimState.FLY_IDLE || st === AnimState.GLIDE) {
@@ -137,11 +216,18 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
       ...peacefulIdle
     ];
   }
-  if (st === AnimState.CAST) {
+  if (st === AnimState.CAST || st === AnimState.TELEPORT) {
     return [
       `${baseDir}/${c}_ccast_spell_001_loop.caf`,
       `${baseDir}/${c}_cattack_1hand_run_001.caf`,
       `${baseDir}/${c}_cidle_1hand_001_loop.caf`
+    ];
+  }
+  if (st === AnimState.INTERACT) {
+    return [
+      `${baseDir}/${c}_cgather_001_loop.caf`,
+      `${baseDir}/${c}_ccast_spell_001_loop.caf`,
+      ...peacefulIdle
     ];
   }
   if (st === AnimState.DIE) {
@@ -191,14 +277,27 @@ export class AnimationController {
     this.durationSec = Math.max(0.1, Number(durationSec) || 5.0);
     this.instanceHandle = Number(instanceHandle) || 0;
     this.timeSec = 0;
-    this.loop = (state !== AnimState.ATTACK && state !== AnimState.JUMP);
+    this.loop = !ONE_SHOT_ANIM_STATES.has(state);
+  }
+
+  canInterrupt(nextState, { force = false } = {}) {
+    if (force) return true;
+    const target = String(nextState || AnimState.IDLE).toUpperCase();
+    if (this.state === AnimState.DIE && target !== AnimState.DIE) return false;
+    const curP = ANIM_STATE_PRIORITY[this.state] ?? 10;
+    const nextP = ANIM_STATE_PRIORITY[target] ?? 10;
+    if (ONE_SHOT_ANIM_STATES.has(this.state) && this.timeSec < Math.min(0.28, this.durationSec * 0.45) && nextP < curP) {
+      return false;
+    }
+    return true;
   }
 
   async setState(newState, { force = false, blendSec = 0.18 } = {}) {
     const target = String(newState || AnimState.IDLE).toUpperCase();
     if (!force && target === this.state) return false;
+    if (!this.canInterrupt(target, { force })) return false;
     this.state = target;
-    this.loop = (target !== AnimState.ATTACK && target !== AnimState.JUMP);
+    this.loop = !ONE_SHOT_ANIM_STATES.has(target);
     this.timeSec = 0;
 
     if (!this.wasmClient || typeof this.wasmClient.switchAnimationClipAsync !== 'function') {
@@ -277,7 +376,9 @@ export class AnimationController {
       this.timeSec += dt;
       if (this.timeSec >= dur) {
         this.timeSec = dur;
-        this.setState(AnimState.IDLE).catch(() => {});
+        if (this.state !== AnimState.DIE) {
+          this.setState(AnimState.IDLE, { force: true }).catch(() => {});
+        }
       }
     }
     return this.timeSec;

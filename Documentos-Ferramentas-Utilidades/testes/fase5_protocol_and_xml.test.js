@@ -678,7 +678,7 @@ test('Fase 5: AION 0x80 Binary XML, materials.xml, Login/Game Crypto e E2E WS-TC
             parts.push(Buffer.from([30])); // heading
             parts.push(Buffer.from('Pernati\0', 'utf16le'));
             sock.write(gc.encodeServerPacket(32, Buffer.concat(parts)));
-          } else if (wireOp === 233 || op === 27) {
+          } else if (wireOp === 0x0099 || wireOp === 233 || op === 27) {
             const ct = payload[0];
             const txt = payload.subarray(1).toString('utf16le').split('\0')[0];
             receivedChat.push(txt);

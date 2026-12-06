@@ -115,9 +115,20 @@ export const streamingResourcePoolMethods = {
     return w > 0 && h > 0 ? w * h * 4 : 0;
   },
 
+  _resolveTexCacheKey(desc) {
+    if (!desc) return null;
+    if (typeof desc === 'string') return desc;
+    const raw = desc.name || desc.path || desc.sourcePath || '';
+    if (typeof raw === 'string' && raw.length > 0 && raw !== 'memory.dds') {
+      return raw.replace(/\\/g, '/').toLowerCase();
+    }
+    return desc;
+  },
+
   _uploadTexCached(desc) {
     if (!desc || !this.backend?.createRawTexture) return null;
-    const existing = this._texRefMap.get(desc);
+    const key = this._resolveTexCacheKey(desc);
+    const existing = this._texRefMap.get(key);
     if (existing) {
       existing.refCount++;
       this._recomputeTexVram();
@@ -126,18 +137,19 @@ export const streamingResourcePoolMethods = {
     const gpuTex = this.backend.createRawTexture(desc);
     if (!gpuTex) return null;
     const bytes = this._estimateTexBytes(desc);
-    this._texRefMap.set(desc, { gpuTex, refCount: 1, bytes });
+    this._texRefMap.set(key, { gpuTex, refCount: 1, bytes });
     this._recomputeTexVram();
     return gpuTex;
   },
 
-  _releaseTexDesc(desc) {
-    if (!desc) return;
-    const rec = this._texRefMap.get(desc);
+  _releaseTexDesc(descOrKey) {
+    if (!descOrKey) return;
+    const key = this._resolveTexCacheKey(descOrKey);
+    const rec = this._texRefMap.get(key);
     if (!rec) return;
     rec.refCount = Math.max(0, rec.refCount - 1);
     if (rec.refCount === 0) {
-      this._texRefMap.delete(desc);
+      this._texRefMap.delete(key);
       this.backend?.deleteTexture?.(rec.gpuTex);
     }
     this._recomputeTexVram();
@@ -532,7 +544,7 @@ export const streamingResourcePoolMethods = {
     const textureDescs = [];
     const retainTex = (desc) => {
       const tex = this._uploadTexCached(desc);
-      if (tex && desc) textureDescs.push(desc);
+      if (tex && desc) textureDescs.push(this._resolveTexCacheKey(desc));
       return tex;
     };
     const gpuSubMaterials = (entry.rawSubMaterials || []).map((mb, idx) => {
@@ -572,6 +584,11 @@ export const streamingResourcePoolMethods = {
     entry.gpuSubMaterials = gpuSubMaterials;
     entry.textureDescs = textureDescs;
     entry.vramBytes = ((use48 ? mesh.vertices48.byteLength : mesh.vertices?.byteLength) || 0) + (mesh.indices?.byteLength || 0);
+    // Drop heavy CPU vertex/texture buffers right after GPU upload (keep collision mesh & bounds for CryPhysics)
+    entry.rawSubMaterials = null;
+    mesh.vertices = null;
+    mesh.vertices48 = null;
+    mesh.indices = null;
     entry.refCount = this._geomRefCounts.get(geomPath) || 0;
     entry.lastUsedAt = ++this._lruTick;
     entry.status = 'ready';

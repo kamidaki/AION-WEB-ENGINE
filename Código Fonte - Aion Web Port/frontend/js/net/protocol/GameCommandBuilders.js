@@ -101,7 +101,7 @@ export const gameCommandBuilderMethods = {
 
   sendChat(utf8Message, chatType = 0) {
     if (this.phase !== 'IN_WORLD' || !utf8Message) return false;
-    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x00E9)) return false;
+    if (this.compat?.sessionState?.shouldSuppressClientWireOpcode(0x0099)) return false;
     return this._sendFrame(this.wasm.gameBuildChat(chatType, String(utf8Message)));
   },
 

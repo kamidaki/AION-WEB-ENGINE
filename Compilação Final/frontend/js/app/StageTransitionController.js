@@ -48,6 +48,10 @@ export const stageTransitionMethods = {
             const label = isDodge ? 'Desvio' : isParry ? 'Aparo' : isBlock ? 'Bloqueio' : isResist ? 'Resistiu' : String(r.damage || 0);
             const kind = (isDodge || isParry || isBlock || isResist) ? 'status' : (isCrit ? 'crit' : 'hit');
             this.scene?.spawnCombatText?.({ text: label, objectId: ev.targetId, kind });
+            if (this.scene) this.scene._combatStanceUntilMs = performance.now() + 6000;
+            if (this.protocolClient?.selectedChar?.objectId && Number(ev.targetId) === Number(this.protocolClient.selectedChar.objectId) && Number(r.damage) > 0) {
+              this.scene?.animationController?.playUpperBodyAction?.('HIT_REACTION', 0.08);
+            }
             if (Number(r.damage) > 0) {
               this.cryUi?.appendChatMessage?.({
                 message: isCrit
@@ -109,6 +113,8 @@ export const stageTransitionMethods = {
             });
           }
           if (!this.protocolClient?.selectedChar?.objectId || ev.effectorId === this.protocolClient.selectedChar.objectId) {
+            if (this.scene) this.scene._combatStanceUntilMs = performance.now() + 6000;
+            this.scene?.animationController?.playUpperBodyAction?.('SKILL_IMPACT', 0.10);
             this.cryUi?.appendChatMessage?.({ message: `Você usou ${cleanNm}.` });
           }
         },
@@ -161,6 +167,11 @@ export const stageTransitionMethods = {
         onBrokerUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('broker'),
         onSiegeUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('siege'),
         onPlayerSpawn: (spawnEv) => {
+          const sameMap = Boolean(spawnEv?.worldId && Number(spawnEv.worldId) === Number(this._activeWorldId) && this.scene?.worldStreamer && !this._worldTransitionInProgress);
+          if (sameMap) {
+            this.scene.relocateWithinCurrentWorld?.(spawnEv, this.protocolClient?.selectedChar?.objectId);
+            return;
+          }
           this.scene?.setWasmWorldOrigin?.(spawnEv, this.protocolClient?.selectedChar?.objectId);
           this.cryUi?.renderInWorldHud?.(spawnEv, this.protocolClient?.playerStats);
           this.protocolClient?.sendChatAuth?.();
@@ -708,6 +719,8 @@ export const stageTransitionMethods = {
       this._lastCharSelectCamKey = null;
       this.scene._customCameraPair = null;
       if (typeof window !== 'undefined') window.__aionWorldTransitionDone = false;
+      this.scene.setWorldStreamer?.(null);
+      this.scene.disposeRemoteEntityCaches?.();
       this.wasmClient.module?._aion_phys_reset?.();
       const worldId = spawnEv.worldId || 0;
       const levelName = await this.wasmClient.resolveWorldLevelName(worldId);
@@ -791,7 +804,7 @@ export const stageTransitionMethods = {
       const rawSpawnZ = Number(spawnEv.z);
       let sampledGroundY = Number.isFinite(rawSpawnZ) ? rawSpawnZ : 0;
       if (streamer) {
-        await streamer.preloadNear([spawnCryX, sampledGroundY, spawnWz], 190, 120);
+        await streamer.preloadNear([spawnCryX, sampledGroundY, spawnWz], 135, 48);
         streamer.update([spawnCryX, sampledGroundY, spawnWz]);
         const h = streamer.sampleHeight(spawnCryX, spawnWz);
         if (Number.isFinite(h) && h > 0.1 && (!Number.isFinite(rawSpawnZ) || Math.abs(rawSpawnZ) < 0.01 || Math.abs(h - rawSpawnZ) <= 2.5)) {
@@ -890,6 +903,7 @@ export const stageTransitionMethods = {
       }
       const resolvedSpawnEv = { ...spawnEv, z: sampledGroundY };
       this.scene.currentLevelName = levelName;
+      this._activeWorldId = worldId;
       this.scene.setWasmWorldOrigin(resolvedSpawnEv, selChar.objectId);
       if (hasLevelData) {
         this.scene.elevation = 14.0;
@@ -905,7 +919,10 @@ export const stageTransitionMethods = {
       if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
     } finally {
       this._worldTransitionInProgress = false;
-      if (this.scene) this.scene._suspendLivingPhysics = false;
+      if (this.scene) {
+        this.scene._suspendLivingPhysics = false;
+        this.scene._drainRemoteModelQueue?.();
+      }
       this.loadingScreenManager?.hide?.();
       this._resetAfkTimer?.();
       const bannerEv = spawnEv;

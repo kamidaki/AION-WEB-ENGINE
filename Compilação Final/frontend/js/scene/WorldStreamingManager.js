@@ -29,7 +29,7 @@ export class WorldStreamingManager {
     const optBudgetMb = Number(options.vramBudgetMb);
     this.vramBudgetBytes = Number.isFinite(Number(options.vramBudgetBytes))
       ? Math.max(0, Number(options.vramBudgetBytes))
-      : ((Number.isFinite(optBudgetMb) && optBudgetMb > 0 ? optBudgetMb : 512) * 1024 * 1024);
+      : ((Number.isFinite(optBudgetMb) && optBudgetMb > 0 ? Math.min(optBudgetMb, 384) : 384) * 1024 * 1024);
 
     this.chunks = new Map(); // "cx,cz" -> { cx, cz, key, minX, minZ, maxX, maxZ, instances: [] }
     this.terrainTiles = new Map(); // "cx,cz" -> { key, cx, cz, mesh, gpuMesh, bounds }
@@ -294,6 +294,10 @@ export class WorldStreamingManager {
     this._physRegisteredChunks.clear();
     this._physTerrainCenter = null;
 
+    if (this.terrainTextureGpu && this.backend?.deleteTexture) {
+      this.backend.deleteTexture(this.terrainTextureGpu);
+      this.terrainTextureGpu = null;
+    }
     if (this._detailBundles && this.backend?.deleteTexture) {
       for (const b of this._detailBundles) if (b?.detail) this.backend.deleteTexture(b.detail);
     }

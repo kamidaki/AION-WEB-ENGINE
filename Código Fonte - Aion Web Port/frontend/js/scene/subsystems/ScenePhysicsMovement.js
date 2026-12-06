@@ -441,14 +441,35 @@ export const scenePhysicsMovementMethods = {
         );
       }
       if (!this._wasmLockedStatePose) {
+        const nowAnimMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const isInCombatStance = Boolean(this._combatStanceUntilMs && nowAnimMs < this._combatStanceUntilMs);
+        const vy = Number(phys?.vel?.[1]) || 0;
+        const heightOverGround = Number.isFinite(phys?.groundHeight) ? (this.charPos[1] - phys.groundHeight) : 0;
+        const isAirborneNow = Boolean(this._flyMode === 0 && (phys?.bFlying || heightOverGround > 0.42));
+
         if (this._flyMode === 1) {
+          this._wasAirborne = false;
           this.animationController?.setState?.(movingNow ? AnimState.FLY_RUN : AnimState.FLY_IDLE);
         } else if (this._flyMode === 2) {
+          this._wasAirborne = false;
           this.animationController?.setState?.(AnimState.GLIDE);
-        } else if (phys?.bFlying) {
-          this.animationController?.setState?.(AnimState.JUMP || AnimState.RUN);
+        } else if (isAirborneNow) {
+          this._wasAirborne = true;
+          this.animationController?.setState?.(vy < -1.4 ? AnimState.FALL : AnimState.JUMP);
+        } else if (this._wasAirborne) {
+          this._wasAirborne = false;
+          this._landAnimUntilMs = nowAnimMs + 220;
+          this.animationController?.setState?.(AnimState.LAND);
+        } else if (this._landAnimUntilMs && nowAnimMs < this._landAnimUntilMs && !movingNow) {
+          // Hold brief landing clip until elapsed or interrupted by movement
+        } else if (movingNow) {
+          if (this._activeCastInterruptOnMove) {
+            this._activeCastInterruptOnMove = false;
+            this.animationController?.stopUpperBodyAction?.(0.1);
+          }
+          this.animationController?.setState?.(this._walkMode ? AnimState.WALK : AnimState.RUN);
         } else {
-          this.animationController?.setState?.(movingNow ? AnimState.RUN : AnimState.IDLE);
+          this.animationController?.setState?.(isInCombatStance ? AnimState.COMBAT_IDLE : AnimState.IDLE);
         }
       }
       if (movingNow) {

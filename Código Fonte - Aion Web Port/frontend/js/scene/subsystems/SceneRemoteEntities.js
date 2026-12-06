@@ -3,6 +3,11 @@
 
 import { Mat4 } from '../Math3D.js';
 import { AnimState } from '../AnimationController.js';
+import {
+  clearRemoteModelQueue,
+  drainRemoteModelQueue,
+  enqueueRemoteEntityModel
+} from './RemoteEntityModelQueue.js';
 
 export const sceneRemoteEntityMethods = {
   async refreshLocalCharacterEquipmentAsync(charInfo = {}) {
@@ -116,6 +121,85 @@ export const sceneRemoteEntityMethods = {
   },
 
 
+  disposeRemoteEntityCaches() {
+    const freedMeshes = new Set();
+    const freedTex = new Set();
+    const freeTex = (t) => {
+      if (!t || t === this.envCubemapTex || freedTex.has(t)) return;
+      freedTex.add(t);
+      try { this.backend?.deleteTexture?.(t); } catch { }
+    };
+    const freePart = (part) => {
+      if (!part) return;
+      if (part.gpuMesh && !freedMeshes.has(part.gpuMesh)) {
+        freedMeshes.add(part.gpuMesh);
+        try { this.backend?.deleteBuffer?.(part.gpuMesh); } catch { }
+      }
+      freeTex(part.gpuTexture);
+      if (part.gpuMaterial) {
+        freeTex(part.gpuMaterial.diffuse);
+        freeTex(part.gpuMaterial.normal);
+        freeTex(part.gpuMaterial.specular);
+        freeTex(part.gpuMaterial.emissive);
+        freeTex(part.gpuMaterial.tintMask);
+      }
+      if (Array.isArray(part.gpuSubmeshes)) {
+        for (const sm of part.gpuSubmeshes) {
+          freeTex(sm?.gpuTexture);
+          if (sm?.gpuMaterial) {
+            freeTex(sm.gpuMaterial.diffuse);
+            freeTex(sm.gpuMaterial.normal);
+            freeTex(sm.gpuMaterial.specular);
+            freeTex(sm.gpuMaterial.emissive);
+            freeTex(sm.gpuMaterial.tintMask);
+          }
+        }
+      }
+    };
+    if (this._remoteAnimInstances) {
+      for (const st of this._remoteAnimInstances.values()) {
+        if (st?.handle > 0) this.wasmClient?.destroyAnimInstance?.(st.handle);
+      }
+      this._remoteAnimInstances.clear();
+    }
+    if (this._remoteModelGpuCache) {
+      for (const entry of this._remoteModelGpuCache.values()) {
+        if (!entry) continue;
+        if (entry.initialHandle > 0) this.wasmClient?.destroyAnimInstance?.(entry.initialHandle);
+        const parts = Array.isArray(entry) ? entry : (entry.parts || []);
+        for (const p of parts) freePart(p);
+        for (const a of (entry.attachments || [])) freePart(a);
+      }
+      this._remoteModelGpuCache.clear();
+    }
+    if (this._remotePlateCache) {
+      for (const pe of this._remotePlateCache.values()) {
+        if (!pe) continue;
+        if (pe.gpuMesh && !freedMeshes.has(pe.gpuMesh)) {
+          freedMeshes.add(pe.gpuMesh);
+          try { this.backend?.deleteBuffer?.(pe.gpuMesh); } catch { }
+        }
+        freeTex(pe.gpuTexture);
+      }
+      this._remotePlateCache.clear();
+    }
+    if (this._remoteSharedTexCache) {
+      for (const gpuTex of this._remoteSharedTexCache.values()) freeTex(gpuTex);
+      this._remoteSharedTexCache.clear();
+    }
+    clearRemoteModelQueue(this);
+    this._remoteItemsByObjId?.clear?.();
+    this._remoteSnapshotState?.clear?.();
+    this._registeredRemotePhysIds?.clear?.();
+    this.wasmRemoteItems = [];
+    this._lastRemoteEntities = [];
+    this.wasmClient?._entityMeshCache?.clear?.();
+  },
+
+  _drainRemoteModelQueue() {
+    drainRemoteModelQueue(this);
+  },
+
   setWasmRemoteEntities(entities) {
     if (!this.backend) return;
     if (!this._remotePlateCache) {
@@ -123,6 +207,9 @@ export const sceneRemoteEntityMethods = {
     }
     if (!this._remoteModelGpuCache) {
       this._remoteModelGpuCache = new Map();
+    }
+    if (!this._remoteSharedTexCache) {
+      this._remoteSharedTexCache = new Map();
     }
     if (!this._remoteModelPending) {
       this._remoteModelPending = new Set();
@@ -283,131 +370,26 @@ export const sceneRemoteEntityMethods = {
           });
         }
       } else if (this.wasmClient?.resolveEntityMeshAsync && !this._remoteModelGpuCache.has(modelKey) && !this._remoteModelPending.has(modelKey)) {
-        this._remoteModelPending.add(modelKey);
-        this.wasmClient.resolveEntityMeshAsync(ent).then((resolved) => {
-          this._remoteModelPending.delete(modelKey);
-          const rawParts = Array.isArray(resolved?.parts)
-            ? resolved.parts
-            : (resolved?.mesh ? [resolved] : []);
-          const uploadPart = (rp) => {
-            if (!rp?.mesh?.indices || (!rp?.mesh?.vertices && !rp?.mesh?.vertices48 && !rp?.mesh?.skinned64)) return null;
-            const use64 = Boolean(rp.mesh.skinned64 && rp.mesh.skinned64.byteLength > 0);
-            const use48 = !use64 && Boolean(rp.mesh.vertices48 && rp.mesh.vertices48.byteLength > 0);
-            const vBuf = use64 ? rp.mesh.skinned64 : (use48 ? rp.mesh.vertices48 : rp.mesh.vertices);
-            const vCount = rp.mesh.vertexCount || Math.floor((rp.mesh.vertices?.length || 0) / 8);
-            const gpuVertexBuffer = this.backend.createBuffer('vertex', vBuf, 'static');
-            const gpuIndexBuffer = this.backend.createBuffer('index', rp.mesh.indices, 'static');
-            const gpuMesh = {
-              vertexCount: vCount,
-              indexCount: rp.mesh.indices.length,
-              indexType: 32,
-              vertexStride: use64 ? 64 : (use48 ? 48 : 32),
-              gpuVertexBuffer,
-              gpuIndexBuffer
-            };
-            const md = rp.materialBundle || {};
-            const upTex = (d) => (d && typeof this.backend.createRawTexture === 'function') ? this.backend.createRawTexture(d) : null;
-            const upMat = (mDesc) => {
-              const d = upTex(mDesc?.diffuse);
-              const n = upTex(mDesc?.normal);
-              const s = upTex(mDesc?.specular);
-              const e = upTex(mDesc?.emissive);
-              const t = mDesc?.tint || null;
-              const tm = (t && (t.skin || t.hair || t.dye)) ? upTex(mDesc?.tintMask) : null;
-              return {
-                diffuse: d,
-                gpuMaterial: (d || n || s || e)
-                  ? {
-                      diffuse: d || e,
-                      normal: n,
-                      specular: s,
-                      emissive: e,
-                      tintMask: tm,
-                      tintSkin: tm ? t.skin : null,
-                      tintHair: tm ? t.hair : null,
-                      tintDye: tm ? t.dye : null,
-                      shaderName: mDesc?.shaderName || '',
-                      specularLevel: mDesc?.specLevel ?? 0.32,
-                      shininess: mDesc?.specShininess ?? 36.0,
-                      emissiveStrength: mDesc?.selfIllum ?? 0.0
-                    }
-                  : null
-              };
-            };
-            const mainMat = upMat(md);
-            const gpuSubmeshes = Array.isArray(rp.submeshes) && rp.submeshes.length > 0
-              ? rp.submeshes.map((sm) => {
-                  const smMb = sm.materialBundle || md;
-                  const smUp = upMat(smMb);
-                  return {
-                    firstIndex: sm.firstIndex,
-                    indexCount: sm.indexCount,
-                    gpuTexture: smUp.diffuse || mainMat.diffuse,
-                    gpuMaterial: smUp.gpuMaterial || mainMat.gpuMaterial,
-                    twoSided: smMb?.twoSided !== false,
-                    alphaTest: smMb?.alphaTest ?? (md.alphaTest ?? 0.0)
-                  };
-                })
-              : null;
-            return {
-              gpuMesh,
-              gpuTexture: mainMat.diffuse,
-              gpuMaterial: mainMat.gpuMaterial,
-              gpuSubmeshes,
-              shaderName: md.shaderName || rp.mesh?.material?.shaderName || 'Illum',
-              specLevel: md.specLevel ?? 0.32,
-              specShininess: md.specShininess ?? 36.0,
-              selfIllum: md.selfIllum ?? 0.0,
-              alphaTest: md.alphaTest ?? 0.0
-            };
-          };
-          if (rawParts.length > 0 && this.backend) {
-            const uploadedParts = [];
-            for (const rp of rawParts) {
-              const up = uploadPart(rp);
-              if (up) uploadedParts.push(up);
-            }
-            const uploadedAtts = [];
-            for (const att of (resolved.attachments || [])) {
-              const up = uploadPart(att);
-              if (up) {
-                uploadedAtts.push({
-                  ...up,
-                  name: att.meshPath || att.kind,
-                  kind: att.kind,
-                  boneName: att.boneName,
-                  activeBone: att.activeBone,
-                  sheathedBone: att.sheathedBone,
-                  twoSided: att.materialBundle?.twoSided !== false
-                });
-              }
-            }
-            const cacheEntry = uploadedParts.length > 0
-              ? {
-                  parts: uploadedParts,
-                  attachments: uploadedAtts,
-                  isSkinned: Boolean(resolved.isSkinned),
-                  initialHandle: resolved.instanceHandle || 0,
-                  primaryClaimed: false,
-                  duration: resolved.duration || 2.0,
-                  initialPalette: resolved.bonePalette || null,
-                  animSpec: resolved.animSpec || null
-                }
-              : null;
-            this._remoteModelGpuCache.set(modelKey, cacheEntry);
-            if (cacheEntry && this._lastRemoteEntities) this.setWasmRemoteEntities(this._lastRemoteEntities);
-          } else {
-            this._remoteModelGpuCache.set(modelKey, null);
-          }
-        }).catch(() => {
-          this._remoteModelPending.delete(modelKey);
-          this._remoteModelGpuCache.set(modelKey, null);
-        });
+        const px = this.charPos?.[0] ?? wx;
+        const py = this.charPos?.[1] ?? gY;
+        const pz = this.charPos?.[2] ?? wz;
+        const distSq = (wx - px) * (wx - px) + (gY - py) * (gY - py) + (wz - pz) * (wz - pz);
+        enqueueRemoteEntityModel(this, modelKey, ent, distSq);
       }
 
       const resolvedNpcName = ent.isNpc ? (this.wasmClient?.resolveNpcDisplayName?.(ent) || '') : '';
       const cleanNpcName = (resolvedNpcName && !/^#\d+$/.test(resolvedNpcName)) ? resolvedNpcName : '';
-      const rawLabelText = cleanNpcName || ent.name || `#${ent.objectId}`;
+      const rawFallbackName = ent.name || `#${ent.objectId}`;
+      const rawLabelText = cleanNpcName || rawFallbackName;
+      const isInternalTriggerNpc = Boolean(
+        ent.isNpc && (
+          /^(?:ab\d+_|lf\d+_|df\d+_|id[a-z0-9]+_|fx_|eff_|light_|mist|system_|dummy_light)/i.test(rawLabelText) ||
+          /_(?:set_li|mistoff|ambient|trigger|sound|camera|light|collider)$/i.test(rawLabelText)
+        )
+      );
+      if (isInternalTriggerNpc) {
+        continue;
+      }
       const labelText = rawLabelText.normalize ? rawLabelText.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : rawLabelText;
       const cacheKey = `${ent.isNpc ? 'n' : 'p'}:${labelText}`;
       let plateEntry = this._remotePlateCache.get(cacheKey);

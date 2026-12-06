@@ -426,7 +426,7 @@ export const settingsTelemetryMethods = {
       setEl('wp-tel-fps', `${metrics.fps ?? 0} FPS (${metrics.avgFrameTimeMs ?? 0} ms)`);
       setEl('wp-tel-draws', `${metrics.drawCalls ?? 0} (${metrics.instancedBatches ?? 0} instanced)`);
       setEl('wp-tel-chunks', `${metrics.activeChunks ?? 0} chunks / ${metrics.loadedTerrainTiles ?? 0} tiles`);
-      setEl('wp-tel-culling', `Vis:${metrics.renderedInstances ?? 0} Frust:-${metrics.frustumCulled ?? 0} HiZ:-${metrics.occlusionCulled ?? 0} LOD:-${metrics.lodCulled ?? 0}`);
+      setEl('wp-tel-culling', `Vis:${Math.max(0, metrics.renderedInstances ?? 0)} | Culled Frust:${Math.max(0, metrics.frustumCulled ?? 0)} HiZ:${Math.max(0, metrics.occlusionCulled ?? 0)} LOD:${Math.max(0, metrics.lodCulled ?? 0)}`);
 
       const wm = metrics.wasmMemory || this.wasmClient?.getMemoryDiagnostics?.() || {};
       const toMb = (b) => ((Number(b) || 0) / (1024 * 1024)).toFixed(1);

@@ -52,12 +52,27 @@
 
 ---
 
-## Fase 2 — Paridade UI/HUD, Fly Gauge Real, `HudConditionManager.js` e Diálogos Nativos (`EM TESTES` / HUD `APROVADO`)
+## Fase 2 — Paridade UI/HUD, Fly Gauge Real, `HudConditionManager.js` e Diálogos Nativos (`APROVADO`)
 
 - **Data:** 2026-12-06
 - **Decisões & ações:**
   - Criado **`HudConditionManager.js`** (5 estados: `VISIBLE_ENABLED`, `VISIBLE_DISABLED`, `HIDDEN`, `CONDITIONALLY_AVAILABLE`, `TEMPORARILY_UNAVAILABLE`) e **`ProfileTabsRenderer.js`** (28 atributos reais do `SM_STATS_INFO` 412B, `Combat Talent`, abas `Stigma`/`Rank / Competition`/`Title`/`Motion`, modal `Detailed Attributes` e popover `Equipment Sets`).
   - Substituído o anel verde estático no radar (`MapRadarWidget.js`) pelo **Fly Gauge real** em arco radial + botão interativo `fly_btn` + badge `MM:SS`; Start Bar filtrada para **5 ícones** (`GameForge`) / 3 (`BR`) sem `default_quna`; EXP Bar fina no rodapé; chat `<Enter>` com foco/blur limpo acima do retrato; HP/MP/DP compacto (`1,625/1,625`, `0/4,000`).
   - `Inventory [ I ]` com `10,000,000` Kinah, `1,000` Quna, `charge_btn` removido e chevron `»/«` acoplando `Daeva Pass: Premium Cube` (24 slots); `Quests [ J ]` sem `ID 10153 | Step 0` nem botão duplicado; `Skills [ K ]` sem recorte inferior; `World Map [ M ]` com `Bind Points` (`return_world_grid`), 4 categorias `Show on Map` e `Nearby` real; `Game Menu [ O ]` filtrando o container `service` com reflow sem buracos; clique/duplo-clique de NPC reforçado via `_remoteSnapshotState`.
-- **Validação ao vivo & correções imediatas:** capturas `step_313`, `step_315`, `step_320`, `step_322` confirmaram HUD, Fly Gauge, 5 ícones, Chat `<Enter>`, `Combat Talent: 4,143` e os 28 atributos reais; 4 ajustes pontuais identificados visualmente (`expand` no titlebar, `equipment_change` z-index, `return_world_grid` / `show_ext_0..3` e `service` no Game Menu) foram corrigidos imediatamente e validados por `hud_condition_and_ui_parity.test.js` + `architecture_modularity.test.js` (`26/26` PASS, 0 achados de auditoria).
-- **Próxima fase:** Execução imediata da **Fase 3** (Colisão de câmera, contador `Frust`, SkyDome, 15 estados de animação e combate real ao vivo em Poeta + `DUMMY` de Inggison).
+- **Validação ao vivo & correções imediatas:** capturas `step_313`, `step_315`, `step_341_shot_1..3` e `step_347_shot_1` confirmaram HUD, Fly Gauge, 5 ícones, Chat `<Enter>`, `Combat Talent: 4,143`, 28 atributos reais, Inventory + Premium Cube, Game Menu filtrado, World Map com Bind Points e diálogo NPC HTML `0x81`; `hud_condition_and_ui_parity.test.js` + `architecture_modularity.test.js` (`26/26` PASS, 0 achados de auditoria).
+- **Estado:** `APROVADO` (commit `ca54465`).
+
+---
+
+## Fase 3 — Protocolo Real (`0x0099`/`0x00FE`), Colisão de Câmera, 15 Animações, Liberação de VRAM e Combate Real em Poeta + Inggison (`APROVADO`)
+
+- **Data:** 2026-12-06
+- **Decisões & ações:**
+  - **Protocolo WASM Real (`AionNetGameBuilders.cpp` relinkado em `aion_cryengine.wasm`):** corrigido `NetGameBuildChat` de `0x00E9` (`CM_FIND_NPC_POS`) para **`0x0099` (`CM_CHAT_MESSAGE_PUBLIC`)** e `NetGameBuildPing` de `0x00C6` para **`0x00FE` (`CM_PING`)**, eliminando completamente o spam `"A short check is performed before teleporting."` e habilitando chat/comandos reais (`.invul`, `.goto poeta`, `.goto inggison`, `.moveto`, `.goto sanctum`).
+  - **Câmera, Culling, SkyDome e 15 Estados de Animação (`SceneCameraController.js`, `SettingsTelemetryController.js`, `SceneWasmRenderer.js`, `AnimationController.js`, `ScenePhysicsMovement.js`):** raycast multi-whisker ignorando cápsula local (`id=100`) e NPCs (`id>=2000`) com clamp acima do piso; corrigido `Frust:-2429` para `Vis:... | Culled Frust:...`; ajustada costura do SkyDome (`eyeCam[1] - 10.0` + blend de neblina); completados os **15 estados** (`IDLE`, `WALK`, `RUN`, `JUMP`, `FALL`, `LAND`, `FLY_IDLE`/`FLY_RUN`, `GLIDE`, `ATTACK`, `CAST`, `SKILL_IMPACT`, `HIT_REACTION`, `DIE` com lock de prioridade, `TELEPORT`, `INTERACT`).
+  - **Estabilidade de Memória/VRAM, Fila Limitada de NPCs e Teleporte Mesmo Mapa (`RemoteEntityModelQueue.js`, `SceneWasmLoader.js`, `SceneRemoteEntities.js`, `StreamingResourcePool.js`, `WorldStreamingManager.js`, `StageTransitionController.js`):** fila de modelos remotos limitada a 2 concorrentes priorizados por distância e pausada durante loading de mapa; deduplicação de texturas por `desc.name` e liberação imediata de cópias de CPU após upload GPU; limpeza completa de VRAM/buffers/texturas/instâncias WASM ao trocar de mapa; `relocateWithinCurrentWorld()` instantâneo para `.moveto` no mesmo mapa; frustum culling de NPCs/nameplates + sombras CSM somente em Cascade 0 (`lodTier === 0`); filtro de nameplates internos (`Ab1_1011_Mistoff_Set_Li`), resolução de `[%userclass]` e trava `bottom: 0` em `#cry-ui-exp_bar_dialog`.
+- **Validação ao vivo & automatizada:**
+  - `253/253` testes passando em `npm test` (incluindo `gameplay_camera_anim_combat.test.js` com cobertura dos 15 estados, colisão de câmera, fila max-2, deduplicação e `disposeRemoteEntityCaches`).
+  - Evidências visuais reais: Sanctum (`step_390_shot_1`, `42 FPS`, zero spam), Poeta combate real (`step_400_shot_1`, `34 FPS`, danos e críticos reais via `SM_ATTACK`), Inggison otimizado (`step_26_shot_1`, VRAM caiu de `943.6 MB / 6279T` para `125.3 MB / 471T` e draw calls de `1564` para `226`), Inggison Training Dummy combate real (`step_18_shot_1`, `.moveto 1310 403 549` instantâneo, `Training Dummy` em `12.3m`, `Doom Lure I` consumindo MP `230->163`, crítico `2917`, EXP bar em `y=795..801` / `1280x800`, zero `Ab1_1011_Mistoff_Set_Li`), retorno `Inggison -> Sanctum` (`step_24_shot_1`, VRAM limpa de `234.0 MB` para `105.6 MB`, `0` erros de console).
+- **Estado:** `APROVADO`
+- **Próxima fase:** Execução imediata da **Fase 4** (`Options -> Graphics` nativo, remoção dos ícones externos `shell-controls` e overlay AFK, `Fullscreen / Windowed` + `F11`, isolamento de input, `BrowserCompatibilityGate.js` pré-boot e adaptadores multiplataforma).

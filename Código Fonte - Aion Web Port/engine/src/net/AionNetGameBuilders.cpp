@@ -174,11 +174,11 @@ uint32_t NetGameBuildChat(uint8_t chatType, const char* utf8Message) {
   ByteWriter w;
   w.WriteU8(chatType);
   w.WriteWStr(utf8Message ? utf8Message : "");
-  return WrapGameWireTx(233, w.buf); // CM_CHAT_MESSAGE_PUBLIC (0x00E9)
+  return WrapGameWireTx(0x0099u, w.buf); // CM_CHAT_MESSAGE_PUBLIC (wire 0x0099 / dec 0x001B C_SAY)
 }
 
 uint32_t NetGameBuildPing() {
-  return WrapGameWireTx(198, {}); // CM_PING (0x00C6)
+  return WrapGameWireTx(0x00FEu, {}); // CM_PING (wire 0x00FE / dec 0x002C C_ALIVE)
 }
 
 uint32_t NetGameBuildTimeCheck(uint32_t nanoTime, uint8_t stat) {

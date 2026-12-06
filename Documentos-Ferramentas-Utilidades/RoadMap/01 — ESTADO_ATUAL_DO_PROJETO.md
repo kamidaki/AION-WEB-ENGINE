@@ -43,8 +43,8 @@ Conforme [06 — REGRAS_DE_ACEITACAO_E_TESTES.md](./06%20—%20REGRAS_DE_ACEITAC
 ## 3. Métricas Exatas da Base de Código Atual
 
 - **Backend JS (`backend/`):** 27 módulos (todos < 510 linhas; maior: `SessionManager.js` com 505 linhas).
-- **Frontend JS (`frontend/js/`):** 93 módulos (todos < 1.000 linhas; maior: `StageTransitionController.js` com 980 linhas).
+- **Frontend JS (`frontend/js/`):** 97 módulos (todos < 1.000 linhas; maior: `StageTransitionController.js` com 999 linhas).
 - **Frontend CSS (`frontend/css/`):** 15 folhas de estilo (10 em `css/modules/` + entrypoints; maior: `cry-lobby-ui.css` com 921 linhas).
-- **Engine C/C++ (`engine/src/`):** 56 unidades de compilação exportando 374 funções WASM.
-- **Testes automatizados existentes:** `247/247` (`npm test`) e `14/14` (`cargo test`), 0 achados em `ConfigManager.runAutomatedAudit('.')`, 0 ciclos de importação, 0 emojis no código-fonte.
-- **Alterações pendentes no working tree:** modificações validadas da fase anterior de paridade visual v1.2.9 aguardando commit organizado junto às fases do RoadMap.
+- **Engine C/C++ (`engine/src/`):** 56 unidades de compilação exportando 377 funções WASM (`aion_cryengine.wasm`, 2.440.065 bytes, com `SM_STATS_INFO` 412B e opcodes reais `0x0099`/`0x00FE`).
+- **Testes automatizados existentes:** `253/253` (`npm test`) e `14/14` (`cargo test`), 0 achados em `ConfigManager.runAutomatedAudit('.')`, 0 ciclos de importação, 0 emojis no código-fonte.
+- **Fases do RoadMap concluídas:** Etapas 1–3, Fase 1 (`Version.dll` + WASM 412B), Fase 2 (UI/HUD + Fly Gauge + `HudConditionManager` + Diálogos Nativos) e Fase 3 (Protocolo real `0x0099`/`0x00FE`, colisão de câmera, 15 animações, `RemoteEntityModelQueue`, limpeza de VRAM em troca de mapa e combate real ao vivo em Poeta + Training Dummy de Inggison).

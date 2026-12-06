@@ -484,7 +484,12 @@ export const characterDialogMethods = {
 
     // Complete Combat Talent numeric score, all 28 real SM_STATS_INFO attributes & Stigma/Rank/Title/Motion tabs
     populateProfileCombatTalent(this, rec, stats, isPt);
-    const statHost = rec.widgets.get('status_page_grid') || rec.bodyHost;
+    let statHost = rec.widgets.get('status_page_grid') || null;
+    if (!statHost && rec.bodyHost) {
+      statHost = document.createElement('div');
+      statHost.className = 'cry-pak-profile-stats-fallback';
+      rec.bodyHost.appendChild(statHost);
+    }
     renderProfileStatTable(statHost, stats, ch, {
       atk: gearAtk, def: gearDef, mBoost: gearMBoost, mRes: gearMRes, acc: gearAcc, crit: gearCrit, eva: gearEva
     }, isPt);

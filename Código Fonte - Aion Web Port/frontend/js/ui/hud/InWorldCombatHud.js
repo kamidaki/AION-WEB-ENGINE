@@ -456,8 +456,20 @@ export const inWorldCombatHudMethods = {
   appendChatMessage(ev) {
     const log = this._hudWidgets?.chatLog;
     if (!log || !ev?.message) return;
-    const cleanBody = String(ev.message).replace(/[\x00-\x1f\x7f\uE000-\uF8FF]/g, '').trim();
+    const rawClean = String(ev.message).replace(/[\x00-\x1f\x7f\uE000-\uF8FF]/g, '').trim();
+    const userClassLabel = this._lastStats?.className
+      || this.protocol?.selectedChar?.className
+      || 'Daeva';
+    const cleanBody = rawClean.replace(/\[%userclass\]/gi, userClassLabel);
     if (!cleanBody) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!ev.senderName && this._lastSysChatBody === cleanBody && (nowMs - (this._lastSysChatAtMs || 0)) < 1500) {
+      return;
+    }
+    if (!ev.senderName) {
+      this._lastSysChatBody = cleanBody;
+      this._lastSysChatAtMs = nowMs;
+    }
     if (ev.senderName && this._pendingLocalChatEcho?.msg === cleanBody) {
       clearTimeout(this._pendingLocalChatEcho.timer);
       this._pendingLocalChatEcho = null;

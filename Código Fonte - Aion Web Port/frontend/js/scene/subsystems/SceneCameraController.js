@@ -750,20 +750,71 @@ export const sceneCameraMethods = {
     if (!this.freeCameraEnabled &&
         !this.wasmCameraPreset &&
         this.engineMode === 'WASM_CRYENGINE' &&
-        this.wasmClient?.initialized &&
-        (this.wasmClient.getPhysicsEntityCount?.() || 0) > 0 &&
-        typeof this.wasmClient.computeCameraSpringArm === 'function') {
-      const spring = this.wasmClient.computeCameraSpringArm(
-        this.target,
-        [dirX, dirY, dirZ],
-        orbitDist,
-        { minDist: 1.8, radiusPad: 0.28, smoothAlpha: 0.22, resetHistory: Boolean(this._springCamReset) }
-      );
+        this.wasmClient?.initialized) {
+      const hasPhys = (this.wasmClient.getPhysicsEntityCount?.() || 0) > 0;
+      let resolvedDist = orbitDist;
+      const minCamDist = 1.25;
+      const padDist = 0.34;
+      const selfSkipDist = 0.65;
+
+      if (hasPhys && typeof this.wasmClient.computeCameraSpringArm === 'function') {
+        const spring = this.wasmClient.computeCameraSpringArm(
+          this.target,
+          [dirX, dirY, dirZ],
+          orbitDist,
+          { minDist: minCamDist, radiusPad: padDist, smoothAlpha: 1.0, resetHistory: Boolean(this._springCamReset) }
+        );
+        if (spring && Number.isFinite(Number(spring.resolvedDistance))) {
+          resolvedDist = Math.min(resolvedDist, Math.max(minCamDist, Number(spring.resolvedDistance)));
+        }
+      }
+      // Multi-whisker raycast guard starting outside player capsule & ignoring character/NPC capsules (id=100 or >=2000)
+      if (hasPhys && typeof this.wasmClient.raycastWorld === 'function' && orbitDist > selfSkipDist + 0.1) {
+        const rightX = Math.cos(azRad);
+        const rightZ = -Math.sin(azRad);
+        const offsets = [
+          [0, 0, 0],
+          [rightX * 0.24, 0, rightZ * 0.24],
+          [-rightX * 0.24, 0, -rightZ * 0.24],
+          [0, 0.20, 0]
+        ];
+        const rayMax = (orbitDist - selfSkipDist) + 0.15;
+        for (let oi = 0; oi < offsets.length; oi++) {
+          const off = offsets[oi];
+          const origin = [
+            this.target[0] + off[0] + dirX * selfSkipDist,
+            this.target[1] + off[1] + dirY * selfSkipDist,
+            this.target[2] + off[2] + dirZ * selfSkipDist
+          ];
+          const hit = this.wasmClient.raycastWorld(origin, [dirX, dirY, dirZ], rayMax);
+          const hitEntId = Number(hit?.entityId || 0);
+          if (hitEntId === 100 || hitEntId >= 2000) continue;
+          if (hit?.hit && Number.isFinite(hit.distance) && hit.distance > 0.02) {
+            const totalHitDist = selfSkipDist + hit.distance;
+            if (totalHitDist < resolvedDist + padDist) {
+              const safeD = Math.max(minCamDist, totalHitDist - padDist);
+              if (safeD < resolvedDist) resolvedDist = safeD;
+            }
+          }
+        }
+      }
+      // Instant pull-in when occluded; smooth release outward when obstruction clears
+      const prevCamDist = Number.isFinite(this._smoothedCamDist) ? this._smoothedCamDist : orbitDist;
+      if (this._springCamReset || resolvedDist <= prevCamDist) {
+        this._smoothedCamDist = resolvedDist;
+      } else {
+        this._smoothedCamDist = prevCamDist + (resolvedDist - prevCamDist) * 0.16;
+      }
       this._springCamReset = false;
-      if (spring && Array.isArray(spring.cameraPos)) {
-        eyeX = spring.cameraPos[0];
-        eyeY = spring.cameraPos[1];
-        eyeZ = spring.cameraPos[2];
+      const effDist = Math.max(minCamDist, Math.min(orbitDist, this._smoothedCamDist));
+      eyeX = this.target[0] + effDist * dirX;
+      eyeY = this.target[1] + effDist * dirY;
+      eyeZ = this.target[2] + effDist * dirZ;
+
+      // Clamp camera strictly above terrain/bridge floor so low elevation never clips underground
+      const floorH = this.worldStreamer?.sampleHeight?.(eyeX, eyeZ);
+      if (Number.isFinite(floorH) && Math.abs(floorH - this.target[1]) < 12.0 && eyeY < floorH + 0.38) {
+        eyeY = floorH + 0.38;
       }
     }
 

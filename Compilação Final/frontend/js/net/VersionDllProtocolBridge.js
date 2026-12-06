@@ -70,7 +70,8 @@ export const BR_SUPPRESSED_CLIENT_WIRE_OPCODES = Object.freeze(new Set([
 ]));
 
 export const BR_CHAT_CLIENT_WIRE_OPCODES = Object.freeze(new Set([
-  0x00E9, // CM_CHAT_MESSAGE_PUBLIC
+  0x0099, // CM_CHAT_MESSAGE_PUBLIC (Classic 5.0 wire)
+  0x00E9, // Legacy alias
   0x00CE, // CM_CHAT_MESSAGE_WHISPER
   0x017C  // CM_CHAT_AUTH
 ]));

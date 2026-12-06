@@ -188,10 +188,24 @@ export const inWorldHudMethods = {
       expRes.wrap.style.top = 'auto';
       expRes.wrap.style.width = '100%';
       expRes.wrap.style.height = '6px';
+      for (const chEl of Array.from(expRes.wrap.children || [])) {
+        chEl.style.left = '0px';
+        chEl.style.top = '0px';
+        chEl.style.width = '100%';
+        chEl.style.height = '6px';
+      }
+    }
+    const expDlgEl = expRes.widgets.get('exp_bar_dialog') || null;
+    if (expDlgEl) {
+      expDlgEl.style.left = '0px';
+      expDlgEl.style.top = '0px';
+      expDlgEl.style.width = '100%';
+      expDlgEl.style.height = '6px';
     }
     const tempExpGaugeEl = expRes.widgets.get('temp_exp_gauge') || null;
     if (tempExpGaugeEl) {
       tempExpGaugeEl.style.left = '0px';
+      tempExpGaugeEl.style.top = '0px';
       tempExpGaugeEl.style.width = '100%';
       tempExpGaugeEl.style.height = '6px';
       this.setGaugeValue(tempExpGaugeEl, 0, null);
@@ -199,6 +213,7 @@ export const inWorldHudMethods = {
     const expGaugeEl = expRes.widgets.get('exp_gauge') || null;
     if (expGaugeEl) {
       expGaugeEl.style.left = '0px';
+      expGaugeEl.style.top = '0px';
       expGaugeEl.style.width = '100%';
       expGaugeEl.style.height = '6px';
       this.setGaugeValue(expGaugeEl, 0, null);

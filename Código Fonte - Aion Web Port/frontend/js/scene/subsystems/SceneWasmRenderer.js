@@ -230,6 +230,12 @@ export const sceneWasmRendererMethods = {
         wasmLighting.pointLights = activePointLights;
       }
 
+      // Extract view frustum planes before culling remote NPCs, animations & attachments
+      const hasFrustumCuller = Boolean(this.visibilityCuller?.extractFrustumPlanes && this.viewProjMatrix);
+      if (hasFrustumCuller) {
+        this.visibilityCuller.extractFrustumPlanes(this.viewProjMatrix);
+      }
+
       // Evaluate animated .cga props & remote skeletons using CharacterLODManager distance cadence
       if (this.wasmClient && this.wasmAnimEnabled && this.charLodManager) {
         for (let i = 0; i < (this.wasmSceneItems?.length || 0); i++) {
@@ -258,8 +264,11 @@ export const sceneWasmRendererMethods = {
             const wp = rAnim.entityWorldPos || [0, 0, 0];
             const dist = Math.hypot(wp[0] - eyeCam[0], wp[1] - eyeCam[1], wp[2] - eyeCam[2]);
             const lod = this.charLodManager.evaluateEntityLod(dist, { isLocalPlayer: false });
+            const inFrustum = !hasFrustumCuller || dist <= 4.0 || this.visibilityCuller.testSphereFrustum(wp[0], wp[1] + 1.0, wp[2], 3.2);
             rAnim.lod = lod;
-            if (rAnim.handle > 0 && lod.visible && (animNowSec - (rAnim.lastEvalSec || 0)) >= lod.animIntervalSec) {
+            rAnim._inFrustum = inFrustum;
+            rAnim._dist = dist;
+            if (rAnim.handle > 0 && lod.visible && inFrustum && (animNowSec - (rAnim.lastEvalSec || 0)) >= lod.animIntervalSec) {
               const dtEval = rAnim.lastEvalSec > 0 ? Math.min(0.25, animNowSec - rAnim.lastEvalSec) : animDt;
               this.wasmClient.updateAnimation(dtEval, { instanceHandle: rAnim.handle, advance: true, cpuSkin: false });
               rAnim.bonePalette = this.wasmClient.getInstanceBonePalette?.(rAnim.handle, true) || rAnim.bonePalette;
@@ -273,15 +282,28 @@ export const sceneWasmRendererMethods = {
       // Prepare scene item transforms first so CSM shadow passes see accurate character & prop transforms
       const renderLists = [this.wasmSceneItems || [], this.wasmRemoteItems || []];
       for (const items of renderLists) {
+        const isRemoteList = items === this.wasmRemoteItems;
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
           if (!item.gpuMesh) continue;
           const rAnim = (item.entityObjectId != null && this._remoteAnimInstances)
             ? this._remoteAnimInstances.get(item.entityObjectId)
             : null;
-          if (rAnim?.lod) {
-            if (!rAnim.lod.visible) continue;
-            if (item.isAttachment && !rAnim.lod.renderAttachments) continue;
+          if (rAnim) {
+            if (rAnim.lod && !rAnim.lod.visible) continue;
+            if (rAnim._inFrustum === false) continue;
+            if (item.isAttachment && rAnim.lod && !rAnim.lod.renderAttachments) continue;
+          } else if (isRemoteList) {
+            const rx = item.billboardAnchor ? item.billboardAnchor[0] : (item.modelMatrix?.[12] || 0);
+            const ry = item.billboardAnchor ? item.billboardAnchor[1] : (item.modelMatrix?.[13] || 0);
+            const rz = item.billboardAnchor ? item.billboardAnchor[2] : (item.modelMatrix?.[14] || 0);
+            const rdx = rx - eyeCam[0], rdy = ry - eyeCam[1], rdz = rz - eyeCam[2];
+            const rDistSq = rdx * rdx + rdy * rdy + rdz * rdz;
+            const maxSq = item.isBillboard ? (38.0 * 38.0) : (85.0 * 85.0);
+            if (rDistSq > maxSq) continue;
+            if (hasFrustumCuller && rDistSq > 16.0 && !this.visibilityCuller.testSphereFrustum(rx, ry + (item.isBillboard ? 0 : 1.0), rz, item.isBillboard ? 1.8 : 3.2)) {
+              continue;
+            }
           }
           if (item.isCga && item._lodVisible === false) continue;
 
@@ -413,8 +435,11 @@ export const sceneWasmRendererMethods = {
               const item = opaqueItems[i];
               if (item.unlit || item.isBillboard || item.isLocalPlayerNameplate) continue;
               if (item.isCga && item._lodCastShadow === false) continue;
-              const rAnim = item.entityObjectId != null ? this._remoteAnimInstances?.get(item.entityObjectId) : null;
-              if (rAnim?.lod && !rAnim.lod.castShadow) continue;
+              if (item.entityObjectId != null) {
+                if (ci > 0 || item.isAttachment) continue;
+                const rAnim = this._remoteAnimInstances?.get(item.entityObjectId) || null;
+                if (rAnim?.lod && (!rAnim.lod.castShadow || rAnim.lod.lodTier > 0)) continue;
+              }
               const shadowLighting = item.bonePalette
                 ? { ...wasmLighting, bonePalette: item.bonePalette }
                 : wasmLighting;
@@ -455,14 +480,14 @@ export const sceneWasmRendererMethods = {
         totalDrawCalls++;
       }
 
-      // 2. Render SkyDome (gently rotating multi-layer horizon clouds around eye, depthWrite=false, unlit)
+      // 2. Render SkyDome (gently rotating multi-layer horizon clouds around eye, blended smoothly at horizon)
       const skyAngle = animNow * 0.000010;
       for (let i = 0; i < (this.wasmSkydomeItems?.length || 0); i++) {
         const sd = this.wasmSkydomeItems[i];
         if (!sd.gpuMesh) continue;
         const m = sd.modelMatrix;
         m[12] = eyeCam[0];
-        m[13] = eyeCam[1] - 35.0;
+        m[13] = eyeCam[1] - 10.0;
         m[14] = eyeCam[2];
         const drawDomeLayer = (ang, sub, texOrMat, opacityVal) => {
           const sc = Math.cos(ang), ss = Math.sin(ang);
@@ -474,8 +499,8 @@ export const sceneWasmRendererMethods = {
             this.viewProjMatrix,
             {
               ...wasmLighting,
-              fogDensity: 0.0,
-              ignoreFog: 1.0,
+              fogDensity: Math.max(0.00012, (Number(wasmLighting.fogDensity) || 0) * 0.22),
+              ignoreFog: 0.45,
               unlitMode: 2.0,
               depthWrite: false,
               twoSided: true,

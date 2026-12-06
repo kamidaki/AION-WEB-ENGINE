@@ -38,10 +38,70 @@ export const sceneWasmLoaderMethods = {
     this.worldStreamer = streamer || null;
   },
 
+  relocateWithinCurrentWorld(spawnEv, localPlayerObjId = null) {
+    if (!spawnEv) return false;
+    const wx = Number(spawnEv.x) || 0;
+    const wy = Number(spawnEv.y) || 0;
+    const wz = -wy;
+    const rawZ = Number(spawnEv.z);
+    let groundY = Number.isFinite(rawZ) ? rawZ : (this.charPos?.[1] || 0);
+    if (this.worldStreamer) {
+      this.worldStreamer.update([wx, groundY, wz]);
+      const h = this.worldStreamer.sampleHeight(wx, wz);
+      if (Number.isFinite(h) && h > 0.1 && (!Number.isFinite(rawZ) || Math.abs(rawZ) < 0.01 || Math.abs(h - rawZ) <= 2.5)) {
+        groundY = h;
+      }
+      this.worldStreamer.updatePhysicsAround?.([wx, groundY, wz], { force: true, budgetMs: 120, radius: 48.0 });
+    }
+    this.setWasmWorldOrigin?.({ ...spawnEv, z: groundY }, localPlayerObjId);
+    this._springCamReset = true;
+    this.animationController?.playUpperBodyAction?.('TELEPORT', 0.12);
+    this._drainRemoteModelQueue?.();
+    return true;
+  },
+
   /**
    * Binds local WebAssembly CryEngine assets (terrain H32 + CryAnimation skinned character slots + placed world props + CryPhysics)
    * and enables interactive orbital camera controls & click raycasting directly on the GPU canvas.
    */
+  _disposeSceneItemsGpu(lists) {
+    if (!this.backend || !Array.isArray(lists)) return;
+    const freedMeshes = new Set();
+    const freedTextures = new Set();
+    const freeTex = (tex) => {
+      if (!tex || tex === this.envCubemapTex || freedTextures.has(tex)) return;
+      freedTextures.add(tex);
+      try { this.backend.deleteTexture?.(tex); } catch { }
+    };
+    const freeMat = (mat) => {
+      if (!mat || typeof mat !== 'object') return;
+      freeTex(mat.diffuse);
+      freeTex(mat.normal);
+      freeTex(mat.specular);
+      freeTex(mat.emissive);
+      freeTex(mat.tintMask);
+    };
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!item) continue;
+        if (item.gpuMesh && item.gpuMesh !== this.quadGpuMesh && !freedMeshes.has(item.gpuMesh)) {
+          freedMeshes.add(item.gpuMesh);
+          try { this.backend.deleteBuffer?.(item.gpuMesh); } catch { }
+        }
+        freeTex(item.gpuTexture);
+        freeMat(item.gpuMaterial);
+        if (Array.isArray(item.gpuSubmeshes)) {
+          for (const sm of item.gpuSubmeshes) {
+            if (!sm) continue;
+            freeTex(sm.gpuTexture);
+            freeMat(sm.gpuMaterial);
+          }
+        }
+      }
+    }
+  },
+
   setWasmSceneData({
     terrain = null,
     terrainTexture = null,
@@ -67,6 +127,7 @@ export const sceneWasmLoaderMethods = {
     animClassId = 1,
     animState = null
   } = {}) {
+    this._disposeSceneItemsGpu([this.wasmSceneItems, this.wasmSkyboxItems, this.wasmSkydomeItems]);
     this._releaseAnimInstances();
     this.wasmSceneItems = [];
     this.wasmSkyboxItems = [];
