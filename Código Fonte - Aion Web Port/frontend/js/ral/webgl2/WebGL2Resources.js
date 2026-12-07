@@ -66,7 +66,7 @@ export const webgl2ResourceMethods = {
       'uPointLightPos[0]', 'uPointLightPos[1]', 'uPointLightPos[2]', 'uPointLightPos[3]',
       'uPointLightColor[0]', 'uPointLightColor[1]', 'uPointLightColor[2]', 'uPointLightColor[3]',
       'uTerrainDetail', 'uTintSkin', 'uTintHair', 'uTintDye',
-      'uShadowMat0', 'uShadowMat1', 'uCascadeParams', 'uBoneTex'
+      'uShadowMat0', 'uShadowMat1', 'uCascadeParams', 'uColorGradeA', 'uColorGradeB', 'uBoneTex'
     ];
     const map = {};
     for (const n of names) map[n] = gl.getUniformLocation(prog, n);
@@ -110,7 +110,7 @@ export const webgl2ResourceMethods = {
       prefilter: mkPost(FS_PREFILTER_GLSL, ['uSrc', 'uTexelSize', 'uThreshold']),
       down: mkPost(FS_KAWASE_DOWN_GLSL, ['uSrc', 'uTexelSize']),
       up: mkPost(FS_KAWASE_UP_GLSL, ['uSrc', 'uTexelSize']),
-      composite: mkPost(FS_COMPOSITE_GLSL, ['uSrc', 'uBloom', 'uIntensity', 'uGamma'])
+      composite: mkPost(FS_COMPOSITE_GLSL, ['uSrc', 'uBloom', 'uTexelSize', 'uIntensity', 'uGamma', 'uColorGradeA', 'uColorGradeB'])
     };
     this.shaderVariantManager.basePipelinesCompiled = 10;
 
@@ -354,8 +354,11 @@ export const webgl2ResourceMethods = {
     if (uLocs.uCameraPos) gl.uniform3fv(uLocs.uCameraPos, lighting.cameraPos || [0.0, 25.0, 45.0]);
     if (uLocs.uSpecularStrength) gl.uniform1f(uLocs.uSpecularStrength, lighting.specularStrength ?? 0.28);
     if (uLocs.uShininess) gl.uniform1f(uLocs.uShininess, lighting.shininess ?? 36.0);
-    this._lastGamma = lighting.gamma ?? 2.2;
+    const cg = lighting.colorGrading || this._colorGrade || null;
+    this._lastGamma = cg?.gamma ?? lighting.gamma ?? 2.2;
     if (uLocs.uGamma) gl.uniform1f(uLocs.uGamma, this._lastGamma);
+    if (uLocs.uColorGradeA) gl.uniform4f(uLocs.uColorGradeA, cg?.brightness ?? 1.0, cg?.contrast ?? 1.0, cg?.saturation ?? 1.0, cg?.colorProfile ?? 0.0);
+    if (uLocs.uColorGradeB) gl.uniform4f(uLocs.uColorGradeB, cg?.colorTemp ?? 0.0, cg?.sharpness ?? 0.0, 0.0, 0.0);
 
     const isMatBundle = Boolean(
       texture &&

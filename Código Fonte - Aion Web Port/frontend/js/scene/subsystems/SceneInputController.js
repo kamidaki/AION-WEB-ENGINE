@@ -277,12 +277,19 @@ export const sceneInputMethods = {
 
       this.isDragging = true;
       this.dragButton = e.button;
-      this.dragMovedDistance = 0;
+      if (this.activeButtons.size === 0) {
+        this.dragMovedDistance = 0;
+        this._bothMouseChordActive = false;
+      }
       this.mouseDownX = e.clientX;
       this.mouseDownY = e.clientY;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
       this.activeButtons.add(e.button);
+      if (this.activeButtons.has(0) && this.activeButtons.has(2)) {
+        this._bothMouseChordActive = true;
+        this.dragMovedDistance = Math.max(this.dragMovedDistance, 20);
+      }
       this.canvas.focus();
 
       if (e.button === 2) {
@@ -339,8 +346,9 @@ export const sceneInputMethods = {
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
 
-      // Camera orbit rotation (Right mouse drag or sustained 3D scene drag)
-      if (this.dragButton === 2 || this.dragMovedDistance > 5) {
+      // Camera orbit rotation (Right mouse drag, LMB+RMB chord steering, or sustained 3D scene drag)
+      const isBothDown = this.activeButtons.has(0) && this.activeButtons.has(2);
+      if (this.dragButton === 2 || isBothDown || this.dragMovedDistance > 5) {
         const deltaAz = -dx * 0.4;
         const deltaEl = dy * 0.3;
         this.azimuth = (this.azimuth + deltaAz) % 360.0;
@@ -361,10 +369,16 @@ export const sceneInputMethods = {
       if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
 
       const wasDragging = this.isDragging;
+      const wasBothChord = Boolean(this._bothMouseChordActive);
       const wasRightDrag = (this.isDragging && this.dragButton === 2) || e.button === 2;
       const totalDragDist = this.dragMovedDistance;
-      this.isDragging = false;
       this.activeButtons.delete(e.button);
+      this.isDragging = this.activeButtons.size > 0;
+      if (this.isDragging) {
+        this.dragButton = this.activeButtons.has(2) ? 2 : 0;
+      } else {
+        this._bothMouseChordActive = false;
+      }
 
       // Flush any pending orbit deltas immediately on release
       if (this._pendingOrbitDeltaAzimuth !== 0 || this._pendingOrbitDeltaElevation !== 0) {
@@ -394,10 +408,10 @@ export const sceneInputMethods = {
 
       this._recordInputLatency(e);
 
-      // Native 3D World Ground Click & Entity Selection when left-clicking without camera drag
-      if (wasDragging && e.button === 0 && totalDragDist <= 6 && !this.isEventOverUIElement(e)) {
+      // Native 3D World Ground Click & Entity Selection when left-clicking without camera drag or LMB+RMB chord
+      if (wasDragging && !wasBothChord && e.button === 0 && totalDragDist <= 6 && !this.isEventOverUIElement(e)) {
         this.handleWorldClick(e.clientX, e.clientY, e);
-      } else if (wasDragging && e.button === 2 && totalDragDist <= 5 && !this.isEventOverUIElement(e)) {
+      } else if (wasDragging && !wasBothChord && e.button === 2 && totalDragDist <= 5 && !this.isEventOverUIElement(e)) {
         const hit = this.pickWorldAtScreen(e.clientX, e.clientY);
         if (hit?.entity && typeof this.onWorldEntityInteract === 'function') {
           this.onWorldEntityInteract(hit);
@@ -597,6 +611,28 @@ export const sceneInputMethods = {
     this.selectedEntity = hit.entity || null;
     if (hit.entity && typeof this.onWorldEntityClicked === 'function') {
       this.onWorldEntityClicked(hit);
+    } else if (!hit.entity && hit.category === 'ground' && Array.isArray(hit.point) && !this._isWasmCameraLocked?.()) {
+      const gx = Number(hit.point[0]);
+      const gy = Number(hit.point[1]);
+      const gz = Number(hit.point[2]);
+      if (Number.isFinite(gx) && Number.isFinite(gy) && Number.isFinite(gz)) {
+        this.moveDestination = [gx, gy, gz];
+        this.wasmAutoRotate = false;
+        if (this.backend && this.backend.type !== 'Headless') {
+          try {
+            this.decalManager?.upsertDecal?.('move_target', {
+              x: gx,
+              y: gy,
+              z: gz,
+              radius: 0.72,
+              variant: 'aoe',
+              colorRgb: [120, 232, 160],
+              spinRadPerSec: 1.8,
+              sampleHeight: (x, z) => this._sampleWalkableGroundY?.(x, z, gy) ?? gy
+            });
+          } catch {}
+        }
+      }
     }
 
     // Update authentic Aion cursor state

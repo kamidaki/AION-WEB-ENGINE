@@ -227,9 +227,10 @@ test('AAA+ Engineering Directive — Complete Verification & 120-Session Load Su
     const groundHit = scene.handleWorldClick(960, 780, { timeStamp: performance.now() });
     assert.ok(groundHit, 'Clicking on 3D ground must produce a valid 3D world hit');
     assert.equal(groundHit.category, 'ground', 'Must identify 3D ground surface click');
-    assert.equal(scene.moveDestination, null, 'Clicking ground must NOT invent client-side moveDestination without server authority');
-    scene._updateSimulation(0.5);
-    assert.deepEqual(scene.charPos, startPos, 'Unsolicited ground click must NOT teleport character without WASD/server confirmation');
+    assert.ok(Array.isArray(scene.moveDestination), 'Clicking walkable ground must set Click-to-Move destination (QA-12)');
+    scene._updateSimulation(0.1);
+    const movedDist = Math.hypot(scene.charPos[0] - startPos[0], scene.charPos[2] - startPos[2]);
+    assert.ok(movedDist > 0.05 && movedDist < 2.0, `Click-to-Move must walk smoothly without teleporting, moved=${movedDist}`);
 
     // 2. Verify WASD movement emits CryEngine world coords without double-adding spawn origin
     let movedArgs = null;

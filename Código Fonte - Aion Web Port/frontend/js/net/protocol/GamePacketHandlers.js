@@ -113,9 +113,11 @@ export const gamePacketHandlerMethods = {
     } else if (ev.type === 'SM_CREATE_CHARACTER') {
       if (ev.code === 0 && ev.character) {
         this.characters = [...(this.characters || []), ev.character];
-        this.onCharacters(this.characters);
       }
       this.onCharacterCreated(ev);
+      if (ev.code === 0 && ev.character) {
+        this.onCharacters(this.characters);
+      }
     } else if (ev.type === 'SM_DELETE_CHARACTER') {
       if (ev.objectId) {
         this.characters = (this.characters || []).filter((c) => c.objectId !== ev.objectId);

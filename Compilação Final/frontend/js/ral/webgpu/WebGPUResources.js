@@ -344,7 +344,8 @@ export const webgpuResourceMethods = {
     uData[52] = camPos[0];
     uData[53] = camPos[1];
     uData[54] = camPos[2];
-    this._lastGamma = lighting.gamma ?? 2.2;
+    const cg = lighting.colorGrading || this._colorGrade || null;
+    this._lastGamma = cg?.gamma ?? lighting.gamma ?? 2.2;
     uData[55] = this._lastGamma;
 
     uData[56] = (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85;
@@ -431,6 +432,15 @@ export const webgpuResourceMethods = {
     uData[153] = Number(dScales[1]) || 0.15;
     uData[154] = Number(detailArrayTex?._layerCount || 1);
     uData[155] = 0.0;
+
+    uData[156] = cg?.brightness ?? 1.0;
+    uData[157] = cg?.contrast ?? 1.0;
+    uData[158] = cg?.saturation ?? 1.0;
+    uData[159] = cg?.colorProfile ?? 0.0;
+    uData[160] = cg?.colorTemp ?? 0.0;
+    uData[161] = cg?.sharpness ?? 0.0;
+    uData[162] = 0.0;
+    uData[163] = 0.0;
 
     this.device.queue.writeBuffer(this.uniformBuffer, byteOffset, uData);
     return { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex, tintMaskTex, envCubeTex, detailArrayTex };

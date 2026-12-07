@@ -186,12 +186,14 @@ pub fn detect_client_profile(path: &Path) -> Option<AionClientProfile> {
 pub fn find_first_valid_client_path() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     for d in ["I:\\", "D:\\", "C:\\", "E:\\"] {
+        candidates.push(PathBuf::from(d).join("GameForge").join("Aion Classic 5.0"));
         candidates.push(PathBuf::from(d).join("Aion Live Clássico - América do Sul"));
         candidates.push(PathBuf::from(d).join("Aion Live Clássico - América do Sul").join("LostAcademy"));
         candidates.push(PathBuf::from(d).join("LostAcademy"));
+        candidates.push(PathBuf::from(d).join("Program Files (x86)").join("GameForge").join("Aion Classic 5.0"));
+        candidates.push(PathBuf::from(d).join("Gameforge").join("Aion Classic"));
         candidates.push(PathBuf::from(d).join("Program Files (x86)").join("Gameforge").join("aionclassic"));
         candidates.push(PathBuf::from(d).join("Gameforge").join("aionclassic"));
-        candidates.push(PathBuf::from(d).join("Gameforge").join("Aion Classic"));
     }
     for c in candidates {
         if c.exists() && detect_client_profile(&c).is_some() {

@@ -9,6 +9,8 @@ import {
   serializeAppearance76,
   encodePasskey48,
   aionColorToRgb,
+  aionAppearanceColorToRgb,
+  aionDyeColorToRgb,
   sampleHeightFromTerrainMesh
 } from './WasmAppearanceCodec.js';
 import { wasmVfsMethods } from './WasmVfsBridge.js';
@@ -204,6 +206,8 @@ export class CryEngineWasmClient {
   static serializeAppearance76 = serializeAppearance76;
   static encodePasskey48 = encodePasskey48;
   static aionColorToRgb = aionColorToRgb;
+  static aionAppearanceColorToRgb = aionAppearanceColorToRgb;
+  static aionDyeColorToRgb = aionDyeColorToRgb;
   static sampleHeightFromTerrainMesh = sampleHeightFromTerrainMesh;
 }
 

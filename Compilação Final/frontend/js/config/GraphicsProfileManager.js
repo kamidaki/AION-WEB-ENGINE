@@ -18,7 +18,14 @@ export const GRAPHICS_PRESETS = {
     shaderQuality: 'LOW',
     waterQuality: 0,
     lodBias: 1.4,
-    vramBudgetMb: 256
+    vramBudgetMb: 256,
+    brightness: 1.0,
+    contrast: 1.0,
+    saturation: 1.0,
+    gamma: 2.2,
+    colorProfile: 0,
+    colorTemp: 0.0,
+    sharpness: 0.0
   },
   MEDIUM: {
     id: 'MEDIUM',
@@ -35,7 +42,14 @@ export const GRAPHICS_PRESETS = {
     shaderQuality: 'MEDIUM',
     waterQuality: 1,
     lodBias: 1.0,
-    vramBudgetMb: 512
+    vramBudgetMb: 512,
+    brightness: 1.0,
+    contrast: 1.0,
+    saturation: 1.0,
+    gamma: 2.2,
+    colorProfile: 0,
+    colorTemp: 0.0,
+    sharpness: 0.0
   },
   HIGH: {
     id: 'HIGH',
@@ -52,7 +66,14 @@ export const GRAPHICS_PRESETS = {
     shaderQuality: 'HIGH',
     waterQuality: 2,
     lodBias: 0.85,
-    vramBudgetMb: 1024
+    vramBudgetMb: 1024,
+    brightness: 1.0,
+    contrast: 1.0,
+    saturation: 1.0,
+    gamma: 2.2,
+    colorProfile: 0,
+    colorTemp: 0.0,
+    sharpness: 0.0
   },
   ULTRA: {
     id: 'ULTRA',
@@ -69,7 +90,14 @@ export const GRAPHICS_PRESETS = {
     shaderQuality: 'ULTRA',
     waterQuality: 2,
     lodBias: 0.65,
-    vramBudgetMb: 1024
+    vramBudgetMb: 1024,
+    brightness: 1.0,
+    contrast: 1.0,
+    saturation: 1.0,
+    gamma: 2.2,
+    colorProfile: 0,
+    colorTemp: 0.0,
+    sharpness: 0.0
   }
 };
 
@@ -301,7 +329,10 @@ export class GraphicsProfileManager {
   }
 
   setCustomOption(key, value) {
-    const numKeys = new Set(['renderScale', 'viewDistance', 'anisotropy', 'particleDensity', 'waterQuality', 'lodBias']);
+    const numKeys = new Set([
+      'renderScale', 'viewDistance', 'anisotropy', 'particleDensity', 'waterQuality', 'lodBias',
+      'brightness', 'contrast', 'saturation', 'gamma', 'colorProfile', 'colorTemp', 'sharpness'
+    ]);
     const cleanVal = numKeys.has(key) ? Number(value) : value;
     this.activePreset = 'CUSTOM';
     this.webSettings = {
@@ -332,6 +363,25 @@ export class GraphicsProfileManager {
       scene.shadowsEnabled = s.shadows !== false;
       scene.postProcessMode = String(s.postProcess || 'aces');
       scene.postProcessEnabled = s.postProcess !== false && s.postProcess !== 'minimal' && s.postProcess !== 'standard';
+      const colorGrading = {
+        brightness: Number.isFinite(Number(s.brightness)) ? Math.max(0.4, Math.min(2.0, Number(s.brightness))) : 1.0,
+        contrast: Number.isFinite(Number(s.contrast)) ? Math.max(0.5, Math.min(1.8, Number(s.contrast))) : 1.0,
+        saturation: Number.isFinite(Number(s.saturation)) ? Math.max(0.0, Math.min(2.0, Number(s.saturation))) : 1.0,
+        gamma: Number.isFinite(Number(s.gamma)) ? Math.max(1.2, Math.min(3.2, Number(s.gamma))) : 2.2,
+        colorProfile: Number.isFinite(Number(s.colorProfile)) ? Math.max(0, Math.min(8, Math.round(Number(s.colorProfile)))) : 0,
+        colorTemp: Number.isFinite(Number(s.colorTemp)) ? Math.max(-0.5, Math.min(0.5, Number(s.colorTemp))) : 0.0,
+        sharpness: Number.isFinite(Number(s.sharpness)) ? Math.max(0.0, Math.min(1.0, Number(s.sharpness))) : 0.0
+      };
+      scene.colorGrading = colorGrading;
+      if (scene.lighting) {
+        scene.lighting.gamma = colorGrading.gamma;
+        scene.lighting.colorGrading = colorGrading;
+      }
+      if (backend && typeof backend.setColorGrading === 'function') {
+        backend.setColorGrading(colorGrading);
+      } else if (scene.backend && typeof scene.backend.setColorGrading === 'function') {
+        scene.backend.setColorGrading(colorGrading);
+      }
       if (Number.isFinite(Number(s.anisotropy)) && backend) {
         backend.maxAnisotropy = Math.max(1, Math.min(16, Number(s.anisotropy)));
       }

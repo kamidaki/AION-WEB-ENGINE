@@ -53,17 +53,22 @@ export const APPEARANCE_SLIDER_BYTE_MAP = Object.freeze({
   faceShape: 45, create_slide_head_25: 45
 });
 
-export function rgbToAionColor(value, fallback = 0xFFDFC4B4) {
+export function rgbToAionColor(value, fallback = 0xFFB4C4DF) {
   if (Array.isArray(value) && value.length >= 3) {
     const r = Math.max(0, Math.min(255, Math.round(Number(value[0]) || 0)));
     const g = Math.max(0, Math.min(255, Math.round(Number(value[1]) || 0)));
     const b = Math.max(0, Math.min(255, Math.round(Number(value[2]) || 0)));
-    return ((0xFF << 24) | (r << 16) | (g << 8) | b) >>> 0;
+    // Aion PlayerAppearance colors (skinRGB, hairRGB, eyeRGB, lipRGB) use Windows COLORREF 0xAABBGGRR
+    return ((0xFF << 24) | (b << 16) | (g << 8) | r) >>> 0;
   }
   if (typeof value === 'string') {
     const clean = value.trim();
     if (/^#[0-9a-f]{6}$/i.test(clean)) {
-      return ((0xFF << 24) | parseInt(clean.slice(1), 16)) >>> 0;
+      const hex = parseInt(clean.slice(1), 16);
+      const r = (hex >>> 16) & 0xFF;
+      const g = (hex >>> 8) & 0xFF;
+      const b = hex & 0xFF;
+      return ((0xFF << 24) | (b << 16) | (g << 8) | r) >>> 0;
     }
     const parts = clean.split(',').map((s) => Number(s.trim()));
     if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) {
@@ -96,10 +101,10 @@ export function serializeAppearance76(appearance = {}) {
   const out = new Uint8Array(76);
   const dv = new DataView(out.buffer);
   dv.setUint32(0, (Number(app.voice) || 0) >>> 0, true);
-  dv.setUint32(4, rgbToAionColor(app.skinRGB, 0xFFDFC4B4), true);
-  dv.setUint32(8, rgbToAionColor(app.hairRGB, 0xFF3A2820), true);
-  dv.setUint32(12, rgbToAionColor(app.eyeRGB, 0xFF446688), true);
-  dv.setUint32(16, rgbToAionColor(app.lipRGB, 0xFFB56969), true);
+  dv.setUint32(4, rgbToAionColor(app.skinRGB, 0xFFB4C4DF), true);
+  dv.setUint32(8, rgbToAionColor(app.hairRGB, 0xFF20283A), true);
+  dv.setUint32(12, rgbToAionColor(app.eyeRGB, 0xFF886644), true);
+  dv.setUint32(16, rgbToAionColor(app.lipRGB, 0xFF6969B5), true);
   out[20] = Math.max(0, Math.min(255, Number(app.face ?? 1) || 0)) & 0xFF;
   dv.setUint16(21, Math.max(0, Math.min(65535, Number(app.hair ?? 1) || 0)) >>> 0, true);
 
@@ -147,14 +152,29 @@ export function encodePasskey48(pinStr = '') {
 }
 
 /**
- * AION appearance / dye colors are 0x00RRGGBB ints (skinRGB, hairRGB, item color); the emulator builds
- * dyes with Integer.parseInt("1f87f5", 16) for "Dye: Blue". 0 means "no color".
+ * AION PlayerAppearance colors (skinRGB, hairRGB, eyeRGB, lipRGB) use Windows COLORREF 0xAABBGGRR
+ * (byte 0 = R, byte 1 = G, byte 2 = B; e.g. cosmetic_items.xml hair_color 255 = Red, 16711680 = Blue).
  * Returns [r, g, b] in 0..1 or null.
  */
-export function aionColorToRgb(value) {
+export function aionAppearanceColorToRgb(value) {
+  const v = Number(value) >>> 0;
+  if (!v || (v & 0xFFFFFF) === 0) return null;
+  return [(v & 0xFF) / 255, ((v >>> 8) & 0xFF) / 255, ((v >>> 16) & 0xFF) / 255];
+}
+
+/**
+ * AION equipment item dye colors (vis.color, DyeAction.java) use 0x00RRGGBB ints
+ * (e.g. Integer.parseInt("1f87f5", 16) for "Dye: Blue"). 0 means "no dye".
+ * Returns [r, g, b] in 0..1 or null.
+ */
+export function aionDyeColorToRgb(value) {
   const v = Number(value) >>> 0;
   if (!v || (v & 0xFFFFFF) === 0) return null;
   return [((v >>> 16) & 0xFF) / 255, ((v >>> 8) & 0xFF) / 255, (v & 0xFF) / 255];
+}
+
+export function aionColorToRgb(value) {
+  return aionAppearanceColorToRgb(value);
 }
 
 export function sampleHeightFromTerrainMesh(terrain, wx, wz) {

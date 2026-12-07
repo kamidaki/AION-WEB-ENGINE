@@ -237,17 +237,24 @@ export class LoadingScreenManager {
     const el = this.curtainEl || (typeof document !== 'undefined' ? document.getElementById('stage-transition-curtain') : null);
     if (!el) return;
     this.curtainEl = el;
+    if (this._stageCurtainTimer) {
+      clearTimeout(this._stageCurtainTimer);
+      this._stageCurtainTimer = null;
+    }
     el.classList.remove('fading-out');
     el.style.display = 'block';
     el.style.opacity = '0.88';
+    const hideAfterMs = Math.max(200, Number(durationMs) || 360);
     requestAnimationFrame(() => {
-      el.classList.add('fading-out');
-      el.style.opacity = '0';
-      setTimeout(() => {
-        if (el.classList.contains('fading-out')) {
+      requestAnimationFrame(() => {
+        el.classList.add('fading-out');
+        el.style.opacity = '0';
+        this._stageCurtainTimer = setTimeout(() => {
+          this._stageCurtainTimer = null;
           el.style.display = 'none';
-        }
-      }, Math.max(200, durationMs));
+          el.style.opacity = '0';
+        }, hideAfterMs);
+      });
     });
   }
 

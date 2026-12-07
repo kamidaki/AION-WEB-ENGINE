@@ -2,7 +2,7 @@
 // Local character equipment refresh, remote entity instancing, zero-copy snapshot sync & dead reckoning.
 
 import { Mat4 } from '../Math3D.js';
-import { AnimState } from '../AnimationController.js';
+import { AnimState, resolvePcCafCandidates } from '../AnimationController.js';
 import {
   clearRemoteModelQueue,
   drainRemoteModelQueue,
@@ -61,7 +61,7 @@ export const sceneRemoteEntityMethods = {
         materialDescs: sl.materialBundle || null,
         submeshes: sl.submeshes || null,
         alphaTest: sl.materialBundle?.alphaTest ?? 0.0,
-        twoSided: sl.materialBundle?.twoSided !== false,
+        twoSided: Boolean(sl.materialBundle?.twoSided || sl.slot === 6 || (sl.materialBundle?.alphaTest || 0) > 0),
         specLevel: sl.materialBundle?.specLevel ?? 0.38,
         specShininess: sl.materialBundle?.specShininess ?? 42.0,
         selfIllum: sl.materialBundle?.selfIllum ?? 0.0,
@@ -88,7 +88,7 @@ export const sceneRemoteEntityMethods = {
           vertices48: att.mesh.vertices48 || null,
           indices: att.mesh.indices,
           materialDescs: att.materialBundle || null,
-          twoSided: att.materialBundle?.twoSided !== false,
+          twoSided: Boolean(att.materialBundle?.twoSided || att.kind === 'wing' || (att.materialBundle?.alphaTest || 0) > 0),
           alphaTest: att.materialBundle?.alphaTest ?? 0.0,
           specLevel: att.materialBundle?.specLevel ?? 0.35,
           specShininess: att.materialBundle?.specShininess ?? 42.0,
@@ -247,15 +247,8 @@ export const sceneRemoteEntityMethods = {
       ]);
 
       const physEntityId = 2000 + (Number(ent.localEntityId) || (i + 1));
-      if (!this._registeredRemotePhysIds) this._registeredRemotePhysIds = new Set();
-      this._registeredRemotePhysIds.add(physEntityId);
-      if (this.wasmClient?.updatePhysicsEntityBox) {
-        const minB = [wx - 0.45, gY, wz - 0.45];
-        const maxB = [wx + 0.45, gY + 1.85, wz + 0.45];
-        if (!this.wasmClient.updatePhysicsEntityBox(physEntityId, minB, maxB)) {
-          this.wasmClient.registerPhysicsEntityBox?.(ent.name || `Entity #${ent.objectId}`, minB, maxB, physEntityId);
-        }
-      }
+      // Remote NPCs & players are picked analytically via ray-sphere in pickWorldAtScreen;
+      // do not register solid PE_STATIC boxes so players can walk past NPCs naturally without getting blocked.
 
       const equipSig = (!ent.isNpc && Array.isArray(ent.visibleItems))
         ? ent.visibleItems.map((x) => `${Number(x?.slot) || 0}:${Number(x?.itemId) || 0}:${Number(x?.color) || 0}`).filter((s) => !s.includes(':0:')).sort().join(',')
@@ -592,7 +585,14 @@ export const sceneRemoteEntityMethods = {
       const tsMs = u32[b + 15] >>> 0;
 
       let st = this._remoteSnapshotState.get(objectId);
+      const hasDestFlag = (stateFlags & 4) !== 0;
+      const hasVelFlag = (stateFlags & 8) !== 0;
+      const isMovingNow = (stateFlags & 1) !== 0;
+      const initYaw = (((heading || 0) * (Math.PI * 2.0)) / 120.0) + Math.PI * 0.5;
       if (!st) {
+        const destDist = hasDestFlag ? Math.hypot(destX - srvX, destZ - srvZ) : 0;
+        const rawVelMag = hasVelFlag ? Math.hypot(vx, vz) : 0;
+        const estSpeed = rawVelMag > 0.2 ? Math.min(9.0, rawVelMag) : (destDist > 0 && destDist <= 9.0 ? 2.35 : 4.8);
         st = {
           objectId,
           wx: srvX,
@@ -604,23 +604,41 @@ export const sceneRemoteEntityMethods = {
           destX,
           destY,
           destZ,
+          targetX: isMovingNow && hasDestFlag ? destX : srvX,
+          targetY: isMovingNow && hasDestFlag ? destY : srvY,
+          targetZ: isMovingNow && hasDestFlag ? destZ : srvZ,
           vx,
           vy,
           vz,
           heading,
+          curYaw: initYaw,
+          moveSpeed: estSpeed,
           moveTypeMask,
           stateFlags,
           glideFlag,
           timestampMs: tsMs,
+          lastSrvPerfMs: nowPerf,
           elapsedSec: 0,
+          actuallyMoving: isMovingNow,
           lastPhysSyncX: srvX,
           lastPhysSyncZ: srvZ
         };
         this._remoteSnapshotState.set(objectId, st);
       } else {
         const snapJumpSq = (srvX - st.wx) * (srvX - st.wx) + (srvZ - st.wz) * (srvZ - st.wz);
-        const isMovingNow = (stateFlags & 1) !== 0;
-        const packetUpdated = tsMs !== st.timestampMs || snapJumpSq > 0.0001;
+        const srvDeltaDist = Math.hypot(srvX - st.srvX, srvZ - st.srvZ);
+        const dtSrvSec = st.lastSrvPerfMs > 0 ? ((nowPerf - st.lastSrvPerfMs) * 0.001) : 0;
+        const packetUpdated = tsMs !== st.timestampMs || srvDeltaDist > 0.01;
+        if (packetUpdated && dtSrvSec > 0.08 && dtSrvSec < 3.0 && srvDeltaDist > 0.15) {
+          const measured = Math.max(1.4, Math.min(9.0, srvDeltaDist / dtSrvSec));
+          st.moveSpeed = st.moveSpeed ? (st.moveSpeed * 0.45 + measured * 0.55) : measured;
+        } else if (isMovingNow && hasDestFlag && !hasVelFlag) {
+          const dDest = Math.hypot(destX - srvX, destZ - srvZ);
+          if (dDest > 0.1 && dDest <= 9.0) st.moveSpeed = Math.min(st.moveSpeed || 2.35, 3.2);
+        } else if (hasVelFlag) {
+          const vm = Math.hypot(vx, vz);
+          if (vm > 0.2) st.moveSpeed = Math.min(9.0, vm);
+        }
         st.srvX = srvX;
         st.srvY = srvY;
         st.srvZ = srvZ;
@@ -635,18 +653,21 @@ export const sceneRemoteEntityMethods = {
         st.stateFlags = stateFlags;
         st.glideFlag = glideFlag;
         st.timestampMs = tsMs;
-        if (!isMovingNow || snapJumpSq > 144.0 || (packetUpdated && snapJumpSq > 4.0)) {
+        if (packetUpdated) {
+          st.lastSrvPerfMs = nowPerf;
+          st.elapsedSec = 0;
+        }
+        if (snapJumpSq > 225.0) {
+          // True long-range teleport (>15m): snap cleanly
           st.wx = srvX;
           st.wy = srvY;
           st.wz = srvZ;
-          st.elapsedSec = 0;
-        } else if (packetUpdated) {
-          // Suaviza deriva mantendo ancora autoritativa atualizada
-          st.wx = st.wx * 0.35 + srvX * 0.65;
-          st.wy = st.wy * 0.35 + srvY * 0.65;
-          st.wz = st.wz * 0.35 + srvZ * 0.65;
+          st.curYaw = initYaw;
           st.elapsedSec = 0;
         }
+        st.targetX = isMovingNow && hasDestFlag ? destX : srvX;
+        st.targetY = isMovingNow && hasDestFlag ? destY : srvY;
+        st.targetZ = isMovingNow && hasDestFlag ? destZ : srvZ;
       }
       this._applyRemoteTransformState(objectId, st);
     }
@@ -662,10 +683,90 @@ export const sceneRemoteEntityMethods = {
     return true;
   },
 
+  _syncRemoteLocomotionAnim(objectId, rAnim, movingNow, speedMag, nowPerfMs) {
+    if (!rAnim || !rAnim.handle || !this.wasmClient?.switchAnimationClipAsync) return;
+    const spec = rAnim.cachedModelRef?.animSpec;
+    if (!spec) return;
+    const curMode = rAnim.activeAnimMode || 'idle';
+    let desiredMode = curMode;
+    if (movingNow) {
+      rAnim._stopPendingAtMs = 0;
+      desiredMode = speedMag > 3.8 ? 'run' : 'walk';
+    } else if (curMode !== 'idle') {
+      if (!rAnim._stopPendingAtMs) {
+        rAnim._stopPendingAtMs = nowPerfMs;
+        return;
+      }
+      if ((nowPerfMs - rAnim._stopPendingAtMs) < 260) return;
+      desiredMode = 'idle';
+    }
+    if (desiredMode === curMode || rAnim._animSwitchInFlight) return;
+
+    if (!this._remoteAnimClipCache) this._remoteAnimClipCache = new Map();
+    const clipKey = `${spec.skeletonPath || spec.code || ''}|${desiredMode}`;
+    if (this._remoteAnimClipCache.has(clipKey) && this._remoteAnimClipCache.get(clipKey) === null) {
+      rAnim.activeAnimMode = desiredMode;
+      return;
+    }
+
+    let candidates = null;
+    const cachedClip = this._remoteAnimClipCache.get(clipKey);
+    if (cachedClip) {
+      candidates = [cachedClip];
+    } else if (spec.code) {
+      const targetSt = desiredMode === 'run' ? AnimState.RUN : (desiredMode === 'walk' ? AnimState.WALK : AnimState.IDLE);
+      candidates = resolvePcCafCandidates(spec.code, targetSt, spec.classId || 1);
+    } else if (spec.baseDir && spec.meshLower) {
+      const b = spec.baseDir;
+      const m = spec.meshLower;
+      if (desiredMode === 'walk') {
+        candidates = [
+          `${b}/${m}_nwalk_001_loop.caf`, `${b}/${m}_nwalk_001.caf`, `${b}/${m}_nwalk.caf`,
+          `${b}/${m}_walk_001_loop.caf`, `${b}/${m}_cwalk_001_loop.caf`,
+          `${b}/${m}_nrun_001_loop.caf`, `${b}/${m}_nrun.caf`, `${b}/${m}_crun_001_loop.caf`
+        ];
+      } else if (desiredMode === 'run') {
+        candidates = [
+          `${b}/${m}_nrun_001_loop.caf`, `${b}/${m}_crun_001_loop.caf`, `${b}/${m}_nrun.caf`,
+          `${b}/${m}_nwalk_001_loop.caf`, `${b}/${m}_nwalk.caf`
+        ];
+      } else {
+        candidates = Array.isArray(spec.cafCandidates) && spec.cafCandidates.length > 0
+          ? spec.cafCandidates
+          : (spec.cafPath ? [spec.cafPath] : []);
+      }
+    }
+    if (!candidates || candidates.length === 0) return;
+
+    rAnim._animSwitchInFlight = true;
+    const targetHandle = rAnim.handle;
+    this.wasmClient.switchAnimationClipAsync(candidates, {
+      instanceHandle: targetHandle,
+      layer: 0,
+      blendSec: 0.16,
+      loop: true
+    }).then((res) => {
+      const cur = this._remoteAnimInstances?.get(objectId);
+      if (cur && cur.handle === targetHandle) {
+        cur._animSwitchInFlight = false;
+        cur.activeAnimMode = desiredMode;
+        if (res?.ok && res.duration) cur.duration = res.duration;
+      }
+      if (res?.ok && res.cafPath) {
+        this._remoteAnimClipCache.set(clipKey, res.cafPath);
+      } else if (!cachedClip) {
+        this._remoteAnimClipCache.set(clipKey, null);
+      }
+    }).catch(() => {
+      const cur = this._remoteAnimInstances?.get(objectId);
+      if (cur) cur._animSwitchInFlight = false;
+    });
+  },
+
   _applyRemoteTransformState(objectId, st) {
-    const isMoving = (st.stateFlags & 1) !== 0;
+    const isMoving = Boolean(st.actuallyMoving || ((st.stateFlags & 1) !== 0));
     const isGlide = (st.stateFlags & 2) !== 0;
-    const yawRad = ((st.heading || 0) * (Math.PI * 2.0)) / 120.0;
+    const yawRad = Number.isFinite(st.curYaw) ? st.curYaw : ((((st.heading || 0) * (Math.PI * 2.0)) / 120.0) + Math.PI * 0.5);
     const c = Math.cos(yawRad);
     const s = Math.sin(yawRad);
 
@@ -748,71 +849,81 @@ export const sceneRemoteEntityMethods = {
     if (dtSec <= 0.0) return;
 
     for (const [objectId, st] of this._remoteSnapshotState.entries()) {
-      const isMoving = (st.stateFlags & 1) !== 0;
-      if (!isMoving) continue;
-
-      st.elapsedSec += dtSec;
-      if (st.elapsedSec > 2.5) continue;
-
+      const isMovingFlag = (st.stateFlags & 1) !== 0;
       const isGlide = (st.stateFlags & 2) !== 0;
       const isFall = (st.stateFlags & 32) !== 0;
       const hasDest = (st.stateFlags & 4) !== 0;
       const hasVel = (st.stateFlags & 8) !== 0;
-      const speedMag = hasVel ? Math.hypot(st.vx, st.vy, st.vz) : 0;
+      const goalX = isMovingFlag && hasDest ? st.destX : st.srvX;
+      const goalY = isMovingFlag && hasDest ? st.destY : st.srvY;
+      const goalZ = isMovingFlag && hasDest ? st.destZ : st.srvZ;
+      const toGoalX = goalX - st.wx;
+      const toGoalY = goalY - st.wy;
+      const toGoalZ = goalZ - st.wz;
+      const distToGoal = Math.hypot(toGoalX, toGoalZ);
 
-      if (hasVel && speedMag > 0.01) {
-        const nextX = st.wx + st.vx * dtSec;
-        const nextZ = st.wz + st.vz * dtSec;
-        const nextY = st.wy + st.vy * dtSec;
-        if (hasDest) {
-          const toDestX = st.destX - st.wx;
-          const toDestZ = st.destZ - st.wz;
-          const dotRemain = (st.destX - nextX) * st.vx + (st.destZ - nextZ) * st.vz;
-          if (dotRemain <= 0 && (toDestX * toDestX + toDestZ * toDestZ) > 0.0001) {
-            st.wx = st.destX;
-            st.wz = st.destZ;
-            st.wy = isGlide || isFall ? st.destY : this._sampleRemoteGroundY(st.wx, st.wz, st.destY, false);
-          } else {
-            st.wx = nextX;
-            st.wz = nextZ;
-            st.wy = isGlide || isFall ? nextY : this._sampleRemoteGroundY(st.wx, st.wz, nextY, false);
-          }
-        } else {
-          st.wx = nextX;
-          st.wz = nextZ;
-          st.wy = isGlide || isFall ? nextY : this._sampleRemoteGroundY(st.wx, st.wz, nextY, false);
+      let movedNow = false;
+      let moveVx = 0;
+      let moveVz = 0;
+      let activeSpeed = 0;
+
+      if (isMovingFlag && hasVel && !hasDest && st.elapsedSec < 2.5) {
+        const velMag = Math.hypot(st.vx, st.vz);
+        if (velMag > 0.05) {
+          st.elapsedSec += dtSec;
+          st.wx += st.vx * dtSec;
+          st.wz += st.vz * dtSec;
+          const nextY = st.wy + st.vy * dtSec;
+          st.wy = (isGlide || isFall) ? nextY : this._sampleRemoteGroundY(st.wx, st.wz, nextY, false);
+          moveVx = st.vx;
+          moveVz = st.vz;
+          activeSpeed = velMag;
+          movedNow = true;
         }
-      } else if (hasDest) {
-        const dx = st.destX - st.wx;
-        const dy = st.destY - st.wy;
-        const dz = st.destZ - st.wz;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.02) {
-          const speed = isGlide ? 9.0 : 6.0;
-          const step = Math.min(dist, speed * dtSec);
-          const ratio = step / dist;
-          st.wx += dx * ratio;
-          st.wz += dz * ratio;
-          const interpY = st.wy + dy * ratio;
-          st.wy = isGlide || isFall ? interpY : this._sampleRemoteGroundY(st.wx, st.wz, interpY, false);
-        }
+      } else if (!isMovingFlag && distToGoal <= 0.6) {
+        st.wx = goalX;
+        st.wz = goalZ;
+        st.wy = (isGlide || isFall) ? goalY : this._sampleRemoteGroundY(st.wx, st.wz, goalY, false);
+      } else if (distToGoal > 0.04) {
+        const baseSpd = isGlide ? 9.0 : Math.max(1.6, Math.min(9.0, st.moveSpeed || 2.4));
+        // Gentle catch-up if slightly behind server anchor while never teleporting
+        const catchup = distToGoal > 3.0 ? Math.min(1.5, 1.0 + (distToGoal - 3.0) * 0.12) : 1.0;
+        const effSpeed = baseSpd * catchup;
+        const step = Math.min(distToGoal, effSpeed * dtSec);
+        const ratio = step / distToGoal;
+        st.wx += toGoalX * ratio;
+        st.wz += toGoalZ * ratio;
+        const interpY = st.wy + toGoalY * ratio;
+        st.wy = (isGlide || isFall) ? interpY : this._sampleRemoteGroundY(st.wx, st.wz, interpY, false);
+        moveVx = toGoalX;
+        moveVz = toGoalZ;
+        activeSpeed = effSpeed;
+        movedNow = true;
+      } else if (distToGoal > 0.001) {
+        st.wx = goalX;
+        st.wz = goalZ;
+        st.wy = (isGlide || isFall) ? goalY : this._sampleRemoteGroundY(st.wx, st.wz, goalY, false);
+      }
+
+      st.actuallyMoving = movedNow;
+      const desiredYaw = movedNow
+        ? Math.atan2(moveVx, moveVz)
+        : ((((st.heading || 0) * (Math.PI * 2.0)) / 120.0) + Math.PI * 0.5);
+      if (!Number.isFinite(st.curYaw)) {
+        st.curYaw = desiredYaw;
+      } else {
+        let diffYaw = desiredYaw - st.curYaw;
+        while (diffYaw > Math.PI) diffYaw -= Math.PI * 2;
+        while (diffYaw < -Math.PI) diffYaw += Math.PI * 2;
+        const turnAlpha = Math.min(1.0, dtSec * 10.0);
+        st.curYaw += diffYaw * turnAlpha;
       }
 
       this._applyRemoteTransformState(objectId, st);
 
-      const group = this._remoteItemsByObjId?.get(objectId);
-      if (group?.physEntityId && this.wasmClient?.updatePhysicsEntityBox) {
-        const pDx = st.wx - st.lastPhysSyncX;
-        const pDz = st.wz - st.lastPhysSyncZ;
-        if ((pDx * pDx + pDz * pDz) > 0.04) {
-          st.lastPhysSyncX = st.wx;
-          st.lastPhysSyncZ = st.wz;
-          this.wasmClient.updatePhysicsEntityBox(
-            group.physEntityId,
-            [st.wx - 0.35, st.wy, st.wz - 0.35],
-            [st.wx + 0.35, st.wy + 1.85, st.wz + 0.35]
-          );
-        }
+      const rAnim = this._remoteAnimInstances?.get(objectId);
+      if (rAnim) {
+        this._syncRemoteLocomotionAnim(objectId, rAnim, movedNow, activeSpeed, nowPerfMs);
       }
     }
   },

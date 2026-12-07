@@ -53,6 +53,21 @@ export class WebGL2Backend extends IRenderBackend {
     this._shadowsRenderedThisFrame = false;
     this._hdrActiveThisFrame = false;
     this._lastGamma = 2.2;
+    this._colorGrade = { brightness: 1.0, contrast: 1.0, saturation: 1.0, colorProfile: 0, colorTemp: 0.0, sharpness: 0.0, gamma: 2.2 };
+  }
+
+  setColorGrading(cg = null) {
+    if (!cg || typeof cg !== 'object') return;
+    this._colorGrade = {
+      brightness: Number.isFinite(Number(cg.brightness)) ? Math.max(0.4, Math.min(2.0, Number(cg.brightness))) : 1.0,
+      contrast: Number.isFinite(Number(cg.contrast)) ? Math.max(0.5, Math.min(1.8, Number(cg.contrast))) : 1.0,
+      saturation: Number.isFinite(Number(cg.saturation)) ? Math.max(0.0, Math.min(2.0, Number(cg.saturation))) : 1.0,
+      colorProfile: Number.isFinite(Number(cg.colorProfile)) ? Math.max(0, Math.min(8, Math.round(Number(cg.colorProfile)))) : 0,
+      colorTemp: Number.isFinite(Number(cg.colorTemp)) ? Math.max(-0.5, Math.min(0.5, Number(cg.colorTemp))) : 0.0,
+      sharpness: Number.isFinite(Number(cg.sharpness)) ? Math.max(0.0, Math.min(1.0, Number(cg.sharpness))) : 0.0,
+      gamma: Number.isFinite(Number(cg.gamma)) ? Math.max(1.2, Math.min(3.2, Number(cg.gamma))) : 2.2
+    };
+    this._lastGamma = this._colorGrade.gamma;
   }
 
   async initialize() {
@@ -325,7 +340,10 @@ export class WebGL2Backend extends IRenderBackend {
         gl.uniform1i(progObj.locs.uBloom, 1);
       }
       if (progObj.locs.uIntensity) gl.uniform1f(progObj.locs.uIntensity, 0.30);
-      if (progObj.locs.uGamma) gl.uniform1f(progObj.locs.uGamma, this._lastGamma);
+      const cg = this._colorGrade || { brightness: 1.0, contrast: 1.0, saturation: 1.0, colorProfile: 0, colorTemp: 0.0, sharpness: 0.0, gamma: this._lastGamma || 2.2 };
+      if (progObj.locs.uGamma) gl.uniform1f(progObj.locs.uGamma, cg.gamma ?? this._lastGamma ?? 2.2);
+      if (progObj.locs.uColorGradeA) gl.uniform4f(progObj.locs.uColorGradeA, cg.brightness ?? 1.0, cg.contrast ?? 1.0, cg.saturation ?? 1.0, cg.colorProfile ?? 0);
+      if (progObj.locs.uColorGradeB) gl.uniform4f(progObj.locs.uColorGradeB, cg.colorTemp ?? 0.0, cg.sharpness ?? 0.0, 0.0, 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 

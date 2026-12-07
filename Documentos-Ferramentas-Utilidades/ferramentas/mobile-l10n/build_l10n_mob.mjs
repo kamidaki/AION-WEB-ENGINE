@@ -297,7 +297,7 @@ export function buildL10nMob({
 const isCli = Boolean(process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)));
 if (isCli) {
   const args = process.argv.slice(2);
-  let clientRoot = process.env.AION_CLIENT_PATH || 'D:\\GameForge\\aionclassic';
+  let clientRoot = process.env.AION_CLIENT_PATH || 'D:\\GameForge\\Aion Classic 5.0';
   let preferredSourceLang = 'BRA';
   let useHardlink = true;
   for (let i = 0; i < args.length; i++) {

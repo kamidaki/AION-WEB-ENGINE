@@ -5,7 +5,9 @@
 export const AnimState = {
   IDLE: 'IDLE',
   LOBBY_IDLE: 'LOBBY_IDLE',
+  LOBBY_SELECT: 'LOBBY_SELECT',
   CREATE_IDLE: 'CREATE_IDLE',
+  CLASS_SHOWCASE: 'CLASS_SHOWCASE',
   WALK: 'WALK',
   RUN: 'RUN',
   COMBAT_IDLE: 'COMBAT_IDLE',
@@ -28,6 +30,7 @@ export const ANIM_STATE_PRIORITY = Object.freeze({
   IDLE: 10,
   LOBBY_IDLE: 10,
   CREATE_IDLE: 10,
+  CLASS_SHOWCASE: 10,
   COMBAT_IDLE: 15,
   WALK: 20,
   RUN: 25,
@@ -38,6 +41,7 @@ export const ANIM_STATE_PRIORITY = Object.freeze({
   FLY_RUN: 42,
   GLIDE: 44,
   INTERACT: 48,
+  LOBBY_SELECT: 50,
   HIT_REACTION: 52,
   ATTACK: 60,
   CAST: 65,
@@ -47,6 +51,7 @@ export const ANIM_STATE_PRIORITY = Object.freeze({
 });
 
 const ONE_SHOT_ANIM_STATES = new Set([
+  AnimState.LOBBY_SELECT,
   AnimState.ATTACK,
   AnimState.JUMP,
   AnimState.LAND,
@@ -80,8 +85,15 @@ export const CLASS_CREATE_ANIM_GROUP = {
   20: 'bard',
   21: 'gunner',
   22: 'gunner',
-  24: 'warrior',
-  25: 'warrior'
+  24: 'runeblade',
+  25: 'runeblade'
+};
+
+export const CLASS_EXACT_CREATE_TOKEN = {
+  1: 'fighter', 2: 'knight', 4: 'assassin', 5: 'ranger',
+  7: 'wizard', 8: 'elementalist', 10: 'priest', 11: 'chanter',
+  13: 'thunderer', 16: 'battlemaster', 19: 'lumines', 20: 'bard',
+  22: 'gunner', 25: 'runeblade'
 };
 
 export function resolvePcCode(race = 0, gender = 1) {
@@ -94,14 +106,37 @@ export function resolvePcCode(race = 0, gender = 1) {
 // borrow the closest one. Elyos (lf/lm) also ship a generic <code>_nidle_001_loop.caf, Asmodians (df/dm) do not.
 const IDLE_ARCHETYPE = {
   warrior: 'warrior', scout: 'scout', mage: 'mage', cleric: 'cleric',
-  monk: 'warrior', striker: 'warrior', gunner: 'scout', bard: 'mage', lumines: 'cleric'
+  monk: 'warrior', striker: 'warrior', gunner: 'scout', bard: 'mage', lumines: 'cleric', runeblade: 'warrior'
 };
 
-export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, classId = 1) {
+export function resolveWeaponAnimToken(weaponType = '', classId = 1) {
+  const wt = String(weaponType || '').toLowerCase();
+  if (wt.includes('polearm')) return 'polearm';
+  if (wt.includes('2h_sword')) return '2hand';
+  if (wt.includes('bow')) return 'bow';
+  if (wt.includes('orb')) return 'orb';
+  if (wt.includes('book')) return 'book';
+  if (wt.includes('staff')) return 'staff';
+  if (wt.includes('harp')) return 'harp';
+  if (wt.includes('gun')) return 'gun';
+  if (wt.includes('2h_blade') || wt.includes('dagger')) return '2weapon';
+  if (wt.includes('gauntlet')) return 'hth';
+  if (wt.includes('1h_')) return '1hand';
+  const cid = Number(classId);
+  if (cid === 5) return 'bow';
+  if (cid === 7) return 'orb';
+  if (cid === 8) return 'book';
+  if (cid === 11) return 'staff';
+  if (cid === 20) return 'harp';
+  return '1hand';
+}
+
+export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, classId = 1, weaponType = '') {
   const c = String(code || 'lf').toLowerCase();
   const st = String(animState || AnimState.IDLE).toUpperCase();
   const clsGroup = CLASS_CREATE_ANIM_GROUP[Number(classId)] || 'warrior';
   const idleGroup = IDLE_ARCHETYPE[clsGroup] || 'warrior';
+  const wpnTok = resolveWeaponAnimToken(weaponType, classId);
   const baseDir = `objects/pc/${c}/animation`;
   const peacefulIdle = [
     `${baseDir}/${c}_nidle_${idleGroup}_001_loop.caf`,
@@ -109,6 +144,25 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
     `${baseDir}/${c}_nidle_warrior_001_loop.caf`
   ];
 
+  if (st === AnimState.LOBBY_SELECT) {
+    return [
+      `${baseDir}/${c}_nselect_${clsGroup}_lobby_001.caf`,
+      `${baseDir}/${c}_nselect_${idleGroup}_lobby_001.caf`,
+      `${baseDir}/${c}_nidle_${clsGroup}_lobby_001_loop.caf`,
+      `${baseDir}/${c}_nidle_${idleGroup}_lobby_001_loop.caf`,
+      ...peacefulIdle
+    ];
+  }
+  if (st === AnimState.CLASS_SHOWCASE) {
+    const exactTok = CLASS_EXACT_CREATE_TOKEN[Number(classId)] || clsGroup;
+    return [
+      `${baseDir}/${c}_nidle_${exactTok}_create_001_loop.caf`,
+      `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`,
+      `${baseDir}/${c}_cidle_1hand_001_loop.caf`,
+      `${baseDir}/${c}_nidle_${clsGroup}_lobby_001_loop.caf`,
+      ...peacefulIdle
+    ];
+  }
   if (st === AnimState.LOBBY_IDLE) {
     return [
       `${baseDir}/${c}_nidle_${clsGroup}_lobby_001_loop.caf`,
@@ -149,15 +203,20 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
   }
   if (st === AnimState.COMBAT_IDLE) {
     return [
+      `${baseDir}/${c}_cidle_${wpnTok}_001_loop.caf`,
       `${baseDir}/${c}_cidle_1hand_001_loop.caf`,
       `${baseDir}/${c}_cidle_2hand_001_loop.caf`,
+      `${baseDir}/${c}_cidle_hth_001_loop.caf`,
       ...peacefulIdle
     ];
   }
   if (st === AnimState.ATTACK) {
     return [
+      `${baseDir}/${c}_cattack_${wpnTok}_run_001.caf`,
+      `${baseDir}/${c}_cattack_${wpnTok}_001.caf`,
       `${baseDir}/${c}_cattack_1hand_run_001.caf`,
       `${baseDir}/${c}_cattack_hth_run_001.caf`,
+      `${baseDir}/${c}_cidle_${wpnTok}_001_loop.caf`,
       `${baseDir}/${c}_cidle_1hand_001_loop.caf`
     ];
   }
@@ -248,9 +307,11 @@ export class AnimationController {
   constructor(wasmClient = null) {
     this.wasmClient = wasmClient;
     this.state = AnimState.IDLE;
+    this.baseLoopState = AnimState.IDLE;
     this.race = 0;
     this.gender = 1;
     this.classId = 1;
+    this.weaponType = '';
     this.code = 'lf';
     this.activeCafPath = '';
     this.timeSec = 0;
@@ -263,16 +324,21 @@ export class AnimationController {
     this._failedStates = new Set();
   }
 
-  configure({ race = 0, gender = 1, classId = 1, state = AnimState.IDLE, activeCafPath = '', durationSec = 5.0, instanceHandle = 0 } = {}) {
+  configure({ race = 0, gender = 1, classId = 1, weaponType = '', state = AnimState.IDLE, activeCafPath = '', durationSec = 5.0, instanceHandle = 0 } = {}) {
     const newCode = resolvePcCode(race, gender);
-    if (newCode !== this.code || Number(classId) !== this.classId) {
+    const nextWpn = String(weaponType || '');
+    if (newCode !== this.code || Number(classId) !== this.classId || nextWpn !== this.weaponType) {
       this._failedStates.clear();
     }
     this.race = Number(race) || 0;
     this.gender = Number(gender ?? 1);
     this.classId = Number(classId) || 1;
+    this.weaponType = nextWpn;
     this.code = newCode;
     this.state = state;
+    if (!ONE_SHOT_ANIM_STATES.has(state)) {
+      this.baseLoopState = state;
+    }
     this.activeCafPath = activeCafPath || '';
     this.durationSec = Math.max(0.1, Number(durationSec) || 5.0);
     this.instanceHandle = Number(instanceHandle) || 0;
@@ -310,7 +376,7 @@ export class AnimationController {
     const token = ++this._switchToken;
     this.switching = true;
     try {
-      const candidates = resolvePcCafCandidates(this.code, target, this.classId);
+      const candidates = resolvePcCafCandidates(this.code, target, this.classId, this.weaponType);
       const res = await this.wasmClient.switchAnimationClipAsync(candidates, {
         instanceHandle: this.instanceHandle,
         layer: 0,
@@ -337,7 +403,7 @@ export class AnimationController {
 
   async playUpperBodyAction(actionState = AnimState.ATTACK, blendSec = 0.12) {
     if (!this.wasmClient || typeof this.wasmClient.switchAnimationClipAsync !== 'function') return false;
-    const candidates = resolvePcCafCandidates(this.code, String(actionState || AnimState.ATTACK).toUpperCase(), this.classId);
+    const candidates = resolvePcCafCandidates(this.code, String(actionState || AnimState.ATTACK).toUpperCase(), this.classId, this.weaponType);
     const res = await this.wasmClient.switchAnimationClipAsync(candidates, {
       instanceHandle: this.instanceHandle,
       layer: 1,
@@ -360,11 +426,35 @@ export class AnimationController {
     for (const st of states) {
       try {
         await this.wasmClient.resolveAnimationClipAsync(
-          resolvePcCafCandidates(this.code, st, this.classId),
+          resolvePcCafCandidates(this.code, st, this.classId, this.weaponType),
           { fetch: true, instanceHandle: this.instanceHandle }
         );
       } catch {}
     }
+  }
+
+  setCharacterProfile({ race = 0, gender = 1, classId = 1 } = {}) {
+    const newCode = resolvePcCode(race, gender);
+    if (newCode !== this.code || Number(classId) !== this.classId) {
+      this._failedStates.clear();
+    }
+    this.race = Number(race) || 0;
+    this.gender = Number(gender ?? 1);
+    this.classId = Number(classId) || 1;
+    this.code = newCode;
+  }
+
+  setBaseLoopState(loopState = AnimState.IDLE) {
+    this.baseLoopState = String(loopState || AnimState.IDLE).toUpperCase();
+  }
+
+  async playPresentationOneShot(oneShotState = AnimState.LOBBY_SELECT, returnLoopState = AnimState.LOBBY_IDLE) {
+    this.baseLoopState = String(returnLoopState || AnimState.LOBBY_IDLE).toUpperCase();
+    const ok = await this.setState(oneShotState, { force: true, blendSec: 0.14 });
+    if (!ok) {
+      return this.setState(this.baseLoopState, { force: true, blendSec: 0.14 });
+    }
+    return true;
   }
 
   step(dtSec = 0) {
@@ -377,7 +467,7 @@ export class AnimationController {
       if (this.timeSec >= dur) {
         this.timeSec = dur;
         if (this.state !== AnimState.DIE) {
-          this.setState(AnimState.IDLE, { force: true }).catch(() => {});
+          this.setState(this.baseLoopState || AnimState.IDLE, { force: true }).catch(() => {});
         }
       }
     }

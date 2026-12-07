@@ -10,19 +10,20 @@
 
 ```mermaid
 flowchart LR
-    F0["Fase 0: Docs, Auditorias & RoadMap"] --> F1["Fase 1: Version.dll Parity & XML/Font Core"]
-    F1 --> F2["Fase 2: UI/HUD Parity, Fly Gauge & HudConditionManager"]
-    F2 --> F3["Fase 3: Física, Câmera, 15 Animações & Combate Real"]
-    F3 --> F4["Fase 4: Options Nativo, F11, Input Isolation & Gate Pré-Boot"]
-    F4 --> F5["Fase 5: L10N/MOB, Mobile HUD Asiática & APK WebView"]
-    F5 --> F6["Fase 6: Build Final, Regressão Completa & Sign-Off"]
+    F0["Fase 0: Docs & RoadMap (APROVADO)"] --> F1["Fase 1: Version.dll & XML (APROVADO)"]
+    F1 --> F2["Fase 2: UI/HUD & Fly Gauge (APROVADO)"]
+    F2 --> F3["Fase 3: Física & Combate (APROVADO)"]
+    F3 --> F4["Fase 4: Options & Gate (APROVADO)"]
+    F4 --> F5["Fase 5: L10N/MOB & Mobile (APROVADO)"]
+    F5 --> F6["Fase 6: Baseline v1.2.9 (APROVADO)"]
+    F6 --> F7["Fases 7-11: QA-01..QA-14 & Build Final (APROVADO)"]
 ```
 
 ---
 
 ## Fase 0 — Documentação, Auditoria Visual (74 Capturas), Auditoria `Version.dll`, Pesquisa Mobile e RoadMap Central
 
-- **Estado:** `EM TESTES` / concluindo criação do RoadMap
+- **Estado:** `APROVADO` (2026-12-06)
 - **Objetivo:** Sincronizar documentação existente com o estado real, auditar 100% das 74 capturas anteriores, auditar 100% dos 27 arquivos da `Version.dll`, pesquisar visualmente o Aion Mobile asiático e consolidar o RoadMap central.
 - **Entregas:**
   - Commit documental da Etapa 1 (`77cba4a` enviado para `origin/main`).
@@ -34,6 +35,7 @@ flowchart LR
 
 ## Fase 1 — Paridade Funcional `Version.dll` e Base de Interpretação XML/`font/` do `Data.pak` (Prioridade 1)
 
+- **Estado:** `APROVADO` (2026-12-06 — commit `86ebfe8`, validado ao vivo nas Fases 2–11)
 - **Itens cobertos:** `VDLL-01`, `VDLL-02`, `VDLL-03`, `VDLL-04`, `VDLL-05`, `VDLL-06`, `VDLL-07`, `VDLL-08`, `UI-01`.
 - **Dependências:** Fase 0.
 - **Módulos e arquivos afetados:**
@@ -52,6 +54,7 @@ flowchart LR
 
 ## Fase 2 — Paridade Visual de UI/HUD, Fly Gauge Real e `HudConditionManager` Unificado (Prioridade 2)
 
+- **Estado:** `APROVADO` (2026-12-06 — commit `ca54465`)
 - **Itens cobertos:** `UI-02`, `UI-03`, `UI-04`, `UI-05`, `UI-06`, `UI-07`, `HUD-01`.
 - **Dependências:** Fase 1.
 - **Módulos e arquivos afetados:**
@@ -67,6 +70,7 @@ flowchart LR
 
 ## Fase 3 — Gameplay, Física, Câmera, 15 Estados de Animação e Combate Real ao Vivo (Prioridade 3)
 
+- **Estado:** `APROVADO` (2026-12-06 — commit `7bd7c1a`)
 - **Itens cobertos:** `GAME-01`, `GAME-02`, `GAME-03`.
 - **Dependências:** Fase 2.
 - **Módulos e arquivos afetados:**
@@ -85,6 +89,7 @@ flowchart LR
 
 ## Fase 4 — Options/Graphics Nativo, Fullscreen (`F11`), Isolamento de Input e Gate Pré-Boot (Prioridade 4)
 
+- **Estado:** `APROVADO` (2026-12-06 — commit `fbd7d21`)
 - **Itens cobertos:** `OPT-01`, `OPT-02`, `OPT-03`, `OPT-04`, `PLAT-01`, `PLAT-02`.
 - **Dependências:** Fase 3.
 - **Módulos e arquivos afetados:**
@@ -99,6 +104,7 @@ flowchart LR
 
 ## Fase 5 — `L10N/MOB` Dedicado, HUD Mobile Touch-First (Referência Asiática) e Container APK WebView (Prioridade 5)
 
+- **Estado:** `APROVADO` (`MOB-01`/`MOB-02` `APROVADO`; `MOB-03` `IMPLEMENTADO` — 2026-12-06, commit `56e70c4`)
 - **Itens cobertos:** `MOB-01`, `MOB-02`, `MOB-03`.
 - **Dependências:** Fase 4.
 - **Módulos e arquivos afetados:**
@@ -111,6 +117,47 @@ flowchart LR
 
 ---
 
-## Fase 6 — Consolidação, Build Final (`build and publish.bat`) e Sign-Off
+## Fase 6 — Consolidação, Build Final (`build and publish.bat`) e Sign-Off (v1.2.9 Baseline)
 
+- **Estado:** `APROVADO` (2026-12-06)
 - **Objetivo:** Executar suíte integral (`npm test`, `cargo test`, `build and publish.bat`, `ConfigManager.runAutomatedAudit('.')`), verificar todos os critérios de [06 — REGRAS_DE_ACEITACAO_E_TESTES.md](./06%20—%20REGRAS_DE_ACEITACAO_E_TESTES.md), atualizar `01`, `02`, `07` e `09`, realizar commit final e `git push origin main`.
+
+---
+
+## Fase 7 — Cliente `Aion Classic 5.0`, Gráficos Color/Bright/Filtros e Ícone de Voo Nativo (`QA-01`, `QA-02`, `QA-03`)
+
+- **Estado:** `APROVADO` (2026-12-07)
+- **Objetivo:** Migrar definitivamente para `D:\GameForge\Aion Classic 5.0` (atualizando `L10N/MOB` a partir de `L10N/BRA`), implementar controles reais de Cor/Brilho/Contraste/Saturação/Gamma/Filtros no shader WebGPU/WebGL2 sem perda de desempenho e restaurar o skin nativo do botão de voo em `radar_dialog.xml`.
+- **Critério de conclusão:** Cliente `Aion Classic 5.0` carregado com `L10N/BRA` + `L10N/MOB`, sliders/filtros de cor e brilho visivelmente funcionais no shader sem queda de FPS, e ícone de voo 100% nativo (`v3_fly_btn`) sem SVG azul artificial.
+
+---
+
+## Fase 8 — Fluxo Instantâneo de Lobby, Nomes Reais de Servidores, Animações de Character Selection, `"Confirm Delete"` e Tela Fullscreen de Credits (`QA-04`, `QA-05`, `QA-06`, `QA-07`, `QA-08`)
+
+- **Estado:** `APROVADO` (2026-12-07)
+- **Objetivo:** Eliminar os atrasos de 3–30 s e sobreposição de telas no fluxo `Login → EULA → Server Select → Char Select → Race → Class`, ler nomes/descrições oficiais de `L10N/BRA`/`L10N/ENG`, cachear modelos da Character Selection com animação visual + sonora de apresentação, exigir frase `"Confirm Delete"` / `"Confirme excluir"` na exclusão, criar a tela fullscreen rolante de Credits encabeçada pelo **Lost Academy Group** e garantir retorno limpo `Sel. Personagem` (`CM_QUIT 0x00F1`) + reentrada em Sanctum.
+- **Critério de conclusão:** Transições de lobby < 1 s sem widgets residuais (`EULA -> Server` `721 ms`, `Char -> Race` `528 ms`), nomes de servidor fiéis, troca de personagem em `471–992 ms` com apresentação visual+sonora, confirmação textual de delete ativa e tela fullscreen de Credits verificada ao vivo.
+
+---
+
+## Fase 9 — Paridade Completa da Tela de Seleção de Classe (`QA-09`)
+
+- **Estado:** `APROVADO` (2026-12-07)
+- **Objetivo:** Posicionar e selecionar **Soul Reaper** por padrão, carregar os presets oficiais de armadura/escudo/arma do cliente nativo, posicionar todas as classes e gêneros em pose fixa de combate com armas sacadas + parceiro de gênero oposto, exibir **Bard** no servidor GameForge (ocultando apenas no Battle Royale), eliminar completamente som/animação repetitiva de fundo nessa tela e exibir o modal `.bik` de Skill Preview (`Runeblade_01.bik`).
+- **Critério de conclusão:** Capturas ao vivo comprovam Soul Reaper selecionado por padrão, Bard visível no GameForge, equipamentos oficiais, pose estática de combate com armas nas mãos, zero áudio em loop e vídeo `.bik` tocando ao vivo no modal de habilidade.
+
+---
+
+## Fase 10 — Fidelidade de Personagem, Cor RGB/BGR, Texturas Sem Piscar e Anexação de Armas/Escudos (`QA-10`, `QA-11`)
+
+- **Estado:** `APROVADO` (2026-12-07)
+- **Objetivo:** Corrigir troca de canais RGB/BGR (`COLORREF 0xAABBGGRR` vs tintura `0x00RRGGBB` — cabelo vermelho carmesim renderizado fielmente no Customizer e pós-DB), corrigir lookup exato de equipamentos equipados (`meshChange="1"`), eliminar piscadas/granulação via mipmaps + anisotropia + cache acelerado, e corrigir matrizes de osso (`Rhand_bone`, `Lhand_bone`, `Rback_bone`, `Lback_bone`, `Back_bone`) para armas e escudos não atravessarem o corpo.
+- **Critério de conclusão:** Personagens renderizam rápido e estáveis, cores de cabelo/pele idênticas ao nativo, equipamentos fiéis e armas/escudos corretamente encaixados nas mãos/costas.
+
+---
+
+## Fase 11 — Movimentação Completa (WASD + LMB+RMB + Click-to-Move), NPCs Animados e Streaming 60+ FPS Sem Estruturas Cortadas (`QA-12`, `QA-13`, `QA-14`)
+
+- **Estado:** `APROVADO` (2026-12-07 — build final v1.2.9 publicado via `build and publish.bat`, `269/269` `npm test`, `14/14` `cargo test`, `0` achados de auditoria)
+- **Objetivo:** Corrigir o travamento de deslocamento no WASD, habilitar corrida com LMB+RMB simultâneos e Click-to-Move no chão; eliminar estruturas renderizadas pela metade via CryEngine `VisArea` + `Portal` + bounds dinâmicos por chunk e otimizar o pipeline WebGPU/WebGL2 para 60+ FPS sustentados (**65–189 FPS** em Sanctum / **134–257 FPS** em Poeta); interpolar suavemente NPCs com troca real de animação `WALK`/`RUN`/`IDLE` sem micro-teleportes congelados.
+- **Critério de conclusão:** Testes unitários + validação ao vivo (Rodadas #1–#3) comprovando movimento WASD/LMB+RMB/Click-to-Move com mudança real de coordenadas, NPCs caminhando animados sem teleporte, cenário completo sem cortes e FPS estável, seguidos por `build and publish.bat` (100% PASS) e push final em `origin/main`.

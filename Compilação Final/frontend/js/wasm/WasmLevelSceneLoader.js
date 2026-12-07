@@ -69,23 +69,48 @@ export const wasmLevelSceneMethods = {
     return faces;
   },
 
+  clearLoginSceneCache() {
+    this._loginAssetCache = null;
+  },
+
   async loadLevelSceneAssets(levelName = 'login', onProgress = () => { }, options = {}) {
     await this.init();
     const isLoginScene = /^login$/i.test(levelName);
     const levelPrefix = `levels/${String(levelName || 'login').toLowerCase()}`;
-    const availablePaks = this.mountedPaks.length > 0 ? await (async () => {
+    const loginCache = isLoginScene
+      ? (this._loginAssetCache ||= {
+          availablePaks: null,
+          missionXmlText: null,
+          brushScene: null,
+          loadedGeoms: new Map(),
+          matBundles: new Map(),
+          skyboxByKey: new Map(),
+          skydomeByKey: new Map()
+        })
+      : null;
+
+    let availablePaks = [];
+    if (loginCache?.availablePaks) {
+      availablePaks = loginCache.availablePaks;
+    } else if (this.mountedPaks.length > 0) {
       try {
         const r = await fetch(`/api/byoc/paks?lang=${encodeURIComponent(this.clientConfig?.activeLanguage || 'bra')}`);
-        if (r.ok) { const j = await r.json(); return j.paks || []; }
+        if (r.ok) { const j = await r.json(); availablePaks = j.paks || []; }
       } catch { }
-      return [];
-    })() : [];
+      if (loginCache && availablePaks.length > 0) loginCache.availablePaks = availablePaks;
+    }
 
     // 1. Read mission_mission0.xml & leveldata.xml from mounted Level.pak / loose cache
-    let missionXmlText = '';
-    const missionBytes = await this.readEntryBytesAsync(`${levelPrefix}/mission_mission0.xml`);
-    if (missionBytes && missionBytes.byteLength > 0) {
-      missionXmlText = new TextDecoder('utf-8').decode(missionBytes);
+    let missionXmlText = loginCache?.missionXmlText || '';
+    if (!missionXmlText) {
+      if (isLoginScene) {
+        await this.locateAndMountMissingPaks?.([`${levelPrefix}/mission_mission0.xml`, `${levelPrefix}/brush.lst`, `${levelPrefix}/leveldata.xml`]);
+      }
+      const missionBytes = await this.readEntryBytesAsync(`${levelPrefix}/mission_mission0.xml`);
+      if (missionBytes && missionBytes.byteLength > 0) {
+        missionXmlText = new TextDecoder('utf-8').decode(missionBytes);
+        if (loginCache) loginCache.missionXmlText = missionXmlText;
+      }
     }
 
     const timeEnvs = [];
@@ -286,82 +311,94 @@ export const wasmLevelSceneMethods = {
     // 2. Dynamically mount & load SkyBox + SkyDome referenced by TimeEnvOption
     const skyboxFaces = [];
     if (activeTimeEnv.sky_box_name && availablePaks.length > 0) {
-      const segs = activeTimeEnv.sky_box_name.toLowerCase().split('.');
-      const group = segs[0];
-      const variant = segs[segs.length - 1];
-      const skyPak =
-        availablePaks.find((p) => p.key.startsWith(`data/skybox/${group}/`) && p.key.includes(variant)) ||
-        availablePaks.find((p) => p.key.startsWith('data/skybox/') && p.key.includes(variant)) ||
-        null;
-      if (skyPak) {
-        onProgress?.(`CARREGANDO SKYBOX: ${skyPak.filename}...`);
-        const pakUrl = `/api/byoc/pak?path=${encodeURIComponent(skyPak.relPath || skyPak.key)}`;
-        await this.mountPakStreamFromUrl(skyPak.key, pakUrl, skyPak.sizeBytes || 0, true, {
-          bindRoot: skyPak.bindRoot || '',
-          priority: skyPak.priority || 10
-        });
-        const skyDds = this.listEntries('.dds').filter((e) => e.toLowerCase().startsWith(skyPak.bindRoot || 'data/skybox/'));
-        const f12 = skyDds.find((e) => /_12\.dds$/i.test(e));
-        const f34 = skyDds.find((e) => /_34\.dds$/i.test(e));
-        const f5 = skyDds.find((e) => /_5\.dds$/i.test(e));
-        const [t12, t34, t5] = await Promise.all([
-          f12 ? this.loadDdsFromPakAsync(f12) : null,
-          f34 ? this.loadDdsFromPakAsync(f34) : null,
-          f5 ? this.loadDdsFromPakAsync(f5) : null
-        ]);
-        const builtFaces = this._buildCrySkyboxFaces(t12, t34, t5);
-        if (isClassStageCam) {
-          // CH_CL_Select_LF fogs the distant skybox (view_dist=50, fog_end=100) into deep midnight navy blue
-          for (const bf of builtFaces) bf.ignoreFog = 0.0;
+      const skyKey = `${String(activeTimeEnv.sky_box_name).toLowerCase()}|${isClassStageCam ? 'cls' : 'std'}`;
+      if (loginCache?.skyboxByKey?.has(skyKey)) {
+        skyboxFaces.push(...loginCache.skyboxByKey.get(skyKey));
+      } else {
+        const segs = activeTimeEnv.sky_box_name.toLowerCase().split('.');
+        const group = segs[0];
+        const variant = segs[segs.length - 1];
+        const skyPak =
+          availablePaks.find((p) => p.key.startsWith(`data/skybox/${group}/`) && p.key.includes(variant)) ||
+          availablePaks.find((p) => p.key.startsWith('data/skybox/') && p.key.includes(variant)) ||
+          null;
+        if (skyPak) {
+          onProgress?.(`CARREGANDO SKYBOX: ${skyPak.filename}...`);
+          const pakUrl = `/api/byoc/pak?path=${encodeURIComponent(skyPak.relPath || skyPak.key)}`;
+          await this.mountPakStreamFromUrl(skyPak.key, pakUrl, skyPak.sizeBytes || 0, true, {
+            bindRoot: skyPak.bindRoot || '',
+            priority: skyPak.priority || 10
+          });
+          const skyDds = this.listEntries('.dds').filter((e) => e.toLowerCase().startsWith(skyPak.bindRoot || 'data/skybox/'));
+          const f12 = skyDds.find((e) => /_12\.dds$/i.test(e));
+          const f34 = skyDds.find((e) => /_34\.dds$/i.test(e));
+          const f5 = skyDds.find((e) => /_5\.dds$/i.test(e));
+          const [t12, t34, t5] = await Promise.all([
+            f12 ? this.loadDdsFromPakAsync(f12) : null,
+            f34 ? this.loadDdsFromPakAsync(f34) : null,
+            f5 ? this.loadDdsFromPakAsync(f5) : null
+          ]);
+          const builtFaces = this._buildCrySkyboxFaces(t12, t34, t5);
+          if (isClassStageCam) {
+            // CH_CL_Select_LF fogs the distant skybox (view_dist=50, fog_end=100) into deep midnight navy blue
+            for (const bf of builtFaces) bf.ignoreFog = 0.0;
+          }
+          skyboxFaces.push(...builtFaces);
+          if (loginCache) loginCache.skyboxByKey.set(skyKey, builtFaces);
         }
-        skyboxFaces.push(...builtFaces);
       }
     }
 
     let skydome = null;
     if (activeTimeEnv.skydome_name) {
-      const domeSegs = activeTimeEnv.skydome_name.split('.');
-      const domeXmlName = `${domeSegs[0].toLowerCase()}.xml`;
-      const wantVariant = domeSegs.slice(1).join('.').toLowerCase();
-      await this.locateAndMountMissingPaks([`skydome/xml/${domeXmlName}`, `data/skydome/xml/${domeXmlName}`], onProgress);
-      const xmlMatch = this.listEntries('.xml').find((e) => e.toLowerCase().endsWith(`/${domeXmlName}`) || e.toLowerCase() === domeXmlName);
-      if (xmlMatch) {
-        const decoded = await this.decodeXmlFromPakAsync(xmlMatch);
-        const skydomeNodes = (decoded?.tree?.children || []).filter((c) => /skydome/i.test(c.tag));
-        const matchedDome =
-          (wantVariant ? skydomeNodes.find((c) => String(c.attrs?.Name || '').toLowerCase() === wantVariant) : null) ||
-          (wantVariant ? skydomeNodes.find((c) => String(c.attrs?.Name || '').toLowerCase().endsWith(domeSegs[domeSegs.length - 1].toLowerCase())) : null) ||
-          skydomeNodes[0];
-        const paramsNode = matchedDome?.children?.find((c) => /params/i.test(c.tag));
-        const domeCgfPath = paramsNode?.attrs?.path?.replace(/\\/g, '/').toLowerCase();
-        if (domeCgfPath) {
-          onProgress?.(`MONTANDO SKYDOME: ${domeCgfPath.split('/').pop()}...`);
-          await this.locateAndMountMissingPaks([domeCgfPath], onProgress);
-          const domeMesh = await this.loadCgfFromPakAsync(domeCgfPath, 0.01);
-          if (domeMesh) {
-            const mtl = domeMesh.material || {};
-            const texRefs = new Set([mtl.diffuseTex, mtl.emissiveTex].filter(Boolean));
-            for (const sm of (domeMesh.submeshes || [])) {
-              if (sm.material?.diffuseTex) texRefs.add(sm.material.diffuseTex);
-              if (sm.material?.emissiveTex) texRefs.add(sm.material.emissiveTex);
+      const domeKey = String(activeTimeEnv.skydome_name).toLowerCase();
+      if (loginCache?.skydomeByKey?.has(domeKey)) {
+        skydome = loginCache.skydomeByKey.get(domeKey);
+      } else {
+        const domeSegs = activeTimeEnv.skydome_name.split('.');
+        const domeXmlName = `${domeSegs[0].toLowerCase()}.xml`;
+        const wantVariant = domeSegs.slice(1).join('.').toLowerCase();
+        await this.locateAndMountMissingPaks([`skydome/xml/${domeXmlName}`, `data/skydome/xml/${domeXmlName}`], onProgress);
+        const xmlMatch = this.listEntries('.xml').find((e) => e.toLowerCase().endsWith(`/${domeXmlName}`) || e.toLowerCase() === domeXmlName);
+        if (xmlMatch) {
+          const decoded = await this.decodeXmlFromPakAsync(xmlMatch);
+          const skydomeNodes = (decoded?.tree?.children || []).filter((c) => /skydome/i.test(c.tag));
+          const matchedDome =
+            (wantVariant ? skydomeNodes.find((c) => String(c.attrs?.Name || '').toLowerCase() === wantVariant) : null) ||
+            (wantVariant ? skydomeNodes.find((c) => String(c.attrs?.Name || '').toLowerCase().endsWith(domeSegs[domeSegs.length - 1].toLowerCase())) : null) ||
+            skydomeNodes[0];
+          const paramsNode = matchedDome?.children?.find((c) => /params/i.test(c.tag));
+          const domeCgfPath = paramsNode?.attrs?.path?.replace(/\\/g, '/').toLowerCase();
+          if (domeCgfPath) {
+            onProgress?.(`MONTANDO SKYDOME: ${domeCgfPath.split('/').pop()}...`);
+            await this.locateAndMountMissingPaks([domeCgfPath], onProgress);
+            const domeMesh = await this.loadCgfFromPakAsync(domeCgfPath, 0.01);
+            if (domeMesh) {
+              const mtl = domeMesh.material || {};
+              const texRefs = new Set([mtl.diffuseTex, mtl.emissiveTex].filter(Boolean));
+              for (const sm of (domeMesh.submeshes || [])) {
+                if (sm.material?.diffuseTex) texRefs.add(sm.material.diffuseTex);
+                if (sm.material?.emissiveTex) texRefs.add(sm.material.emissiveTex);
+              }
+              if (texRefs.size > 0) await this.locateAndMountMissingPaks([...texRefs], onProgress);
+              const subBundles = typeof this.loadSubmeshMaterialsForMesh === 'function' && (domeMesh.submeshes?.length || 0) > 1
+                ? await this.loadSubmeshMaterialsForMesh(domeMesh, null)
+                : [await this.loadMaterialBundleForMesh(domeMesh, null, null, true)];
+              const submeshes = Array.isArray(domeMesh.submeshes) && domeMesh.submeshes.length > 0
+                ? domeMesh.submeshes.map((sm, si) => ({
+                    ...sm,
+                    materialBundle: subBundles[si] || subBundles[0] || null
+                  }))
+                : null;
+              skydome = {
+                mesh: domeMesh,
+                materialBundle: subBundles[0] || null,
+                submeshes
+              };
             }
-            if (texRefs.size > 0) await this.locateAndMountMissingPaks([...texRefs], onProgress);
-            const subBundles = typeof this.loadSubmeshMaterialsForMesh === 'function' && (domeMesh.submeshes?.length || 0) > 1
-              ? await this.loadSubmeshMaterialsForMesh(domeMesh, null)
-              : [await this.loadMaterialBundleForMesh(domeMesh, null, null, true)];
-            const submeshes = Array.isArray(domeMesh.submeshes) && domeMesh.submeshes.length > 0
-              ? domeMesh.submeshes.map((sm, si) => ({
-                  ...sm,
-                  materialBundle: subBundles[si] || subBundles[0] || null
-                }))
-              : null;
-            skydome = {
-              mesh: domeMesh,
-              materialBundle: subBundles[0] || null,
-              submeshes
-            };
           }
         }
+        if (loginCache) loginCache.skydomeByKey.set(domeKey, skydome);
       }
     }
 
@@ -370,9 +407,12 @@ export const wasmLevelSceneMethods = {
     const worldProps = [];
     const levelInfo = isLoginScene ? null : await this.parseLevelDataXml(levelName);
     const [brushScene, objectsScene] = await Promise.all([
-      this.loadBrushScene(`${levelPrefix}/brush.lst`, 1.0),
+      loginCache?.brushScene ? Promise.resolve(loginCache.brushScene) : this.loadBrushScene(`${levelPrefix}/brush.lst`, 1.0),
       isLoginScene ? Promise.resolve(null) : this.loadObjectsLstScene(`${levelPrefix}/objects.lst`, levelInfo?.mapWorldSize || 3072.0)
     ]);
+    if (loginCache && brushScene && !loginCache.brushScene) {
+      loginCache.brushScene = brushScene;
+    }
     const shouldPreloadSubset = isLoginScene;
     if (brushScene && brushScene.instances.length > 0 && shouldPreloadSubset) {
       const focusPos = Array.isArray(options?.focusPos) && options.focusPos.length >= 3
@@ -417,21 +457,33 @@ export const wasmLevelSceneMethods = {
       if (activeInstances.length > 0) {
         onProgress?.(`RESOLVENDO ${activeInstances.length} OBJETOS DE ${levelName.toUpperCase()}...`);
         const uniqueGeoms = [...new Set(activeInstances.map((x) => x.geomPath))];
-        await this.locateAndMountMissingPaks(uniqueGeoms, onProgress);
+        const uncachedGeoms = loginCache ? uniqueGeoms.filter((gp) => !loginCache.loadedGeoms.has(gp)) : uniqueGeoms;
+        if (uncachedGeoms.length > 0) {
+          await this.locateAndMountMissingPaks(uncachedGeoms, onProgress);
+        }
 
         const loadedGeoms = new Map();
         const ddsToLocate = new Set();
+        const newlyLoaded = [];
         for (const gp of uniqueGeoms) {
+          if (loginCache?.loadedGeoms?.has(gp)) {
+            loadedGeoms.set(gp, loginCache.loadedGeoms.get(gp));
+            continue;
+          }
           if (gp.toLowerCase().endsWith('.cga') && typeof this.loadCgaFromPakAsync === 'function') {
             const cga = await this.loadCgaFromPakAsync(gp, 0.01);
             if (cga && cga.ok) {
               loadedGeoms.set(gp, cga);
+              if (loginCache) loginCache.loadedGeoms.set(gp, cga);
+              newlyLoaded.push([gp, cga]);
               continue;
             }
           }
           const mesh = await this.loadCgfFromPakAsync(gp, 0.01);
           if (mesh) {
             loadedGeoms.set(gp, mesh);
+            if (loginCache) loginCache.loadedGeoms.set(gp, mesh);
+            newlyLoaded.push([gp, mesh]);
             const mtl = mesh.material || {};
             if (mtl.diffuseTex) ddsToLocate.add(mtl.diffuseTex);
             if (mtl.normalTex) ddsToLocate.add(mtl.normalTex);
@@ -443,14 +495,18 @@ export const wasmLevelSceneMethods = {
           onProgress?.('CARREGANDO TEXTURAS DDS DA CENA...');
           await this.locateAndMountMissingPaks([...ddsToLocate], onProgress);
         }
-        const allDds = this.listEntries('.dds');
+        const allDds = newlyLoaded.length > 0 ? this.listEntries('.dds') : [];
         const matBundles = new Map();
         for (const [gp, mesh] of loadedGeoms.entries()) {
-          if (mesh.isCga && mesh.materialBundle) {
-            matBundles.set(gp, mesh.materialBundle);
-          } else {
-            matBundles.set(gp, await this.loadMaterialBundleForMesh(mesh, null, allDds));
+          if (loginCache?.matBundles?.has(gp)) {
+            matBundles.set(gp, loginCache.matBundles.get(gp));
+            continue;
           }
+          const mb = (mesh.isCga && mesh.materialBundle)
+            ? mesh.materialBundle
+            : await this.loadMaterialBundleForMesh(mesh, null, allDds);
+          matBundles.set(gp, mb);
+          if (loginCache) loginCache.matBundles.set(gp, mb);
         }
 
         for (let idx = 0; idx < activeInstances.length; idx++) {
@@ -715,7 +771,10 @@ export const wasmLevelSceneMethods = {
     }
 
     const ambientSpots = [];
-    if (missionXmlText) {
+    const suppressLoginSpots = isLoginScene && Boolean(
+      wantCamName && (/^camera_(?:light|dark)_/i.test(wantCamName) || /^camera_custom/i.test(wantCamName) || /^camera_race/i.test(wantCamName))
+    );
+    if (missionXmlText && !suppressLoginSpots) {
       const camPos = cameraPreset?.pos || (Array.isArray(options?.focusPos) ? options.focusPos : null);
       const isSelectMode = Boolean(wantCamName && /^camera_select/i.test(wantCamName));
       const isLoginCamera = Boolean(isLoginScene && !isSelectMode);

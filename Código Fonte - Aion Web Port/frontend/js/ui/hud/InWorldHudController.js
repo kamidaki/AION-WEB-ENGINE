@@ -271,38 +271,26 @@ export const inWorldHudMethods = {
     const flyGauge2El = radarRes.widgets.get('fly_gauge02') || null;
     if (flyGauge2El) this.setGaugeValue(flyGauge2El, 0, null);
 
-    // Interactive Fly Button & Real Flight Time Badge (UI-02 + HudConditionManager)
+    // Authentic Native CryUI Fly Button (v3_fly_btn DDS states from radar_dialog.xml / hud_s2.xml — QA-03, zero invented SVG/CSS)
     const flyBtnEl = radarRes.widgets.get('fly_btn') || null;
-    let flyTimeBadgeEl = null;
-    if (flyBtnEl) {
-      flyBtnEl.classList.add('cry-ui-fly-btn');
-      flyBtnEl.style.pointerEvents = 'auto';
-      flyBtnEl.style.cursor = 'pointer';
-      flyBtnEl.style.zIndex = '6';
-      flyBtnEl.innerHTML = '<svg class="cry-ui-fly-wing-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18c-1.5-2.6-4.4-4.2-8.5-4.7 2.2-1.8 4.4-2.5 6.8-2.2-2.6-1.8-4.7-4.1-6.3-7.1 3.7 1.3 6.3 3.4 8 6.4 1.7-3 4.3-5.1 8-6.4-1.6 3-3.7 5.3-6.3 7.1 2.4-.3 4.6.4 6.8 2.2-4.1.5-7 2.1-8.5 4.7z"/></svg>';
-      flyTimeBadgeEl = document.createElement('span');
-      flyTimeBadgeEl.className = 'cry-ui-fly-time-badge';
-      flyBtnEl.appendChild(flyTimeBadgeEl);
-      flyBtnEl.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const evalFly = this.hudConditions?.evaluateFlyGauge({
-          protocol: this.protocol,
-          scene: this.scene,
-          wasm: this.wasm,
-          worldId: this._currentZoneInfo?.worldId || worldId
-        });
-        if (evalFly && evalFly.state === 'VISIBLE_ENABLED') {
-          this.scene?.toggleFlightMode?.();
-          this.refreshFlyGaugeHud?.();
-        } else {
-          const isPtNow = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
-          const msg = evalFly?.reason === 'REQUIRES_DAEVA_LV10'
-            ? (isPtNow ? 'Voo disponível após Ascensão Daeva (Nível 10).' : 'Flight requires Daeva Ascension (Level 10).')
-            : (isPtNow ? 'Não é possível voar nesta área.' : 'You cannot fly in this area.');
-          this.appendChatMessage?.({ message: msg });
-        }
+    const flyTimeBadgeEl = this.hudConditions?.attachNativeFlyButton?.(flyBtnEl, this, () => {
+      const evalFly = this.hudConditions?.evaluateFlyGauge({
+        protocol: this.protocol,
+        scene: this.scene,
+        wasm: this.wasm,
+        worldId: this._currentZoneInfo?.worldId || worldId
       });
-    }
+      if (evalFly && evalFly.state === 'VISIBLE_ENABLED') {
+        this.scene?.toggleFlightMode?.();
+        this.refreshFlyGaugeHud?.();
+      } else {
+        const isPtNow = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+        const msg = evalFly?.reason === 'REQUIRES_DAEVA_LV10'
+          ? (isPtNow ? 'Voo disponível após Ascensão Daeva (Nível 10).' : 'Flight requires Daeva Ascension (Level 10).')
+          : (isPtNow ? 'Não é possível voar nesta área.' : 'You cannot fly in this area.');
+        this.appendChatMessage?.({ message: msg });
+      }
+    }) || null;
     const subzoneEl = radarRes.widgets.get('subzone_text') || null;
     if (subzoneEl) {
       subzoneEl.style.overflow = 'hidden';

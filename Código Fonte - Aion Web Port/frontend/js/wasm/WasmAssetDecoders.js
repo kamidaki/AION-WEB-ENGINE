@@ -10,10 +10,29 @@ export const wasmAssetDecoderMethods = {
   },
 
   async loadCgfFromPakAsync(virtualPath, scale = 0.04) {
+    if (!virtualPath) return null;
+    if (!this._decodedCgfCache) this._decodedCgfCache = new Map();
+    const cacheKey = `${String(virtualPath).toLowerCase()}@${Number(scale).toFixed(4)}`;
+    if (this._decodedCgfCache.has(cacheKey)) {
+      const hit = this._decodedCgfCache.get(cacheKey);
+      if (hit && (hit.vertices?.length > 0 || hit.collisionVertices?.length > 0)) {
+        this._decodedCgfCache.delete(cacheKey);
+        this._decodedCgfCache.set(cacheKey, hit);
+        return hit;
+      }
+      this._decodedCgfCache.delete(cacheKey);
+    }
     const ready = await this.ensureEntryAvailable(virtualPath);
     if (!ready) return null;
     const mesh = this.loadCgfFromPak(virtualPath, scale);
     this.evictCachedEntry(virtualPath);
+    if (mesh && mesh.vertexCount <= 32768) {
+      if (this._decodedCgfCache.size >= 160) {
+        const oldestKey = this._decodedCgfCache.keys().next().value;
+        if (oldestKey !== undefined) this._decodedCgfCache.delete(oldestKey);
+      }
+      this._decodedCgfCache.set(cacheKey, mesh);
+    }
     return mesh;
   },
 
@@ -162,10 +181,30 @@ export const wasmAssetDecoderMethods = {
 
   async loadDdsFromPakAsync(virtualPath, options = {}) {
     if (!virtualPath) return null;
+    if (!this._decodedDdsCache) this._decodedDdsCache = new Map();
+    const wantRgba = options.wantRgbaFallback !== false;
+    const cacheKey = `${String(virtualPath).toLowerCase()}@${wantRgba ? 'rgba' : 'bc'}`;
+    if (this._decodedDdsCache.has(cacheKey)) {
+      const hit = this._decodedDdsCache.get(cacheKey);
+      this._decodedDdsCache.delete(cacheKey);
+      this._decodedDdsCache.set(cacheKey, hit);
+      return hit;
+    }
     const ready = await this.ensureEntryAvailable(virtualPath);
     if (!ready) return null;
     const tex = this.loadDdsFromPak(virtualPath, options);
     this.evictCachedEntry(virtualPath);
+    if (tex) {
+      const byteSize = (tex.rgbaAllData?.byteLength || tex.rgbaData?.byteLength || 0)
+        + (tex.bcAllData?.byteLength || tex.bcData?.byteLength || 0);
+      if (byteSize > 0 && byteSize <= 2 * 1024 * 1024) {
+        if (this._decodedDdsCache.size >= 240) {
+          const oldestKey = this._decodedDdsCache.keys().next().value;
+          if (oldestKey !== undefined) this._decodedDdsCache.delete(oldestKey);
+        }
+        this._decodedDdsCache.set(cacheKey, tex);
+      }
+    }
     return tex;
   },
 

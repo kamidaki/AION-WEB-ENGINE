@@ -9,7 +9,7 @@ export const worldChunkRendererMethods = {
     let drawCalls = 0;
 
     if (culler) {
-      culler.beginFrame(viewProjMatrix, lighting?.cameraPos || [0, 0, 0]);
+      culler.beginFrame(viewProjMatrix, lighting?.cameraPos || [0, 0, 0], backend?.type === 'WebGPU');
     }
 
     // 1. Coarse terrain backdrop (for distant mountain silhouette), cut out under loaded detail tiles
@@ -86,22 +86,22 @@ export const worldChunkRendererMethods = {
         backend.drawIndexed(tile.gpuMesh, tileMatrix, viewProjMatrix, tileLighting, this.terrainTextureGpu || null);
         drawCalls++;
       }
-      if (culler && tile._distSq <= 384 * 384) {
-        const b = tile.bounds;
-        if ((Number(camPos[1]) || 0) <= b[4] + 120) {
-          culler.rasterizeOccluderAabb(b[0], b[1] - 5.0, b[2], b[3], b[1] - 0.5, b[5]);
-        }
-      }
     }
 
-    // 3. Frustum + LOD + Hi-Z cull all static brush & vegetation instances, batch by geomPath
+    // 3. Frustum + VisArea/Portal + LOD cull all static brush & vegetation instances, batch by geomPath
     for (const batch of this._batchPools.values()) batch.count = 0;
+    const visibleVisAreas = this._computeVisibleVisAreas(camPos, culler);
+    this._lastVisibleVisAreas = visibleVisAreas;
 
     let renderedInstances = 0;
     for (const chunkKey of this._activeChunkKeys) {
       const chunk = this.chunks.get(chunkKey);
       if (!chunk) continue;
-      if (culler && !culler.testAabbFrustum(chunk.minX - 96, -200, chunk.minZ - 96, chunk.maxX + 96, 2000, chunk.maxZ + 96)) {
+      const cMinX = chunk.boundMinX ?? (chunk.minX - 96);
+      const cMaxX = chunk.boundMaxX ?? (chunk.maxX + 96);
+      const cMinZ = chunk.boundMinZ ?? (chunk.minZ - 96);
+      const cMaxZ = chunk.boundMaxZ ?? (chunk.maxZ + 96);
+      if (culler && !culler.testAabbFrustum(cMinX, -200, cMinZ, cMaxX, 2000, cMaxZ)) {
         continue;
       }
 
@@ -113,6 +113,7 @@ export const worldChunkRendererMethods = {
         if (!geom || geom.status !== 'ready' || !geom.gpuMesh) continue;
         geom.lastUsedAt = ++this._lruTick;
         if (!inst._boundsResolved) this._updateInstanceBoundsFromGeom(inst, geom.localBounds);
+        if (inst._visAreaName && !visibleVisAreas.has(inst._visAreaName)) continue;
 
         if (culler) {
           const res = culler.testInstance(inst.aabb, inst.radius, inst.maxDist);
@@ -267,6 +268,7 @@ export const worldChunkRendererMethods = {
       for (let i = 0; i < chunk.instances.length; i++) {
         const inst = chunk.instances[i];
         if (inst.isCollisionOnly) continue;
+        if (inst._visAreaName && !this._lastVisibleVisAreas?.has(inst._visAreaName)) continue;
         const rad = Number(inst.radius) || 6.0;
         if (isFarCascade && rad < 1.8) continue;
         const idx = inst.wx - camPos[0];
@@ -304,7 +306,61 @@ export const worldChunkRendererMethods = {
     return casts;
   },
 
-  getActiveVisArea(pos = [0, 0, 0]) {
+  _buildVisAreaPortalLinks() {
+    if (!Array.isArray(this._visAreas) || this._visAreas.length === 0) return;
+    const rooms = this._visAreas.filter((v) => v && !v.isPortal && v.bounds);
+    for (const p of this._visAreas) {
+      if (!p || !p.isPortal || !p.bounds) continue;
+      const pb = p.bounds;
+      const linked = [];
+      for (const r of rooms) {
+        const rb = r.bounds;
+        if (
+          pb[3] + 10.0 >= rb[0] && pb[0] - 10.0 <= rb[3] &&
+          pb[5] + 10.0 >= rb[2] && pb[2] - 10.0 <= rb[5] &&
+          pb[4] + 6.0 >= rb[1] && pb[1] - 6.0 <= rb[4]
+        ) {
+          linked.push(r.name);
+        }
+      }
+      p._linkedVisAreas = linked;
+    }
+  },
+
+  _computeVisibleVisAreas(camPos = [0, 0, 0], culler = null) {
+    const visible = new Set();
+    if (!this._visAreas?.length) return visible;
+    const curVa = this.getActiveVisArea(camPos, 1.5);
+    this.activeVisArea = curVa;
+    if (curVa?.name) visible.add(curVa.name);
+    const cx = Number(camPos[0]) || 0;
+    const cy = Number(camPos[1]) || 0;
+    const cz = Number(camPos[2]) || 0;
+    for (let i = 0; i < this._visAreas.length; i++) {
+      const p = this._visAreas[i];
+      if (!p || !p.isPortal || !p._linkedVisAreas?.length || !p.bounds) continue;
+      const b = p.bounds;
+      const px = (b[0] + b[3]) * 0.5;
+      const py = (b[1] + b[4]) * 0.5;
+      const pz = (b[2] + b[5]) * 0.5;
+      const hDistSq = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+      if (hDistSq > 42.0 * 42.0 || Math.abs(py - cy) > 18.0) continue;
+      if (culler && !culler.testAabbFrustum(b[0] - 2, b[1] - 2, b[2] - 2, b[3] + 2, b[4] + 2, b[5] + 2)) {
+        continue;
+      }
+      for (const nm of p._linkedVisAreas) visible.add(nm);
+    }
+    return visible;
+  },
+
+  isPointHiddenByVisArea(pos) {
+    if (!this._visAreas?.length || !pos) return false;
+    const va = this.getActiveVisArea(pos, 2.0);
+    if (!va?.name) return false;
+    return !(this._lastVisibleVisAreas && this._lastVisibleVisAreas.has(va.name));
+  },
+
+  getActiveVisArea(pos = [0, 0, 0], topPadY = 0.5) {
     if (!this._visAreas || this._visAreas.length === 0) return null;
     const x = Number(pos[0]) || 0;
     const y = Number(pos[1]) || 0;
@@ -316,7 +372,7 @@ export const worldChunkRendererMethods = {
       if (!va || va.isPortal) continue;
       const b = va.bounds;
       if (b && (x < b[0] || x > b[3] || z < b[2] || z > b[5])) continue;
-      if (y < (va.minY ?? -1e6) - 0.5 || y > (va.maxY ?? 1e6) + 0.5) continue;
+      if (y < (va.minY ?? -1e6) - 1.5 || y > (va.maxY ?? 1e6) + topPadY) continue;
       const poly = va.polygonXZ;
       if (!Array.isArray(poly) || poly.length < 3) continue;
       let inside = false;
@@ -433,6 +489,7 @@ export const worldChunkRendererMethods = {
           if (!geom || geom.status !== 'ready' || !geom.mesh) continue;
           let entId = -1;
           if (geom.mesh.collisionVertices?.length >= 9 && geom.mesh.collisionIndices?.length >= 3) {
+            if (/occluder/i.test(inst.geomPath)) continue;
             entId = this.wasm.registerPhysicsTriMesh?.(
               inst.geomPath,
               geom.mesh.collisionVertices,
@@ -440,27 +497,6 @@ export const worldChunkRendererMethods = {
               inst.modelMatrix,
               -1
             ) ?? -1;
-          } else if (inst.isCollisionOnly && geom.localBounds && typeof this.wasm.registerPhysicsEntityObb === 'function') {
-            const lb = geom.localBounds;
-            const lcx = (lb[0] + lb[3]) * 0.5, lcy = (lb[1] + lb[4]) * 0.5, lcz = (lb[2] + lb[5]) * 0.5;
-            const cx = m[0] * lcx + m[4] * lcy + m[8] * lcz + m[12];
-            const cy = m[1] * lcx + m[5] * lcy + m[9] * lcz + m[13];
-            const cz = m[2] * lcx + m[6] * lcy + m[10] * lcz + m[14];
-            const sx = Math.hypot(m[0], m[1], m[2]) || 1;
-            const sy = Math.hypot(m[4], m[5], m[6]) || 1;
-            const sz = Math.hypot(m[8], m[9], m[10]) || 1;
-            const rot = [
-              m[0] / sx, m[1] / sx, m[2] / sx,
-              m[4] / sy, m[5] / sy, m[6] / sy,
-              m[8] / sz, m[9] / sz, m[10] / sz
-            ];
-            entId = this.wasm.registerPhysicsEntityObb(
-              inst.geomPath,
-              [cx, cy, cz],
-              [Math.max(0.1, (lb[3] - lb[0]) * 0.5 * sx), Math.max(0.1, (lb[4] - lb[1]) * 0.5 * sy), Math.max(0.1, (lb[5] - lb[2]) * 0.5 * sz)],
-              rot,
-              -1
-            );
           }
           if (entId >= 0) {
             inst._physEntityId = entId;

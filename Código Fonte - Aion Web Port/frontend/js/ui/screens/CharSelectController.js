@@ -6,9 +6,15 @@ import { LAST_CHAR_STORAGE_KEY, resolveClassSymbolState, shuffleKeypadDigits } f
 export const charSelectMethods = {
   async renderCharSelectScreen(characters = []) {
     if (!this.rootEl || typeof document === 'undefined') return;
+    document.getElementById('cry-ui-skill-video-modal')?.remove?.();
     this.closeAllGameplayWindows();
+    this.dismissMessageBox?.();
+    this.dismissCreditsScreen?.();
+    // Clear previous stage DOM immediately so zero Server/Login/Create widgets remain (QA-04)
+    this.rootEl.innerHTML = '';
     this._bindInWorldHotkeys();
     this._currentScreenMode = 'char_select';
+    const renderGen = (this._charSelectRenderGen = (this._charSelectRenderGen || 0) + 1);
     this._lastCharacters = Array.isArray(characters) ? characters : [];
     this._lastScreenArgs = { characters: this._lastCharacters };
 
@@ -34,23 +40,28 @@ export const charSelectMethods = {
     persistSelectedChar(this._selectedCharObjectId);
     const selChar = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId) || null;
 
-    if (typeof this.onEnterCharSelect === 'function') {
-      this.onEnterCharSelect(this._lastCharacters, selChar || { _defaultEmpty: true, race: 0, gender: 1, classId: 1 });
-    }
+    // Launch 3D stage + character transition in parallel with UI XML asset hydration and synchronize reveal (QA-04)
+    const sceneReadyPromise = typeof this.onEnterCharSelect === 'function'
+      ? Promise.resolve(this.onEnterCharSelect(this._lastCharacters, selChar || { _defaultEmpty: true, race: 0, gender: 1, classId: 1 }, { isInitialEntry: true })).catch(() => {})
+      : Promise.resolve();
 
     await this.wasm?.ensureClientCatalogsAsync?.();
     const screenTree = await this._ensureDialogTree('charSelect', 'ui/ui_select.xml');
     if (screenTree) await this.prepareUiAssets(screenTree);
 
     const charLabels = new Map();
-    await Promise.all(this._lastCharacters.map(async (ch) => {
-      const cls = await this.wasm?.resolveClassDisplayName?.(ch.classId);
-      const world = await this.wasm?.resolveWorldDisplayName?.(ch.mapId);
-      charLabels.set(ch.objectId, {
-        className: cls || String(ch.classId ?? ''),
-        worldName: world || String(ch.mapId ?? '')
-      });
-    }));
+    await Promise.all([
+      ...this._lastCharacters.map(async (ch) => {
+        const cls = await this.wasm?.resolveClassDisplayName?.(ch.classId);
+        const world = await this.wasm?.resolveWorldDisplayName?.(ch.mapId);
+        charLabels.set(ch.objectId, {
+          className: cls || String(ch.classId ?? ''),
+          worldName: world || String(ch.mapId ?? '')
+        });
+      }),
+      Promise.race([sceneReadyPromise, new Promise((r) => setTimeout(r, 1500))])
+    ]);
+    if (renderGen !== this._charSelectRenderGen || this._currentScreenMode !== 'char_select') return;
 
     const maxSlots = Number(this.protocol?.maxCharacterSlots) || 12;
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
@@ -96,16 +107,7 @@ export const charSelectMethods = {
           } else if (item.name === 'select_delete') {
             const ch = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId);
             if (!ch) return;
-            const confirmPrompt = this._cleanDisplayText(this.tr('STR_LOGINSTAGE_CHOICE_CHARACTER_DELETE_CONFIRM'))
-              || this._cleanDisplayText(this.tr('STR_CHARACTER_DELETE_OBT'))
-              || 'Are you sure you want to delete this character?';
-            this.showMessageBox({
-              title: '',
-              message: `${confirmPrompt}\n(${ch.name})`,
-              okText: this.tr('STR_LOBBY_LOGIN__OK') || 'OK',
-              cancelText: this.tr('STR_CANCEL') || 'Cancel',
-              onConfirm: () => this.protocol?.deleteCharacter(ch.objectId)
-            });
+            this._openDeleteCharacterConfirmModal(ch);
           } else if (item.name === 'select_restore') {
             const ch = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId);
             if (!ch) return;
@@ -299,7 +301,7 @@ export const charSelectMethods = {
               this._selectedCharObjectId = ch.objectId;
               persistSelectedChar(ch.objectId);
               if (typeof this.onEnterCharSelect === 'function') {
-                this.onEnterCharSelect(this._lastCharacters, ch);
+                this.onEnterCharSelect(this._lastCharacters, ch, { switchOnly: true });
               }
               renderCards();
             });
@@ -372,6 +374,147 @@ export const charSelectMethods = {
     this.rootEl.innerHTML = '';
     this.rootEl.style.display = 'block';
     this.rootEl.appendChild(wrap);
+  },
+
+  /**
+   * Authentic native Delete Character confirmation dialog requiring exact confirmation phrase typing (QA-08).
+   */
+  _openDeleteCharacterConfirmModal(ch) {
+    if (!ch || typeof document === 'undefined') return null;
+    this.dismissMessageBox?.();
+
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const nativePhrase = this._cleanDisplayText(this.tr('STR_SELECT_STAGE_DELETE_NOW'));
+    const requiredPhrase = (nativePhrase && !/^STR_/i.test(nativePhrase)) ? nativePhrase : 'Confirm Delete';
+    const warnMsg = this._cleanDisplayText(this.tr('STR_CHARACTER_DELETE'))
+      || this._cleanDisplayText(this.tr('STR_LOGINSTAGE_CHOICE_CHARACTER_DELETE_CONFIRM'))
+      || (isPt ? 'Tem certeza de que deseja excluir esse personagem?' : 'Are you sure you want to delete this character?');
+    const wrongInputMsg = this._cleanDisplayText(this.tr('STR_CHARACTER_DELETE_WRONG_INPUT'))
+      || (isPt ? 'A entrada está incorreta.' : 'Input is incorrect.');
+
+    const parent = this.rootEl || document.body;
+    const backdrop = document.createElement('div');
+    backdrop.id = 'cry-ui-msgbox-backdrop';
+    backdrop.className = 'cry-ui-msgbox-backdrop';
+
+    const boxW = 432;
+    const boxH = 252;
+    const box = document.createElement('div');
+    box.id = 'cry-ui-delete-confirm-modal';
+    box.className = 'cry-ui-msgbox cry-ui-delete-confirm-box';
+    box.style.width = `${boxW}px`;
+    box.style.minHeight = `${boxH}px`;
+    box.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+
+    const bgUrl = this.renderSkinDataUrl?.('v3_dialog02', boxW, boxH) || this.renderSkinDataUrl?.('lobby_dialog_frame', boxW, boxH);
+    if (bgUrl) {
+      box.style.backgroundImage = `url("${bgUrl}")`;
+      box.style.backgroundSize = '100% 100%';
+    }
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'cry-ui-msgbox-title';
+    titleEl.textContent = `${this._cleanDisplayText(this.tr('STR_LOBBY_SELECT__DELETE')) || (isPt ? 'Excluir' : 'Delete')} — ${ch.name}`;
+
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'cry-ui-msgbox-body';
+    bodyEl.textContent = warnMsg;
+
+    const hintEl = document.createElement('div');
+    hintEl.className = 'cry-ui-delete-phrase-hint';
+    hintEl.textContent = isPt
+      ? `Digite "${requiredPhrase}" para confirmar a exclusão:`
+      : `Type "${requiredPhrase}" to confirm deletion:`;
+
+    const inputEl = document.createElement('input');
+    inputEl.type = 'text';
+    inputEl.id = 'cry-ui-delete-confirm-input';
+    inputEl.className = 'cry-ui-delete-confirm-input';
+    inputEl.autocomplete = 'off';
+    inputEl.spellcheck = false;
+    inputEl.placeholder = requiredPhrase;
+
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'cry-ui-msgbox-actions';
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.id = 'cry-ui-delete-confirm-ok';
+    okBtn.className = 'cry-ui-msgbox-ok cry-ui-button';
+    okBtn.textContent = this.tr('STR_LOBBY_LOGIN__OK') || 'OK';
+    okBtn.disabled = true;
+    const btnBg = this.renderSkinDataUrl?.('lobby_button_default_up', 96, 28);
+    if (btnBg) {
+      okBtn.style.backgroundImage = `url("${btnBg}")`;
+      okBtn.style.backgroundSize = '100% 100%';
+    }
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.id = 'cry-ui-delete-confirm-cancel';
+    cancelBtn.className = 'cry-ui-msgbox-cancel cry-ui-button';
+    cancelBtn.textContent = this.tr('STR_CANCEL') || (isPt ? 'Cancelar' : 'Cancel');
+    if (btnBg) {
+      cancelBtn.style.backgroundImage = `url("${btnBg}")`;
+      cancelBtn.style.backgroundSize = '100% 100%';
+    }
+
+    const isMatch = () => {
+      const typed = String(inputEl.value || '').trim();
+      return typed === requiredPhrase || typed === 'Confirm Delete';
+    };
+
+    const syncState = () => {
+      okBtn.disabled = !isMatch();
+    };
+
+    const doDelete = () => {
+      if (!isMatch()) {
+        hintEl.textContent = `${wrongInputMsg} (${requiredPhrase})`;
+        hintEl.style.color = '#ff7b7b';
+        return;
+      }
+      this._playUiCloseSound?.();
+      this.dismissMessageBox?.();
+      this.protocol?.deleteCharacter?.(ch.objectId);
+    };
+
+    inputEl.addEventListener('input', () => {
+      hintEl.style.color = '';
+      syncState();
+    });
+    inputEl.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        doDelete();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.dismissMessageBox?.();
+      }
+    });
+    okBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      doDelete();
+    });
+    cancelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._playUiCloseSound?.();
+      this.dismissMessageBox?.();
+    });
+
+    actionsRow.appendChild(okBtn);
+    actionsRow.appendChild(cancelBtn);
+    box.appendChild(titleEl);
+    box.appendChild(bodyEl);
+    box.appendChild(hintEl);
+    box.appendChild(inputEl);
+    box.appendChild(actionsRow);
+    backdrop.appendChild(box);
+    parent.appendChild(backdrop);
+    this._activeModalEl = backdrop;
+    inputEl.focus();
+    return backdrop;
   },
 
   handlePasskeyPrompt(ev) {

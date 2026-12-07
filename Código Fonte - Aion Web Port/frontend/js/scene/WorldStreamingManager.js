@@ -20,12 +20,12 @@ export class WorldStreamingManager {
     this.h32Path = options.h32Path || (this.levelName ? `levels/${this.levelName}/terrain/land_map.h32` : null);
     this.coverTextureDesc = options.coverTexture || null;
     this.chunkSize = Number(options.chunkSize) || 128.0;
-    this.activeRadiusChunks = Number(options.activeRadiusChunks) || 2;
-    this.evictRadiusChunks = Math.max(this.activeRadiusChunks + 2, Number(options.evictRadiusChunks) || 4);
+    this.activeRadiusChunks = Number(options.activeRadiusChunks) || 3;
+    this.evictRadiusChunks = Math.max(this.activeRadiusChunks + 2, Number(options.evictRadiusChunks) || 5);
     this.physicsRadiusChunks = Math.max(1, Number(options.physicsRadiusChunks) || 1);
     this.terrainTileVerts = Number(options.terrainTileVerts) || 33;
-    this.frameBudgetMs = Number(options.frameBudgetMs) || 4.0;
-    this.maxConcurrentLoads = Number(options.maxConcurrentLoads) || 8;
+    this.frameBudgetMs = Number(options.frameBudgetMs) || 5.5;
+    this.maxConcurrentLoads = Number(options.maxConcurrentLoads) || 16;
     const optBudgetMb = Number(options.vramBudgetMb);
     this.vramBudgetBytes = Number.isFinite(Number(options.vramBudgetBytes))
       ? Math.max(0, Number(options.vramBudgetBytes))
@@ -46,6 +46,7 @@ export class WorldStreamingManager {
     this._physChunkEntities = new Map(); // chunkKey -> Array<{ entityId, geomPath }>
     this._physTerrainCenter = null;
     this._visAreas = Array.isArray(options.visAreas) ? options.visAreas : [];
+    this._buildVisAreaPortalLinks?.();
     this.activeVisArea = null;
     this._lruTick = 0;
     this._uploadQueue = []; // { kind: 'tile'|'cgf', ... }
@@ -122,6 +123,7 @@ export class WorldStreamingManager {
 
   setVisAreas(visAreas) {
     this._visAreas = Array.isArray(visAreas) ? visAreas : [];
+    this._buildVisAreaPortalLinks?.();
   }
 
 
@@ -129,9 +131,12 @@ export class WorldStreamingManager {
   static normalizeDetailRgba = normalizeDetailRgba;
   static groupTrianglesBySurface = groupTrianglesBySurface;
 
-  update(cameraPos = [0, 0, 0]) {
+  update(cameraPos = [0, 0, 0], forwardDir = null) {
     const camX = Number(cameraPos[0]) || 0;
     const camZ = Number(cameraPos[2]) || 0;
+    const fLen = forwardDir ? Math.hypot(Number(forwardDir[0]) || 0, Number(forwardDir[2]) || 0) : 0;
+    const fwdX = fLen > 1e-4 ? (Number(forwardDir[0]) / fLen) : 0;
+    const fwdZ = fLen > 1e-4 ? (Number(forwardDir[2]) / fLen) : 0;
     const camCx = Math.floor(camX / this.chunkSize);
     const camCz = Math.floor(camZ / this.chunkSize);
     const ringChanged = (
@@ -203,10 +208,23 @@ export class WorldStreamingManager {
               });
               if (!this._queuedGeomSet.has(inst.geomPath)) {
                 this._queuedGeomSet.add(inst.geomPath);
-                const isMajorArch = /(?:buildings|structures\/(?:buildings|city)|bridge|gate|tower|wall|arch|ground)/i.test(inst.geomPath) && !/flag|banner|prop|decal/i.test(inst.geomPath);
+                const isMajorArch = /(?:buildings|structures\/(?:buildings|city)|bridge|gate|tower|wall|arch|ground|floor|stair|pillar|temple)/i.test(inst.geomPath) && !/flag|banner|prop|decal/i.test(inst.geomPath);
                 const isSmallProp = /flag|banner|curtain|props|grass|bush|flower/i.test(inst.geomPath);
-                const priorityScore = isMajorArch ? (distSq * 0.35) : (isSmallProp ? (distSq + 2.5) : (distSq + 0.5));
-                this._pendingGeomQueue.push({ geomPath: inst.geomPath, distSq: priorityScore });
+                // Prioritize meshes along the camera's forward line of sight so structures never appear half-loaded
+                let sightBias = 1.0;
+                if (fLen > 1e-4) {
+                  const toX = inst.wx - camX;
+                  const toZ = inst.wz - camZ;
+                  const toLen = Math.hypot(toX, toZ);
+                  if (toLen > 2.0) {
+                    const dotFwd = (toX * fwdX + toZ * fwdZ) / toLen;
+                    sightBias = dotFwd > 0.2 ? 0.45 : (dotFwd > -0.2 ? 0.85 : 1.35);
+                  } else {
+                    sightBias = 0.25;
+                  }
+                }
+                const baseScore = isMajorArch ? (distSq * 0.25) : (isSmallProp ? (distSq + 3.0) : (distSq + 0.5));
+                this._pendingGeomQueue.push({ geomPath: inst.geomPath, distSq: baseScore * sightBias });
                 addedNewGeom = true;
               }
             } else {
@@ -247,7 +265,8 @@ export class WorldStreamingManager {
       this._uploadQueue.sort((a, b) => (a.distSq || 0) - (b.distSq || 0));
     }
     const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    while (this._uploadQueue.length > 0) {
+    let uploadedThisFrame = 0;
+    while (this._uploadQueue.length > 0 && uploadedThisFrame < 5) {
       const task = this._uploadQueue.shift();
       if (task.kind === 'tile') {
         if (this._activeChunkKeys.has(task.key) && !this.terrainTiles.has(task.key)) {
@@ -255,10 +274,12 @@ export class WorldStreamingManager {
           if (built) {
             this.terrainTiles.set(task.key, built);
             this._terrainTilesVersion = (this._terrainTilesVersion || 0) + 1;
+            uploadedThisFrame++;
           }
         }
       } else if (task.kind === 'cgf') {
         this._uploadReadyGeom(task.geomPath);
+        uploadedThisFrame++;
       }
       const elapsed = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0;
       if (elapsed >= this.frameBudgetMs) break;

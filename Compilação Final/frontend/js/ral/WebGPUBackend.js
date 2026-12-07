@@ -41,7 +41,7 @@ export class WebGPUBackend extends IRenderBackend {
     this.hdrResolveView = null;
     this.bloomTargets = [];
     this._postBindGroups = null;
-    this._postUniformStaging = new Float32Array(8);
+    this._postUniformStaging = new Float32Array(12);
     this.postUniformBuffer = null;
     this.shadowDepthTex = null;
     this.shadowLayerViews = [];
@@ -66,7 +66,7 @@ export class WebGPUBackend extends IRenderBackend {
     this.uniformBindGroup = null;
     this.maxDrawsCapacity = INITIAL_DRAW_CAPACITY;
     this._growUniformsNextFrame = false;
-    this.uniformStaging = new Float32Array(160);
+    this.uniformStaging = new Float32Array(168);
     this.instanceBuffer = null;
     this.instanceCapacityMatrices = INITIAL_INSTANCE_MATRICES;
     this.instanceOffsetFloats = 0;
@@ -84,6 +84,7 @@ export class WebGPUBackend extends IRenderBackend {
     this._shadowsRenderedThisFrame = false;
     this._hdrActiveThisFrame = false;
     this._lastGamma = 2.2;
+    this._colorGrade = { brightness: 1.0, contrast: 1.0, saturation: 1.0, colorProfile: 0, colorTemp: 0.0, sharpness: 0.0, gamma: 2.2 };
     this.validationErrors = [];
     this.deviceLostInfo = null;
   }
@@ -444,6 +445,20 @@ export class WebGPUBackend extends IRenderBackend {
     }
   }
 
+  setColorGrading(cg = null) {
+    if (!cg || typeof cg !== 'object') return;
+    this._colorGrade = {
+      brightness: Number.isFinite(Number(cg.brightness)) ? Math.max(0.4, Math.min(2.0, Number(cg.brightness))) : 1.0,
+      contrast: Number.isFinite(Number(cg.contrast)) ? Math.max(0.5, Math.min(1.8, Number(cg.contrast))) : 1.0,
+      saturation: Number.isFinite(Number(cg.saturation)) ? Math.max(0.0, Math.min(2.0, Number(cg.saturation))) : 1.0,
+      colorProfile: Number.isFinite(Number(cg.colorProfile)) ? Math.max(0, Math.min(8, Math.round(Number(cg.colorProfile)))) : 0,
+      colorTemp: Number.isFinite(Number(cg.colorTemp)) ? Math.max(-0.5, Math.min(0.5, Number(cg.colorTemp))) : 0.0,
+      sharpness: Number.isFinite(Number(cg.sharpness)) ? Math.max(0.0, Math.min(1.0, Number(cg.sharpness))) : 0.0,
+      gamma: Number.isFinite(Number(cg.gamma)) ? Math.max(1.2, Math.min(3.2, Number(cg.gamma))) : 2.2
+    };
+    this._lastGamma = this._colorGrade.gamma;
+  }
+
   _runBloomAndComposite() {
     if (!this.postPipelines || this.bloomTargets.length < 5 || !this.hdrResolveView) return;
     const [bt0, bt1, bt2, btUp4, btUp2] = this.bloomTargets;
@@ -451,7 +466,7 @@ export class WebGPUBackend extends IRenderBackend {
       const mkBg = (slotIdx, srcView, bloomView) => this.device.createBindGroup({
         layout: this.postBgl,
         entries: [
-          { binding: 0, resource: { buffer: this.postUniformBuffer, offset: slotIdx * 256, size: 32 } },
+          { binding: 0, resource: { buffer: this.postUniformBuffer, offset: slotIdx * 256, size: 48 } },
           { binding: 1, resource: this.linearPostSampler },
           { binding: 2, resource: srcView },
           { binding: 3, resource: bloomView || this.dummyBlackView }
@@ -468,13 +483,20 @@ export class WebGPUBackend extends IRenderBackend {
     }
 
     const pData = this._postUniformStaging;
+    const cg = this._colorGrade || { brightness: 1.0, contrast: 1.0, saturation: 1.0, colorProfile: 0, colorTemp: 0.0, sharpness: 0.0, gamma: this._lastGamma || 2.2 };
     const runPostPass = (slotIdx, pipeline, targetView, texW, texH, threshold = 0.92, intensity = 0.30) => {
       pData[0] = 1 / Math.max(1, texW);
       pData[1] = 1 / Math.max(1, texH);
       pData[2] = threshold;
       pData[3] = intensity;
-      pData[4] = this._lastGamma;
-      pData[5] = 0; pData[6] = 0; pData[7] = 0;
+      pData[4] = cg.gamma ?? this._lastGamma ?? 2.2;
+      pData[5] = cg.brightness ?? 1.0;
+      pData[6] = cg.contrast ?? 1.0;
+      pData[7] = cg.saturation ?? 1.0;
+      pData[8] = cg.colorProfile ?? 0;
+      pData[9] = cg.colorTemp ?? 0.0;
+      pData[10] = cg.sharpness ?? 0.0;
+      pData[11] = 0;
       this.device.queue.writeBuffer(this.postUniformBuffer, slotIdx * 256, pData);
       const pass = this.commandEncoder.beginRenderPass({
         colorAttachments: [{ view: targetView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }]

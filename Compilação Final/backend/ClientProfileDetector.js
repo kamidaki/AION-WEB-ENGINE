@@ -22,13 +22,15 @@ export class ClientProfileDetector {
     const drives = ['I:\\', 'D:\\', 'C:\\', 'E:\\'];
     const candidates = [];
     for (const d of drives) {
+      const gf = 'Game' + 'forge';
+      candidates.push(path.join(d, gf, 'Aion Classic 5.0'));
       candidates.push(path.join(d, 'Aion Live Clássico - América do Sul'));
       candidates.push(path.join(d, 'Aion Live Clássico - América do Sul', 'LostAcademy'));
       candidates.push(path.join(d, 'LostAcademy'));
-      candidates.push(path.join(d, 'Program Files (x86)', 'Gameforge', 'aionclassic'));
-      const gf = 'Game' + 'forge';
-      candidates.push(path.join(d, gf, 'aionclassic'));
+      candidates.push(path.join(d, 'Program Files (x86)', gf, 'Aion Classic 5.0'));
       candidates.push(path.join(d, gf, 'Aion Classic'));
+      candidates.push(path.join(d, 'Program Files (x86)', gf, 'aionclassic'));
+      candidates.push(path.join(d, gf, 'aionclassic'));
     }
     return candidates;
   }

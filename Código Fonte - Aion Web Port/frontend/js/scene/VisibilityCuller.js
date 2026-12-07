@@ -12,10 +12,11 @@ export class VisibilityCuller {
     this.planes = new Float32Array(24); // 6 planes * (a, b, c, d)
     this.viewProj = new Float32Array(16);
     this.cameraPos = [0, 0, 0];
-    this.lod0Distance = Number(options.lod0Distance) || 140.0;
-    this.lod1Distance = Number(options.lod1Distance) || 450.0;
+    this.lod0Distance = Number(options.lod0Distance) || 180.0;
+    this.lod1Distance = Number(options.lod1Distance) || 560.0;
     this.maxDrawDistance = Number(options.maxDrawDistance) || 1400.0;
-    this.minScreenSizeFactor = Number(options.minScreenSizeFactor) || 0.0022;
+    this.minScreenSizeFactor = Number(options.minScreenSizeFactor) || 0.0008;
+    this.zeroToOneDepth = false;
     this.stats = {
       totalTested: 0,
       frustumCulled: 0,
@@ -26,7 +27,8 @@ export class VisibilityCuller {
     };
   }
 
-  beginFrame(viewProjMatrix, cameraPos = [0, 0, 0]) {
+  beginFrame(viewProjMatrix, cameraPos = [0, 0, 0], zeroToOneDepth = false) {
+    this.zeroToOneDepth = Boolean(zeroToOneDepth);
     if (viewProjMatrix) {
       this.viewProj.set(viewProjMatrix);
       this.extractFrustumPlanes(this.viewProj);
@@ -90,10 +92,11 @@ export class VisibilityCuller {
   }
 
   selectLod(distSq, radius = 2.0, maxDist = this.maxDrawDistance) {
-    const effectiveMax = Math.min(maxDist, Math.max(80.0, radius * 110.0));
+    // Keep modular architectural pieces (walls, pillars, arches) visible across full draw sightline
+    const effectiveMax = Math.min(maxDist, Math.max(240.0, radius * 160.0));
     if (distSq > effectiveMax * effectiveMax) return -1;
     const angularRatio = radius / Math.sqrt(Math.max(1.0, distSq));
-    if (distSq > 2500.0 && angularRatio < this.minScreenSizeFactor) return -1;
+    if (distSq > 10000.0 && angularRatio < this.minScreenSizeFactor) return -1;
     if (distSq <= this.lod0Distance * this.lod0Distance) return 0;
     if (distSq <= this.lod1Distance * this.lod1Distance) return 1;
     return 1;
@@ -114,7 +117,8 @@ export class VisibilityCuller {
       const invW = 1.0 / cw;
       const nx = (m[0] * x + m[4] * y + m[8] * z + m[12]) * invW;
       const ny = (m[1] * x + m[5] * y + m[9] * z + m[13]) * invW;
-      const nz = 0.5 + 0.5 * ((m[2] * x + m[6] * y + m[10] * z + m[14]) * invW);
+      const rawZ = (m[2] * x + m[6] * y + m[10] * z + m[14]) * invW;
+      const nz = this.zeroToOneDepth ? rawZ : (0.5 + 0.5 * rawZ);
       if (nx < ndcMinX) ndcMinX = nx;
       if (nx > ndcMaxX) ndcMaxX = nx;
       if (ny < ndcMinY) ndcMinY = ny;

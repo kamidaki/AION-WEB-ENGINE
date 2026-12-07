@@ -10,13 +10,22 @@ export const loginScreenMethods = {
     if (!screenTree) return { ok: false, widgetCount: 0 };
 
     await this.prepareUiAssets(screenTree);
-    // Pre-decode authentic Lobby Options & User Agreement XMLs in background so they open synchronously
-    this._ensureDialogTree('lobbyOptionDialog', 'ui/game/lobby_option_dialog_select.xml')
-      .then((optTree) => { if (optTree) return this.prepareUiAssets(optTree); })
-      .catch(() => { });
-    this._ensureDialogTree('userAgreement', 'ui/ui_useragreement.xml')
-      .then((uaTree) => { if (uaTree) return this.prepareUiAssets(uaTree); })
-      .catch(() => { });
+    // Pre-decode lobby XML screens & L10N catalogs quietly in background so transitions are instant (< 1s, QA-04)
+    Promise.resolve().then(() => Promise.all([
+      this.wasm?.ensureClientCatalogsAsync?.(),
+      this._ensureDialogTree('lobbyOptionDialog', 'ui/game/lobby_option_dialog_select.xml')
+        .then((t) => (t ? this.prepareUiAssets(t) : null)),
+      this._ensureDialogTree('userAgreement', 'ui/ui_useragreement.xml')
+        .then((t) => (t ? this.prepareUiAssets(t) : null)),
+      this._ensureDialogTree('serverSelect', 'ui/ui_serverselect.xml')
+        .then((t) => (t ? this.prepareUiAssets(t) : null)),
+      this._ensureDialogTree('charSelect', 'ui/ui_select.xml')
+        .then((t) => (t ? this.prepareUiAssets(t) : null)),
+      this._ensureDialogTree('charCreate', 'ui/ui_create.xml')
+        .then((t) => (t ? this.prepareUiAssets(t) : null)),
+      this._ensureDialogTree('creditScreen', 'ui/ui_credit.xml')
+        .then((t) => (t ? this.prepareUiAssets(t) : null))
+    ])).catch(() => { });
 
     if (typeof document === 'undefined' || !this.rootEl) {
       const layout = this.resolveScreenLayout(screenTree, 1280, 720);
@@ -591,6 +600,8 @@ export const loginScreenMethods = {
         this.renderUserAgreementDialog({
           onAccept: () => {
             this._eulaAcceptedThisSession = true;
+            // Immediately clear login widgets before transitioning to Server Select (QA-04: zero widget bleed)
+            if (this.rootEl) this.rootEl.innerHTML = '';
             proceedToServers();
           },
           onReject: () => {

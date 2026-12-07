@@ -119,4 +119,39 @@
     - **`npm test`:** **`258/258` PASS** (`0` falhas, `0` ignorados, `0` cancelados).
     - **`ConfigManager.runAutomatedAudit('.')`:** **`0` achados**.
     - Gerados `Compilação Final/SHA256SUMS`, `Compilação Final/release_manifest.json`, pacote ZIP (`055fde2516c2cd3ad1bdc8fd2b5f09eff23f84ef39c297527ff7c3d90ae8f85d`) e relatório `Documentos-Ferramentas-Utilidades/relatorios/relatorio-build-v1.2.9.md`.
-- **Estado:** `APROVADO` (pronto para release e uso nas 4 plataformas suportadas).
+- **Estado:** `APROVADO` (baseline inicial v1.2.9).
+
+---
+
+## Fases 7–11 — Resolução Integral da Auditoria Hands-On (`QA-01`..`QA-14`) & Release Final v1.2.9 (`APROVADO`)
+
+- **Data:** 2026-12-07
+- **Decisões & ações:**
+  - **Fase 7 (`QA-01`, `QA-02`, `QA-03`):**
+    - Migrado caminho oficial do cliente para **`D:\GameForge\Aion Classic 5.0`** (com `L10N/BRA`, `L10N/ENG` e `L10N/MOB`) em `.env`, `backend/ClientProfileDetector.js`, `launcher/src/client_profiles.rs` e `build_l10n_mob.mjs`.
+    - Criado `frontend/js/ui/dialogs/OptionsColorPanel.js` e expandidos `GraphicsProfileManager.js`, `WebGPUShaders.js`, `WebGL2Shaders.js`, `WebGPUBackend.js`, `WebGL2Backend.js` e `WorldSystemDialogs.js`: **9 perfis `cb_color`** + `slide_brightness` + **6 controles GPU zero-FPS-cost** (Contraste, Saturação, Gamma, Temperatura de Cor, Nitidez, Escala de Resolução) e botão `"Detecção automática"` alargado sem recorte.
+    - Substituído o círculo azul artificial do botão de voo pelo sprite nativo autêntico **`v3_fly_btn`** do `ui.pak` (`InWorldHudController.js`, `HudConditionManager.js`, `cry-hud.css`).
+  - **Fase 8 (`QA-04`, `QA-05`, `QA-06`, `QA-07`, `QA-08`):**
+    - Criado `frontend/js/app/LobbyStageCache.js` com pré-aquecimento em segundo plano do palco `Race_New` (`LFLT_Login01`/`DMRB_Login01`), preservação do `_loginAssetCache` entre entradas no mundo e fallback `locateAndMountMissingPaks` para `login/mission_mission0.xml`; ajustado `LoadingScreenManager.js` (cancelamento seguro de timers + double-rAF) e sincronia DOM↔3D em `StageTransitionController.js`.
+    - Implementado `quitToCharSelect()` (`GameCommandBuilders.js` enviando `CM_QUIT(1)` em `wire 0x00F1` + `CM_CHARACTER_LIST`), gancho `onReturnToCharSelect` resetando `_activeWorldId`/câmera/física, guarda `!_wasmLockedStatePose && !wasmCameraPreset` em `ScenePhysicsMovement.js` e fechamento automático do F3 ao clicar em `Sel. Personagem`.
+    - Nomes e descrições exatos de servidores lidos de `L10N/BRA`/`ENG` + legenda limpa (`Normal`, `Médio`, `Ocupado`, `Cheio`, `Off-line`) em `ServerSelectController.js`; confirmação textual obrigatória (`"Confirme excluir"` / `"Confirm Delete"`) no diálogo de exclusão em `CharSelectController.js`; tela fullscreen cinematográfica de **Credits** em `CreditsScreenController.js` com os 6 créditos oficiais do **Lost Academy Group** no topo e abas limpas `AION 5.0`..`AION 1.0`.
+    - Cache de modelos/instâncias na Character Selection com troca em `471–992 ms` e execução visual (`Nselect`) + sonora de apresentação na entrada e na troca de personagem.
+  - **Fase 9 (`QA-09`):**
+    - Criado `frontend/js/app/ClassShowcasePresets.js` e corrigido `CharCreateWizardController.js`: **Soul Reaper (`class_13` / `25`)** selecionado por padrão, equipamentos oficiais de showcase (armadura/arma/escudo), pose fixa de combate com armas sacadas + parceiro de gênero oposto, **Bard (`class_14`)** visível no GameForge/Remake e oculto apenas no Battle Royale, zero áudio repetitivo, `#cry-ui-create_deco_back` fixado em `zIndex=0; pointerEvents=none` (barra direita brilhante e desobstruída) e modal `#cry-ui-skill-video-modal` montado em `document.body` (`z-index: 4400`) reproduzindo `.bik` ao vivo (`Runeblade_01.bik`) com 3 abas interativas de habilidades.
+  - **Fase 10 (`QA-10`, `QA-11`):**
+    - Corrigido lookup de equipamentos (`meshChange="1"`), decodificação fiel `COLORREF 0xAABBGGRR` (aparência: cabelo/pele) vs `0x00RRGGBB` (tintura de itens) em `WasmAppearanceCodec.js`/`CharCreateCustomizer.js`, ordenação `onCharacterCreated` antes de `onCharacters` em `GamePacketHandlers.js`, mipmaps/anisotropia em `WebGPUResources.js`/`WebGL2Resources.js` e matrizes de osso (`Rhand_bone`/`Lhand_bone`/`Rback_bone`/`Lback_bone`/`Back_bone` com folga `-0.065m` para escudo) em `SceneWasmRenderer.js`.
+  - **Fase 11 (`QA-12`, `QA-13`, `QA-14`):**
+    - Movimentação completa em `ScenePhysicsMovement.js` e `SceneInputController.js`: WASD com recuperação anti-stuck, corrida simultânea `LMB+RMB` e `Click-to-Move`; corrigidos `ReviveType` IDs (`0, 2, 3, 4, 6`) em `InWorldCombatHud.js`.
+    - Isolamento autêntico CryEngine **`VisArea` + `Portal`** (brushes e NPCs remotos), bounds dinâmicos de frustum por chunk para edifícios de pivô deslocado (`56–130m`), `activeRadiusChunks=3` / `evictRadiusChunks=5`, proteção refCount de `preloadNear` e liberação não-destrutiva de vértices de CPU preservando `_decodedCgfCache` (`WorldStreamingManager.js`, `StreamingResourcePool.js`, `WorldChunkRenderer.js`, `WasmAssetDecoders.js`, `SceneWasmRenderer.js`).
+    - Dead-reckoning suave e troca dinâmica `WALK`/`RUN`/`IDLE` no CAF de NPCs em `SceneRemoteEntities.js` e `AnimationController.js`.
+- **Validação ao vivo (3 rodadas no navegador contra emulador real, 0 erros de console, verificadas visualmente):**
+  - **Rodada #1 (`34100f50`):** `QA-01`, `QA-02`, `QA-03` (`v3_fly_btn` acende com `PageUp`), `QA-08` (`"Confirme excluir"`), `QA-11`, `QA-12` (WASD `3.0m`, LMB+RMB `5.0m`, Click-to-Move `4.24m`).
+  - **Rodada #2 (`c5cec9c2`):** `QA-07` (`step_4_media_0.png`), `QA-02` (`step_8_media_0.png`), `QA-04`/`QA-05` (`EULA -> Server` `721 ms`, `Char -> Race` `528 ms`, `step_10`/`step_14`), `QA-09` (`step_20_media_0.jpg`), `QA-10`/`QA-06` (Customizer cabelo vermelho carmesim `step_29_media_0.png` + pós-DB `Rubiqa` em apresentação `step_43_media_0.jpg`, troca `471–992 ms`), `QA-13` (Sanctum sólido sem cortes a **65–189 FPS** WebGPU, `step_53`/`step_78`/`step_80`/`step_84`), `QA-14` (Poeta **134–257 FPS** WebGPU, 4 quadros sequenciais de 1,0 s `step_221_shot_1..4.png`).
+  - **Rodada #3 (`5b8896d3`):** `QA-09` (`step_18_shot_1_skill_modal_open.png` com vídeo `Runeblade_01.bik` tocando ao vivo), `QA-04`/`QA-06` (`step_26_shot_1_after_sel_personagem_elyotaqa.png` retornando limpo ao pedestal 3D com saudação de classe e F3 fechado) e `step_30_shot_1_reentered_sanctum.png` (reentrada limpa em Sanctum a 100%).
+- **Build Final Oficial (`build and publish.bat` — Exit Code 0 em 2026-12-07T22:49:32Z):**
+  - **Sintaxe JS:** `133` arquivos validados (`node --check`), todos os arquivos JS/CSS estritamente `<= 1.000` linhas.
+  - **WASM Engine:** `aion_cryengine.wasm` (`4461d06a0b6d13e7b67b6eb75479c11aa39ff6f17e1f1cd92f400b6563b77d28`), `aion_cryengine.js` (`ef207856c28a37a262685281ca341f4b80a5823c3f33262c17d6d699cce3d412`).
+  - **Launcher Rust:** `Compilação Final/Aion Web Engine.exe` (`e80f412883ee919795944a63ffeb3462e47645b547f572d3076d2116efcb26f7`).
+  - **Testes & Auditoria:** `cargo test` **`14/14` PASS**, `npm test` **`269/269` PASS** (`0` falhas, `0` ignorados, incluindo `qa_parity_fases7_11.test.js`), `ConfigManager.runAutomatedAudit('.')` **`0` achados**.
+  - **Pacote ZIP:** `AION-WEB-ENGINE-v1.2.9-windows-x64.zip` (`eb1b52281662d590163888dd33b62e6dcff5ccedadbfbc80b139f16ddbe2bbe1`) + `Documentos-Ferramentas-Utilidades/relatorios/relatorio-build-v1.2.9.md`.
+- **Estado:** **`APROVADO`** (`QA-01`..`QA-14` 100% aprovados).

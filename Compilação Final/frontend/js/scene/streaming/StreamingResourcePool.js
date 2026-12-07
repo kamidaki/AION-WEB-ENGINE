@@ -17,6 +17,10 @@ export const streamingResourcePoolMethods = {
         maxX: (cx + 1) * s,
         minZ: cz * s,
         maxZ: (cz + 1) * s,
+        boundMinX: cx * s - 96,
+        boundMaxX: (cx + 1) * s + 96,
+        boundMinZ: cz * s - 96,
+        boundMaxZ: (cz + 1) * s + 96,
         instances: []
       };
       this.chunks.set(key, ch);
@@ -57,9 +61,11 @@ export const streamingResourcePoolMethods = {
           isCollisionOnly,
           isVegetation: false,
           maxDist: 1200.0,
-          aabb: new Float32Array([wx - 6, wy - 2, wz - 6, wx + 6, wy + 12, wz + 6]),
-          radius: 8.0 * scaleApprox,
-          _boundsResolved: false
+          aabb: new Float32Array([wx - 24 * scaleApprox, wy - 8 * scaleApprox, wz - 24 * scaleApprox, wx + 24 * scaleApprox, wy + 36 * scaleApprox, wz + 24 * scaleApprox]),
+          radius: 28.0 * scaleApprox,
+          _boundsResolved: false,
+          _chunk: chunk,
+          _visAreaName: null
         });
         total++;
       }
@@ -314,6 +320,34 @@ export const streamingResourcePoolMethods = {
     inst.aabb[5] = wcz + wzExt;
     inst.radius = Math.max(0.5, Math.hypot(wxExt, wyExt, wzExt));
     inst._boundsResolved = true;
+    const ch = inst._chunk;
+    if (ch) {
+      if (inst.aabb[0] < ch.boundMinX) ch.boundMinX = inst.aabb[0];
+      if (inst.aabb[3] > ch.boundMaxX) ch.boundMaxX = inst.aabb[3];
+      if (inst.aabb[2] < ch.boundMinZ) ch.boundMinZ = inst.aabb[2];
+      if (inst.aabb[5] > ch.boundMaxZ) ch.boundMaxZ = inst.aabb[5];
+    }
+    this._assignInstanceVisArea?.(inst);
+  },
+
+  _assignInstanceVisArea(inst) {
+    if (!inst || inst.isVegetation || inst.isCollisionOnly || !this._visAreas?.length) return;
+    const gp = inst.geomPath || '';
+    // Exterior shells, towers, gates, bridges & terrain rocks always belong to the outdoor sector
+    if (/(?:bankout|storeout|entrance|maindoor|foundation|rooftree|citystatue|streetgarden|bridge|gate|tower|exterior|wall_out|entrancerock)/i.test(gp)) {
+      inst._visAreaName = null;
+      return;
+    }
+    const a = inst.aabb;
+    const cx = (a[0] + a[3]) * 0.5;
+    const cy = (a[1] + a[4]) * 0.5;
+    const cz = (a[2] + a[5]) * 0.5;
+    const va = this.getActiveVisArea?.([cx, cy, cz], 6.0);
+    if (va && a[4] <= (va.maxY ?? 1e6) + 10.0) {
+      inst._visAreaName = va.name;
+    } else {
+      inst._visAreaName = null;
+    }
   },
 
 
@@ -425,7 +459,7 @@ export const streamingResourcePoolMethods = {
       this.geomCache.set(gp, {
         status: 'loading',
         _started: true,
-        refCount: this._geomRefCounts.get(gp) || 0,
+        refCount: Math.max(1, this._geomRefCounts.get(gp) || 0),
         lastUsedAt: ++this._lruTick,
         vramBytes: 0,
         textureDescs: []
@@ -501,7 +535,7 @@ export const streamingResourcePoolMethods = {
           entry.localBounds = mesh.bounds || [-2, 0, -2, 2, 4, 2];
           entry.rawSubMaterials = subMats;
           entry.status = 'upload_pending';
-          this._uploadReadyGeom(gp);
+          this._uploadReadyGeom(gp, true);
           if (entry.status === 'ready') uploaded++;
         } catch {
           entry.status = 'failed';
@@ -511,7 +545,7 @@ export const streamingResourcePoolMethods = {
     return { loaded: uploaded };
   },
 
-  _uploadReadyGeom(geomPath) {
+  _uploadReadyGeom(geomPath, skipEvict = false) {
     const entry = this.geomCache.get(geomPath);
     if (!entry || entry.status !== 'upload_pending' || !entry.mesh) return;
     const mesh = entry.mesh;
@@ -584,17 +618,37 @@ export const streamingResourcePoolMethods = {
     entry.gpuSubMaterials = gpuSubMaterials;
     entry.textureDescs = textureDescs;
     entry.vramBytes = ((use48 ? mesh.vertices48.byteLength : mesh.vertices?.byteLength) || 0) + (mesh.indices?.byteLength || 0);
-    // Drop heavy CPU vertex/texture buffers right after GPU upload (keep collision mesh & bounds for CryPhysics)
+    // Release heavy CPU mesh reference after GPU upload without mutating shared _decodedCgfCache objects
     entry.rawSubMaterials = null;
-    mesh.vertices = null;
-    mesh.vertices48 = null;
-    mesh.indices = null;
-    entry.refCount = this._geomRefCounts.get(geomPath) || 0;
+    entry.mesh = {
+      vertices: null,
+      vertices48: null,
+      indices: null,
+      collisionVertices: mesh.collisionVertices || null,
+      collisionIndices: mesh.collisionIndices || null,
+      bounds: mesh.bounds || null
+    };
+    entry.refCount = skipEvict
+      ? Math.max(1, this._geomRefCounts.get(geomPath) || 0)
+      : (this._geomRefCounts.get(geomPath) || 0);
     entry.lastUsedAt = ++this._lruTick;
     entry.status = 'ready';
+    // Resolve exact transformed world AABBs for all active instances sharing this mesh immediately
+    if (entry.localBounds && this._activeChunkKeys) {
+      for (const ck of this._activeChunkKeys) {
+        const ch = this.chunks?.get?.(ck);
+        if (!ch?.instances) continue;
+        for (let i = 0; i < ch.instances.length; i++) {
+          const inst = ch.instances[i];
+          if (inst.geomPath === geomPath && !inst._boundsResolved) {
+            this._updateInstanceBoundsFromGeom(inst, entry.localBounds);
+          }
+        }
+      }
+    }
     this.stats.loadedGeoms++;
     this._recomputeGeomVram();
-    if (this.getTotalVramBytes() > this.vramBudgetBytes) {
+    if (!skipEvict && this.getTotalVramBytes() > this.vramBudgetBytes) {
       this.evictGeomCacheLru(this.vramBudgetBytes);
     }
   }

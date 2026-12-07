@@ -142,7 +142,10 @@ export const settingsTelemetryMethods = {
       if (graphics !== 'CUSTOM') {
         this.graphicsProfileManager.selectPreset(graphics);
       }
-      const customFields = ['renderScale', 'fogEnabled', 'shadows', 'postProcess', 'particleDensity', 'viewDistance', 'anisotropy'];
+      const customFields = [
+        'renderScale', 'fogEnabled', 'shadows', 'postProcess', 'particleDensity', 'viewDistance', 'anisotropy',
+        'brightness', 'contrast', 'saturation', 'gamma', 'colorProfile', 'colorTemp', 'sharpness'
+      ];
       let appliedOverride = false;
       if (ov) {
         for (const key of customFields) {

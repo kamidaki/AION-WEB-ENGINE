@@ -139,12 +139,14 @@ export const sceneWasmRendererMethods = {
       const hasLocalCpuSkin = this.wasmSceneItems?.some((it) => it.isSkinned && !it.isCga && !it.entityObjectId && it.gpuMesh?.gpuVertexBuffer && it.gpuMesh.vertexStride !== 64);
       if (this.wasmClient && this.wasmAnimEnabled && (hasLocalGpuSkin || hasLocalCpuSkin)) {
         const dur = Math.max(0.05, this.wasmAnimDuration || 5.0);
+        const animSpeed = this.animationController ? (this.animationController.speed ?? 1.0) : 1.0;
+        const scaledDt = animDt * animSpeed;
         this.wasmAnimTimeSec = this.animationController
           ? this.animationController.step(animDt)
-          : ((this.wasmAnimTimeSec + animDt) % dur);
-        this.wasmClient.updateAnimation(animDt > 0 ? animDt : this.wasmAnimTimeSec, {
+          : ((this.wasmAnimTimeSec + scaledDt) % dur);
+        this.wasmClient.updateAnimation(scaledDt > 0 ? scaledDt : this.wasmAnimTimeSec, {
           instanceHandle: localHandle,
-          advance: animDt > 0,
+          advance: scaledDt > 0,
           cpuSkin: Boolean(hasLocalCpuSkin)
         });
         if (hasLocalGpuSkin && typeof this.wasmClient.getInstanceBonePalette === 'function') {
@@ -215,6 +217,11 @@ export const sceneWasmRendererMethods = {
       };
       wasmLighting.shadows = this.shadowsEnabled !== false;
       wasmLighting.envCubemap = this.envCubemapTex || null;
+      if (this.colorGrading) {
+        wasmLighting.colorGrading = this.colorGrading;
+        wasmLighting.gamma = this.colorGrading.gamma ?? 2.2;
+        this.backend?.setColorGrading?.(this.colorGrading);
+      }
 
       const opaqueItems = [];
       const transparentItems = [];
@@ -250,9 +257,17 @@ export const sceneWasmRendererMethods = {
           item._lodVisible = lod.visible;
           item._lodCastShadow = lod.castShadow;
           if (lod.visible && (animNowSec - (item.lastAnimEvalSec || 0)) >= lod.animIntervalSec) {
-            const dtEval = item.lastAnimEvalSec > 0 ? Math.min(0.25, animNowSec - item.lastAnimEvalSec) : animDt;
-            this.wasmClient.updateAnimation(dtEval, { instanceHandle: item.animHandle, advance: true, cpuSkin: false });
-            item.bonePalette = this.wasmClient.getInstanceBonePalette?.(item.animHandle, true) || item.bonePalette;
+            if (item.freezePose) {
+              if (!item._poseFrozenEvaluated) {
+                this.wasmClient.updateAnimation(0.0, { instanceHandle: item.animHandle, advance: false, cpuSkin: false });
+                item.bonePalette = this.wasmClient.getInstanceBonePalette?.(item.animHandle, true) || item.bonePalette;
+                item._poseFrozenEvaluated = true;
+              }
+            } else {
+              const dtEval = item.lastAnimEvalSec > 0 ? Math.min(0.25, animNowSec - item.lastAnimEvalSec) : animDt;
+              this.wasmClient.updateAnimation(dtEval, { instanceHandle: item.animHandle, advance: true, cpuSkin: false });
+              item.bonePalette = this.wasmClient.getInstanceBonePalette?.(item.animHandle, true) || item.bonePalette;
+            }
             item.lastAnimEvalSec = animNowSec;
           }
         }
@@ -278,7 +293,13 @@ export const sceneWasmRendererMethods = {
         }
       }
 
-      let localCharWorldMatrix = null;
+      const sMulLocal = this.wasmLocalCharScaleMul || 1.0;
+      const localCharWorldMatrix = new Float32Array([
+        yawC * sMulLocal, 0, -yawS * sMulLocal, 0,
+        0, sMulLocal, 0, 0,
+        yawS * sMulLocal, 0, yawC * sMulLocal, 0,
+        this.charPos[0], dyChar, this.charPos[2], 1
+      ]);
       // Prepare scene item transforms first so CSM shadow passes see accurate character & prop transforms
       const renderLists = [this.wasmSceneItems || [], this.wasmRemoteItems || []];
       for (const items of renderLists) {
@@ -286,6 +307,7 @@ export const sceneWasmRendererMethods = {
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
           if (!item.gpuMesh) continue;
+          item._hiddenThisFrame = false;
           const rAnim = (item.entityObjectId != null && this._remoteAnimInstances)
             ? this._remoteAnimInstances.get(item.entityObjectId)
             : null;
@@ -293,10 +315,12 @@ export const sceneWasmRendererMethods = {
             if (rAnim.lod && !rAnim.lod.visible) continue;
             if (rAnim._inFrustum === false) continue;
             if (item.isAttachment && rAnim.lod && !rAnim.lod.renderAttachments) continue;
+            if (this.worldStreamer?.isPointHiddenByVisArea?.(rAnim.entityWorldPos)) continue;
           } else if (isRemoteList) {
             const rx = item.billboardAnchor ? item.billboardAnchor[0] : (item.modelMatrix?.[12] || 0);
             const ry = item.billboardAnchor ? item.billboardAnchor[1] : (item.modelMatrix?.[13] || 0);
             const rz = item.billboardAnchor ? item.billboardAnchor[2] : (item.modelMatrix?.[14] || 0);
+            if (this.worldStreamer?.isPointHiddenByVisArea?.([rx, ry, rz])) continue;
             const rdx = rx - eyeCam[0], rdy = ry - eyeCam[1], rdz = rz - eyeCam[2];
             const rDistSq = rdx * rdx + rdy * rdy + rdz * rdz;
             const maxSq = item.isBillboard ? (38.0 * 38.0) : (85.0 * 85.0);
@@ -324,14 +348,26 @@ export const sceneWasmRendererMethods = {
             if (parentMat) {
               const effHandle = rAnim ? (rAnim.handle || rAnim.cachedModelRef?.initialHandle || 0) : item.animHandle;
               const localAnimSt = String(this.animationController?.state || '').toUpperCase();
-              const useActiveBone = item.attachKind === 'wing'
+              const activeCaf = String(this.animationController?.activeCafPath || '');
+              const hasActiveCombatClip = /(?:cidle|cattack|cskill|ccast|create_001)/i.test(activeCaf);
+              const useActiveBone = item.attachKind === 'wing' || Boolean(item.forceActiveBone)
                 ? true
-                : (item.isLocalAttachment && (localAnimSt === 'COMBAT_IDLE' || localAnimSt === 'ATTACK' || localAnimSt === 'CAST'));
+                : (item.isLocalAttachment && hasActiveCombatClip && (
+                    localAnimSt === 'COMBAT_IDLE'
+                    || localAnimSt === 'ATTACK'
+                    || localAnimSt === 'CAST'
+                    || localAnimSt === 'CLASS_SHOWCASE'
+                  ));
               const targetBone = item.attachKind === 'wing'
                 ? (item.attachBone || 'Wing_bone')
                 : (useActiveBone
                     ? (item.activeBone || item.attachBone || 'Rhand_bone')
-                    : (item.sheathedBone || item.attachBone || 'Rback_bone'));
+                    : (item.sheathedBone !== undefined && item.sheathedBone !== null ? item.sheathedBone : (item.attachBone || 'Rback_bone')));
+              if (!targetBone) {
+                // Sheathed harp stick or intentionally hidden offhand attachment
+                item._hiddenThisFrame = true;
+                continue;
+              }
               const isOffOrShield = /shield|lhand|lback|back_bone/i.test(targetBone);
               const readBone = (bn) => {
                 if (!this.wasmClient?.getInstanceBoneMatrix) return null;
@@ -344,6 +380,10 @@ export const sceneWasmRendererMethods = {
                 bm = readBone(isOffOrShield ? 'Lback_bone' : 'Rback_bone') || readBone(isOffOrShield ? 'Bip01 L Hand' : 'Bip01 R Hand') || bm;
               }
               if (bm && Math.abs(bm[13]) >= 0.25) {
+                if (!useActiveBone && item.attachKind === 'shield' && /back_bone/i.test(targetBone)) {
+                  // Clear back armor thickness so curved sheathed shields rest cleanly outside the torso
+                  bm[14] -= 0.065;
+                }
                 Mat4.multiply(item.modelMatrix, parentMat, bm);
               } else {
                 const fb = this._attachmentTmpBoneMat || new Float32Array(16);
@@ -354,13 +394,8 @@ export const sceneWasmRendererMethods = {
               }
             }
           } else if (item.isSkinned && !item.isCga && !item.entityObjectId) {
-            const sMul = this.wasmLocalCharScaleMul || 1.0;
             const m = item.modelMatrix;
-            m[0] = yawC * sMul; m[1] = 0;    m[2] = -yawS * sMul; m[3] = 0;
-            m[4] = 0;           m[5] = sMul; m[6] = 0;            m[7] = 0;
-            m[8] = yawS * sMul; m[9] = 0;    m[10] = yawC * sMul; m[11] = 0;
-            m[12] = this.charPos[0]; m[13] = dyChar; m[14] = this.charPos[2]; m[15] = 1;
-            if (!localCharWorldMatrix) localCharWorldMatrix = m;
+            m.set(localCharWorldMatrix);
           } else if (item.isSkinned && rAnim) {
             item.bonePalette = rAnim.bonePalette;
           } else if (item.isRemoteEntity) {
@@ -400,8 +435,13 @@ export const sceneWasmRendererMethods = {
         }
       }
 
+      const focusVec = [
+        (this.target?.[0] ?? 0) - eyeCam[0],
+        0,
+        (this.target?.[2] ?? 0) - eyeCam[2]
+      ];
       if (this.worldStreamer) {
-        this.worldStreamer.update(eyeCam);
+        this.worldStreamer.update(eyeCam, focusVec);
       }
 
       const wantHdrPost = this.postProcessEnabled !== false && this.postProcessMode !== 'minimal' && this.postProcessMode !== 'standard';
@@ -413,13 +453,8 @@ export const sceneWasmRendererMethods = {
         }
       }
 
-      // 0. 2-Cascade CSM Shadow Passes (0..28m near, 28..160m far)
+      // 0. 2-Cascade CSM Shadow Passes (0..28m near every frame; 28..160m far throttled to 1/4 frames or >1.5m move for steady 60+ FPS)
       if (this.shadowsEnabled !== false && typeof this.backend.beginShadowPass === 'function') {
-        const focusVec = [
-          (this.target?.[0] ?? 0) - eyeCam[0],
-          0,
-          (this.target?.[2] ?? 0) - eyeCam[2]
-        ];
         const csm = computeCsmCascades({
           cameraPos: eyeCam,
           focusDir: focusVec,
@@ -428,7 +463,17 @@ export const sceneWasmRendererMethods = {
           shadowResolution: 2048,
           zeroToOneDepth: this.backend.type === 'WebGPU'
         });
-        for (let ci = 0; ci < 2; ci++) {
+        this._csmFrameCounter = (this._csmFrameCounter || 0) + 1;
+        const farMoved = !this._lastFarCsmCamPos || Math.hypot(
+          eyeCam[0] - this._lastFarCsmCamPos[0],
+          eyeCam[2] - this._lastFarCsmCamPos[2]
+        ) > 1.5;
+        const updateFarCascade = farMoved || (this._csmFrameCounter % 4 === 1);
+        if (updateFarCascade) {
+          this._lastFarCsmCamPos = [eyeCam[0], eyeCam[1], eyeCam[2]];
+        }
+        const maxCascade = updateFarCascade ? 2 : 1;
+        for (let ci = 0; ci < maxCascade; ci++) {
           if (this.backend.beginShadowPass(ci, csm.matrices[ci], csm.splits[ci])) {
             this.worldStreamer?.renderShadowCasters?.(this.backend, csm.matrices[ci], wasmLighting, ci === 0 ? 32.0 : 165.0);
             for (let i = 0; i < opaqueItems.length; i++) {

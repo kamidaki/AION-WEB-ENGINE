@@ -62,15 +62,16 @@ export function resolveServerStatusSkinName(srv = {}) {
 }
 
 export function packRgbBytesToAionColor([r, g, b]) {
-  return ((0xFF << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)) >>> 0;
+  // Windows COLORREF 0xAABBGGRR matching Aion PlayerAppearance wire format
+  return ((0xFF << 24) | ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF)) >>> 0;
 }
 
 export function aionColorToCssHex(val, fallback = '#dfc4b4') {
   const v = Number(val) >>> 0;
   if (!v) return fallback;
-  const r = (v >>> 16) & 0xFF;
+  const r = v & 0xFF;
   const g = (v >>> 8) & 0xFF;
-  const b = v & 0xFF;
+  const b = (v >>> 16) & 0xFF;
   return '#' + [r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('');
 }
 

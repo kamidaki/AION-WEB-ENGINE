@@ -142,7 +142,7 @@ export const charCreateCustomizerMethods = {
     };
     const unpackAionRgb = (colInt) => {
       const n = Number(colInt) >>> 0;
-      return [(n >>> 16) & 0xFF, (n >>> 8) & 0xFF, n & 0xFF];
+      return [n & 0xFF, (n >>> 8) & 0xFF, (n >>> 16) & 0xFF];
     };
 
     const pickerSyncFns = [];

@@ -5,6 +5,15 @@ import { AionProtocolClient } from '../net/AionProtocolClient.js?v=etapa8';
 import { CryUiRenderer } from '../ui/CryUiRenderer.js?v=etapa8';
 import { WorldStreamingManager } from '../scene/WorldStreamingManager.js?v=phase8';
 import { AnimState } from '../scene/AnimationController.js';
+import {
+  LobbyStageCache,
+  CLASS_CAM_TOKEN,
+  resolveClassShowcaseArmorSets,
+  resolveClassShowcaseAppearance,
+  buildClassShowcaseVisibleItems,
+  buildClassPartnerWorldProps,
+  playCharSelectPresentation
+} from './LobbyStageCache.js';
 
 export const stageTransitionMethods = {
   _initProtocolAndUi(mergedSceneData) {
@@ -205,7 +214,11 @@ export const stageTransitionMethods = {
         } else {
           const txMask = flyMode === 2 ? (mask | 0x04) : mask;
           const glideFlag = flyMode === 2 ? 4 : 0;
-          this.protocolClient?.sendMove(ax, ay, az, h, txMask, ax, ay, az, glideFlag, 0);
+          const hRad = ((Number(h) || 0) * (Math.PI * 2.0)) / 120.0;
+          const lookDist = mask !== 0 ? 1.5 : 0.0;
+          const x2 = ax + Math.cos(hRad) * lookDist;
+          const y2 = ay + Math.sin(hRad) * lookDist;
+          this.protocolClient?.sendMove(ax, ay, az, h, txMask, x2, y2, az, glideFlag, 0);
         }
         this.cryUi?.updateWorldCoords?.(ax, ay, az);
       };
@@ -254,20 +267,43 @@ export const stageTransitionMethods = {
           this._lastCharMeshKey = null;
           this._lastLobbyStage = null;
           this._lobbyCamerasByName = null;
+          this._lobbyCache?.disposeAll?.(this.wasmClient);
+          if (this.scene?.animationController) this.scene.animationController.speed = 1.0;
           this.scene?.setWorldStreamer?.(null);
           if (this._loginSceneData && this.scene) {
             this.scene.setWasmSceneData(this._loginSceneData);
           }
         }
       });
-      this.cryUi.onEnterCharSelect = (chars, selChar) => {
-        this.loadingScreenManager?.playStageTransition?.(360);
-        this._transitionToCharSelectScene(chars, selChar).catch((err) => {
+      this.cryUi.onStageTransitionBegin = (ms = 240) => {
+        this.loadingScreenManager?.playStageTransition?.(ms);
+      };
+      this.cryUi.onReturnToCharSelect = () => {
+        this.loadingScreenManager?.playStageTransition?.(300);
+        this._activeWorldId = 0;
+        this._lastCharSelectCamKey = null;
+        this._lastCharMeshKey = null;
+        this._lastLobbyStage = null;
+        this.wasmClient?.module?._aion_phys_reset?.();
+        if (this.scene) {
+          this.scene.freeCameraEnabled = false;
+          this.scene.wasmWorldOrigin = null;
+          this.scene.moveDestination = null;
+          this.scene.setWorldStreamer?.(null);
+          this.scene.disposeRemoteEntityCaches?.();
+          if (this.scene.animationController) this.scene.animationController.speed = 1.0;
+        }
+      };
+      this.cryUi.onEnterCharSelect = (chars, selChar, opts = null) => {
+        if (!opts?.switchOnly) {
+          this.loadingScreenManager?.playStageTransition?.(240);
+        }
+        return this._transitionToCharSelectScene(chars, selChar, opts).catch((err) => {
           console.warn('[AION WEB PORT] Char select 3D notice:', err?.message || err);
         });
       };
       this.cryUi.onUpdateCharPreview = (previewChar) => {
-        this._transitionToCharSelectScene(this.protocolClient?.characters || [], previewChar).catch((err) => {
+        return this._transitionToCharSelectScene(this.protocolClient?.characters || [], previewChar, { switchOnly: true }).catch((err) => {
           console.warn('[AION WEB PORT] Char preview 3D notice:', err?.message || err);
         });
       };
@@ -377,13 +413,25 @@ export const stageTransitionMethods = {
     return [];
   },
 
-  async _transitionToCharSelectScene(_chars, selChar) {
+  async _transitionToCharSelectScene(_chars, selChar, opts = null) {
     if (!this.wasmClient || !this.scene) return;
+    this._lobbyCache ||= new LobbyStageCache();
     this._resetAfkTimer?.();
     this.scene.setWorldStreamer?.(null);
     const isDark = Number(selChar?.race) === 1;
     const isCreate = Boolean(selChar?._isCreate);
     const createStep = isCreate ? Number(selChar?._createStep || 3) : 0;
+
+    const getCachedStageScene = async (camName, envName) => {
+      const cached = this._lobbyCache.getStageScene(camName, envName);
+      if (cached) return cached;
+      const loaded = await this.wasmClient.loadLevelSceneAssets('login', () => {}, {
+        cameraName: camName,
+        timeEnvName: envName
+      });
+      if (loaded) this._lobbyCache.setStageScene(camName, envName, loaded);
+      return loaded;
+    };
 
     // Stage 4A: Select Faction (Race_New — shattered Tower of Eternity + animated winged LFLT_Login01 & DMRB_Login01)
     if (isCreate && createStep === 1) {
@@ -401,55 +449,45 @@ export const stageTransitionMethods = {
       this._lastCharSelectCamKey = `race:${camName}`;
       this._lastCharMeshKey = `race:${camName}`;
       this._lastLobbyStage = 'race';
-      const raceScene = await this.wasmClient.loadLevelSceneAssets('login', () => {}, {
-        cameraName: camName,
-        timeEnvName: 'Race_New'
-      });
+      const raceScene = await getCachedStageScene(camName, 'Race_New');
       if (transitionGen !== this._charSelectTransitionGen) return;
       if (this.cryUi?._currentScreenMode !== 'char_create') return;
       this._lobbyCamerasByName = raceScene?.camerasByName || {};
-      const showcaseDefs = (raceScene?.raceShowcaseEntities?.length > 0)
-        ? raceScene.raceShowcaseEntities
-        : [
-            { side: 'light', pos: [1238.9103, 267.78354, -1102.6149], anglesDeg: [8.517, -2.919, -71.217], modelPath: 'objects/npc/login_object/lflt_login01.cgf' },
-            { side: 'dark', pos: [1239.6874, 268.56662, -1100.0267], anglesDeg: [0, 0, -94], modelPath: 'objects/npc/login_object/dmrb_login01.cgf' }
-          ];
-      const loadedShowcase = await Promise.all(showcaseDefs.map((sd) => this._loadAnimatedShowcaseNpcAsync({
-        cgfPath: sd.modelPath,
-        cafPath: sd.modelPath.replace(/\.cgf$/i, '_nidle_001_loop.caf'),
-        calPath: sd.modelPath.replace(/\.cgf$/i, '.cal'),
-        pos: sd.pos,
-        anglesDeg: sd.anglesDeg,
-        label: `race_${sd.side}`
-      })));
-      if (transitionGen !== this._charSelectTransitionGen) {
-        const freed = new Set();
-        for (const p of loadedShowcase.flat()) {
-          if (p?.animHandle > 0 && !freed.has(p.animHandle)) {
-            freed.add(p.animHandle);
-            this.wasmClient?.destroyAnimInstance?.(p.animHandle);
-          }
-        }
-        return;
+      if (!this._lobbyCache.raceShowcaseProps && this._lobbyCache._racePrewarmPromise) {
+        await this._lobbyCache._racePrewarmPromise;
       }
-      if (this.cryUi?._currentScreenMode !== 'char_create') return;
-      const worldProps = [...(raceScene?.worldProps || []), ...loadedShowcase.flat()];
+      let flatShowcase = this._lobbyCache.raceShowcaseProps;
+      if (!flatShowcase) {
+        const showcaseDefs = (raceScene?.raceShowcaseEntities?.length > 0)
+          ? raceScene.raceShowcaseEntities
+          : [
+              { side: 'light', pos: [1238.9103, 267.78354, -1102.6149], anglesDeg: [8.517, -2.919, -71.217], modelPath: 'objects/npc/login_object/lflt_login01.cgf' },
+              { side: 'dark', pos: [1239.6874, 268.56662, -1100.0267], anglesDeg: [0, 0, -94], modelPath: 'objects/npc/login_object/dmrb_login01.cgf' }
+            ];
+        const loadedShowcase = await Promise.all(showcaseDefs.map((sd) => this._loadAnimatedShowcaseNpcAsync({
+          cgfPath: sd.modelPath,
+          cafPath: sd.modelPath.replace(/\.cgf$/i, '_nidle_001_loop.caf'),
+          calPath: sd.modelPath.replace(/\.cgf$/i, '.cal'),
+          pos: sd.pos,
+          anglesDeg: sd.anglesDeg,
+          label: `race_${sd.side}`
+        })));
+        flatShowcase = loadedShowcase.flat();
+        this._lobbyCache.raceShowcaseProps = flatShowcase;
+      }
+      if (transitionGen !== this._charSelectTransitionGen || this.cryUi?._currentScreenMode !== 'char_create') return;
+      const worldProps = [...(raceScene?.worldProps || []), ...flatShowcase];
       if (raceScene?.cameraPreset) {
         this.scene.setWasmSceneData({
           ...raceScene,
           worldProps,
-          animationSystem: null
+          animationSystem: null,
+          preserveAnimInstances: true
         });
       }
       return;
     }
 
-    const CLASS_CAM_TOKEN = {
-      1: 'Fighter', 2: 'Knight', 4: 'Assassin', 5: 'Ranger',
-      7: 'Wizard', 8: 'Elementalist', 10: 'Priest', 11: 'Chanter',
-      13: 'Thunderer', 16: 'BattleMaster', 19: 'Lumines', 20: 'Bard',
-      22: 'gunner', 25: 'RuneBlade'
-    };
     let camName = isDark ? 'Camera_Select_Dark' : 'Camera_Select_Light';
     let envName = 'CH_CL_Select_LF';
     let stageTag = 'select';
@@ -457,7 +495,6 @@ export const stageTransitionMethods = {
       const clsToken = CLASS_CAM_TOKEN[Number(selChar?.classId)] || 'Fighter';
       const gTok = Number(selChar?.gender) === 0 ? 'M' : 'F';
       const raceTok = isDark ? 'Dark' : 'Light';
-      // Lumines has only _F camera in mission_mission0.xml
       const effGender = (clsToken === 'Lumines') ? 'F' : gTok;
       camName = `Camera_${raceTok}_${clsToken}_${effGender}`;
       envName = 'CH_CL_Select_LF';
@@ -468,7 +505,9 @@ export const stageTransitionMethods = {
       stageTag = 'custom';
     }
 
-    const animMode = isCreate ? AnimState.CREATE_IDLE : AnimState.LOBBY_IDLE;
+    const animMode = stageTag === 'class'
+      ? AnimState.CLASS_SHOWCASE
+      : (isCreate ? AnimState.CREATE_IDLE : AnimState.LOBBY_IDLE);
     const visSig = Array.isArray(selChar?.visibleItems)
       ? selChar.visibleItems.map((v) => Number(v?.itemId) || 0).filter(Boolean).join(',')
       : '';
@@ -476,119 +515,106 @@ export const stageTransitionMethods = {
     const meshKey = `${stageTag}:${camName}:${animMode}:${selChar?.objectId ?? 'preview'}:${selChar?._defaultEmpty ? 'empty' : 'char'}:${selChar?.race ?? 0}:${selChar?.gender ?? 1}:${selChar?.classId ?? 1}:${appObj.face || 1}:${appObj.hair || 1}:${selChar?._armorMode || 'default'}:${visSig}`;
     if (this._lastCharMeshKey === meshKey && this._lastCharSelectCamKey && this._lastLobbyStage === stageTag) {
       this.scene.updateLocalCharacterAppearance?.(appObj);
+      if (stageTag === 'select' && (opts?.isInitialEntry || opts?.switchOnly)) {
+        playCharSelectPresentation(this.scene, this.wasmClient, selChar).catch(() => {});
+      }
       return;
     }
     const key = `${meshKey}:${appObj.skinRGB || 0}:${appObj.hairRGB || 0}:${appObj.height || 1}`;
-    if (this._lastCharSelectCamKey === key && this._lastLobbyStage === stageTag) return;
     const transitionGen = (this._charSelectTransitionGen = (this._charSelectTransitionGen || 0) + 1);
     this._lastCharSelectCamKey = key;
     this._lastCharMeshKey = meshKey;
     this._lastLobbyStage = stageTag;
 
-    const CLASS_PRESET_TOKEN = {
-      1: 'fighter', 2: 'knight', 4: 'assassin', 5: 'ranger',
-      7: 'wizard', 8: 'elementalist', 10: 'priest', 11: 'chanter',
-      13: 'thunderer', 16: 'monk', 19: 'lumines', 20: 'bard',
-      22: 'gunner', 25: 'runeblade'
-    };
-    const resolveClassShowcaseArmorSets = (r, g, cid) => {
-      const c = `${Number(r) === 1 ? 'd' : 'l'}${Number(g) === 0 ? 'm' : 'f'}`;
-      const id = Number(cid);
-      if (id === 19) return [`${c}rb_lumines01a`, `${c}rb_lumines02a`, `${c}rb_core01`, `${c}rb_a003`];
-      if (id === 13) return [`${c}lt_thunder01a`, `${c}lt_core01`, `${c}lt_a003`];
-      if (id === 16) return [`${c}lt_battle01a`, `${c}lt_core01`, `${c}lt_a003`];
-      if (id === 1 || id === 2) return [`${c}pl_core01`, `${c}pl_a003`, `${c}pl_a002`, `${c}pl_a001`];
-      if (id === 4 || id === 5 || id === 22) return [`${c}lt_core01`, `${c}lt_a003`, `${c}lt_a002`, `${c}lt_a001`];
-      if (id === 7 || id === 8 || id === 20) return [`${c}rb_core01`, `${c}rb_a003`, `${c}rb_a002`, `${c}rb_a001`];
-      return [`${c}ch_core01`, `${c}ch_a003`, `${c}ch_a002`, `${c}ch_a001`];
-    };
-    const resolveClassShowcaseAppearance = async (r, g, cid, baseApp) => {
-      if (stageTag !== 'class') return baseApp || null;
-      const c = `${Number(r) === 1 ? 'd' : 'l'}${Number(g) === 0 ? 'm' : 'f'}`;
-      const tok = CLASS_PRESET_TOKEN[Number(cid)] || 'fighter';
+    const loadPcModelForLobby = async (raceVal, genderVal, classVal, baseApp, visItems, isPartner = false) => {
+      if (!isPartner && (!selChar || selChar._defaultEmpty)) return null;
+      if (stageTag === 'select' && !isPartner) {
+        const cKey = this._lobbyCache.buildCharCacheKey(selChar);
+        const cachedPc = this._lobbyCache.getCharModel(cKey);
+        if (cachedPc) return cachedPc;
+      } else if (stageTag === 'class') {
+        const cachedCls = this._lobbyCache.getClassShowcaseModel(raceVal, genderVal, classVal);
+        if (cachedCls) return cachedCls;
+      }
       try {
-        const preset = await this.wasmClient.loadCustomPresetAsync?.(`${c}${tok}`);
-        if (preset) {
-          return { ...(baseApp || {}), ...preset };
-        }
-      } catch {}
-      return baseApp || null;
-    };
-
-    const loadPcModelForLobby = async () => {
-      if (!selChar || selChar._defaultEmpty) return null;
-      try {
-        const effRace = selChar.race ?? 0;
-        const effGender = selChar.gender ?? 1;
-        const effClass = selChar.classId ?? 1;
-        const effAppearance = await resolveClassShowcaseAppearance(effRace, effGender, effClass, selChar.appearance);
-        const armorSetOverride = stageTag === 'class'
-          ? resolveClassShowcaseArmorSets(effRace, effGender, effClass)
-          : null;
+        const effAppearance = await resolveClassShowcaseAppearance(this.wasmClient, stageTag, raceVal, genderVal, classVal, baseApp);
+        const armorSetOverride = stageTag === 'class' ? resolveClassShowcaseArmorSets(raceVal, genderVal, classVal) : null;
+        const effVisibleItems = stageTag === 'class'
+          ? buildClassShowcaseVisibleItems(raceVal, genderVal, classVal)
+          : (visItems || []);
         const skinned = await this.wasmClient.loadSkinnedCharacterAsync?.({
-          race: effRace,
-          gender: effGender,
-          classId: effClass,
-          visibleItems: selChar.visibleItems || [],
+          race: raceVal,
+          gender: genderVal,
+          classId: classVal,
+          visibleItems: effVisibleItems,
           animState: animMode,
           scale: 0.01,
           appearance: effAppearance,
-          armorMode: selChar._armorMode || null,
+          armorMode: isPartner ? null : (selChar._armorMode || null),
           armorSetOverride,
           useNewInstance: true,
           useGpuSkinning: true
         });
         if (skinned?.ok && skinned.slots?.length > 0) {
-          const hVal = Number(effAppearance?.height ?? selChar.appearance?.height);
+          const hVal = Number(effAppearance?.height ?? baseApp?.height);
           skinned.heightScale = (Number.isFinite(hVal) && hVal >= 0.7 && hVal <= 1.3) ? hVal : 1.0;
-          return { skinned };
+          const out = { skinned };
+          if (stageTag === 'select' && !isPartner) {
+            this._lobbyCache.setCharModel(this._lobbyCache.buildCharCacheKey(selChar), out, this.wasmClient);
+          } else if (stageTag === 'class') {
+            this._lobbyCache.setClassShowcaseModel(raceVal, genderVal, classVal, out, this.wasmClient);
+          }
+          return out;
         }
       } catch {}
+      if (isPartner) return null;
       const fallback = await this.wasmClient.resolveEntityMeshAsync?.({
         isNpc: false,
-        race: selChar.race ?? 0,
-        gender: selChar.gender ?? 1,
-        visibleItems: selChar.visibleItems || []
+        race: raceVal,
+        gender: genderVal,
+        visibleItems: visItems || []
       });
       return fallback ? { staticModel: fallback } : null;
     };
 
-    const [selectScene, pcResult] = await Promise.all([
-      this.wasmClient.loadLevelSceneAssets('login', () => {}, {
-        cameraName: camName,
-        timeEnvName: envName
-      }),
-      loadPcModelForLobby()
+    const effRace = selChar?.race ?? 0;
+    const effGender = selChar?.gender ?? 1;
+    const effClass = selChar?.classId ?? 1;
+    const wantPartner = stageTag === 'class' && Number(effClass) !== 19;
+    const oppGender = Number(effGender) === 0 ? 1 : 0;
+
+    // Load stage scene, primary hero, and opposite-gender partner concurrently (eliminates 30s sequential stall!)
+    const [selectScene, pcResult, oppResult] = await Promise.all([
+      getCachedStageScene(camName, envName),
+      loadPcModelForLobby(effRace, effGender, effClass, selChar?.appearance, selChar?.visibleItems || [], false),
+      wantPartner ? loadPcModelForLobby(effRace, oppGender, effClass, null, selChar?.visibleItems || [], true) : Promise.resolve(null)
     ]);
-    if (transitionGen !== this._charSelectTransitionGen) {
-      if (pcResult?.skinned?.instanceHandle > 0) {
-        this.wasmClient?.destroyAnimInstance?.(pcResult.skinned.instanceHandle);
-      }
-      return;
-    }
-    if (this.cryUi?._currentScreenMode !== 'char_select' && this.cryUi?._currentScreenMode !== 'char_create') {
-      if (pcResult?.skinned?.instanceHandle > 0) {
-        this.wasmClient?.destroyAnimInstance?.(pcResult.skinned.instanceHandle);
-      }
-      return;
-    }
+    if (transitionGen !== this._charSelectTransitionGen) return;
+    if (this.cryUi?._currentScreenMode !== 'char_select' && this.cryUi?._currentScreenMode !== 'char_create') return;
     this._lobbyCamerasByName = selectScene?.camerasByName || {};
 
     let anchor = selectScene?.charSelectAnchors?.[isDark ? 'dark' : 'light'] || null;
     if (stageTag === 'custom') {
       anchor = selectScene?.customAnchors?.[isDark ? 'dark' : 'light'] || anchor;
     } else if (stageTag === 'class' && selectScene?.cameraPreset?.pos && selectScene?.classAnchors) {
-      // Pick the exact CLASS_Position_* anchor directly in front of the active class camera
-      const cp = selectScene.cameraPreset.pos;
-      let best = null;
-      let bestD = Infinity;
-      const prefix = isDark ? 'CLASS_POSITION_D' : 'CLASS_POSITION_L';
-      for (const [k, cand] of Object.entries(selectScene.classAnchors)) {
-        if (!k.startsWith(prefix)) continue;
-        const d = Math.hypot(cand.pos[0] - cp[0], cand.pos[1] - cp[1], cand.pos[2] - cp[2]);
-        if (d < bestD) { bestD = d; best = cand; }
+      if (Number(effClass) === 20) {
+        const bardKey = isDark
+          ? (Number(effGender) === 0 ? 'CLASS_POSITION_D26' : 'CLASS_POSITION_D27')
+          : (Number(effGender) === 0 ? 'CLASS_POSITION_L26' : 'CLASS_POSITION_L27');
+        if (selectScene.classAnchors[bardKey]) anchor = selectScene.classAnchors[bardKey];
       }
-      if (best) anchor = best;
+      if (!anchor || Number(effClass) !== 20) {
+        const cp = selectScene.cameraPreset.pos;
+        let best = null;
+        let bestD = Infinity;
+        const prefix = isDark ? 'CLASS_POSITION_D' : 'CLASS_POSITION_L';
+        for (const [k, cand] of Object.entries(selectScene.classAnchors)) {
+          if (!k.startsWith(prefix)) continue;
+          const d = Math.hypot(cand.pos[0] - cp[0], cand.pos[1] - cp[1], cand.pos[2] - cp[2]);
+          if (d < bestD) { bestD = d; best = cand; }
+        }
+        if (best) anchor = best;
+      }
     }
 
     if (stageTag === 'custom' && selectScene?.camerasByName) {
@@ -607,70 +633,26 @@ export const stageTransitionMethods = {
     let animationSystem = null;
     let effectiveAnchorYaw = anchor?.yawRad ?? Math.PI;
     if (stageTag === 'class' && anchor && selectScene?.cameraPreset?.pos) {
-      // Face the active showcase hero cleanly toward the class camera (Aion0014..0015)
       const dxC = selectScene.cameraPreset.pos[0] - anchor.pos[0];
       const dzC = selectScene.cameraPreset.pos[2] - anchor.pos[2];
       effectiveAnchorYaw = Math.atan2(dxC, dzC);
-      // Spawn opposite-gender partner back-to-back behind the active hero (skip for female-only Lumines)
-      if (Number(selChar?.classId) !== 19) {
-        const oppGender = Number(selChar?.gender) === 0 ? 1 : 0;
-        try {
-          const oppRace = selChar?.race ?? 0;
-          const oppClass = selChar?.classId ?? 1;
-          const oppAppearance = await resolveClassShowcaseAppearance(oppRace, oppGender, oppClass, null);
-          const oppArmorOverride = resolveClassShowcaseArmorSets(oppRace, oppGender, oppClass);
-          const oppSkinned = await this.wasmClient.loadSkinnedCharacterAsync?.({
-            race: oppRace,
-            gender: oppGender,
-            classId: oppClass,
-            visibleItems: selChar?.visibleItems || [],
-            animState: animMode,
-            scale: 0.01,
-            appearance: oppAppearance,
-            armorSetOverride: oppArmorOverride,
-            useNewInstance: true,
-            useGpuSkinning: true
-          });
-          if (transitionGen !== this._charSelectTransitionGen) {
-            if (oppSkinned?.instanceHandle > 0) this.wasmClient?.destroyAnimInstance?.(oppSkinned.instanceHandle);
-            if (pcResult?.skinned?.instanceHandle > 0) this.wasmClient?.destroyAnimInstance?.(pcResult.skinned.instanceHandle);
-            return;
-          }
-          if (oppSkinned?.ok && oppSkinned.slots?.length > 0) {
-            const distC = Math.hypot(dxC, dzC) || 1.0;
-            const backPos = [
-              anchor.pos[0] - (dxC / distC) * 0.48 + (dzC / distC) * 0.18,
-              anchor.pos[1],
-              anchor.pos[2] - (dzC / distC) * 0.48 - (dxC / distC) * 0.18
-            ];
-            const partnerYawDeg = ((effectiveAnchorYaw + Math.PI * 0.85) * 180) / Math.PI;
-            const partnerMat = this._buildCryEntityMatrix(backPos, [0, 0, partnerYawDeg]);
-            for (const sl of oppSkinned.slots) {
-              if (!sl?.indices || (!sl?.vertices && !sl?.skinned64)) continue;
-              worldProps.push({
-                id: `class_partner_slot_${sl.slot}`,
-                name: sl.name || `partner_${sl.slot}`,
-                label: 'class_partner',
-                mesh: {
-                  vertices: sl.vertices || new Float32Array(0),
-                  skinned64: sl.skinned64 || null,
-                  indices: sl.indices,
-                  submeshes: sl.submeshes || null,
-                  material: sl.materialBundle || {}
-                },
-                materialBundle: sl.materialBundle,
-                modelMatrix: partnerMat,
-                isCga: true,
-                animHandle: oppSkinned.instanceHandle >>> 0,
-                animDuration: oppSkinned.duration || 4.0,
-                bonePalette: oppSkinned.bonePalette || null,
-                unlit: false,
-                alphaTest: sl.materialBundle?.alphaTest || 0.0,
-                opacity: 1.0
-              });
-            }
-          }
-        } catch {}
+      const oppSkinned = oppResult?.skinned || null;
+      if (oppSkinned?.ok && oppSkinned.slots?.length > 0) {
+        const distC = Math.hypot(dxC, dzC) || 1.0;
+        let backPos = [
+          anchor.pos[0] - (dxC / distC) * 0.48 + (dzC / distC) * 0.18,
+          anchor.pos[1],
+          anchor.pos[2] - (dzC / distC) * 0.48 - (dxC / distC) * 0.18
+        ];
+        if (Number(effClass) === 20 && selectScene?.classAnchors) {
+          const oppKey = isDark
+            ? (Number(oppGender) === 0 ? 'CLASS_POSITION_D26' : 'CLASS_POSITION_D27')
+            : (Number(oppGender) === 0 ? 'CLASS_POSITION_L26' : 'CLASS_POSITION_L27');
+          if (selectScene.classAnchors[oppKey]?.pos) backPos = selectScene.classAnchors[oppKey].pos;
+        }
+        const partnerYawDeg = ((effectiveAnchorYaw + Math.PI * 0.85) * 180) / Math.PI;
+        const partnerMat = this._buildCryEntityMatrix(backPos, [0, 0, partnerYawDeg]);
+        worldProps.push(...buildClassPartnerWorldProps(oppSkinned, partnerMat));
       }
     }
     if (anchor && pcResult?.skinned) {
@@ -702,11 +684,24 @@ export const stageTransitionMethods = {
         animationSystem,
         charAnchorPos: anchor?.pos || null,
         charAnchorYaw: effectiveAnchorYaw,
-        animRace: selChar?.race ?? 0,
-        animGender: selChar?.gender ?? 1,
-        animClassId: selChar?.classId ?? 1,
-        animState: animMode
+        animRace: effRace,
+        animGender: effGender,
+        animClassId: effClass,
+        animState: animMode,
+        preserveAnimInstances: true
       });
+      if (stageTag === 'class') {
+        // Class Selection uses fixed static combat-ready poses with zero looped presentation sound (Item 2E)
+        this.scene.soundBridge?.stopAmbientSpots?.();
+        if (this.scene.animationController) this.scene.animationController.speed = 0.0;
+      } else if (stageTag === 'select') {
+        if (this.scene.animationController) this.scene.animationController.speed = 1.0;
+        playCharSelectPresentation(this.scene, this.wasmClient, selChar).catch(() => {});
+        // Silently prewarm Race_New + Elyos/Asmodian showcase NPCs so clicking Create transitions instantaneously (QA-04)
+        this._lobbyCache.prewarmRaceStageInBackground(this.wasmClient, (d) => this._loadAnimatedShowcaseNpcAsync(d));
+      } else if (this.scene.animationController) {
+        this.scene.animationController.speed = 1.0;
+      }
     }
   },
 
@@ -717,7 +712,11 @@ export const stageTransitionMethods = {
     this._resetAfkTimer?.();
     try {
       this._lastCharSelectCamKey = null;
+      this._lastCharMeshKey = null;
+      this._lastLobbyStage = null;
       this.scene._customCameraPair = null;
+      this._lobbyCache?.disposeAll?.(this.wasmClient);
+      if (this.scene.animationController) this.scene.animationController.speed = 1.0;
       if (typeof window !== 'undefined') window.__aionWorldTransitionDone = false;
       this.scene.setWorldStreamer?.(null);
       this.scene.disposeRemoteEntityCaches?.();
@@ -804,7 +803,7 @@ export const stageTransitionMethods = {
       const rawSpawnZ = Number(spawnEv.z);
       let sampledGroundY = Number.isFinite(rawSpawnZ) ? rawSpawnZ : 0;
       if (streamer) {
-        await streamer.preloadNear([spawnCryX, sampledGroundY, spawnWz], 135, 48);
+        await streamer.preloadNear([spawnCryX, sampledGroundY, spawnWz], 190, 140);
         streamer.update([spawnCryX, sampledGroundY, spawnWz]);
         const h = streamer.sampleHeight(spawnCryX, spawnWz);
         if (Number.isFinite(h) && h > 0.1 && (!Number.isFinite(rawSpawnZ) || Math.abs(rawSpawnZ) < 0.01 || Math.abs(h - rawSpawnZ) <= 2.5)) {

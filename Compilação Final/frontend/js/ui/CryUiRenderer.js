@@ -16,6 +16,7 @@ import {
 import { cryUiAssetCatalogMethods } from './assets/CryUiAssetCatalog.js';
 import { cryUiLayoutEngineMethods } from './assets/CryUiLayoutEngine.js';
 import { loginScreenMethods } from './screens/LoginScreenController.js';
+import { creditsScreenMethods } from './screens/CreditsScreenController.js';
 import { serverSelectMethods } from './screens/ServerSelectController.js';
 import { charSelectMethods } from './screens/CharSelectController.js';
 import { charCreateWizardMethods } from './screens/CharCreateWizardController.js';
@@ -101,6 +102,7 @@ export class CryUiRenderer {
       clearInterval(this._combatTickTimer);
       this._combatTickTimer = null;
     }
+    this.dismissCreditsScreen?.();
     this.closeAllGameplayWindows();
     this._mapRadar?.dispose?.();
     this.textureCanvases?.clear?.();
@@ -119,6 +121,7 @@ Object.assign(
   cryUiAssetCatalogMethods,
   cryUiLayoutEngineMethods,
   loginScreenMethods,
+  creditsScreenMethods,
   serverSelectMethods,
   charSelectMethods,
   charCreateWizardMethods,

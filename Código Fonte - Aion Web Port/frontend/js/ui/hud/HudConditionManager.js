@@ -340,6 +340,18 @@ export class HudConditionManager {
     flyBtnEl.classList.toggle('enabled', evalFly.state === HudElementState.VISIBLE_ENABLED);
     flyBtnEl.classList.toggle('flying', Boolean(evalFly.isFlying || evalFly.isGliding));
     flyBtnEl.classList.toggle('critical', evalFly.severity === 'critical');
+    if (typeof flyBtnEl._paintFlySkin === 'function') {
+      if (evalFly.state !== HudElementState.VISIBLE_ENABLED) {
+        flyBtnEl._flyVisualMode = 'cooltime';
+      } else if (evalFly.severity === 'critical') {
+        flyBtnEl._flyVisualMode = 'warn';
+      } else if (evalFly.isFlying || evalFly.isGliding) {
+        flyBtnEl._flyVisualMode = 'flying';
+      } else {
+        flyBtnEl._flyVisualMode = 'normal';
+      }
+      flyBtnEl._paintFlySkin('normal');
+    }
     const mins = Math.floor(evalFly.currentFp / 60);
     const secs = Math.floor(evalFly.currentFp % 60);
     const timeStr = `${mins}:${String(secs).padStart(2, '0')}`;
@@ -355,6 +367,70 @@ export class HudConditionManager {
       flyTimeBadgeEl.textContent = showTime ? timeStr : '';
       flyTimeBadgeEl.style.display = showTime ? 'block' : 'none';
     }
+  }
+
+  /**
+   * Attaches authentic native CryUI v3_fly_btn DDS sprite states and click/hover listeners (QA-03).
+   */
+  attachNativeFlyButton(flyBtnEl, renderer, onClick) {
+    if (!flyBtnEl) return null;
+    flyBtnEl.classList.add('cry-ui-fly-btn-native');
+    flyBtnEl.style.pointerEvents = 'auto';
+    flyBtnEl.style.cursor = 'pointer';
+    flyBtnEl.style.zIndex = '6';
+    const resolveFlySkin = (st) => {
+      const sk = renderer?._resolvePresetSkin?.('v3_fly_btn', st);
+      return sk ? renderer.renderSkinDataUrl(sk, 42, 42) : null;
+    };
+    const flySkins = {
+      normal: resolveFlySkin('normal'),
+      over: resolveFlySkin('over'),
+      down: resolveFlySkin('down'),
+      flying_normal: resolveFlySkin('flying_normal'),
+      flying_over: resolveFlySkin('flying_over'),
+      flying_down: resolveFlySkin('flying_down'),
+      warn_normal: resolveFlySkin('warn_normal'),
+      warn_over: resolveFlySkin('warn_over'),
+      warn_down: resolveFlySkin('warn_down'),
+      cooltime: resolveFlySkin('cooltime')
+    };
+    flyBtnEl._flyNativeSkins = flySkins;
+    flyBtnEl._flyVisualMode = 'normal';
+    const paintFlySkin = (sub = 'normal') => {
+      const fill = flyBtnEl.querySelector?.('.cry-ui-xml-gauge-fill') || flyBtnEl;
+      const mode = flyBtnEl._flyVisualMode || 'normal';
+      const key = mode === 'cooltime' ? 'cooltime' : (mode === 'normal' ? sub : `${mode}_${sub}`);
+      const url = flySkins[key] || flySkins[`${mode}_normal`] || flySkins.normal;
+      if (url && fill) {
+        fill.style.backgroundImage = `url("${url}")`;
+        fill.style.backgroundSize = '100% 100%';
+        fill.style.clipPath = 'none';
+      }
+    };
+    flyBtnEl._paintFlySkin = paintFlySkin;
+    paintFlySkin('normal');
+    flyBtnEl.addEventListener('mouseenter', () => {
+      if (flyBtnEl.dataset.flyState === 'VISIBLE_ENABLED') paintFlySkin('over');
+    });
+    flyBtnEl.addEventListener('mouseleave', () => paintFlySkin('normal'));
+    flyBtnEl.addEventListener('mousedown', () => {
+      if (flyBtnEl.dataset.flyState === 'VISIBLE_ENABLED') paintFlySkin('down');
+    });
+    flyBtnEl.addEventListener('mouseup', () => {
+      paintFlySkin(flyBtnEl.dataset.flyState === 'VISIBLE_ENABLED' ? 'over' : 'normal');
+    });
+    const badgeEl = typeof document !== 'undefined' ? document.createElement('span') : null;
+    if (badgeEl) {
+      badgeEl.className = 'cry-ui-fly-time-badge';
+      flyBtnEl.appendChild(badgeEl);
+    }
+    if (typeof onClick === 'function') {
+      flyBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClick();
+      });
+    }
+    return badgeEl;
   }
 }
 

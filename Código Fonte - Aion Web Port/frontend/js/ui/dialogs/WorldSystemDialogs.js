@@ -1,6 +1,8 @@
 // frontend/js/ui/dialogs/WorldSystemDialogs.js
 // Authentic PAK XML windows for World Map, Transparent AlphaMap, System Menu, Options & Cutscene overlay.
 
+import { wireGraphicsColorAndBrightness, DEFAULT_COLOR_GRADING } from './OptionsColorPanel.js';
+
 export const worldSystemDialogMethods = {
   toggleWorldMapWindow(open = null) {
     const isCurrentlyOpen = this._gameplayWindows?.has('cry-ui-worldmap-modal');
@@ -263,7 +265,24 @@ export const worldSystemDialogMethods = {
           else if (nm === 'menu_setting') runAndClose(() => this.toggleOptionsWindow({ lobby: false }));
           else if (nm === 'menu_cha_select') {
             this.closeAllGameplayWindows();
-            this.renderCharSelectScreen(this.protocol?.characters || []);
+            this.dismissReviveDialog?.();
+            if (typeof document !== 'undefined') {
+              const tel = document.getElementById('webport-telemetry-overlay');
+              if (tel) tel.style.display = 'none';
+            }
+            if (this.rootEl) this.rootEl.innerHTML = '';
+            this.onReturnToCharSelect?.();
+            const sentQuit = this.protocol?.quitToCharSelect?.();
+            if (!sentQuit) {
+              this.renderCharSelectScreen(this.protocol?.characters || []);
+            } else {
+              const fbTmr = setTimeout(() => {
+                if (this._currentScreenMode !== 'char_select') {
+                  this.renderCharSelectScreen(this.protocol?.characters || []);
+                }
+              }, 1400);
+              if (fbTmr?.unref) fbTmr.unref();
+            }
           } else if (nm === 'menu_logout') {
             this.closeAllGameplayWindows();
             this.protocol?.disconnect?.();
@@ -430,6 +449,8 @@ export const worldSystemDialogMethods = {
 
     let detailExpanded = false;
     let syncDetailPanels = () => {};
+    let colorPanelCtrl = null;
+    let committedChanges = false;
 
     const rec = this._createPakDialogWindow(
       'cry-ui-options-window',
@@ -439,17 +460,26 @@ export const worldSystemDialogMethods = {
       {
         fallbackWidth: 600,
         fallbackHeight: isLobby ? 612 : 700,
+        onClose: () => {
+          if (!committedChanges) colorPanelCtrl?.revertPreview?.();
+        },
         onButtonClick: (item) => {
           if (item.name === 'apply') {
+            committedChanges = true;
             applyPending();
           } else if (item.name === 'ok') {
+            committedChanges = true;
             applyPending();
             this.closeGameplayWindow('cry-ui-options-window');
           } else if (item.name === 'cancel') {
+            committedChanges = false;
+            colorPanelCtrl?.revertPreview?.();
             this.closeGameplayWindow('cry-ui-options-window');
           } else if (item.name === 'default') {
+            committedChanges = true;
             Object.assign(pending, {
               graphics: 'HIGH', renderer: 'AUTO', renderScale: 1.0, fogEnabled: true,
+              ...DEFAULT_COLOR_GRADING,
               masterVolume: 1.0, musicVolume: 0.3, sfxVolume: 0.8, envVolume: 0.8,
               uiVolume: 0.9, npcVolume: 0.9, sysVolume: 0.8, bgmMuted: false, masterMuted: false
             });
@@ -543,7 +573,17 @@ export const worldSystemDialogMethods = {
     const curH = typeof window !== 'undefined' ? (window.screen?.height || window.innerHeight || 1080) : 1080;
     const resList = [...new Set([`${curW}x${curH}`, '1920x1080', '1600x900', '1280x720'])];
     fillSelect('cb_resolution', resList.map((r) => [r, r]), resList[0]);
-    fillSelect('cb_color', [['32', '32 bit']], '32');
+
+    // Real GPU Color Profile (cb_color), Brightness (slide_brightness) & extended Color/Filter Calibration panel (QA-02)
+    colorPanelCtrl = wireGraphicsColorAndBrightness({
+      rec,
+      scene: this.scene,
+      pending,
+      isPtLang,
+      fontFamilyName: this.fontFamilyName,
+      fillSelect,
+      setReadout
+    });
 
     // Graphics Engine dropdown & expandable Advanced detail panels (Aion0001 parity)
     const activeType = this.scene?.backend?.type || 'WebGPU';
@@ -613,20 +653,6 @@ export const worldSystemDialogMethods = {
         txtEl.style.fontSize = `${Math.max(9, Math.round(10 * (rec.dialogRect?.scale || 1)))}px`;
         txtEl.style.color = '#c7d5e4';
       }
-    }
-
-    const brightSlider = rec.widgets.get('slide_brightness');
-    if (brightSlider) {
-      brightSlider.min = '50';
-      brightSlider.max = '150';
-      const curScalePct = Math.max(50, Math.min(150, Math.round((Number(this.scene?.renderScale) || 1.0) * 100)));
-      brightSlider.value = String(curScalePct);
-      setReadout('static_brightness', `(${curScalePct}%)`);
-      brightSlider.addEventListener('input', () => {
-        const pct = Number(brightSlider.value) || 100;
-        setReadout('static_brightness', `(${pct}%)`);
-        pending.renderScale = Math.max(0.5, Math.min(1.5, pct / 100));
-      });
     }
 
     // con_render defaults & real WebGPU/WebGL2 controls (Etapa 8 OPT-02 — zero fake toggles)
@@ -726,9 +752,15 @@ export const worldSystemDialogMethods = {
     if (vsyncEl) vsyncEl.style.width = `${Math.round(180 * (rec.dialogRect?.scale || 1))}px`;
     const detectBtn = rec.widgets.get('detect');
     if (detectBtn) {
-      detectBtn.style.fontSize = '10px';
+      const curW = parseFloat(detectBtn.style.width) || 100;
+      const curL = parseFloat(detectBtn.style.left) || 0;
+      detectBtn.style.width = `${Math.round(curW + 18)}px`;
+      if (curL > 18) detectBtn.style.left = `${Math.round(curL - 9)}px`;
+      detectBtn.style.fontSize = '9.5px';
       detectBtn.style.lineHeight = '1.05';
-      detectBtn.style.padding = '0 3px';
+      detectBtn.style.whiteSpace = 'nowrap';
+      detectBtn.style.overflow = 'visible';
+      detectBtn.style.padding = '0 4px';
     }
 
     if (rec.isPakXml && typeof rec.el.querySelectorAll === 'function') {

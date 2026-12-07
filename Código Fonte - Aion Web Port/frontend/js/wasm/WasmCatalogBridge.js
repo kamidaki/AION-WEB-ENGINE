@@ -391,7 +391,12 @@ export const wasmCatalogMethods = {
         if (!this._serverListNames) {
           this._serverListNames = new Map();
           this._serverListMeta = new Map();
-          const srvPath = xmls.find((e) => /(?:^|\/)(?:ui\/)?serverlist\.xml$/i.test(e)) || 'ui/serverlist.xml';
+          // Ensure L10N/<lang>/Data/data.pak is mounted before decoding ui/serverlist.xml so localized names override Data/ui/ui.pak
+          await this.locateAndMountMissingPaks?.(['ui/serverlist.xml', 'strings/client_strings_ui.xml']);
+          const srvXmls = this.listEntries('.xml');
+          const srvPath = srvXmls.find((e) => /(?:^|\/)ui\/serverlist\.xml$/i.test(e))
+            || srvXmls.find((e) => /(?:^|\/)serverlist\.xml$/i.test(e))
+            || 'ui/serverlist.xml';
           const srvXml = await this.decodeXmlFromPakAsync(srvPath);
           const walkSrv = (node) => {
             if (!node) return;
@@ -399,10 +404,16 @@ export const wasmCatalogMethods = {
               const idNum = Number(node.attrs?.id ?? node.children?.find((c) => c.tag === 'id')?.text);
               const nameText = node.attrs?.name || node.children?.find((c) => c.tag === 'name')?.text || node.text || '';
               const bgImg = node.attrs?.bg_img || node.children?.find((c) => c.tag === 'bg_img')?.text || 'origin_server_dialog';
+              const category = node.attrs?.category || node.children?.find((c) => c.tag === 'category')?.text || '';
               if (Number.isFinite(idNum) && idNum > 0) {
                 const display = nameText.trim() ? (this.lookupString(nameText.trim()) || nameText.trim()) : String(idNum);
                 if (nameText.trim()) this._serverListNames.set(idNum, display);
-                this._serverListMeta.set(idNum, { id: idNum, name: display, bgImg: String(bgImg || 'origin_server_dialog').trim() });
+                this._serverListMeta.set(idNum, {
+                  id: idNum,
+                  name: display,
+                  bgImg: String(bgImg || 'origin_server_dialog').trim(),
+                  category: String(category || '').trim().toLowerCase()
+                });
               }
             }
             for (const c of (node.children || [])) walkSrv(c);

@@ -417,6 +417,7 @@ test('Etapa 2: Full BCn Mips, BC4/BC5, Cubemaps, 48B Tangents, Shaders & 2-Casca
     assert.equal(entities[0]?.appearance?.skinRGB, 0xFFE8C0A8);
     assert.equal(entities[0]?.appearance?.hairRGB, 0xFF2255CC);
     const skinRgb = CryEngineWasmClient.aionColorToRgb(entities[0].appearance.skinRGB);
-    assert.ok(Math.abs(skinRgb[0] - 0xE8 / 255) < 0.01 && Math.abs(skinRgb[2] - 0xA8 / 255) < 0.01);
+    // Windows COLORREF 0xAABBGGRR: 0xFFE8C0A8 => R=0xA8, G=0xC0, B=0xE8
+    assert.ok(Math.abs(skinRgb[0] - 0xA8 / 255) < 0.01 && Math.abs(skinRgb[2] - 0xE8 / 255) < 0.01);
   });
 });

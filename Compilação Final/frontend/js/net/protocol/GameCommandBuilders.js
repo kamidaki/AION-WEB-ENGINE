@@ -16,6 +16,25 @@ export const gameCommandBuilderMethods = {
     return this._sendOrError(this.wasm.gameBuildEnterWorld(objectId));
   },
 
+  quitToCharSelect() {
+    if (!this.wasm?.initialized || !this.ws || this.ws.readyState !== 1) return false;
+    this.disconnectChatServer?.();
+    this.selectedTarget = null;
+    this.playerStats = null;
+    // CM_QUIT (logical op 3 -> wire 0x00F1) with stayConnected=1 returns GameServer from IN_GAME to AUTHED cleanly
+    const quitFrame = this.wasm.gameBuildRawWire?.(0x00F1, new Uint8Array([1]));
+    const sent = quitFrame?.byteLength ? this._sendFrame(quitFrame) : false;
+    this._setPhase('CHAR_SELECT', 'Retornando à seleção de personagem...');
+    const tmr = setTimeout(() => {
+      if (this.ws && this.ws.readyState === 1 && this.phase === 'CHAR_SELECT') {
+        const listFrame = this.wasm?.gameBuildCharacterList?.();
+        if (listFrame?.byteLength) this._sendFrame(listFrame);
+      }
+    }, 180);
+    if (tmr?.unref) tmr.unref();
+    return sent;
+  },
+
   createCharacter({ charName, gender = 1, race = 0, classId = 1, heightPercent = 100, appearance = null, createType = 0 } = {}) {
     if (!this.wasm?.initialized) return false;
     return this._sendOrError(

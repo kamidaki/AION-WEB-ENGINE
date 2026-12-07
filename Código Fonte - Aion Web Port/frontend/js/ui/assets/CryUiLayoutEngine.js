@@ -152,9 +152,10 @@ export const cryUiLayoutEngineMethods = {
       || pr.states.frame
       || pr.states.slot
       || pr.states.gauge
+      || pr.states.fly_time
       || pr.states.bg
-      || pr.states.default
       || pr.states.normal
+      || pr.states.default
       || pr.states.up
       || Object.values(pr.states)[0]
       || null;
@@ -175,7 +176,9 @@ export const cryUiLayoutEngineMethods = {
       }
     }
     if (item.preset) {
-      const preferredState = (item.kind === 'gauge' || item.kind === 'flygauge') ? 'gauge' : 'up';
+      const preferredState = item.name === 'fly_btn'
+        ? 'normal'
+        : ((item.kind === 'gauge' || item.kind === 'flygauge') ? 'gauge' : 'up');
       const skUp = this._resolvePresetSkin(item.preset, preferredState) || this._resolvePresetSkin(item.preset, 'bg');
       const skOver = this._resolvePresetSkin(item.preset, 'over') || skUp;
       const skDown = this._resolvePresetSkin(item.preset, 'down') || skOver;

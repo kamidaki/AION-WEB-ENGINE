@@ -223,7 +223,8 @@ test('Etapa 4 Lobby 100% Parity & Interactive 76B Appearance', async (t) => {
     assert.equal(CryEngineWasmClient.APPEARANCE_SLIDER_BYTE_MAP.create_slide_head_25, 45);
 
     const packed = CryEngineWasmClient.rgbToAionColor([210, 120, 95]);
-    assert.equal(packed, 0xFFD2785F >>> 0);
+    // Windows COLORREF 0xAABBGGRR: [210, 120, 95] => 0xFF5F78D2
+    assert.equal(packed, 0xFF5F78D2 >>> 0);
     const rgbNorm = CryEngineWasmClient.aionColorToRgb(packed);
     assert.ok(Math.abs(rgbNorm[0] - 210 / 255) < 0.005);
     assert.ok(Math.abs(rgbNorm[1] - 120 / 255) < 0.005);
@@ -251,9 +252,9 @@ test('Etapa 4 Lobby 100% Parity & Interactive 76B Appearance', async (t) => {
     assert.equal(app76.length, 76);
     const adv = new DataView(app76.buffer);
     assert.equal(adv.getUint32(0, true), 2);
-    assert.equal(adv.getUint32(4, true), 0xFFDcb4a0 >>> 0);
-    assert.equal(adv.getUint32(8, true), 0xFF442288 >>> 0);
-    assert.equal(adv.getUint32(12, true), 0xFF6496C8 >>> 0);
+    assert.equal(adv.getUint32(4, true), 0xFFA0B4DC >>> 0);
+    assert.equal(adv.getUint32(8, true), 0xFF882244 >>> 0);
+    assert.equal(adv.getUint32(12, true), 0xFFC89664 >>> 0);
     assert.equal(adv.getUint32(16, true), 0xFFB56969 >>> 0);
     assert.equal(app76[20], 12);
     assert.equal(adv.getUint16(21, true), 37);
@@ -306,7 +307,7 @@ test('Etapa 4 Lobby 100% Parity & Interactive 76B Appearance', async (t) => {
     assert.equal(customFrame.length, 168);
     const cdv = new DataView(customFrame.buffer, customFrame.byteOffset);
     assert.equal(cdv.getUint32(91 + 0, true), 3);
-    assert.equal(cdv.getUint32(91 + 8, true), 0xFF1428A0 >>> 0);
+    assert.equal(cdv.getUint32(91 + 8, true), 0xFFA02814 >>> 0);
     assert.equal(customFrame[91 + 20], 9);
     assert.equal(cdv.getUint16(91 + 21, true), 29);
     assert.equal(customFrame[91 + 23 + 5], 33);
@@ -598,8 +599,8 @@ test('Etapa 4 Lobby 100% Parity & Interactive 76B Appearance', async (t) => {
       assert.equal(resolveClassSymbolState(10), '3');
       assert.equal(resolveServerStatusSkinName({ online: false }), 'v2_server_status_Gray');
       assert.equal(resolveServerStatusSkinName({ online: true, loadLevel: 3 }), 'v2_server_status_Red');
-      assert.equal(packRgbBytesToAionColor([255, 16, 32]), 0xFFFF1020 >>> 0);
-      assert.equal(aionColorToCssHex(0xFF1A2B3C), '#1a2b3c');
+      assert.equal(packRgbBytesToAionColor([255, 16, 32]), 0xFF2010FF >>> 0);
+      assert.equal(aionColorToCssHex(0xFF3C2B1A), '#1a2b3c');
       const digits = shuffleKeypadDigits();
       assert.deepEqual([...digits].sort(), ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
 

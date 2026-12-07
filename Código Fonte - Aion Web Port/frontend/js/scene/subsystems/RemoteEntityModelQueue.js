@@ -144,7 +144,7 @@ function uploadResolvedEntityToGpu(scene, resolved) {
         boneName: att.boneName,
         activeBone: att.activeBone,
         sheathedBone: att.sheathedBone,
-        twoSided: att.materialBundle?.twoSided !== false
+        twoSided: Boolean(att.materialBundle?.twoSided || att.kind === 'wing' || (att.materialBundle?.alphaTest || 0) > 0)
       });
     }
   }

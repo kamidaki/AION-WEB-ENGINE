@@ -252,7 +252,7 @@ export const inWorldCombatHudMethods = {
     const vw = typeof window !== 'undefined' ? (window.innerWidth || 1280) : 1280;
     const vh = typeof window !== 'undefined' ? (window.innerHeight || 720) : 720;
 
-    let selectedReviveType = 1;
+    let selectedReviveType = 0;
     const rec = buildXmlDialogWindow(this, {
       id: 'cry-ui-revive-window',
       dialogNode: dlgNode,
@@ -294,11 +294,11 @@ export const inWorldCombatHudMethods = {
       actionsTarget.appendChild(btn);
     };
 
-    addOption('Ressuscitar no Obelisco', 1);
-    if (ev.allowReviveByItem) addOption('Pedra de Ressurreicao', 3);
-    if (ev.allowReviveBySkill) addOption('Habilidade de Ressurreicao', 4);
-    if (ev.remainingKiskSeconds > 0) addOption('Ressuscitar no Kisk', 5);
-    if (ev.allowInstanceRevive) addOption('Entrada da Instancia', 7);
+    addOption('Ressuscitar no Obelisco', 0);
+    if (ev.allowReviveByItem) addOption('Pedra de Ressurreicao', 2);
+    if (ev.allowReviveBySkill) addOption('Habilidade de Ressurreicao', 3);
+    if (ev.remainingKiskSeconds > 0) addOption('Ressuscitar no Kisk', 4);
+    if (ev.allowInstanceRevive) addOption('Entrada da Instancia', 6);
     if (rec.isPakXml) listHost.appendChild(actionsTarget);
 
     bd.appendChild(rec.el);

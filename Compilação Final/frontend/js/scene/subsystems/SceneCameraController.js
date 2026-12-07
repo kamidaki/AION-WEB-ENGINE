@@ -209,21 +209,64 @@ export const sceneCameraMethods = {
       return closestEntityHit;
     }
 
-    // 2. Ray-march against the 3D terrain heightfield (with binary refinement)
+    // 2. Native CryPhysics walkable floor / terrain raycast in WASM_CRYENGINE mode
+    if (this.engineMode === 'WASM_CRYENGINE' && this.wasmClient?.initialized && typeof this.wasmClient.raycastWorld === 'function') {
+      let curOrigin = [ray.origin[0], ray.origin[1], ray.origin[2]];
+      let traveled = 0;
+      for (let pass = 0; pass < 4 && traveled < 220.0; pass++) {
+        const pHit = this.wasmClient.raycastWorld(curOrigin, ray.dir, 220.0 - traveled);
+        if (!pHit?.hit || !Array.isArray(pHit.hitPos)) break;
+        const isBarrier = /nowalk_obstacle|collision_wall|occluder/i.test(pHit.label || '')
+          || pHit.entityId === 100
+          || pHit.entityId >= 2000;
+        const ny = Number(pHit.hitNormal?.[1]) || 0;
+        if (!isBarrier && (pHit.isTerrain || ny >= 0.35)) {
+          return {
+            hit: true,
+            category: 'ground',
+            entityId: null,
+            entity: null,
+            point: [pHit.hitPos[0], pHit.hitPos[1], pHit.hitPos[2]],
+            normal: pHit.hitNormal || [0, 1, 0],
+            distance: traveled + (Number(pHit.distance) || 0),
+            normX,
+            normY
+          };
+        }
+        const adv = Math.max(0.35, (Number(pHit.distance) || 0) + 0.25);
+        traveled += adv;
+        curOrigin = [
+          curOrigin[0] + ray.dir[0] * adv,
+          curOrigin[1] + ray.dir[1] * adv,
+          curOrigin[2] + ray.dir[2] * adv
+        ];
+      }
+    }
+
+    // 3. Ray-march against the 3D terrain heightfield (WorldStreamingManager H32 or fallback grid)
+    const samplePickY = (x, z) => {
+      if (this.engineMode === 'WASM_CRYENGINE' && this.worldStreamer?.sampleHeight) {
+        const h = this.worldStreamer.sampleHeight(x, z);
+        if (Number.isFinite(h)) return h;
+      }
+      if (this.engineMode === 'WASM_CRYENGINE' && Number.isFinite(this.charPos?.[1])) {
+        return this.charPos[1];
+      }
+      return this.sampleTerrainHeight(x, z);
+    };
     const maxDist = 250.0;
     const stepSize = 1.0;
     let prevT = 0.5;
-    let prevDiff = (ray.origin[1] + ray.dir[1] * prevT) - this.sampleTerrainHeight(ray.origin[0] + ray.dir[0] * prevT, ray.origin[2] + ray.dir[2] * prevT);
+    let prevDiff = (ray.origin[1] + ray.dir[1] * prevT) - samplePickY(ray.origin[0] + ray.dir[0] * prevT, ray.origin[2] + ray.dir[2] * prevT);
 
     for (let t = 1.0; t <= maxDist; t += stepSize) {
       const rx = ray.origin[0] + ray.dir[0] * t;
       const ry = ray.origin[1] + ray.dir[1] * t;
       const rz = ray.origin[2] + ray.dir[2] * t;
-      const terrainY = this.sampleTerrainHeight(rx, rz);
+      const terrainY = samplePickY(rx, rz);
       const diff = ry - terrainY;
 
       if (diff <= 0.0 && prevDiff >= 0.0) {
-        // Binary search refinement (8 iterations -> sub-centimeter precision)
         let lo = prevT;
         let hi = t;
         for (let iter = 0; iter < 8; iter++) {
@@ -231,16 +274,13 @@ export const sceneCameraMethods = {
           const mx = ray.origin[0] + ray.dir[0] * mid;
           const my = ray.origin[1] + ray.dir[1] * mid;
           const mz = ray.origin[2] + ray.dir[2] * mid;
-          if (my - this.sampleTerrainHeight(mx, mz) > 0) {
-            lo = mid;
-          } else {
-            hi = mid;
-          }
+          if (my - samplePickY(mx, mz) > 0) lo = mid;
+          else hi = mid;
         }
         const finalT = 0.5 * (lo + hi);
         const gx = ray.origin[0] + ray.dir[0] * finalT;
         const gz = ray.origin[2] + ray.dir[2] * finalT;
-        const gy = this.sampleTerrainHeight(gx, gz);
+        const gy = samplePickY(gx, gz);
         return {
           hit: true,
           category: 'ground',
@@ -264,7 +304,7 @@ export const sceneCameraMethods = {
       if (tPlane > 0 && tPlane <= maxDist) {
         const gx = ray.origin[0] + ray.dir[0] * tPlane;
         const gz = ray.origin[2] + ray.dir[2] * tPlane;
-        const gy = this.sampleTerrainHeight(gx, gz);
+        const gy = this.engineMode === 'WASM_CRYENGINE' ? basePlaneY : samplePickY(gx, gz);
         return {
           hit: true,
           category: 'ground',

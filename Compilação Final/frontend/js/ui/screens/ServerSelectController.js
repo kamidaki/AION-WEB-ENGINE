@@ -30,20 +30,33 @@ export const serverSelectMethods = {
     });
   },
 
-  _resolveServerDescription(srv) {
+  _resolveServerDescription(srv, cardMeta = null) {
     const bits = Number(srv?.bits || 0);
-    const isSpecial = (bits & 0x0800) !== 0;
-    const key = isSpecial ? 'STR_DIALOG_SERVER_LIST_TITLE_SPECIAL_01_DESC' : 'STR_DIALOG_SERVER_LIST_TITLE_DESC';
+    const cat = String(cardMeta?.category || '').toLowerCase();
+    const isSpecial2 = (bits & 0x1000) !== 0 || cat === 'nonpvp' || cat === 'balaurea';
+    const isSpecial = (bits & 0x0800) !== 0 || cat === 'special' || cat === 'kinah';
+    const key = isSpecial2
+      ? 'STR_DIALOG_SERVER_LIST_TITLE_SPECIAL_02_DESC'
+      : (isSpecial ? 'STR_DIALOG_SERVER_LIST_TITLE_SPECIAL_01_DESC' : 'STR_DIALOG_SERVER_LIST_TITLE_DESC');
     const localized = this._cleanDisplayText(this.tr(key));
     if (localized && localized !== key && !/^STR_/i.test(localized)) return localized;
-    return isSpecial
-      ? 'Um servidor cuja moeda principal é Kinah.'
-      : 'Um servidor onde vários conteúdos podem ser reproduzidos.';
+    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    if (isSpecial2) {
+      return isPt ? 'Um servidor onde o conteúdo Balaurea é particularmente jogável.' : 'A server where Balaurea content is particularly playable.';
+    }
+    if (isSpecial) {
+      return isPt ? 'Um servidor cuja moeda principal é Kinah.' : 'A server whose primary currency is Kinah.';
+    }
+    return isPt ? 'Um servidor onde vários conteúdos podem ser reproduzidos.' : 'A server where various content can be played.';
   },
 
   async renderServerSelectScreen(servers = [], meta = null) {
     if (!this.rootEl || typeof document === 'undefined') return;
     this.closeAllGameplayWindows();
+    this.dismissMessageBox?.();
+    this.dismissCreditsScreen?.();
+    // Immediately clear prior login widgets so zero stale DOM remains during async hydration (QA-04)
+    this.rootEl.innerHTML = '';
     this._bindInWorldHotkeys();
     this._currentScreenMode = 'server_select';
     this._lastServers = Array.isArray(servers) ? servers : [];
@@ -75,6 +88,9 @@ export const serverSelectMethods = {
         return;
       }
       if (triggerBtn) triggerBtn.disabled = true;
+      // Immediately hide Server Select widgets when entering server (QA-04: zero overlap before CharSelect)
+      if (this.rootEl) this.rootEl.innerHTML = '';
+      this.onStageTransitionBegin?.(280);
       this.protocol?.selectServer(srv.id);
     };
 
@@ -164,16 +180,20 @@ export const serverSelectMethods = {
         bgTitleEl.style.fontSize = `${Math.max(11, Math.round(16 * sc))}px`;
         bgTitleEl.style.fontWeight = '600';
       }
-      for (const tName of ['server_text_01', 'server_text_02', 'server_text_03', 'server_text_04', 'server_text_05']) {
+      const isPtServer = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+      const statusLegendLabels = isPtServer
+        ? { server_text_01: 'Normal', server_text_02: 'Médio', server_text_03: 'Ocupado', server_text_04: 'Cheio', server_text_05: 'Off-line' }
+        : { server_text_01: 'Smooth', server_text_02: 'Moderate', server_text_03: 'Busy', server_text_04: 'Full', server_text_05: 'Offline' };
+      for (const [tName, legendText] of Object.entries(statusLegendLabels)) {
         const el = widgets.get(tName);
         if (!el) continue;
         el.style.overflow = 'visible';
-        const inner = el.querySelector?.('.cry-ui-widget-text');
-        if (inner) {
-          inner.style.fontSize = `${Math.max(9, Math.round(13.5 * sc))}px`;
-          inner.style.overflow = 'visible';
-          inner.style.color = '#dce8f2';
-        }
+        const inner = el.querySelector?.('.cry-ui-widget-text') || el;
+        inner.textContent = legendText;
+        inner.style.fontSize = `${Math.max(10, Math.round(13.5 * sc))}px`;
+        inner.style.whiteSpace = 'nowrap';
+        inner.style.overflow = 'visible';
+        inner.style.color = '#dce8f2';
       }
 
       const cardUpSkin = this._resolvePresetSkin('origin_server_dialog', 'up', '0') || 'origin_server_up';
@@ -235,7 +255,10 @@ export const serverSelectMethods = {
 
             const nameCol = document.createElement('div');
             nameCol.className = 'cry-ui-server-card-name';
-            nameCol.textContent = srv.name || cardMeta?.name || this.wasm?.resolveServerDisplayName?.(srv.id) || String(srv.id);
+            const l10nServerName = cardMeta?.name || this.wasm?.resolveServerDisplayName?.(srv.id) || '';
+            nameCol.textContent = (l10nServerName && !/^Server #\d+$/i.test(l10nServerName))
+              ? l10nServerName
+              : (srv.name || String(srv.id));
 
             const footerRow = document.createElement('div');
             footerRow.className = 'cry-ui-server-card-footer';
@@ -252,7 +275,7 @@ export const serverSelectMethods = {
 
             const descEl = document.createElement('span');
             descEl.className = 'cry-ui-server-desc';
-            descEl.textContent = this._resolveServerDescription(srv);
+            descEl.textContent = this._resolveServerDescription(srv, cardMeta);
 
             const charCol = document.createElement('span');
             charCol.className = 'cry-ui-server-charcount';
@@ -327,7 +350,9 @@ export const serverSelectMethods = {
         card.className = `cry-ui-server-card cry-ui-server-row${srv.id === selectedId ? ' selected' : ''}${srv.online ? '' : ' offline'}`;
         card.dataset.serverId = String(srv.id);
         const lastBadge = (lastServerId > 0 && Number(srv.id) === lastServerId) ? 'Último login · ' : '';
-        card.textContent = `${lastBadge}${srv.name || this.wasm?.resolveServerDisplayName?.(srv.id) || String(srv.id)} (${srv.charCount ?? 0})`;
+        const l10nNameFb = this.wasm?.resolveServerDisplayName?.(srv.id) || '';
+        const dispNameFb = (l10nNameFb && !/^Server #\d+$/i.test(l10nNameFb)) ? l10nNameFb : (srv.name || String(srv.id));
+        card.textContent = `${lastBadge}${dispNameFb} (${srv.charCount ?? 0})`;
         card.addEventListener('click', () => {
           selectedId = srv.id;
           listEl.querySelectorAll('.cry-ui-server-card').forEach((r) => r.classList.remove('selected'));

@@ -201,6 +201,8 @@ uniform vec4 uTintDye;
 uniform mat4 uShadowMat0;
 uniform mat4 uShadowMat1;
 uniform vec4 uCascadeParams; // x: split0, y: split1, z: shadowsEnabled, w: hdrDirectOutput
+uniform vec4 uColorGradeA;   // x: brightness, y: contrast, z: saturation, w: colorProfile
+uniform vec4 uColorGradeB;   // x: colorTemp, y: sharpness, z: unused, w: unused
 
 out vec4 fragColor;
 
@@ -242,18 +244,58 @@ vec3 cryNeutralToneMap(vec3 x) {
   return clamp(mix(vec3(newPeak), col, g), 0.0, 1.0);
 }
 
+vec3 applyColorProfileGl(vec3 mappedIn, float colorProfile, float colorTemp) {
+  vec3 c = mappedIn;
+  float temp = clamp(colorTemp, -0.5, 0.5);
+  c *= vec3(1.0 + temp * 0.24, 1.0 + temp * 0.03, 1.0 - temp * 0.24);
+  int pid = int(floor(colorProfile + 0.5));
+  if (pid == 2) {
+    c *= vec3(1.08, 1.02, 0.91);
+  } else if (pid == 3) {
+    c *= vec3(0.91, 0.99, 1.10);
+  } else if (pid == 6) {
+    c = vec3(c.r * 0.567 + c.g * 0.433, c.r * 0.242 + c.g * 0.758, c.g * 0.200 + c.b * 0.800);
+  } else if (pid == 7) {
+    c = vec3(c.r * 0.625 + c.g * 0.375, c.r * 0.300 + c.g * 0.700, c.g * 0.250 + c.b * 0.750);
+  } else if (pid == 8) {
+    c = vec3(c.r * 0.950 + c.g * 0.050, c.g * 0.433 + c.b * 0.567, c.g * 0.475 + c.b * 0.525);
+  }
+  return clamp(c, 0.0, 1.0);
+}
+
+vec3 applyColorGradeGl(vec3 hdrLinear, float brightness, float contrast, float saturation, float colorProfile, float colorTemp, float gammaVal) {
+  int pid = int(floor(colorProfile + 0.5));
+  float exposure = clamp(brightness > 0.01 ? brightness : 1.0, 0.35, 2.2);
+  vec3 exposed = sanitizeHdr(hdrLinear * exposure);
+  vec3 mapped = (pid == 4) ? acesToneMap(exposed) : cryNeutralToneMap(exposed);
+  mapped = applyColorProfileGl(mapped, colorProfile, colorTemp);
+  float invGamma = 1.0 / clamp(gammaVal, 1.2, 3.2);
+  vec3 srgb = safePow3(mapped, vec3(invGamma));
+  float effContrast = clamp(contrast > 0.01 ? contrast : 1.0, 0.5, 1.8) * ((pid == 1 || pid == 4) ? 1.08 : 1.0);
+  float effSat = clamp(brightness > 0.01 ? saturation : 1.0, 0.0, 2.0) * (pid == 1 ? 1.24 : 1.0);
+  srgb = clamp((srgb - vec3(0.5)) * effContrast + vec3(0.5), 0.0, 1.0);
+  float luma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
+  srgb = clamp(mix(vec3(luma), srgb, effSat), 0.0, 1.0);
+  if (pid == 5) {
+    vec3 q = vec3(31.0, 63.0, 31.0);
+    srgb = floor(srgb * q + vec3(0.5)) / q;
+  }
+  return srgb;
+}
+
 vec4 finishOut(vec3 hdrLinear, float alpha) {
   vec3 cleanHdr = sanitizeHdr(hdrLinear);
   if (uCascadeParams.w > 0.5) {
     return vec4(cleanHdr, alpha);
   }
-  vec3 mapped = cryNeutralToneMap(cleanHdr);
-  float invGamma = 1.0 / max(uGamma, 2.2);
-  return vec4(safePow3(mapped, vec3(invGamma)), alpha);
+  return vec4(applyColorGradeGl(cleanHdr, uColorGradeA.x, uColorGradeA.y, uColorGradeA.z, uColorGradeA.w, uColorGradeB.x, uGamma), alpha);
 }
 
-float sampleShadowCascadePCF3x3(vec3 worldPos, vec3 biasN, int cIdx) {
-  vec3 bp = worldPos + biasN * (cIdx == 0 ? 0.035 : 0.08);
+float sampleShadowCascadePCF3x3(vec3 worldPos, vec3 biasN, vec3 sunDir, int cIdx) {
+  float ndl = clamp(dot(biasN, sunDir), 0.0, 1.0);
+  float baseBias = (cIdx == 0 ? 0.055 : 0.11);
+  float slopeBias = (1.0 - ndl) * (cIdx == 0 ? 0.045 : 0.08);
+  vec3 bp = worldPos + biasN * (baseBias + slopeBias);
   vec4 clip = (cIdx == 0 ? uShadowMat0 : uShadowMat1) * vec4(bp, 1.0);
   vec3 ndc = clip.xyz / max(clip.w, 1e-5);
   vec2 uv = ndc.xy * 0.5 + 0.5;
@@ -283,7 +325,7 @@ void main() {
   vec3 dPdy = dFdy(vWorldPos);
   vec2 dUVdx = dFdx(sampleUv);
   vec2 dUVdy = dFdy(sampleUv);
-  vec3 baseN = safeNormalize(vWorldNormal, vec3(0.0, 1.0, 0.0));
+  vec3 baseN = safeNormalize(vWorldNormal, vec3(0.0, 1.0, 0.0)) * (gl_FrontFacing ? 1.0 : -1.0);
   vec3 geoN = safeNormalize(cross(dPdx, dPdy), baseN);
   vec3 N = safeNormalize(mix(baseN, geoN, 0.08), baseN);
 
@@ -341,8 +383,7 @@ void main() {
     }
     vec3 unlitFogged = sanitizeHdr(mix(fogLinear, baseUnlitLinear * glowBoost, fogFactor));
     if (uUnlitMode > 1.5 && uCascadeParams.w < 0.5) {
-      float invGammaU = 1.0 / max(uGamma, 2.2);
-      fragColor = vec4(safePow3(clamp(unlitFogged, vec3(0.0), vec3(1.0)), vec3(invGammaU)), outAlpha);
+      fragColor = vec4(applyColorGradeGl(unlitFogged, uColorGradeA.x, uColorGradeA.y, uColorGradeA.z, uColorGradeA.w, uColorGradeB.x, uGamma), outAlpha);
     } else {
       fragColor = finishOut(unlitFogged, outAlpha);
     }
@@ -389,14 +430,14 @@ void main() {
 
   float csmShadow = 1.0;
   if (uCascadeParams.z > 0.5 && dist < uCascadeParams.y) {
-    float s0 = sampleShadowCascadePCF3x3(vWorldPos, baseN, 0);
+    float s0 = sampleShadowCascadePCF3x3(vWorldPos, baseN, L, 0);
     if (dist < uCascadeParams.x - 4.0) {
       csmShadow = s0;
     } else if (dist < uCascadeParams.x) {
-      float s1 = sampleShadowCascadePCF3x3(vWorldPos, baseN, 1);
+      float s1 = sampleShadowCascadePCF3x3(vWorldPos, baseN, L, 1);
       csmShadow = mix(s0, s1, (dist - (uCascadeParams.x - 4.0)) / 4.0);
     } else {
-      csmShadow = sampleShadowCascadePCF3x3(vWorldPos, baseN, 1);
+      csmShadow = sampleShadowCascadePCF3x3(vWorldPos, baseN, L, 1);
     }
   }
 
@@ -641,8 +682,11 @@ precision highp float;
 in vec2 vUV;
 uniform sampler2D uSrc;
 uniform sampler2D uBloom;
+uniform vec2 uTexelSize;
 uniform float uIntensity;
 uniform float uGamma;
+uniform vec4 uColorGradeA;
+uniform vec4 uColorGradeB;
 out vec4 fragColor;
 vec3 sanitizePost(vec3 c) {
   bvec3 bad = bvec3(isnan(c.x) || isinf(c.x), isnan(c.y) || isinf(c.y), isnan(c.z) || isinf(c.z));
@@ -650,19 +694,52 @@ vec3 sanitizePost(vec3 c) {
   return clamp(safe, vec3(0.0), vec3(65504.0));
 }
 void main() {
-  vec3 hdr = sanitizePost(texture(uSrc, vUV).rgb) + sanitizePost(texture(uBloom, vUV).rgb) * uIntensity;
-  hdr = max(hdr, vec3(0.0));
-  const float startComp = 0.76;
-  float peak = max(hdr.r, max(hdr.g, hdr.b));
-  vec3 mapped = hdr;
-  if (peak >= startComp) {
-    float d = 1.0 - startComp;
-    float newPeak = 1.0 - (d * d) / (peak + d - startComp);
-    vec3 scaled = hdr * (newPeak / max(peak, 1e-5));
-    float g = 1.0 / (0.15 * (peak - newPeak) + 1.0);
-    mapped = mix(vec3(newPeak), scaled, g);
+  vec3 sceneCol = sanitizePost(texture(uSrc, vUV).rgb);
+  if (uColorGradeB.y > 0.01) {
+    vec2 o = uTexelSize;
+    vec3 blur4 = (sanitizePost(texture(uSrc, vUV + vec2( o.x, 0.0)).rgb) +
+                  sanitizePost(texture(uSrc, vUV + vec2(-o.x, 0.0)).rgb) +
+                  sanitizePost(texture(uSrc, vUV + vec2( 0.0, o.y)).rgb) +
+                  sanitizePost(texture(uSrc, vUV + vec2( 0.0,-o.y)).rgb)) * 0.25;
+    sceneCol = max(vec3(0.0), sceneCol + (sceneCol - blur4) * (clamp(uColorGradeB.y, 0.0, 1.0) * 0.85));
   }
+  float exposure = clamp(uColorGradeA.x > 0.01 ? uColorGradeA.x : 1.0, 0.35, 2.2);
+  vec3 hdr = sanitizePost((sceneCol + sanitizePost(texture(uBloom, vUV).rgb) * uIntensity) * exposure);
+  hdr = max(hdr, vec3(0.0));
+  int pid = int(floor(uColorGradeA.w + 0.5));
+  vec3 mapped = hdr;
+  if (pid == 4) {
+    mapped = clamp((hdr * (2.51 * hdr + 0.03)) / (hdr * (2.43 * hdr + 0.59) + 0.14), 0.0, 1.0);
+  } else {
+    const float startComp = 0.76;
+    float peak = max(hdr.r, max(hdr.g, hdr.b));
+    if (peak >= startComp) {
+      float d = 1.0 - startComp;
+      float newPeak = 1.0 - (d * d) / (peak + d - startComp);
+      vec3 scaled = hdr * (newPeak / max(peak, 1e-5));
+      float g = 1.0 / (0.15 * (peak - newPeak) + 1.0);
+      mapped = mix(vec3(newPeak), scaled, g);
+    }
+    mapped = clamp(mapped, 0.0, 1.0);
+  }
+  float temp = clamp(uColorGradeB.x, -0.5, 0.5);
+  mapped *= vec3(1.0 + temp * 0.24, 1.0 + temp * 0.03, 1.0 - temp * 0.24);
+  if (pid == 2) mapped *= vec3(1.08, 1.02, 0.91);
+  else if (pid == 3) mapped *= vec3(0.91, 0.99, 1.10);
+  else if (pid == 6) mapped = vec3(mapped.r * 0.567 + mapped.g * 0.433, mapped.r * 0.242 + mapped.g * 0.758, mapped.g * 0.200 + mapped.b * 0.800);
+  else if (pid == 7) mapped = vec3(mapped.r * 0.625 + mapped.g * 0.375, mapped.r * 0.300 + mapped.g * 0.700, mapped.g * 0.250 + mapped.b * 0.750);
+  else if (pid == 8) mapped = vec3(mapped.r * 0.950 + mapped.g * 0.050, mapped.g * 0.433 + mapped.b * 0.567, mapped.g * 0.475 + mapped.b * 0.525);
   mapped = clamp(mapped, 0.0, 1.0);
-  fragColor = vec4(pow(max(mapped, vec3(1e-5)), vec3(1.0 / max(uGamma, 2.2))), 1.0);
+  vec3 srgb = pow(max(mapped, vec3(1e-5)), vec3(1.0 / clamp(uGamma, 1.2, 3.2)));
+  float ct = clamp(uColorGradeA.y > 0.01 ? uColorGradeA.y : 1.0, 0.5, 1.8) * ((pid == 1 || pid == 4) ? 1.08 : 1.0);
+  float st = clamp(uColorGradeA.x > 0.01 ? uColorGradeA.z : 1.0, 0.0, 2.0) * (pid == 1 ? 1.24 : 1.0);
+  srgb = clamp((srgb - vec3(0.5)) * ct + vec3(0.5), 0.0, 1.0);
+  float luma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
+  srgb = clamp(mix(vec3(luma), srgb, st), 0.0, 1.0);
+  if (pid == 5) {
+    vec3 q = vec3(31.0, 63.0, 31.0);
+    srgb = floor(srgb * q + vec3(0.5)) / q;
+  }
+  fragColor = vec4(srgb, 1.0);
 }
 `;

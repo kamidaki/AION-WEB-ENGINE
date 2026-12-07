@@ -128,6 +128,47 @@ export const scenePhysicsMovementMethods = {
   },
 
 
+  _sampleWalkableGroundY(wx, wz, refY = 0) {
+    const baseY = Number.isFinite(refY) ? refY : (Number(this.charPos?.[1]) || 0);
+    if (this.engineMode === 'WASM_CRYENGINE' && this.wasmClient?.initialized && typeof this.wasmClient.raycastWorld === 'function') {
+      let probeY = baseY + 1.65;
+      for (let step = 0; step < 4; step++) {
+        const hit = this.wasmClient.raycastWorld([wx, probeY, wz], [0, -1, 0], 10.0);
+        if (!hit?.hit || !Array.isArray(hit.hitPos)) break;
+        const isBarrier = /nowalk_obstacle|collision_wall|occluder/i.test(hit.label || '')
+          || hit.entityId === 100
+          || hit.entityId >= 2000;
+        const ny = Number(hit.hitNormal?.[1]) || 0;
+        if (!isBarrier && (hit.isTerrain || ny >= 0.35)) {
+          if (Math.abs(hit.hitPos[1] - baseY) <= 3.5) {
+            return hit.hitPos[1];
+          }
+          break;
+        }
+        probeY = hit.hitPos[1] - 0.25;
+      }
+    }
+    let sampled = NaN;
+    if (this.engineMode === 'WASM_CRYENGINE' && this.worldStreamer) {
+      sampled = this.worldStreamer.sampleHeight(wx, wz);
+    } else if (this.engineMode === 'WASM_CRYENGINE' && this.terrainSampler) {
+      sampled = this.terrainSampler.sampleHeight(wx, -wz);
+    } else if (this.engineMode === 'WASM_CRYENGINE' && this.wasmTerrainMesh) {
+      const gY = this.wasmClient?.constructor?.sampleHeightFromTerrainMesh?.(this.wasmTerrainMesh, wx, wz);
+      if (Number.isFinite(gY) && gY !== 0) {
+        sampled = this.wasmCharHomeCenterY
+          ? (this.wasmCharHomeCenterY + (gY - this.wasmCharHomeGroundY))
+          : gY;
+      }
+    } else if (typeof this.sampleTerrainHeight === 'function') {
+      sampled = this.sampleTerrainHeight(wx, wz);
+    }
+    if (Number.isFinite(sampled) && Math.abs(sampled - baseY) <= 4.0) {
+      return sampled;
+    }
+    return baseY;
+  },
+
   setWasmWorldOrigin(spawnEv, localObjectId = null) {
     if (!spawnEv) return;
     if (localObjectId != null || spawnEv.objectId != null) {
@@ -172,7 +213,8 @@ export const scenePhysicsMovementMethods = {
     this._jumpLatch = false;
     if (this.engineMode === 'WASM_CRYENGINE' && this.wasmClient?.initialized && typeof this.wasmClient.createLivingPlayer === 'function') {
       this.worldStreamer?.updatePhysicsAround?.(this.charPos);
-      this.wasmClient.createLivingPlayer(this.charPos, 0.4, 1.8);
+      // Spawn slightly above floor plane (+0.08m) so PE_LIVING capsule never starts embedded in a floor trimesh
+      this.wasmClient.createLivingPlayer([this.charPos[0], this.charPos[1] + 0.08, this.charPos[2]], 0.4, 1.8);
     }
   },
 
@@ -264,14 +306,22 @@ export const scenePhysicsMovementMethods = {
       }
     }
 
-    // 1. Keyboard WASD + Gamepad movement when focused
+    // 1. Keyboard WASD + Simultaneous LMB+RMB forward run + Gamepad movement when focused
     let moveX = wasmInputState ? wasmInputState.moveX : 0;
     let moveZ = wasmInputState ? wasmInputState.moveZ : 0;
+    const bothMouseRun = this.hasInputFocus()
+      && Boolean(this.activeButtons?.has?.(0) && this.activeButtons?.has?.(2))
+      && !this._isWasmCameraLocked?.();
     if (this.hasInputFocus() && moveX === 0 && moveZ === 0) {
       if (this.activeKeys.has('KeyW') || this.activeKeys.has('ArrowUp')) moveZ -= 1;
       if (this.activeKeys.has('KeyS') || this.activeKeys.has('ArrowDown')) moveZ += 1;
       if (this.activeKeys.has('KeyA') || this.activeKeys.has('ArrowLeft')) moveX -= 1;
       if (this.activeKeys.has('KeyD') || this.activeKeys.has('ArrowRight')) moveX += 1;
+    }
+    if (bothMouseRun) {
+      moveZ = -1;
+      this.moveDestination = null;
+      this.decalManager?.removeDecal?.('move_target');
     }
 
     if (this.freeCameraEnabled) {
@@ -308,6 +358,8 @@ export const scenePhysicsMovementMethods = {
 
     const useLivingPhysics = Boolean(
       !this._suspendLivingPhysics &&
+      !this._wasmLockedStatePose &&
+      !this.wasmCameraPreset &&
       this.engineMode === 'WASM_CRYENGINE' &&
       this.wasmClient?.initialized &&
       this.wasmClient.hasLivingPlayer?.() &&
@@ -337,14 +389,16 @@ export const scenePhysicsMovementMethods = {
         yawDz = worldDz;
         movingNow = true;
         this.moveDestination = null;
+        this.decalManager?.removeDecal?.('move_target');
         this.wasmAutoRotate = false;
       } else if (this.moveDestination) {
         const dx = this.moveDestination[0] - this.charPos[0];
         const dz = this.moveDestination[2] - this.charPos[2];
         const dist = Math.hypot(dx, dz);
-        const stopRadius = this.selectedEntity ? 1.5 : 0.12;
+        const stopRadius = this.selectedEntity ? 1.5 : 0.25;
         if (dist <= stopRadius) {
           this.moveDestination = null;
+          this.decalManager?.removeDecal?.('move_target');
         } else {
           wishVelX = (dx / dist) * this.moveSpeed;
           wishVelZ = (dz / dist) * this.moveSpeed;
@@ -416,13 +470,47 @@ export const scenePhysicsMovementMethods = {
           if (jumpFlag > 0) wishVelY = 6.8;
         }
 
+        const prevX = this.charPos[0];
+        const prevY = this.charPos[1];
+        const prevZ = this.charPos[2];
         phys = this.wasmClient.stepLivingPlayer(dtSec, [wishVelX, wishVelY, wishVelZ], jumpFlag, this._flyMode);
-        if (phys && Array.isArray(phys.pos)) {
+        if (phys && Array.isArray(phys.pos) && phys.pos.every(Number.isFinite)) {
           this.charPos[0] = phys.pos[0];
           this.charPos[1] = phys.pos[1];
           this.charPos[2] = phys.pos[2];
           if (this._flyMode === 2 && Number.isFinite(phys.groundHeight) && (phys.pos[1] - phys.groundHeight) <= 0.08 && phys.vel?.[1] <= 0.1) {
             this.stopGlide(true);
+          }
+        }
+        // Anti-stuck recovery: if PE_LIVING makes < 18% forward progress along wishDir with no steep wall ahead, advance smoothly
+        if (movingNow && this._flyMode === 0) {
+          const wishHoriz = Math.hypot(wishVelX, wishVelZ);
+          const expectedStep = wishHoriz * dtSec;
+          const forwardProgress = wishHoriz > 1e-4
+            ? (((this.charPos[0] - prevX) * wishVelX + (this.charPos[2] - prevZ) * wishVelZ) / wishHoriz)
+            : 0;
+          if (expectedStep > 0.004 && forwardProgress < expectedStep * 0.18) {
+            let blockedByWall = false;
+            if (typeof this.wasmClient.raycastWorld === 'function' && wishHoriz > 1e-4) {
+              const dirX = wishVelX / wishHoriz;
+              const dirZ = wishVelZ / wishHoriz;
+              const wallHit = this.wasmClient.raycastWorld([prevX, prevY + 0.95, prevZ], [dirX, 0, dirZ], 0.72);
+              if (wallHit?.hit && !wallHit.isTerrain && wallHit.entityId !== 100 && wallHit.entityId < 2000) {
+                const ny = Math.abs(Number(wallHit.hitNormal?.[1]) || 0);
+                if (ny < 0.45 && !/nowalk_obstacle|occluder/i.test(wallHit.label || '')) {
+                  blockedByWall = true;
+                }
+              }
+            }
+            if (!blockedByWall) {
+              const nextX = prevX + wishVelX * dtSec;
+              const nextZ = prevZ + wishVelZ * dtSec;
+              const nextY = this._sampleWalkableGroundY(nextX, nextZ, prevY);
+              this.charPos[0] = nextX;
+              this.charPos[1] = nextY;
+              this.charPos[2] = nextZ;
+              this.wasmClient.setLivingPlayerPos?.([nextX, nextY + 0.06, nextZ], false);
+            }
           }
         }
       }
@@ -512,24 +600,7 @@ export const scenePhysicsMovementMethods = {
 
       this.charPos[0] += (worldDx / len) * step;
       this.charPos[2] += (worldDz / len) * step;
-      let sampledH = NaN;
-      if (this.engineMode === 'WASM_CRYENGINE' && this.worldStreamer) {
-        sampledH = this.worldStreamer.sampleHeight(this.charPos[0], this.charPos[2]);
-      } else if (this.engineMode === 'WASM_CRYENGINE' && this.terrainSampler) {
-        sampledH = this.terrainSampler.sampleHeight(this.charPos[0], -this.charPos[2]);
-      } else if (this.engineMode === 'WASM_CRYENGINE' && this.wasmTerrainMesh) {
-        const gY = this.wasmClient.constructor.sampleHeightFromTerrainMesh(this.wasmTerrainMesh, this.charPos[0], this.charPos[2]);
-        if (Number.isFinite(gY) && gY !== 0) {
-          sampledH = this.wasmCharHomeCenterY
-            ? (this.wasmCharHomeCenterY + (gY - this.wasmCharHomeGroundY))
-            : gY;
-        }
-      } else {
-        sampledH = this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
-      }
-      if (Number.isFinite(sampledH) && Math.abs(sampledH - this.charPos[1]) <= 3.5) {
-        this.charPos[1] = sampledH;
-      }
+      this.charPos[1] = this._sampleWalkableGroundY(this.charPos[0], this.charPos[2], this.charPos[1]);
       this.charRotY = Math.atan2(worldDx, worldDz);
 
       if (this.engineMode === 'WASM_CRYENGINE' && this.wasmCharBaseBounds) {
@@ -567,26 +638,40 @@ export const scenePhysicsMovementMethods = {
       this.animationController?.setState?.(this.moveDestination ? AnimState.RUN : AnimState.IDLE);
     }
 
-    // 2. Server-authorized or benchmark destination interpolation
+    // 2. Server-authorized or click-to-move destination interpolation
     if (this.moveDestination) {
       const dx = this.moveDestination[0] - this.charPos[0];
       const dz = this.moveDestination[2] - this.charPos[2];
       const dist = Math.hypot(dx, dz);
-      const stopRadius = this.selectedEntity ? 1.5 : 0.12;
+      const stopRadius = this.selectedEntity ? 1.5 : 0.25;
 
       if (dist <= stopRadius) {
         if (!this.selectedEntity) {
           this.charPos[0] = this.moveDestination[0];
           this.charPos[2] = this.moveDestination[2];
-          this.charPos[1] = this.moveDestination[1] ?? this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
+          this.charPos[1] = this._sampleWalkableGroundY(this.charPos[0], this.charPos[2], this.moveDestination[1] ?? this.charPos[1]);
         }
         this.moveDestination = null;
+        this.decalManager?.removeDecal?.('move_target');
+        if (typeof this.onWasmPlayerMoved === 'function') {
+          const aionAngle = this.charRotY - Math.PI * 0.5;
+          const aionHeading = Math.round((((aionAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
+          this.onWasmPlayerMoved(this.charPos[0], -this.charPos[2], this.charPos[1], aionHeading, 0x00, this._flyMode || 0);
+        }
       } else {
         const step = Math.min(dist, this.moveSpeed * dtSec);
         this.charPos[0] += (dx / dist) * step;
         this.charPos[2] += (dz / dist) * step;
-        this.charPos[1] = this.sampleTerrainHeight(this.charPos[0], this.charPos[2]);
+        this.charPos[1] = this._sampleWalkableGroundY(this.charPos[0], this.charPos[2], this.charPos[1]);
         this.charRotY = Math.atan2(dx, dz);
+        this._wasMovingLocally = true;
+        const nowMoveMs = performance.now();
+        if (typeof this.onWasmPlayerMoved === 'function' && (!this._lastNetMoveSentMs || (nowMoveMs - this._lastNetMoveSentMs) >= 200)) {
+          this._lastNetMoveSentMs = nowMoveMs;
+          const aionAngle = this.charRotY - Math.PI * 0.5;
+          const aionHeading = Math.round((((aionAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * (120 / (Math.PI * 2))) & 0xFF;
+          this.onWasmPlayerMoved(this.charPos[0], -this.charPos[2], this.charPos[1], aionHeading, 0xE0, this._flyMode || 0);
+        }
       }
     }
   }

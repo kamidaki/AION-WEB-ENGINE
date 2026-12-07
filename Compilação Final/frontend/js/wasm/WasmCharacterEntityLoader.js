@@ -2,7 +2,14 @@
 // Skinned PC/NPC mesh resolution, equipment attachment assembly, creation presets & voice previews.
 
 import { resolvePcCode, resolvePcCafCandidates, AnimState } from '../scene/AnimationController.js';
-import { aionColorToRgb, rgbToAionColor, decodeCustomPresetDetailHex } from './WasmAppearanceCodec.js';
+import { aionColorToRgb, aionDyeColorToRgb, rgbToAionColor, decodeCustomPresetDetailHex } from './WasmAppearanceCodec.js';
+
+function resolveItemMeshName(itemDef) {
+  if (!itemDef) return '';
+  const mc = String(itemDef.meshChange || '').trim();
+  // In client_items.xml, mesh_change is often a boolean flag ("0"/"1") rather than a mesh filename
+  return (mc && /[a-z_]/i.test(mc)) ? mc : String(itemDef.mesh || '').trim();
+}
 
 export const wasmCharacterEntityMethods = {
   async resolveCharacterAttachmentsAsync({
@@ -28,7 +35,7 @@ export const wasmCharacterEntityMethods = {
       const eqSlot = String(itemDef.equipmentSlots || '').toLowerCase();
       const wType = String(itemDef.weaponType || '').toLowerCase();
       const visSlot = Number(vis.slot) || 0;
-      const rawMesh = (itemDef.meshChange && itemDef.meshChange !== '0') ? itemDef.meshChange : itemDef.mesh;
+      const rawMesh = resolveItemMeshName(itemDef);
       const cleanM = String(rawMesh || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.cgf$/i, '').toLowerCase();
       if (!cleanM) continue;
 
@@ -65,45 +72,88 @@ export const wasmCharacterEntityMethods = {
         continue;
       }
 
-      const isWeaponOrShield = Boolean(wType) || /main|sub|shield/.test(eqSlot) || visSlot === 1 || visSlot === 2;
+      const isArmorOrAccessory = /head|torso|body|leg|glove|foot|shoulder|waist|ear|ring|neck|wing/.test(eqSlot);
+      const isWeaponOrShield = !isArmorOrAccessory && (Boolean(wType) || /main|sub|shield/.test(eqSlot));
       if (!isWeaponOrShield) continue;
 
       const aType = String(itemDef.armorType || '').toLowerCase();
       const isShield = wType.includes('shield') || aType.includes('shield') || /(?:^|\/)(?:sh_|shield_)/i.test(cleanM);
+      const isHarp = wType.includes('harp') || /(?:^|\/)ha_/i.test(cleanM);
+      const isDualPairedMesh = wType.includes('2h_blade') || wType.includes('gauntlet');
       const isOffhand = visSlot === 2 || eqSlot === 'sub' || (eqSlot === 'main_or_sub' && attachments.some((a) => a.activeBone === 'Rhand_bone'));
-      const isOneHandWaist = !isShield && /^(?:1h_|dagger|sword|mace)/.test(wType || cleanM);
+      const isDaggerWaist = !isShield && !isHarp && (wType.includes('dagger') || /(?:^|\/)da_/i.test(cleanM));
+      const isGunHip = !isShield && !isHarp && (wType.includes('gun') || /(?:^|\/)gu_/i.test(cleanM));
+      const isCombatAnim = animState === AnimState.COMBAT_IDLE
+        || animState === AnimState.ATTACK
+        || animState === AnimState.CAST
+        || animState === AnimState.CLASS_SHOWCASE;
+
+      const pushLoadedAttachment = async (cands, kind, activeBone, sheathedBone) => {
+        await this.locateAndMountMissingPaks?.(cands);
+        const wpnEntries = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
+        const matched = cands.find((c) => wpnEntries.has(c.toLowerCase()));
+        if (!matched) return false;
+        const wpnMesh = await this.loadCgfFromPakAsync(matched, scale);
+        if (!wpnMesh || wpnMesh.vertexCount <= 0) return false;
+        const mtl = wpnMesh.material || {};
+        await this.locateAndMountMissingPaks?.([mtl.diffuseTex, mtl.normalTex, mtl.specularTex, mtl.emissiveTex].filter(Boolean));
+        const materialBundle = await this.loadMaterialBundleForMesh(wpnMesh, null, this.listEntries('.dds'), true);
+        attachments.push({
+          kind,
+          weaponType: wType,
+          boneName: isCombatAnim ? activeBone : sheathedBone,
+          activeBone,
+          sheathedBone,
+          itemId: vis.itemId,
+          meshPath: matched,
+          mesh: wpnMesh,
+          materialBundle,
+          dyeColor: vis.color || 0
+        });
+        return true;
+      };
+
+      const basePrefix = cleanM.includes('/') ? cleanM : `objects/items/${cleanM}`;
+      if (isHarp) {
+        // Native harp_fix.h rules: Harp on Lhand_bone (sheathed Lback_bone), Stick on Rhand_bone (hidden when sheathed)
+        await pushLoadedAttachment([`${basePrefix}.cgf`, `${cleanM}.cgf`], 'weapon', 'Lhand_bone', 'Lback_bone');
+        await pushLoadedAttachment(
+          [`${basePrefix}_stick.cgf`, 'objects/items/ha_test_stick.cgf'],
+          'weapon',
+          'Rhand_bone',
+          ''
+        );
+        continue;
+      }
+
+      if (isDualPairedMesh) {
+        // Native Classic 5.0 types 4 (gauntlet) & 8 (2h_blade): _r.cgf in Rhand_bone and _l.cgf in Lhand_bone
+        if (!isOffhand) {
+          await pushLoadedAttachment([`${basePrefix}_r.cgf`, `${basePrefix}.cgf`, `${cleanM}.cgf`], 'weapon', 'Rhand_bone', 'Rback_bone');
+          const hasExplicitOffhand = visList.some((other) => other !== vis && (Number(other.slot) === 2));
+          if (!hasExplicitOffhand) {
+            await pushLoadedAttachment([`${basePrefix}_l.cgf`, `${basePrefix}.cgf`, `${cleanM}.cgf`], 'weapon', 'Lhand_bone', 'Lback_bone');
+          }
+        } else {
+          await pushLoadedAttachment([`${basePrefix}_l.cgf`, `${basePrefix}.cgf`, `${cleanM}.cgf`], 'weapon', 'Lhand_bone', 'Lback_bone');
+        }
+        continue;
+      }
+
       const activeBone = isShield ? 'Shield_bone' : (isOffhand ? 'Lhand_bone' : 'Rhand_bone');
       const sheathedBone = isShield
         ? 'Back_bone'
-        : (isOneHandWaist ? (isOffhand ? 'Rwaist_bone' : 'Lwaist_bone') : (isOffhand ? 'Lback_bone' : 'Rback_bone'));
-      const isCombatAnim = animState === AnimState.COMBAT_IDLE || animState === AnimState.ATTACK || animState === AnimState.CAST;
-
-      const wpnCands = cleanM.includes('/')
-        ? [`${cleanM}.cgf`]
-        : [`objects/items/${cleanM}.cgf`, `${cleanM}.cgf`];
-      await this.locateAndMountMissingPaks?.(wpnCands);
-      const wpnEntries = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
-      const matchedWpn = wpnCands.find((c) => wpnEntries.has(c.toLowerCase()));
-      if (matchedWpn) {
-        const wpnMesh = await this.loadCgfFromPakAsync(matchedWpn, scale);
-        if (wpnMesh && wpnMesh.vertexCount > 0) {
-          const mtl = wpnMesh.material || {};
-          await this.locateAndMountMissingPaks?.([mtl.diffuseTex, mtl.normalTex, mtl.specularTex, mtl.emissiveTex].filter(Boolean));
-          const materialBundle = await this.loadMaterialBundleForMesh(wpnMesh, null, this.listEntries('.dds'), true);
-          attachments.push({
-            kind: isShield ? 'shield' : 'weapon',
-            weaponType: wType,
-            boneName: isCombatAnim ? activeBone : sheathedBone,
-            activeBone,
-            sheathedBone,
-            itemId: vis.itemId,
-            meshPath: matchedWpn,
-            mesh: wpnMesh,
-            materialBundle,
-            dyeColor: vis.color || 0
-          });
-        }
-      }
+        : (isDaggerWaist
+            ? (isOffhand ? 'Rwaist_bone' : 'Lwaist_bone')
+            : (isGunHip
+                ? (isOffhand ? 'Lhip_bone' : 'Rhip_bone')
+                : (isOffhand ? 'Lback_bone' : 'Rback_bone')));
+      await pushLoadedAttachment(
+        cleanM.includes('/') ? [`${cleanM}.cgf`] : [`objects/items/${cleanM}.cgf`, `${cleanM}.cgf`],
+        isShield ? 'shield' : 'weapon',
+        activeBone,
+        sheathedBone
+      );
     }
     return attachments;
   },
@@ -150,7 +200,7 @@ export const wasmCharacterEntityMethods = {
         scale: effScale,
         rootOffsetY: 0.0,
         diffuseOverride: null,
-        tint: { skin: skinTint, hair: hairTint, eye: eyeTint, lip: lipTint, dye: aionColorToRgb(dyeColor) }
+        tint: { skin: skinTint, hair: hairTint, eye: eyeTint, lip: lipTint, dye: aionDyeColorToRgb(dyeColor) }
       });
     };
 
@@ -169,7 +219,7 @@ export const wasmCharacterEntityMethods = {
               : /foot/.test(eqSlot) ? SLOT.foot
                 : /shoulder/.test(eqSlot) ? SLOT.shoulder
                   : SLOT.waist;
-      const meshName = (itemDef?.meshChange && itemDef.meshChange !== '0') ? itemDef.meshChange : itemDef?.mesh;
+      const meshName = resolveItemMeshName(itemDef);
       if (!meshName || /nomesh/i.test(String(itemDef?.name || ''))) {
         if (targetSlot !== SLOT.helmet) noMeshSlots.add(targetSlot);
         continue;
@@ -260,7 +310,8 @@ export const wasmCharacterEntityMethods = {
       const isCutout = (slotIdx === SLOT.hair)
         || curAlphaTest > 0
         || /hair|lash|feather|fringe|wing|leaf|alpha/i.test(hint);
-      bundle.alphaTest = isCutout ? Math.max(curAlphaTest, 0.5) : 0.0;
+      bundle.alphaTest = isCutout ? Math.max(curAlphaTest, 0.38) : 0.0;
+      bundle.twoSided = isCutout;
     };
 
     for (const sl of animRes.slots) {
@@ -285,7 +336,7 @@ export const wasmCharacterEntityMethods = {
       race,
       gender,
       classId,
-      scale,
+      scale: effScale,
       animState
     });
 
@@ -418,10 +469,10 @@ export const wasmCharacterEntityMethods = {
       hair: Math.max(1, (Number(getText('hair_type')) || 0) + 1),
       feature1: Number(getText('feat_type1')) || 0,
       feature2: Number(getText('feat_type2')) || 0,
-      skinRGB: parseColorInt(getText('skin_color'), 0xFFDFC4B4),
-      hairRGB: parseColorInt(getText('hair_color'), 0xFF3A2820),
-      eyeRGB: parseColorInt(getText('eye_color'), 0xFF446688),
-      lipRGB: parseColorInt(getText('lip_color'), 0xFFB56969),
+      skinRGB: parseColorInt(getText('skin_color'), 0xFFB4C4DF),
+      hairRGB: parseColorInt(getText('hair_color'), 0xFF20283A),
+      eyeRGB: parseColorInt(getText('eye_color'), 0xFF886644),
+      lipRGB: parseColorInt(getText('lip_color'), 0xFF6969B5),
       sliders: decodeCustomPresetDetailHex(getText('detail')),
       height: scaleF
     };
@@ -553,6 +604,9 @@ export const wasmCharacterEntityMethods = {
               duration = animRes.duration || 2.0;
               bonePalette = animRes.bonePalette || null;
               animSpec = {
+                isNpc: true,
+                baseDir,
+                meshLower,
                 skeletonPath: matchedCgf,
                 calPath: calCand,
                 cafPath: animRes.activeCaf || cafCands[0],
@@ -596,11 +650,7 @@ export const wasmCharacterEntityMethods = {
         const pt = String(npc.pcType).toLowerCase();
         const npcRace = pt.includes('dark') ? 1 : 0;
         const npcGender = pt.endsWith('_f') || pt.includes('female') ? 1 : 0;
-        const parseCsvRgb = (s) => {
-          const m = /^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*$/.exec(String(s || ''));
-          if (!m) return 0;
-          return ((Number(m[1]) & 0xFF) << 16) | ((Number(m[2]) & 0xFF) << 8) | (Number(m[3]) & 0xFF);
-        };
+        const parseCsvRgb = (s) => rgbToAionColor(s, 0);
         const slotBitMap = { main: 1, sub: 2, head: 4, torso: 8, glove: 16, foot: 32, shoulder: 2048, leg: 4096, wing: 32768 };
         const npcVisItems = [];
         for (const [eqKey, eqName] of Object.entries(npc.equipments || {})) {
@@ -725,9 +775,7 @@ export const wasmCharacterEntityMethods = {
           const itemDef = this.lookupItemById(vis.itemId);
           const eqSlot = String(itemDef?.equipmentSlots || '').toLowerCase();
           if (eqSlot && !/torso|leg|glove|foot|shoulder|waist/.test(eqSlot)) continue;
-          const meshName = (itemDef?.meshChange && itemDef.meshChange !== '0')
-            ? itemDef.meshChange
-            : itemDef?.mesh;
+          const meshName = resolveItemMeshName(itemDef);
           if (meshName) {
             const cleanM = meshName.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.cgf$/i, '').toLowerCase();
             if (!cleanM) continue;
@@ -810,7 +858,7 @@ export const wasmCharacterEntityMethods = {
             materialBundle.tint = {
               skin: skinTint,
               hair: hairTint,
-              dye: aionColorToRgb(lm.dyeColor)
+              dye: aionDyeColorToRgb(lm.dyeColor)
             };
             parts.push({ mesh: lm.mesh, materialBundle, path: lm.path });
           }

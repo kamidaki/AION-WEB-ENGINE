@@ -30,7 +30,9 @@ struct Uniforms {
   shadowMat1: mat4x4<f32>,
   cascadeParams: vec4<f32>,      // x: split0, y: split1, z: shadowsEnabled, w: hdrDirectOutput
   extraFlags: vec4<f32>,         // x: normalIsBc5, y: hasEnvCubemap, z: hasDetailArray, w: hasDetailParams
-  terrainArrayScales: vec4<f32>  // x: scaleA, y: scaleB, z: layerCount, w: unused
+  terrainArrayScales: vec4<f32>, // x: scaleA, y: scaleB, z: layerCount, w: unused
+  colorGradeA: vec4<f32>,        // x: brightness, y: contrast, z: saturation, w: colorProfile
+  colorGradeB: vec4<f32>         // x: colorTemp, y: sharpness, z: unused, w: unused
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -135,14 +137,71 @@ fn cryNeutralToneMap(x: vec3<f32>) -> vec3<f32> {
   return clamp(mix(vec3<f32>(newPeak), col, g), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn applyColorProfileLinear(mappedIn: vec3<f32>, colorProfile: f32, colorTemp: f32) -> vec3<f32> {
+  var c = mappedIn;
+  let temp = clamp(colorTemp, -0.5, 0.5);
+  c = c * vec3<f32>(1.0 + temp * 0.24, 1.0 + temp * 0.03, 1.0 - temp * 0.24);
+  let pid = i32(round(colorProfile));
+  if (pid == 2) {
+    c = c * vec3<f32>(1.08, 1.02, 0.91);
+  } else if (pid == 3) {
+    c = c * vec3<f32>(0.91, 0.99, 1.10);
+  } else if (pid == 6) {
+    // Protanopia clarity remix (shift reds toward gold/blue contrast)
+    c = vec3<f32>(
+      c.r * 0.567 + c.g * 0.433,
+      c.r * 0.242 + c.g * 0.758,
+      c.g * 0.200 + c.b * 0.800
+    );
+  } else if (pid == 7) {
+    // Deuteranopia clarity remix
+    c = vec3<f32>(
+      c.r * 0.625 + c.g * 0.375,
+      c.r * 0.300 + c.g * 0.700,
+      c.g * 0.250 + c.b * 0.750
+    );
+  } else if (pid == 8) {
+    // Tritanopia clarity remix
+    c = vec3<f32>(
+      c.r * 0.950 + c.g * 0.050,
+      c.g * 0.433 + c.b * 0.567,
+      c.g * 0.475 + c.b * 0.525
+    );
+  }
+  return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn applyColorGradeDisplay(hdrLinear: vec3<f32>, brightness: f32, contrast: f32, saturation: f32, colorProfile: f32, colorTemp: f32, gammaVal: f32) -> vec3<f32> {
+  let pid = i32(round(colorProfile));
+  let exposure = clamp(brightness, 0.35, 2.2);
+  let exposed = sanitizeHdr(hdrLinear * exposure);
+  var mapped = select(cryNeutralToneMap(exposed), acesToneMap(exposed), pid == 4);
+  mapped = applyColorProfileLinear(mapped, colorProfile, colorTemp);
+  let invGamma = 1.0 / clamp(gammaVal, 1.2, 3.2);
+  var srgb = safePow3(mapped, vec3<f32>(invGamma));
+  let effContrast = clamp(contrast, 0.5, 1.8) * select(1.0, 1.08, pid == 1 || pid == 4);
+  let effSat = clamp(saturation, 0.0, 2.0) * select(1.0, 1.24, pid == 1);
+  srgb = clamp((srgb - vec3<f32>(0.5)) * effContrast + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+  let luma = dot(srgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+  srgb = clamp(mix(vec3<f32>(luma), srgb, effSat), vec3<f32>(0.0), vec3<f32>(1.0));
+  if (pid == 5) {
+    // 16-bit Classic RGB565 quantization
+    let q = vec3<f32>(31.0, 63.0, 31.0);
+    srgb = floor(srgb * q + vec3<f32>(0.5)) / q;
+  }
+  return srgb;
+}
+
 fn finishOutput(hdrLinear: vec3<f32>, alpha: f32) -> vec4<f32> {
   let cleanHdr = sanitizeHdr(hdrLinear);
   if (u.cascadeParams.w > 0.5) {
     return vec4<f32>(cleanHdr, alpha);
   }
-  let mapped = cryNeutralToneMap(cleanHdr);
-  let invGamma = 1.0 / max(u.cameraPos.w, 2.2);
-  return vec4<f32>(safePow3(mapped, vec3<f32>(invGamma)), alpha);
+  let br = select(1.0, u.colorGradeA.x, u.colorGradeA.x > 0.01);
+  let ct = select(1.0, u.colorGradeA.y, u.colorGradeA.y > 0.01);
+  let st = select(1.0, u.colorGradeA.z, u.colorGradeA.x > 0.01);
+  let srgb = applyColorGradeDisplay(cleanHdr, br, ct, st, u.colorGradeA.w, u.colorGradeB.x, u.cameraPos.w);
+  return vec4<f32>(srgb, alpha);
 }
 
 fn applyFoliageSway(worldPos: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
@@ -291,8 +350,11 @@ fn vs_shadow_instanced_48(in: VertexInput48, inst: InstanceInput) -> @builtin(po
   return u.viewProjMatrix * (instModel * vec4<f32>(in.position, 1.0));
 }
 
-fn sampleShadowCascadePCF3x3(worldPos: vec3<f32>, biasN: vec3<f32>, cascadeIdx: i32) -> f32 {
-  let biasedPos = worldPos + biasN * select(0.08, 0.035, cascadeIdx == 0);
+fn sampleShadowCascadePCF3x3(worldPos: vec3<f32>, biasN: vec3<f32>, sunDir: vec3<f32>, cascadeIdx: i32) -> f32 {
+  let ndl = clamp(dot(biasN, sunDir), 0.0, 1.0);
+  let baseBias = select(0.11, 0.055, cascadeIdx == 0);
+  let slopeBias = (1.0 - ndl) * select(0.08, 0.045, cascadeIdx == 0);
+  let biasedPos = worldPos + biasN * (baseBias + slopeBias);
   var mat = u.shadowMat1;
   if (cascadeIdx == 0) {
     mat = u.shadowMat0;
@@ -316,7 +378,7 @@ fn sampleShadowCascadePCF3x3(worldPos: vec3<f32>, biasN: vec3<f32>, cascadeIdx: 
 }
 
 @fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @location(0) vec4<f32> {
   let timeSec = u.fxParams.x;
   let shaderMode = u.fxParams.y;
   let ptLightCount = i32(clamp(u.fxParams.z, 0.0, 4.0));
@@ -330,7 +392,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   let dPdy = dpdy(in.worldPos);
   let dUVdx = dpdx(sampleUv);
   let dUVdy = dpdy(sampleUv);
-  let baseN = safeNormalize(in.worldNormal, vec3<f32>(0.0, 1.0, 0.0));
+  let facingSign = select(-1.0, 1.0, isFrontFacing);
+  let baseN = safeNormalize(in.worldNormal, vec3<f32>(0.0, 1.0, 0.0)) * facingSign;
   let geoN = safeNormalize(cross(dPdx, dPdy), baseN);
   var N = safeNormalize(mix(baseN, geoN, 0.08), baseN);
 
@@ -412,8 +475,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let unlitFogged = sanitizeHdr(mix(fogLinear, baseUnlitLinear * glowBoost, fogFactor));
     if (u.materialParams.w > 1.5 && u.cascadeParams.w < 0.5) {
-      let invGammaU = 1.0 / max(u.cameraPos.w, 2.2);
-      return vec4<f32>(safePow3(clamp(unlitFogged, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(invGammaU)), outAlpha);
+      let brU = select(1.0, u.colorGradeA.x, u.colorGradeA.x > 0.01);
+      let ctU = select(1.0, u.colorGradeA.y, u.colorGradeA.y > 0.01);
+      let stU = select(1.0, u.colorGradeA.z, u.colorGradeA.x > 0.01);
+      return vec4<f32>(applyColorGradeDisplay(unlitFogged, brU, ctU, stU, u.colorGradeA.w, u.colorGradeB.x, u.cameraPos.w), outAlpha);
     }
     return finishOutput(unlitFogged, outAlpha);
   }
@@ -465,14 +530,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
   // 2-Cascade CSM shadow term
   var csmShadow = 1.0;
   if (u.cascadeParams.z > 0.5 && dist < u.cascadeParams.y) {
-    let s0 = sampleShadowCascadePCF3x3(in.worldPos, baseN, 0);
+    let s0 = sampleShadowCascadePCF3x3(in.worldPos, baseN, L, 0);
     if (dist < u.cascadeParams.x - 4.0) {
       csmShadow = s0;
     } else if (dist < u.cascadeParams.x) {
-      let s1 = sampleShadowCascadePCF3x3(in.worldPos, baseN, 1);
+      let s1 = sampleShadowCascadePCF3x3(in.worldPos, baseN, L, 1);
       csmShadow = mix(s0, s1, (dist - (u.cascadeParams.x - 4.0)) / 4.0);
     } else {
-      csmShadow = sampleShadowCascadePCF3x3(in.worldPos, baseN, 1);
+      csmShadow = sampleShadowCascadePCF3x3(in.worldPos, baseN, L, 1);
     }
   }
 
@@ -604,9 +669,13 @@ struct PostParams {
   threshold: f32,
   intensity: f32,
   gamma: f32,
-  pad0: f32,
-  pad1: f32,
-  pad2: f32
+  brightness: f32,
+  contrast: f32,
+  saturation: f32,
+  colorProfile: f32,
+  colorTemp: f32,
+  sharpness: f32,
+  pad0: f32
 };
 
 @group(0) @binding(0) var<uniform> p: PostParams;
@@ -679,21 +748,61 @@ fn fs_kawase_up(in: FsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_hdr_composite(in: FsOut) -> @location(0) vec4<f32> {
-  let sceneCol = sanitizePost(textureSample(t_src, s_lin, in.uv).rgb);
+  var sceneCol = sanitizePost(textureSample(t_src, s_lin, in.uv).rgb);
+  if (p.sharpness > 0.01) {
+    let o = p.texelSize;
+    let n0 = sanitizePost(textureSample(t_src, s_lin, in.uv + vec2<f32>( o.x,  0.0)).rgb);
+    let n1 = sanitizePost(textureSample(t_src, s_lin, in.uv + vec2<f32>(-o.x,  0.0)).rgb);
+    let n2 = sanitizePost(textureSample(t_src, s_lin, in.uv + vec2<f32>( 0.0,  o.y)).rgb);
+    let n3 = sanitizePost(textureSample(t_src, s_lin, in.uv + vec2<f32>( 0.0, -o.y)).rgb);
+    let blur4 = (n0 + n1 + n2 + n3) * 0.25;
+    sceneCol = max(vec3<f32>(0.0), sceneCol + (sceneCol - blur4) * (clamp(p.sharpness, 0.0, 1.0) * 0.85));
+  }
   let bloomCol = sanitizePost(textureSample(t_bloom, s_lin, in.uv).rgb) * p.intensity;
-  var hdr = sanitizePost(sceneCol + bloomCol);
-  let startComp = 0.76;
-  let peak = max(hdr.r, max(hdr.g, hdr.b));
+  let exposure = clamp(select(1.0, p.brightness, p.brightness > 0.01), 0.35, 2.2);
+  var hdr = sanitizePost((sceneCol + bloomCol) * exposure);
+  let pid = i32(round(p.colorProfile));
   var mapped = hdr;
-  if (peak >= startComp) {
-    let d = 1.0 - startComp;
-    let newPeak = 1.0 - (d * d) / (peak + d - startComp);
-    let scaled = hdr * (newPeak / max(peak, 1e-5));
-    let g = 1.0 / (0.15 * (peak - newPeak) + 1.0);
-    mapped = mix(vec3<f32>(newPeak), scaled, g);
+  if (pid == 4) {
+    let a = 2.51; let b = 0.03; let c = 2.43; let d = 0.59; let e = 0.14;
+    mapped = clamp((hdr * (a * hdr + b)) / (hdr * (c * hdr + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+  } else {
+    let startComp = 0.76;
+    let peak = max(hdr.r, max(hdr.g, hdr.b));
+    if (peak >= startComp) {
+      let d = 1.0 - startComp;
+      let newPeak = 1.0 - (d * d) / (peak + d - startComp);
+      let scaled = hdr * (newPeak / max(peak, 1e-5));
+      let g = 1.0 / (0.15 * (peak - newPeak) + 1.0);
+      mapped = mix(vec3<f32>(newPeak), scaled, g);
+    }
+    mapped = clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
+  }
+  let temp = clamp(p.colorTemp, -0.5, 0.5);
+  mapped = mapped * vec3<f32>(1.0 + temp * 0.24, 1.0 + temp * 0.03, 1.0 - temp * 0.24);
+  if (pid == 2) {
+    mapped = mapped * vec3<f32>(1.08, 1.02, 0.91);
+  } else if (pid == 3) {
+    mapped = mapped * vec3<f32>(0.91, 0.99, 1.10);
+  } else if (pid == 6) {
+    mapped = vec3<f32>(mapped.r * 0.567 + mapped.g * 0.433, mapped.r * 0.242 + mapped.g * 0.758, mapped.g * 0.200 + mapped.b * 0.800);
+  } else if (pid == 7) {
+    mapped = vec3<f32>(mapped.r * 0.625 + mapped.g * 0.375, mapped.r * 0.300 + mapped.g * 0.700, mapped.g * 0.250 + mapped.b * 0.750);
+  } else if (pid == 8) {
+    mapped = vec3<f32>(mapped.r * 0.950 + mapped.g * 0.050, mapped.g * 0.433 + mapped.b * 0.567, mapped.g * 0.475 + mapped.b * 0.525);
   }
   mapped = clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0));
-  let invGamma = 1.0 / max(p.gamma, 2.2);
-  return vec4<f32>(pow(max(mapped, vec3<f32>(1e-5)), vec3<f32>(invGamma)), 1.0);
+  let invGamma = 1.0 / clamp(p.gamma, 1.2, 3.2);
+  var srgb = pow(max(mapped, vec3<f32>(1e-5)), vec3<f32>(invGamma));
+  let ct = clamp(select(1.0, p.contrast, p.contrast > 0.01), 0.5, 1.8) * select(1.0, 1.08, pid == 1 || pid == 4);
+  let st = clamp(select(1.0, p.saturation, p.brightness > 0.01), 0.0, 2.0) * select(1.0, 1.24, pid == 1);
+  srgb = clamp((srgb - vec3<f32>(0.5)) * ct + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+  let luma = dot(srgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+  srgb = clamp(mix(vec3<f32>(luma), srgb, st), vec3<f32>(0.0), vec3<f32>(1.0));
+  if (pid == 5) {
+    let q = vec3<f32>(31.0, 63.0, 31.0);
+    srgb = floor(srgb * q + vec3<f32>(0.5)) / q;
+  }
+  return vec4<f32>(srgb, 1.0);
 }
 `;

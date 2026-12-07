@@ -125,16 +125,23 @@ export const sceneWasmLoaderMethods = {
     animRace = 0,
     animGender = 1,
     animClassId = 1,
-    animState = null
+    animState = null,
+    preserveAnimInstances = false
   } = {}) {
     this._disposeSceneItemsGpu([this.wasmSceneItems, this.wasmSkyboxItems, this.wasmSkydomeItems]);
-    this._releaseAnimInstances();
+    if (!preserveAnimInstances) {
+      this._releaseAnimInstances();
+    }
     this.wasmSceneItems = [];
     this.wasmSkyboxItems = [];
     this.wasmSkydomeItems = [];
     this.wasmTerrainMesh = terrain || this.wasmTerrainMesh;
     this.wasmAudioCatalog = audioCatalog || this.wasmAudioCatalog;
     this.wasmCameraPreset = cameraPreset || null;
+    if (cameraPreset) {
+      this.wasmWorldOrigin = null;
+      this.localPlayerObjectId = 0;
+    }
     if (cameraPreset && /camera_select|camera_custom/i.test(cameraPreset.name || '')) {
       this._frontPortraitCaptured = false;
       this._portraitWarmupFrames = 0;
@@ -251,8 +258,16 @@ export const sceneWasmLoaderMethods = {
           modelMatrix: new Float32Array(propMatrix),
           bufferUsage: 'static',
           isCga: Boolean(prop.isCga),
+          freezePose: Boolean(prop.freezePose),
           isSkinned: isCgaSkinned,
-          animHandle: isCgaSkinned ? (Number(prop.animHandle) || 0) : 0,
+          isAttachment: Boolean(prop.isAttachment),
+          forceActiveBone: Boolean(prop.forceActiveBone),
+          attachKind: prop.attachKind || null,
+          attachBone: prop.attachBone || null,
+          activeBone: prop.activeBone || null,
+          sheathedBone: prop.sheathedBone ?? null,
+          parentModelMatrix: prop.parentModelMatrix || null,
+          animHandle: (isCgaSkinned || prop.isAttachment) ? (Number(prop.animHandle) || 0) : 0,
           animDuration: isCgaSkinned ? (Number(prop.animDuration) || 1.0) : 0,
           bonePalette: isCgaSkinned ? (prop.bonePalette || null) : null,
           lastAnimEvalSec: 0,
@@ -302,7 +317,7 @@ export const sceneWasmLoaderMethods = {
           materialDescs: sl.materialBundle || null,
           submeshes: sl.submeshes || null,
           alphaTest: sl.materialBundle?.alphaTest ?? 0.0,
-          twoSided: sl.materialBundle?.twoSided !== false,
+          twoSided: Boolean(sl.materialBundle?.twoSided || sl.slot === 6 || (sl.materialBundle?.alphaTest || 0) > 0),
           specLevel: sl.materialBundle?.specLevel ?? 0.38,
           specShininess: sl.materialBundle?.specShininess ?? 42.0,
           selfIllum: sl.materialBundle?.selfIllum ?? 0.0,
@@ -328,7 +343,7 @@ export const sceneWasmLoaderMethods = {
             vertices48: att.mesh.vertices48 || null,
             indices: att.mesh.indices,
             materialDescs: att.materialBundle || null,
-            twoSided: att.materialBundle?.twoSided !== false,
+            twoSided: Boolean(att.materialBundle?.twoSided || att.kind === 'wing' || (att.materialBundle?.alphaTest || 0) > 0),
             alphaTest: att.materialBundle?.alphaTest ?? 0.0,
             specLevel: att.materialBundle?.specLevel ?? 0.35,
             specShininess: att.materialBundle?.specShininess ?? 42.0,
@@ -357,10 +372,14 @@ export const sceneWasmLoaderMethods = {
         this.charPos = [0, charCenterY, 0];
         this.distance = 6.2;
       }
+      const primaryWeaponType = Array.isArray(animationSystem.attachments)
+        ? (animationSystem.attachments.find((a) => a?.kind === 'weapon' && a?.weaponType)?.weaponType || '')
+        : '';
       this.animationController?.configure?.({
         race: animRace,
         gender: animGender,
         classId: animClassId,
+        weaponType: primaryWeaponType,
         state: animState || (this._wasmLockedStatePose ? AnimState.LOBBY_IDLE : AnimState.IDLE),
         activeCafPath: animationSystem.activeCaf || '',
         durationSec: animationSystem.duration || 5.0,
@@ -541,7 +560,7 @@ export const sceneWasmLoaderMethods = {
             totalVerts += item.gpuMesh.vertexCount;
           }
           const buildMat = (md) => {
-            const mips = Boolean(item.isSkinned);
+            const mips = Boolean(item.isSkinned || item.isAttachment || item.isProp);
             const diffuse = uploadTex(md.diffuse || item.textureDesc, mips);
             const normal = uploadTex(md.normal, mips);
             const specular = uploadTex(md.specular, mips);

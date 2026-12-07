@@ -25,10 +25,10 @@ export const charCreateWizardMethods = {
   _createDefaultAppearanceState() {
     return {
       voice: 0,
-      skinRGB: 0xFFDFC4B4,
-      hairRGB: 0xFF3A2820,
-      eyeRGB: 0xFF446688,
-      lipRGB: 0xFFB56969,
+      skinRGB: 0xFFB4C4DF,
+      hairRGB: 0xFF20283A,
+      eyeRGB: 0xFF886644,
+      lipRGB: 0xFF6969B5,
       face: 1,
       hair: 1,
       tattoo: 0,
@@ -48,7 +48,7 @@ export const charCreateWizardMethods = {
       step: 1,
       race: 0,
       raceChosen: false,
-      classId: 1,
+      classId: 25,
       gender: 1,
       charName: '',
       skillVideoIdx: 0,
@@ -60,16 +60,38 @@ export const charCreateWizardMethods = {
 
   async _renderCreateWizardStep(step = 1) {
     if (!this.rootEl || typeof document === 'undefined') return;
+    document.getElementById('cry-ui-skill-video-modal')?.remove?.();
     this.closeAllGameplayWindows();
+    this.dismissMessageBox?.();
+    this.dismissCreditsScreen?.();
+    // Immediately clear prior screen widgets so zero overlap occurs during stage swap (QA-04)
+    this.rootEl.innerHTML = '';
     this._bindInWorldHotkeys();
     this._currentScreenMode = 'char_create';
+    const wizardRenderGen = (this._wizardRenderGen = (this._wizardRenderGen || 0) + 1);
     const state = (this._createWizardState ||= {
-      step: 1, race: 0, raceChosen: false, classId: 1, gender: 1, charName: '', skillVideoIdx: 0, armorMode: 'light',
+      step: 1, race: 0, raceChosen: false, classId: 25, gender: 1, charName: '', skillVideoIdx: 0, armorMode: 'light',
       appearance: this._createDefaultAppearanceState()
     });
     if (!state.appearance) state.appearance = this._createDefaultAppearanceState();
     state.step = step;
     this._lastScreenArgs = { createStep: step };
+
+    // Launch 3D stage transition immediately in parallel with XML/asset hydration
+    if (step === 1) this.onStageTransitionBegin?.(260);
+    const sceneReadyPromise = typeof this.onEnterCharSelect === 'function'
+      ? Promise.resolve(this.onEnterCharSelect(this._lastCharacters || [], {
+          _isCreate: true,
+          _createStep: step,
+          _raceChosen: Boolean(state.raceChosen),
+          race: state.race,
+          gender: state.gender,
+          classId: state.classId,
+          name: state.charName || '',
+          appearance: state.appearance,
+          _armorMode: state.armorMode || 'light'
+        })).catch(() => {})
+      : Promise.resolve();
 
     await this.wasm?.ensureClientCatalogsAsync?.();
     const createTree = await this._ensureDialogTree('charCreate', 'ui/ui_create.xml');
@@ -83,30 +105,22 @@ export const charCreateWizardMethods = {
     if (!dlgNode) {
       return this._renderCreateFallbackModal();
     }
-    await this.prepareUiAssets(dlgNode);
-
-    if (typeof this.onEnterCharSelect === 'function') {
-      this.onEnterCharSelect(this._lastCharacters || [], {
-        _isCreate: true,
-        _createStep: step,
-        _raceChosen: Boolean(state.raceChosen),
-        race: state.race,
-        gender: state.gender,
-        classId: state.classId,
-        name: state.charName || '',
-        appearance: state.appearance,
-        _armorMode: state.armorMode || 'light'
-      });
-    }
+    const maxSceneWaitMs = step === 1 ? 4500 : 2800;
+    await Promise.all([
+      this.prepareUiAssets(dlgNode),
+      Promise.race([sceneReadyPromise, new Promise((r) => setTimeout(r, maxSceneWaitMs))])
+    ]);
+    if (wizardRenderGen !== this._wizardRenderGen || this._currentScreenMode !== 'char_create') return;
 
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
-    const bardVisible = this.protocol?.compat?.sessionState?.isBardClassVisible?.() !== false;
+    const bardVisible = this.protocol?.compat?.sessionState?.isBardClassVisible?.() !== false
+      && this.protocol?.compat?.isBardClassVisible?.() !== false;
     const skipNames = step === 3
       ? new Set(['__saveload_buttons__', 'npc_custom', 'custom_preset', 'custom_body'])
-      : (step === 2 && !bardVisible ? new Set(['class_14']) : null);
+      : (step === 2 && !bardVisible ? new Set(['class_14', 'Class14']) : null);
     if (step === 2 && state.classId === 20 && !bardVisible) {
-      state.classId = 1;
+      state.classId = 25;
     }
 
     const wrap = document.createElement('div');
@@ -229,6 +243,16 @@ export const charCreateWizardMethods = {
             emblemEl.style.backgroundColor = 'transparent';
           }
         }
+        const isBardSelected = Number(state.classId) === 20;
+        const skillBtn = widgets.get('class_skilllist_btn');
+        if (skillBtn) {
+          skillBtn.style.display = isBardSelected ? 'none' : '';
+          skillBtn.disabled = isBardSelected;
+        }
+        if (isBardSelected && previewEls?.modalEl) {
+          previewEls.modalEl.style.display = 'none';
+          previewEls.videoEl?.pause?.();
+        }
         const clsInfo = this.wasm?._classInfoMap?.get?.(Number(state.classId));
         const infoByName = clsInfo?.className ? this.wasm?._classInfoByName?.get?.(String(clsInfo.className).toLowerCase()) : null;
         // Role tag pills (Physical / Magic / Abnormal / Melee / Heal / Ranged)
@@ -237,7 +261,10 @@ export const charCreateWizardMethods = {
           infoGridEl.innerHTML = '';
           const pillsWrap = document.createElement('div');
           pillsWrap.className = 'cry-class-role-pills';
-          const tags = Array.isArray(infoByName?.tags) && infoByName.tags.length > 0 ? infoByName.tags : ['physical', 'attack', 'shortdistance'];
+          const fallbackTags = isBardSelected
+            ? ['magical', 'attack', 'heal', 'middledistance']
+            : ['physical', 'attack', 'shortdistance'];
+          const tags = Array.isArray(infoByName?.tags) && infoByName.tags.length > 0 ? infoByName.tags : fallbackTags;
           for (const rawTag of tags.slice(0, 4)) {
             const key = `STR_UI_CLASS_TAG_${rawTag.toUpperCase()}`;
             const locTag = this._cleanDisplayText(this.tr(key));
@@ -250,7 +277,9 @@ export const charCreateWizardMethods = {
           infoGridEl.appendChild(pillsWrap);
         }
         // 6 stat bars (Power, Health, Accuracy, Agility, Knowledge, Will)
-        const stats = infoByName?.stats || { str: 105, vit: 105, dex: 100, agi: 100, kno: 95, wil: 95 };
+        const stats = infoByName?.stats || (isBardSelected
+          ? { str: 90, vit: 100, dex: 100, agi: 100, kno: 115, wil: 110 }
+          : { str: 105, vit: 105, dex: 100, agi: 100, kno: 95, wil: 95 });
         const statVals = [stats.str, stats.vit, stats.dex, stats.agi, stats.kno, stats.wil];
         for (let si = 0; si < 6; si++) {
           const gEl = widgets.get(`class_attr_graph_gauge0${si + 1}`);
@@ -301,6 +330,12 @@ export const charCreateWizardMethods = {
           const activeSkillTxt = resolveSkillStrings(activeSkillMeta);
           if (previewEls.captionEl) {
             previewEls.captionEl.textContent = activeSkillTxt.desc || activeSkillTxt.title || rawDesc || `${resolvedName} — Habilidade ${vIdx + 1}`;
+          }
+          if (previewEls.posterTitleEl) {
+            previewEls.posterTitleEl.textContent = activeSkillTxt.title || `${resolvedName} — Habilidade ${vIdx + 1}`;
+          }
+          if (previewEls.posterSubEl) {
+            previewEls.posterSubEl.textContent = resolvedName;
           }
           previewEls.tabBtns.forEach((tb, idx) => {
             tb.classList.toggle('active', idx === vIdx);
@@ -556,9 +591,32 @@ export const charCreateWizardMethods = {
         if (bgEl) bgEl.classList.add('cry-class-stat-bg');
         if (frEl) frEl.classList.add('cry-class-stat-frame');
       }
-      // Make right panel backdrop flush to viewport top/right/bottom like Aion0000..0003
+      // Make right panel backdrop flush to viewport top/right/bottom behind ALL sidebar widgets (QA-09)
       const decoBack = widgets.get('create_deco_back');
-      if (decoBack) decoBack.classList.add('cry-class-sidebar-back');
+      if (decoBack) {
+        decoBack.classList.add('cry-class-sidebar-back');
+        decoBack.style.zIndex = '0';
+        decoBack.style.pointerEvents = 'none';
+      }
+      // Elevate every sibling widget above create_deco_back so text, emblem, pills, stat bars & buttons are bright and clickable
+      for (const [wKey, wEl] of widgets.entries()) {
+        if (!wEl || wKey === 'create_deco_back') continue;
+        if (!wEl.style.zIndex || Number(wEl.style.zIndex) < 10) {
+          wEl.style.zIndex = '10';
+        }
+      }
+      // Keep ALL 14 class diamond buttons above create_deco_back (critical for class_14 Bard on far right, Item 2D)
+      // and re-center class_1..class_13 by +55px*scale when Bard is hidden on Battle Royale (harp_fix.h:773)
+      const shiftX = !bardVisible ? (55 * dlgScale) : 0;
+      for (const btnName of Object.keys(CREATE_CLASS_BTN_MAP)) {
+        const cb = widgets.get(btnName);
+        if (!cb) continue;
+        cb.style.zIndex = '12';
+        if (shiftX > 0 && btnName !== 'class_14') {
+          const curL = parseFloat(cb.style.left);
+          if (Number.isFinite(curL)) cb.style.left = `${(curL + shiftX).toFixed(1)}px`;
+        }
+      }
       // Sanitize overflowing localized text labels positioned under gender buttons in create_class_dialog
       if (menBtn && womenBtn && typeof wrap.querySelectorAll === 'function') {
         const menLeft = parseFloat(menBtn.style.left) || 0;
@@ -602,6 +660,7 @@ export const charCreateWizardMethods = {
           detailHost.style.left = `${Math.round(Math.max(12, Math.min(vw - boxW - 12, rawLeft)))}px`;
         }
         detailHost.style.width = `${Math.round(boxW)}px`;
+        detailHost.style.zIndex = '10';
 
         const descEl = document.createElement('div');
         descEl.className = 'cry-class-desc-body';
@@ -609,22 +668,30 @@ export const charCreateWizardMethods = {
         detailHost.appendChild(descEl);
 
         // Authentic CryEngine Show Skill modal (create_skillvideo_dialog — Aion0016 parity)
-        // Mounted hidden until Show Skill is clicked, keeping #cry-ui-class-skill-video live & synced.
+        // Mounted on document.body at z-index 4400 (same top modal layer as Options/Credits) so nothing can occlude it.
         const modalW = Math.min(Math.round(vw * 0.51), Math.max(460, vw - 340));
         const modalH = Math.round(modalW * 0.614);
         const modalLeft = Math.max(16, Math.round((vw * 0.77 - modalW) * 0.5));
         const modalTop = Math.max(36, Math.round((vh - modalH) * 0.48));
+        document.getElementById('cry-ui-skill-video-modal')?.remove?.();
         const modalEl = document.createElement('div');
         modalEl.id = 'cry-ui-skill-video-modal';
         modalEl.className = 'cry-skill-video-modal';
-        modalEl.style.left = `${modalLeft}px`;
-        modalEl.style.top = `${modalTop}px`;
-        modalEl.style.width = `${modalW}px`;
-        modalEl.style.height = `${modalH}px`;
-        modalEl.style.display = 'none';
+        modalEl.style.cssText = `position:fixed;left:${modalLeft}px;top:${modalTop}px;width:${modalW}px;height:${modalH}px;z-index:4400;display:none;flex-direction:column;background:rgba(8,12,18,0.96);border:2px solid #c9a85d;box-shadow:0 0 0 1px rgba(25,18,8,0.9),0 18px 48px rgba(0,0,0,0.88);overflow:hidden;pointer-events:auto;`;
 
         const stageEl = document.createElement('div');
         stageEl.className = 'cry-skill-video-stage';
+        stageEl.style.cssText = 'position:relative;flex:1 1 auto;width:100%;min-height:0;background:radial-gradient(ellipse at 50% 42%,rgba(34,62,98,0.68) 0%,rgba(6,10,18,0.98) 78%);overflow:hidden;';
+
+        const posterEl = document.createElement('div');
+        posterEl.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;pointer-events:none;z-index:1;';
+        const posterSubEl = document.createElement('div');
+        posterSubEl.style.cssText = 'font-family:"Cinzel",Georgia,serif;font-size:13px;letter-spacing:2.4px;text-transform:uppercase;color:#9fc6e8;text-shadow:0 1px 6px rgba(0,0,0,0.95);';
+        const posterTitleEl = document.createElement('div');
+        posterTitleEl.style.cssText = 'font-family:"Cinzel",Georgia,serif;font-size:26px;font-weight:700;color:#f5dda0;text-shadow:0 2px 14px rgba(0,0,0,0.96);';
+        posterEl.appendChild(posterSubEl);
+        posterEl.appendChild(posterTitleEl);
+
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.id = 'cry-ui-skill-video-close';
@@ -639,6 +706,7 @@ export const charCreateWizardMethods = {
         const videoEl = document.createElement('video');
         videoEl.id = 'cry-ui-class-skill-video';
         videoEl.className = 'cry-ui-skill-video';
+        videoEl.style.cssText = 'position:relative;z-index:2;width:100%;height:100%;object-fit:cover;background:transparent;';
         videoEl.autoplay = true;
         videoEl.muted = true;
         videoEl.loop = true;
@@ -647,7 +715,9 @@ export const charCreateWizardMethods = {
 
         const captionEl = document.createElement('div');
         captionEl.className = 'cry-skill-video-caption';
+        captionEl.style.zIndex = '3';
 
+        stageEl.appendChild(posterEl);
         stageEl.appendChild(videoEl);
         stageEl.appendChild(closeBtn);
         stageEl.appendChild(captionEl);
@@ -676,8 +746,8 @@ export const charCreateWizardMethods = {
 
         modalEl.appendChild(stageEl);
         modalEl.appendChild(tabRow);
-        wrap.appendChild(modalEl);
-        previewEls = { descEl, modalEl, videoEl, captionEl, tabBtns };
+        (document.body || wrap).appendChild(modalEl);
+        previewEls = { descEl, modalEl, videoEl, captionEl, tabBtns, posterTitleEl, posterSubEl };
         Promise.resolve(this.wasm?.ensureExtendedGameCatalogsAsync?.()).then(() => {
           if (this._currentScreenMode === 'char_create' && this._createWizardState?.step === 2) {
             syncWizardHighlights(widgets);
@@ -717,10 +787,10 @@ export const charCreateWizardMethods = {
       if (ev.character?.objectId) {
         this._selectedCharObjectId = ev.character.objectId;
       }
-      this.dismissMessageBox();
-      if (this._currentScreenMode !== 'char_select') {
-        this.renderCharSelectScreen(this.protocol?.characters || []);
+      if (typeof document !== 'undefined') {
+        document.getElementById('cry-ui-skill-video-modal')?.remove?.();
       }
+      this.dismissMessageBox();
       return;
     }
     if (typeof document !== 'undefined') {
