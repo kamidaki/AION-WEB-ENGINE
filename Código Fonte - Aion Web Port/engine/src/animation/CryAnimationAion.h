@@ -167,7 +167,7 @@ private:
   void RebuildPalettes(float scale, float rootOffsetY);
 
   static constexpr int kNumLayers = 2;
-  static constexpr int kMaxSlots = 10;
+  static constexpr int kMaxSlots = 16;
 
   std::vector<SkeletonBoneDesc> m_bones;
   std::vector<float> m_initPoseFlat;        // 12 * N (Cry Z-up cm)

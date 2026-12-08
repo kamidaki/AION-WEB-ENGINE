@@ -219,6 +219,9 @@ AION_EXPORT float aion_anim_inst_slot_get_mtl_param(uint32_t handle, int slot, i
     case 1: return s->baseMesh.material.specShininess;
     case 2: return s->baseMesh.material.selfIllum;
     case 3: return s->baseMesh.material.twoSided ? 1.0f : 0.0f;
+    case 4: return s->baseMesh.material.additive ? 1.0f : 0.0f;
+    case 5: return s->baseMesh.material.opacity;
+    case 6: return s->baseMesh.material.alphaTest;
     default: return 0.0f;
   }
 }

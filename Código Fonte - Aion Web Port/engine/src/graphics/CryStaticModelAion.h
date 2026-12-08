@@ -49,6 +49,7 @@ struct LoadedCgfMesh {
   std::vector<uint8_t> vertexColorsRaw; // RGBA8 per visual vertex during emitGeom
   std::vector<uint32_t> indices;
   std::vector<uint32_t> geomVertexIndices; // Maps each expanded render vertex back to source CryVertex index (for CrySkinFull)
+  std::vector<int32_t> vertexMeshChunkIds; // Source ChunkType_Mesh ChunkID per visual vertex (for multi-mesh skinned CGFs)
   std::vector<int32_t> vertexNodeChunkIds; // Optional source CNodeCGF ChunkID per visual vertex (used by CGA rigid node skinning)
   std::vector<float> collisionVerts;       // [px, py, pz] converted to WebGPU Y-up (-Z forward)
   std::vector<uint32_t> collisionIndices;  // Triangle indices into collisionVerts

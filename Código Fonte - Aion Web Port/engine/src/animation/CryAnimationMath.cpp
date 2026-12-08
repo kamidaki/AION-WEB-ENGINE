@@ -380,10 +380,12 @@ void RemapSlotLinksToSkeleton(
   const std::vector<ChunkEntry>& chunks,
   std::vector<RawVertexLinks>& perVertLinks,
   const char* debugName) {
+  const ChunkEntry* animCh = nullptr;
   const ChunkEntry* namesCh = nullptr;
   const ChunkEntry* initCh = nullptr;
   for (const auto& c : chunks) {
-    if (c.type == 0xcccc0005 && !namesCh) namesCh = &c;
+    if (c.type == 0xcccc0003 && !animCh) animCh = &c;
+    else if (c.type == 0xcccc0005 && !namesCh) namesCh = &c;
     else if (c.type == 0xcccc0012 && !initCh) initCh = &c;
   }
   if (!namesCh || namesCh->pos + 4 > namesCh->endPos) return;
@@ -400,34 +402,110 @@ void RemapSlotLinksToSkeleton(
     np = end + 1;
   }
 
+  // Parse part's own bone parent hierarchy (ChunkType_BoneAnim 0xcccc0003) so extra physics/cloth/cloak/tail
+  // bones attach to their true skeleton ancestor rather than blindly rebasing onto Bip01 Head!
+  std::vector<int32_t> partParents(partNames.size(), -1);
+  if (animCh && animCh->pos + 20 <= animCh->endPos) {
+    const int32_t animBones = ReadI32(data + animCh->pos + 16);
+    if (animBones > 0 && animCh->pos + 20 + static_cast<size_t>(animBones) * 152 <= animCh->endPos) {
+      const size_t limit = std::min(partParents.size(), static_cast<size_t>(animBones));
+      for (size_t i = 0; i < limit; ++i) {
+        const uint8_t* bPtr = data + animCh->pos + 20 + i * 152;
+        partParents[i] = ReadI32(bPtr + 4);
+      }
+    }
+  }
+
   std::unordered_map<std::string, int32_t> skelByName;
-  int32_t headIdx = -1;
   for (size_t i = 0; i < skelBones.size(); ++i) {
     skelByName.emplace(skelBones[i].lowerName, static_cast<int32_t>(i));
-    if (skelBones[i].lowerName == "bip01 head") headIdx = static_cast<int32_t>(i);
   }
+
+  auto findFirstSkel = [&](std::initializer_list<const char*> names) -> int32_t {
+    for (const char* nm : names) {
+      auto it = skelByName.find(nm);
+      if (it != skelByName.end()) return it->second;
+    }
+    return -1;
+  };
+
+  const int32_t headIdx   = findFirstSkel({"bip01 head", "head"});
+  const int32_t pelvisIdx = findFirstSkel({"bip01 pelvis", "pelvis", "bip01"});
+  const int32_t spineIdx  = findFirstSkel({"back_bone", "bip01 spine2", "bip01 spine1", "bip01 spine", "bip01 pelvis"});
+  const int32_t rearIdx   = findFirstSkel({"rear_bone", "bip01 head"});
+  const int32_t learIdx   = findFirstSkel({"lear_bone", "bip01 head"});
+  const std::string lowerDebug = LowerAscii(debugName ? debugName : "");
 
   const bool hasPartInit = initCh &&
     initCh->pos + 8 + static_cast<size_t>(partNames.size()) * 48 <= initCh->endPos;
 
+  auto findNearestSkelBone = [&](const float partInit[12]) -> int32_t {
+    int32_t bestIdx = -1;
+    float bestDist2 = 1e30f;
+    for (size_t s = 0; s < skelBones.size(); ++s) {
+      const float dx = partInit[9]  - skelBones[s].initPose43[9];
+      const float dy = partInit[10] - skelBones[s].initPose43[10];
+      const float dz = partInit[11] - skelBones[s].initPose43[11];
+      const float d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bestDist2) {
+        bestDist2 = d2;
+        bestIdx = static_cast<int32_t>(s);
+      }
+    }
+    return bestIdx;
+  };
+
   struct BoneMap { int32_t target = -1; bool rebase = false; float conv[12]; };
   std::vector<BoneMap> map(partNames.size());
   bool identity = partNames.size() <= skelBones.size();
+
   for (size_t i = 0; i < partNames.size(); ++i) {
-    auto it = skelByName.find(LowerAscii(partNames[i]));
+    const std::string lName = LowerAscii(partNames[i]);
+    auto it = skelByName.find(lName);
     if (it != skelByName.end()) {
       map[i].target = it->second;
       if (it->second != static_cast<int32_t>(i)) identity = false;
       continue;
     }
     identity = false;
-    if (headIdx < 0 || !hasPartInit) continue;
-    float partInit[12], headInv[12];
+    if (!hasPartInit) continue;
+
+    // 1. Walk part's own bone parent hierarchy to find the true skeleton ancestor
+    int32_t targetIdx = -1;
+    int32_t curP = partParents[i];
+    for (int hop = 0; hop < 32 && curP >= 0 && static_cast<size_t>(curP) < partNames.size(); ++hop) {
+      auto pIt = skelByName.find(LowerAscii(partNames[static_cast<size_t>(curP)]));
+      if (pIt != skelByName.end()) {
+        targetIdx = pIt->second;
+        break;
+      }
+      curP = partParents[static_cast<size_t>(curP)];
+    }
+
+    // 2. Semantic fallback for standalone extra roots (emblem/cloak/tail/hair/earrings)
+    if (targetIdx < 0) {
+      const std::string hint = lName + " " + lowerDebug;
+      if (hint.find("lear") != std::string::npos && learIdx >= 0) targetIdx = learIdx;
+      else if ((hint.find("rear") != std::string::npos || hint.find("earring") != std::string::npos) && rearIdx >= 0) targetIdx = rearIdx;
+      else if ((hint.find("emblem") != std::string::npos || hint.find("cloak") != std::string::npos || hint.find("cape") != std::string::npos || hint.find("mantle") != std::string::npos || hint.find("wing") != std::string::npos) && spineIdx >= 0) targetIdx = spineIdx;
+      else if ((hint.find("tail") != std::string::npos || hint.find("skirt") != std::string::npos || hint.find("cloth") != std::string::npos) && pelvisIdx >= 0) targetIdx = pelvisIdx;
+      else if ((hint.find("hair") != std::string::npos || hint.find("head") != std::string::npos || hint.find("helmet") != std::string::npos || hint.find("hat") != std::string::npos || hint.find("beard") != std::string::npos) && headIdx >= 0) targetIdx = headIdx;
+    }
+
+    float partInit[12];
     const uint8_t* mp = data + initCh->pos + 8 + i * 48;
     for (int k = 0; k < 12; ++k) partInit[k] = ReadF32(mp + k * 4);
-    InvertRigid43(skelBones[static_cast<size_t>(headIdx)].initPose43, headInv);
-    MulMat43(partInit, headInv, map[i].conv);
-    map[i].target = headIdx;
+
+    // 3. Universal spatial nearest skeleton bone fallback (works for ALL non-humanoid creature/monster NPCs)
+    if (targetIdx < 0) {
+      targetIdx = findNearestSkelBone(partInit);
+    }
+    if (targetIdx < 0) continue;
+
+    float targetInv[12];
+    InvertRigid43(skelBones[static_cast<size_t>(targetIdx)].initPose43, targetInv);
+    MulMat43(partInit, targetInv, map[i].conv);
+    map[i].target = targetIdx;
     map[i].rebase = true;
   }
   if (identity) return;
@@ -450,7 +528,7 @@ void RemapSlotLinksToSkeleton(
     }
   }
   GetWebCrySystem()->GetWebLog()->Log(
-    "Remapped %zu part bones to skeleton for %s (%zu links attached to Bip01 Head)",
+    "Remapped %zu part bones to skeleton for %s (%zu extra-bone links hierarchy/spatially rebased)",
     partNames.size(), debugName ? debugName : "cgf", rebased
   );
 }

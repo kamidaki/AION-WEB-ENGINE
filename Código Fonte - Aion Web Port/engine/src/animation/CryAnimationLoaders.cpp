@@ -494,68 +494,186 @@ bool CryAnimationRuntime::LoadSkinnedMeshSlotBytes(int slot, const char* debugNa
   std::vector<ChunkEntry> chunks;
   if (!ParseChunkDirectory(data, len, ver, chunks)) return false;
 
-  const ChunkEntry* meshCh = nullptr;
+  // Collect ALL ChunkType_Mesh (0xcccc0000) chunks so multi-mesh skinned CGFs AND rigid bone-bound
+  // character parts (helmets, crowns, masks, earrings with hasBoneInfo == 0) skin globally without loss.
+  std::vector<const ChunkEntry*> meshChunks;
   for (const auto& c : chunks) {
-    if (c.type == 0xcccc0000) {
-      meshCh = &c;
-      break;
+    if (c.type == 0xcccc0000 && c.pos + 36 <= c.endPos) {
+      meshChunks.push_back(&c);
     }
   }
-  if (!meshCh || meshCh->pos + 36 > meshCh->endPos) return false;
+  if (meshChunks.empty()) return false;
 
-  const uint8_t* mp = data + meshCh->pos;
-  const uint8_t hasBoneInfo = mp[16];
-  const int32_t nVerts = ReadI32(mp + 20);
-  const int32_t nTVerts = ReadI32(mp + 24);
-  const int32_t nFaces = ReadI32(mp + 28);
-  if (!hasBoneInfo || nVerts <= 0 || nFaces <= 0) return false;
+  auto findSkeletonBoneByNames = [&](std::initializer_list<const char*> candidates) -> int32_t {
+    for (const char* cand : candidates) {
+      const std::string lc = LowerAscii(cand);
+      for (size_t bi = 0; bi < m_bones.size(); ++bi) {
+        if (m_bones[bi].lowerName == lc) return static_cast<int32_t>(bi);
+      }
+    }
+    return -1;
+  };
 
-  const size_t vertStart = meshCh->pos + 36;
-  const size_t linkStart = vertStart
-    + static_cast<size_t>(nVerts) * 24
-    + static_cast<size_t>(nFaces) * 20
-    + static_cast<size_t>(nTVerts) * 8
-    + (nTVerts > 0 ? static_cast<size_t>(nFaces) * 12 : 0);
-  if (linkStart > meshCh->endPos) return false;
+  auto resolveRigidAttachBone = [&]() -> int32_t {
+    const std::string ld = LowerAscii(debugName ? debugName : "");
+    if (ld.find("lear") != std::string::npos) {
+      const int32_t b = findSkeletonBoneByNames({"lear_bone", "bip01 head"});
+      if (b >= 0) return b;
+    }
+    if (ld.find("earring") != std::string::npos || ld.find("rear") != std::string::npos) {
+      const int32_t b = findSkeletonBoneByNames({"rear_bone", "lear_bone", "bip01 head"});
+      if (b >= 0) return b;
+    }
+    if (ld.find("helmet") != std::string::npos || ld.find("hat") != std::string::npos ||
+        ld.find("crown") != std::string::npos || ld.find("hair") != std::string::npos ||
+        ld.find("head") != std::string::npos || ld.find("mask") != std::string::npos ||
+        ld.find("glass") != std::string::npos || ld.find("beard") != std::string::npos) {
+      const int32_t b = findSkeletonBoneByNames({"bip01 head", "head", "bip01 neck"});
+      if (b >= 0) return b;
+    }
+    if (ld.find("wing") != std::string::npos) {
+      const int32_t b = findSkeletonBoneByNames({"wing_bone", "back_bone", "bip01 spine1", "bip01 spine"});
+      if (b >= 0) return b;
+    }
+    if (ld.find("emblem") != std::string::npos || ld.find("cloak") != std::string::npos || ld.find("cape") != std::string::npos) {
+      const int32_t b = findSkeletonBoneByNames({"back_bone", "bip01 spine2", "bip01 spine1", "bip01 spine"});
+      if (b >= 0) return b;
+    }
+    if (ld.find("tail") != std::string::npos) {
+      const int32_t b = findSkeletonBoneByNames({"bip01 pelvis", "pelvis", "bip01"});
+      if (b >= 0) return b;
+    }
+    const int32_t defHead = findSkeletonBoneByNames({"bip01 head", "bip01 spine1", "bip01 pelvis"});
+    return defHead >= 0 ? defHead : 0;
+  };
 
-  std::vector<float> bindNormalsXYZ(static_cast<size_t>(nVerts) * 3, 0.0f);
-  for (int32_t v = 0; v < nVerts; ++v) {
-    const uint8_t* vp = data + vertStart + static_cast<size_t>(v) * 24;
-    bindNormalsXYZ[v * 3 + 0] = ReadF32(vp + 12);
-    bindNormalsXYZ[v * 3 + 1] = ReadF32(vp + 16);
-    bindNormalsXYZ[v * 3 + 2] = ReadF32(vp + 20);
+  std::unordered_map<int32_t, uint32_t> chunkBaseVertOffset;
+  std::vector<float> bindNormalsXYZ;
+  std::vector<RawVertexLinks> perVertLinks;
+  bool anySkinnedChunk = false;
+  bool anyRigidChunk = false;
+
+  for (const ChunkEntry* meshCh : meshChunks) {
+    const uint8_t* mp = data + meshCh->pos;
+    const uint8_t hasBoneInfo = mp[16];
+    const int32_t nVerts = ReadI32(mp + 20);
+    const int32_t nTVerts = ReadI32(mp + 24);
+    const int32_t nFaces = ReadI32(mp + 28);
+    if (nVerts <= 0 || nFaces <= 0) continue;
+
+    const size_t vertStart = meshCh->pos + 36;
+    const size_t linkStart = vertStart
+      + static_cast<size_t>(nVerts) * 24
+      + static_cast<size_t>(nFaces) * 20
+      + static_cast<size_t>(nTVerts) * 8
+      + (nTVerts > 0 ? static_cast<size_t>(nFaces) * 12 : 0);
+    if (vertStart + static_cast<size_t>(nVerts) * 24 > meshCh->endPos) continue;
+
+    const uint32_t baseOff = static_cast<uint32_t>(perVertLinks.size());
+    chunkBaseVertOffset[meshCh->id] = baseOff;
+    bindNormalsXYZ.resize(static_cast<size_t>(baseOff + nVerts) * 3, 0.0f);
+    perVertLinks.resize(static_cast<size_t>(baseOff + nVerts));
+
+    if (hasBoneInfo && linkStart <= meshCh->endPos) {
+      bool okChunk = true;
+      size_t lp = linkStart;
+      for (int32_t v = 0; v < nVerts; ++v) {
+        const uint8_t* vp = data + vertStart + static_cast<size_t>(v) * 24;
+        const size_t gi = static_cast<size_t>(baseOff + v);
+        bindNormalsXYZ[gi * 3 + 0] = ReadF32(vp + 12);
+        bindNormalsXYZ[gi * 3 + 1] = ReadF32(vp + 16);
+        bindNormalsXYZ[gi * 3 + 2] = ReadF32(vp + 20);
+        if (lp + 4 > meshCh->endPos) { okChunk = false; break; }
+        const int32_t numLinks = ReadI32(data + lp);
+        lp += 4;
+        if (numLinks < 0 || numLinks > 16 || lp + static_cast<size_t>(numLinks) * 20 > meshCh->endPos) {
+          okChunk = false; break;
+        }
+        perVertLinks[gi].links.resize(static_cast<size_t>(numLinks));
+        for (int32_t l = 0; l < numLinks; ++l) {
+          perVertLinks[gi].links[l].boneId = ReadI32(data + lp + 0);
+          perVertLinks[gi].links[l].ox     = ReadF32(data + lp + 4);
+          perVertLinks[gi].links[l].oy     = ReadF32(data + lp + 8);
+          perVertLinks[gi].links[l].oz     = ReadF32(data + lp + 12);
+          perVertLinks[gi].links[l].weight = ReadF32(data + lp + 16);
+          lp += 20;
+        }
+      }
+      if (okChunk) {
+        anySkinnedChunk = true;
+        continue;
+      }
+    }
+
+    // Rigid character slot (hasBoneInfo == 0: helmets, hats, crowns, masks, earrings).
+    // Measure vertex extent to detect bone-local coords (<85cm) vs character bind-space coords.
+    const int32_t attachBone = resolveRigidAttachBone();
+    const float* bm = m_bones[static_cast<size_t>(attachBone)].initPose43;
+    const float* invBm = m_bones[static_cast<size_t>(attachBone)].invInitPose43;
+    float maxAbsCoord = 0.0f;
+    for (int32_t v = 0; v < nVerts; ++v) {
+      const uint8_t* vp = data + vertStart + static_cast<size_t>(v) * 24;
+      maxAbsCoord = std::max(maxAbsCoord, std::fabs(ReadF32(vp + 0)));
+      maxAbsCoord = std::max(maxAbsCoord, std::fabs(ReadF32(vp + 4)));
+      maxAbsCoord = std::max(maxAbsCoord, std::fabs(ReadF32(vp + 8)));
+    }
+    const bool isBoneLocal = (maxAbsCoord < 85.0f);
+    for (int32_t v = 0; v < nVerts; ++v) {
+      const uint8_t* vp = data + vertStart + static_cast<size_t>(v) * 24;
+      const float vx = ReadF32(vp + 0), vy = ReadF32(vp + 4), vz = ReadF32(vp + 8);
+      const float nx = ReadF32(vp + 12), ny = ReadF32(vp + 16), nz = ReadF32(vp + 20);
+      const size_t gi = static_cast<size_t>(baseOff + v);
+      RawCryLink rl{};
+      rl.boneId = attachBone;
+      rl.weight = 1.0f;
+      if (isBoneLocal) {
+        rl.ox = vx; rl.oy = vy; rl.oz = vz;
+        // Rotate bone-local normal into skeleton bind-pose orientation
+        bindNormalsXYZ[gi * 3 + 0] = nx * bm[0] + ny * bm[3] + nz * bm[6];
+        bindNormalsXYZ[gi * 3 + 1] = nx * bm[1] + ny * bm[4] + nz * bm[7];
+        bindNormalsXYZ[gi * 3 + 2] = nx * bm[2] + ny * bm[5] + nz * bm[8];
+      } else {
+        rl.ox = vx * invBm[0] + vy * invBm[3] + vz * invBm[6] + invBm[9];
+        rl.oy = vx * invBm[1] + vy * invBm[4] + vz * invBm[7] + invBm[10];
+        rl.oz = vx * invBm[2] + vy * invBm[5] + vz * invBm[8] + invBm[11];
+        bindNormalsXYZ[gi * 3 + 0] = nx;
+        bindNormalsXYZ[gi * 3 + 1] = ny;
+        bindNormalsXYZ[gi * 3 + 2] = nz;
+      }
+      perVertLinks[gi].links.assign(1, rl);
+    }
+    anyRigidChunk = true;
   }
 
-  std::vector<RawVertexLinks> perVertLinks(static_cast<size_t>(nVerts));
-  size_t lp = linkStart;
-  for (int32_t v = 0; v < nVerts; ++v) {
-    if (lp + 4 > meshCh->endPos) return false;
-    const int32_t numLinks = ReadI32(data + lp);
-    lp += 4;
-    if (numLinks < 0 || numLinks > 16 || lp + static_cast<size_t>(numLinks) * 20 > meshCh->endPos) {
-      return false;
-    }
-    perVertLinks[v].links.resize(static_cast<size_t>(numLinks));
-    for (int32_t l = 0; l < numLinks; ++l) {
-      perVertLinks[v].links[l].boneId = ReadI32(data + lp + 0);
-      perVertLinks[v].links[l].ox     = ReadF32(data + lp + 4);
-      perVertLinks[v].links[l].oy     = ReadF32(data + lp + 8);
-      perVertLinks[v].links[l].oz     = ReadF32(data + lp + 12);
-      perVertLinks[v].links[l].weight = ReadF32(data + lp + 16);
-      lp += 20;
+  const int32_t nVerts = static_cast<int32_t>(perVertLinks.size());
+  if (nVerts <= 0 || (!anySkinnedChunk && !anyRigidChunk)) return false;
+
+  // Remap each render vertex's (meshChunkId, localGeomVertIdx) to the unified global link index!
+  if (outSlot.baseMesh.vertexMeshChunkIds.size() == outSlot.renderVertToGeomVert.size()) {
+    for (size_t rv = 0; rv < outSlot.renderVertToGeomVert.size(); ++rv) {
+      auto offIt = chunkBaseVertOffset.find(outSlot.baseMesh.vertexMeshChunkIds[rv]);
+      if (offIt != chunkBaseVertOffset.end()) {
+        outSlot.renderVertToGeomVert[rv] += offIt->second;
+      }
     }
   }
 
-  RemapSlotLinksToSkeleton(m_bones, data, chunks, perVertLinks, debugName);
+  if (anySkinnedChunk) {
+    RemapSlotLinksToSkeleton(m_bones, data, chunks, perVertLinks, debugName);
+  }
 
   // Build static 64B GPU Skinning vertex buffer reusing 48B TBN/VColor + joints(u8x4) + weights(u8x4).
-  // Recompute bind-pose position from remapped perVertLinks so parts with extra bones rebased onto
-  // Bip01 Head (e.g. df001_hair.cgf) align identically to CPU skinning in skeleton bind space.
+  // Recompute bind-pose position (and normal for rigid bone-local slots) from remapped perVertLinks
+  // so parts with extra bones OR bone-local helmets/earrings align identically to CPU skinning!
   if (outSlot.baseMesh.vertexCount > 0 &&
       outSlot.baseMesh.packedVerts48.size() >= static_cast<size_t>(outSlot.baseMesh.vertexCount) * 48u &&
       outSlot.renderVertToGeomVert.size() == outSlot.baseMesh.vertexCount) {
     const uint32_t rvCount = outSlot.baseMesh.vertexCount;
     outSlot.skinnedVerts64.assign(static_cast<size_t>(rvCount) * 64u, 0);
+    if (anyRigidChunk) {
+      outSlot.baseMesh.minBounds[0] = outSlot.baseMesh.minBounds[1] = outSlot.baseMesh.minBounds[2] = 1e9f;
+      outSlot.baseMesh.maxBounds[0] = outSlot.baseMesh.maxBounds[1] = outSlot.baseMesh.maxBounds[2] = -1e9f;
+    }
     for (uint32_t rv = 0; rv < rvCount; ++rv) {
       uint8_t* dst = &outSlot.skinnedVerts64[static_cast<size_t>(rv) * 64u];
       const uint8_t* src48 = &outSlot.baseMesh.packedVerts48[static_cast<size_t>(rv) * 48u];
@@ -581,6 +699,29 @@ bool CryAnimationRuntime::LoadSkinnedMeshSlotBytes(int slot, const char* debugNa
           std::memcpy(dst + 0, &wx, 4);
           std::memcpy(dst + 4, &wy, 4);
           std::memcpy(dst + 8, &wz, 4);
+          if (anyRigidChunk) {
+            const float cnx = bindNormalsXYZ[static_cast<size_t>(gv) * 3 + 0];
+            const float cny = bindNormalsXYZ[static_cast<size_t>(gv) * 3 + 1];
+            const float cnz = bindNormalsXYZ[static_cast<size_t>(gv) * 3 + 2];
+            const float wnx = cnx, wny = cnz, wnz = -cny;
+            std::memcpy(dst + 12, &wnx, 4);
+            std::memcpy(dst + 16, &wny, 4);
+            std::memcpy(dst + 20, &wnz, 4);
+            if (static_cast<size_t>(rv) * 8u + 5u < outSlot.baseMesh.interleavedVerts.size()) {
+              outSlot.baseMesh.interleavedVerts[static_cast<size_t>(rv) * 8u + 0u] = wx;
+              outSlot.baseMesh.interleavedVerts[static_cast<size_t>(rv) * 8u + 1u] = wy;
+              outSlot.baseMesh.interleavedVerts[static_cast<size_t>(rv) * 8u + 2u] = wz;
+              outSlot.baseMesh.interleavedVerts[static_cast<size_t>(rv) * 8u + 3u] = wnx;
+              outSlot.baseMesh.interleavedVerts[static_cast<size_t>(rv) * 8u + 4u] = wny;
+              outSlot.baseMesh.interleavedVerts[static_cast<size_t>(rv) * 8u + 5u] = wnz;
+            }
+            outSlot.baseMesh.minBounds[0] = std::min(outSlot.baseMesh.minBounds[0], wx);
+            outSlot.baseMesh.minBounds[1] = std::min(outSlot.baseMesh.minBounds[1], wy);
+            outSlot.baseMesh.minBounds[2] = std::min(outSlot.baseMesh.minBounds[2], wz);
+            outSlot.baseMesh.maxBounds[0] = std::max(outSlot.baseMesh.maxBounds[0], wx);
+            outSlot.baseMesh.maxBounds[1] = std::max(outSlot.baseMesh.maxBounds[1], wy);
+            outSlot.baseMesh.maxBounds[2] = std::max(outSlot.baseMesh.maxBounds[2], wz);
+          }
         }
         PackVertexJointsWeights(links, dst + 44, dst + 48);
       } else {

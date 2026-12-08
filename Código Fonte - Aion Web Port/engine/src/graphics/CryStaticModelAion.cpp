@@ -474,6 +474,37 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
       return;
     }
     outMesh.geomCount++;
+    const int32_t meshChunkId = geom->m_ChunkHeader.ChunkID;
+
+    // Detect mirrored sub-nodes (det3x3 < 0) and precompute inverse-transpose 3x3 for outward normals
+    bool isMirroredNode = false;
+    float nrmMat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    bool hasCustomNrmMat = false;
+    if (transformMat) {
+      const float a00 = (*transformMat)(0, 0), a01 = (*transformMat)(0, 1), a02 = (*transformMat)(0, 2);
+      const float a10 = (*transformMat)(1, 0), a11 = (*transformMat)(1, 1), a12 = (*transformMat)(1, 2);
+      const float a20 = (*transformMat)(2, 0), a21 = (*transformMat)(2, 1), a22 = (*transformMat)(2, 2);
+      const float c00 = a11 * a22 - a12 * a21;
+      const float c01 = -(a10 * a22 - a12 * a20);
+      const float c02 = a10 * a21 - a11 * a20;
+      const float c10 = -(a01 * a22 - a02 * a21);
+      const float c11 = a00 * a22 - a02 * a20;
+      const float c12 = -(a00 * a21 - a01 * a20);
+      const float c20 = a01 * a12 - a02 * a11;
+      const float c21 = -(a00 * a12 - a02 * a10);
+      const float c22 = a00 * a11 - a01 * a10;
+      const float det = a00 * c00 + a01 * c01 + a02 * c02;
+      if (det < -1e-7f) isMirroredNode = true;
+      if (fabsf(det) > 1e-7f) {
+        const float invDet = 1.0f / det;
+        // Row-vector TransformVectorOLD multiplies n * M; for inverse-transpose of row-vector M,
+        // v' = v * M -> n' = n * (M^-1)^T. Since c_ij is cofactor of (i,j), (M^-1)^T_{i,j} = c_ij / det.
+        nrmMat[0] = c00 * invDet; nrmMat[1] = c01 * invDet; nrmMat[2] = c02 * invDet;
+        nrmMat[3] = c10 * invDet; nrmMat[4] = c11 * invDet; nrmMat[5] = c12 * invDet;
+        nrmMat[6] = c20 * invDet; nrmMat[7] = c21 * invDet; nrmMat[8] = c22 * invDet;
+        hasCustomNrmMat = true;
+      }
+    }
 
     const AionMaterialDescriptor* nodeMtl = nullptr;
     if (nodeMatId >= 0) {
@@ -539,7 +570,17 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
         Vec3 n = geom->m_pVertices[vi].n;
         if (transformMat) {
           p = transformMat->TransformPointOLD(p);
-          n = transformMat->TransformVectorOLD(n);
+          if (hasCustomNrmMat) {
+            const float ox = n.x * nrmMat[0] + n.y * nrmMat[3] + n.z * nrmMat[6];
+            const float oy = n.x * nrmMat[1] + n.y * nrmMat[4] + n.z * nrmMat[7];
+            const float oz = n.x * nrmMat[2] + n.y * nrmMat[5] + n.z * nrmMat[8];
+            const float nl = sqrtf(ox * ox + oy * oy + oz * oz);
+            if (nl > 1e-6f) {
+              n.x = ox / nl; n.y = oy / nl; n.z = oz / nl;
+            }
+          } else {
+            n = transformMat->TransformVectorOLD(n);
+          }
         }
 
         // Convert CryEngine coordinates (Z-up, Y-forward) to WebGPU/WebGL2 (Y-up, -Z-forward)
@@ -563,6 +604,7 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
         outMesh.interleavedVerts.push_back(u);
         outMesh.interleavedVerts.push_back(v);
         outMesh.geomVertexIndices.push_back(static_cast<uint32_t>(vi));
+        outMesh.vertexMeshChunkIds.push_back(meshChunkId);
         outMesh.vertexNodeChunkIds.push_back(nodeChunkId);
         if (geom->m_pVcols) {
           outMesh.vertexColorsRaw.push_back(geom->m_pVcols[vi].r);
@@ -599,8 +641,13 @@ static bool ParseCgfFromCXFile(CXFile* f, const char* debugName, float scale, Lo
         bIdx = bIt->second;
       }
       buckets[bIdx].triIndices.push_back(triVerts[0]);
-      buckets[bIdx].triIndices.push_back(triVerts[1]);
-      buckets[bIdx].triIndices.push_back(triVerts[2]);
+      if (isMirroredNode) {
+        buckets[bIdx].triIndices.push_back(triVerts[2]);
+        buckets[bIdx].triIndices.push_back(triVerts[1]);
+      } else {
+        buckets[bIdx].triIndices.push_back(triVerts[1]);
+        buckets[bIdx].triIndices.push_back(triVerts[2]);
+      }
     }
   };
 

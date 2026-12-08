@@ -182,7 +182,10 @@ export const wasmCharacterEntityMethods = {
     const heightNum = Number(appearance?.height);
     const heightMul = (Number.isFinite(heightNum) && heightNum >= 0.7 && heightNum <= 1.3) ? heightNum : 1.0;
     const effScale = scale * heightMul;
-    const SLOT = { body: 0, head: 1, leg: 2, hand: 3, foot: 4, shoulder: 5, hair: 6, waist: 7, helmet: 8 };
+    const SLOT = {
+      body: 0, head: 1, leg: 2, hand: 3, foot: 4, shoulder: 5, hair: 6,
+      waist: 7, helmet: 8, earring: 9, cloth: 10, tail: 11, emblem: 12
+    };
     const skinTint = aionColorToRgb(appearance?.skinRGB);
     const hairTint = aionColorToRgb(appearance?.hairRGB);
     const eyeTint = aionColorToRgb(appearance?.eyeRGB);
@@ -211,14 +214,15 @@ export const wasmCharacterEntityMethods = {
     for (const vis of visList) {
       const itemDef = this.lookupItemById?.(vis.itemId);
       const eqSlot = String(itemDef?.equipmentSlots || '').toLowerCase();
-      if (eqSlot && !/head|torso|leg|glove|foot|shoulder|waist/.test(eqSlot)) continue;
-      const targetSlot = /head/.test(eqSlot) ? SLOT.helmet
-        : /torso|body/.test(eqSlot) ? SLOT.body
-          : /leg/.test(eqSlot) ? SLOT.leg
-            : /glove/.test(eqSlot) ? SLOT.hand
-              : /foot/.test(eqSlot) ? SLOT.foot
-                : /shoulder/.test(eqSlot) ? SLOT.shoulder
-                  : SLOT.waist;
+      if (eqSlot && !/head|torso|leg|glove|foot|shoulder|waist|ear/.test(eqSlot)) continue;
+      const targetSlot = /ear/.test(eqSlot) ? SLOT.earring
+        : /head/.test(eqSlot) ? SLOT.helmet
+          : /torso|body/.test(eqSlot) ? SLOT.body
+            : /leg/.test(eqSlot) ? SLOT.leg
+              : /glove/.test(eqSlot) ? SLOT.hand
+                : /foot/.test(eqSlot) ? SLOT.foot
+                  : /shoulder/.test(eqSlot) ? SLOT.shoulder
+                    : SLOT.waist;
       const meshName = resolveItemMeshName(itemDef);
       if (!meshName || /nomesh/i.test(String(itemDef?.name || ''))) {
         if (targetSlot !== SLOT.helmet) noMeshSlots.add(targetSlot);
@@ -251,7 +255,9 @@ export const wasmCharacterEntityMethods = {
       ...(overrideSets.length > 0 ? [{ slot: SLOT.shoulder, paths: buildSetCandidates(['shoulder']) }] : [])
     ];
     for (const fb of fallbackStarter) {
-      if (!noMeshSlots.has(fb.slot) && !slotSpecs.some((s) => s.slot === fb.slot)) {
+      // Always append starter fallback paths AFTER equipped candidates so an unresolved equipped path
+      // gracefully falls back to starter geometry instead of producing an invisible/hollow torso or limbs.
+      if (!noMeshSlots.has(fb.slot)) {
         for (const p of fb.paths) {
           addResolvedPart(p, fb.slot);
         }
@@ -305,13 +311,25 @@ export const wasmCharacterEntityMethods = {
       if (!bundle) return;
       const curAlphaTest = Number(bundle.alphaTest) || 0;
       const hint = `${bundle.shaderName || ''} ${nameHint || ''}`;
-      // Opaque character/armor DXT5 diffuse textures store specular/tint masks in alpha (< 0.5 on skin/cloth).
-      // Only hair slots or explicit alpha-cutout materials (eyelashes, feathers, fringes, wings) should alpha-test.
-      const isCutout = (slotIdx === SLOT.hair)
+      // BC1 (DXT1, bcFormat===2) opaque blocks always output alpha=1.0 and only output alpha=0.0 on
+      // explicit 1-bit punch-through cutouts (eyelashes, skirt hems, collars, hair strands).
+      // DXT5 (bcFormat===4) stores specular/tint masks in alpha, so only alpha-test when native aT > 0 or hair/cutout.
+      const isBc1Diffuse = Number(bundle.diffuse?.bcFormat) === 2;
+      const isExplicitCutout = (slotIdx === SLOT.hair)
         || curAlphaTest > 0
         || /hair|lash|feather|fringe|wing|leaf|alpha/i.test(hint);
-      bundle.alphaTest = isCutout ? Math.max(curAlphaTest, 0.38) : 0.0;
-      bundle.twoSided = isCutout;
+      if (isExplicitCutout) {
+        // Clamp BC1/hair cutout threshold to [0.36..0.46] so alpha=0 cutouts never punch Z-depth holes
+        // and mipmapped hair strands retain full volume instead of eroding at high aT=0.70.
+        bundle.alphaTest = Math.max(0.36, Math.min(0.46, curAlphaTest > 0 ? curAlphaTest : 0.40));
+      } else if (isBc1Diffuse) {
+        bundle.alphaTest = 0.36;
+      } else {
+        bundle.alphaTest = 0.0;
+      }
+      // Keep character clothes, armor skirts/sleeves/collars, helmets, hair & accessories double-sided globally
+      // (both WebGPU and WebGL2 flip normals on backfaces) so thin-sheet parts never appear hollow!
+      bundle.twoSided = true;
     };
 
     for (const sl of animRes.slots) {
@@ -614,6 +632,18 @@ export const wasmCharacterEntityMethods = {
                 scale: modelScale
               };
               for (const sl of animRes.slots) {
+                const normalizeNpcBundle = (mb) => {
+                  if (!mb) return;
+                  const aT = Number(mb.alphaTest) || 0;
+                  const isBc1 = Number(mb.diffuse?.bcFormat) === 2;
+                  if (aT > 0) mb.alphaTest = Math.max(0.36, Math.min(0.46, aT));
+                  else if (isBc1) mb.alphaTest = 0.36;
+                  mb.twoSided = true;
+                };
+                normalizeNpcBundle(sl.materialBundle);
+                if (Array.isArray(sl.submeshes)) {
+                  for (const sm of sl.submeshes) normalizeNpcBundle(sm?.materialBundle);
+                }
                 parts.push({
                   mesh: {
                     name: sl.name,
@@ -626,6 +656,7 @@ export const wasmCharacterEntityMethods = {
                     bounds: sl.bounds
                   },
                   materialBundle: sl.materialBundle,
+                  submeshes: sl.submeshes || null,
                   path: sl.name,
                   slotIndex: sl.slot,
                   isSkinned: true

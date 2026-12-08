@@ -320,7 +320,9 @@ export const sceneWasmLoaderMethods = {
           materialDescs: sl.materialBundle || null,
           submeshes: sl.submeshes || null,
           alphaTest: sl.materialBundle?.alphaTest ?? 0.0,
-          twoSided: Boolean(sl.materialBundle?.twoSided || sl.slot === 6 || (sl.materialBundle?.alphaTest || 0) > 0),
+          twoSided: sl.materialBundle?.twoSided !== false,
+          additive: Boolean(sl.materialBundle?.additive),
+          opacity: Number.isFinite(sl.materialBundle?.opacity) ? sl.materialBundle.opacity : 1.0,
           specLevel: sl.materialBundle?.specLevel ?? 0.38,
           specShininess: sl.materialBundle?.specShininess ?? 42.0,
           selfIllum: sl.materialBundle?.selfIllum ?? 0.0,
@@ -346,7 +348,8 @@ export const sceneWasmLoaderMethods = {
             vertices48: att.mesh.vertices48 || null,
             indices: att.mesh.indices,
             materialDescs: att.materialBundle || null,
-            twoSided: Boolean(att.materialBundle?.twoSided || att.kind === 'wing' || (att.materialBundle?.alphaTest || 0) > 0),
+            submeshes: att.submeshes || att.mesh?.submeshes || null,
+            twoSided: att.materialBundle?.twoSided !== false,
             alphaTest: att.materialBundle?.alphaTest ?? 0.0,
             specLevel: att.materialBundle?.specLevel ?? 0.35,
             specShininess: att.materialBundle?.specShininess ?? 42.0,
@@ -602,7 +605,7 @@ export const sceneWasmLoaderMethods = {
           const rootMat = buildMat(md);
           item.gpuTexture = rootMat.diffuse;
           item.gpuMaterial = rootMat.gpuMaterial;
-          if (Array.isArray(item.submeshes) && item.submeshes.length > 1) {
+          if (Array.isArray(item.submeshes) && item.submeshes.length >= 1) {
             item.gpuSubmeshes = [];
             for (const sm of item.submeshes) {
               if (!sm || !sm.indexCount) continue;
