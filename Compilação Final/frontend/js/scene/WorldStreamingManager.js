@@ -14,6 +14,7 @@ export class WorldStreamingManager {
   constructor(options = {}) {
     this.wasm = options.wasmClient || null;
     this.backend = options.backend || null;
+    this.preloadManager = options.preloadManager || this.wasm?.preloadManager || null;
     this.levelName = String(options.levelName || '').toLowerCase();
     this.levelInfo = options.levelInfo || { mapWorldSize: 3072.0, waterLevel: 0, vegetationFiles: [] };
     this.mapWorldSize = Number(this.levelInfo?.mapWorldSize) || 3072.0;
@@ -25,7 +26,7 @@ export class WorldStreamingManager {
     this.physicsRadiusChunks = Math.max(1, Number(options.physicsRadiusChunks) || 1);
     this.terrainTileVerts = Number(options.terrainTileVerts) || 33;
     this.frameBudgetMs = Number(options.frameBudgetMs) || 5.5;
-    this.maxConcurrentLoads = Number(options.maxConcurrentLoads) || 16;
+    this.maxConcurrentLoads = Number(options.maxConcurrentLoads) || 6;
     const optBudgetMb = Number(options.vramBudgetMb);
     this.vramBudgetBytes = Number.isFinite(Number(options.vramBudgetBytes))
       ? Math.max(0, Number(options.vramBudgetBytes))
@@ -34,6 +35,13 @@ export class WorldStreamingManager {
     this.chunks = new Map(); // "cx,cz" -> { cx, cz, key, minX, minZ, maxX, maxZ, instances: [] }
     this.terrainTiles = new Map(); // "cx,cz" -> { key, cx, cz, mesh, gpuMesh, bounds }
     this.terrainTextureGpu = null;
+    this.terrainSurfaceLutTex = null;
+    this.waterBumpTex = null;
+    this.waterRipplesTex = null;
+    this._waterMaterialBundle = null;
+    this.levelWaterTint = Array.isArray(options.levelWaterTint) ? options.levelWaterTint : [0.10, 0.35, 0.36];
+    this.detailLayerSize = Number(options.detailLayerSize) || 512;
+    this._coverCtc = null;
     this.coarseTerrain = null;
     this.waterPlane = null;
 
@@ -89,9 +97,11 @@ export class WorldStreamingManager {
       } catch {}
     }
 
-    // Per-SurfaceType detail layers (leveldata.xml); filled asynchronously, tiles fall back to cover-only until ready.
+    // Per-SurfaceType detail layers (leveldata.xml), high-res terrain/cover.ctc & native water normal/ripple maps
     this._detailBundles = null;
     this._detailLoadPromise = this._loadDetailTextures().catch(() => {});
+    this._coverCtcPromise = this._loadTerrainCoverCtc().catch(() => {});
+    this._waterTexPromise = this._loadWorldWaterTextures().catch(() => {});
 
     this._partitionStaticInstances(options.brushScene || null, options.objectsScene || null);
     this._initWaterPlane();
@@ -242,12 +252,39 @@ export class WorldStreamingManager {
         this._pendingGeomQueue.sort((a, b) => a.distSq - b.distSq);
       }
 
+      // Predictive Tier-4 proximity prefetch: warm 1-2 chunks ahead along camera/movement forward vector
+      if (cellChanged && this.preloadManager && fLen > 1e-4) {
+        const aheadItems = [];
+        const seenAhead = new Set();
+        const stepX = Math.round(fwdX);
+        const stepZ = Math.round(fwdZ);
+        if (stepX !== 0 || stepZ !== 0) {
+          for (let step = this.activeRadiusChunks + 1; step <= this.activeRadiusChunks + 2; step++) {
+            for (let lat = -1; lat <= 1; lat++) {
+              const pcx = camCx + stepX * step + (-stepZ) * lat;
+              const pcz = camCz + stepZ * step + stepX * lat;
+              const pChunk = this.chunks.get(`${pcx},${pcz}`);
+              if (!pChunk?.instances?.length) continue;
+              for (let i = 0; i < pChunk.instances.length && aheadItems.length < 18; i++) {
+                const gp = pChunk.instances[i].geomPath;
+                if (!gp || this.geomCache.has(gp) || seenAhead.has(gp)) continue;
+                seenAhead.add(gp);
+                aheadItems.push({ path: gp, score: step * 10 + Math.abs(lat) });
+              }
+            }
+          }
+          if (aheadItems.length > 0) {
+            this.preloadManager.scheduleProximityPrefetch(this.levelName, aheadItems);
+          }
+        }
+      }
+
       // 2. Evict out-of-range terrain tiles and free GPU VRAM via backend.deleteBuffer
       if (cellChanged) {
         for (const [key, tile] of this.terrainTiles.entries()) {
           const distCheb = Math.max(Math.abs(tile.cx - camCx), Math.abs(tile.cz - camCz));
           if (distCheb > this.evictRadiusChunks) {
-            this.backend?.deleteBuffer?.(tile.gpuMesh);
+            this._disposeTileGpuResources(tile);
             this.terrainTiles.delete(key);
             this._terrainTilesVersion = (this._terrainTilesVersion || 0) + 1;
           }
@@ -305,6 +342,7 @@ export class WorldStreamingManager {
 
   dispose() {
     this._disposed = true;
+    this.preloadManager?.cancelZonePrefetch?.(this.levelName);
     for (const list of this._physChunkEntities.values()) {
       for (const rec of list) {
         this.wasm?.unregisterPhysicsEntity?.(rec.entityId);
@@ -326,16 +364,30 @@ export class WorldStreamingManager {
       this.backend.deleteTexture(this.terrainDetailArrayTex);
       this.terrainDetailArrayTex = null;
     }
+    if (this.terrainSurfaceLutTex && this.backend?.deleteTexture) {
+      this.backend.deleteTexture(this.terrainSurfaceLutTex);
+      this.terrainSurfaceLutTex = null;
+    }
+    if (this.waterBumpTex && this.backend?.deleteTexture) {
+      this.backend.deleteTexture(this.waterBumpTex);
+      this.waterBumpTex = null;
+    }
+    if (this.waterRipplesTex && this.backend?.deleteTexture) {
+      this.backend.deleteTexture(this.waterRipplesTex);
+      this.waterRipplesTex = null;
+    }
+    this._waterMaterialBundle = null;
+    this._coverCtc = null;
     this._terrainDetailArrayBundle = null;
     this._detailBundles = null;
     if (this._coarseRetiredIndexBuffer) {
       this.backend?.deleteBuffer?.(this._coarseRetiredIndexBuffer);
       this._coarseRetiredIndexBuffer = null;
     }
+    for (const tile of this.terrainTiles.values()) {
+      this._disposeTileGpuResources(tile);
+    }
     if (this.backend?.deleteBuffer) {
-      for (const tile of this.terrainTiles.values()) {
-        this.backend.deleteBuffer(tile.gpuMesh);
-      }
       if (this.coarseTerrain?.gpuMesh) {
         this.backend.deleteBuffer(this.coarseTerrain.gpuMesh);
       }

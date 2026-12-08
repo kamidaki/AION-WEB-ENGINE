@@ -505,6 +505,99 @@ export class VfxParticleSystem {
     return n;
   }
 
+  /**
+   * Triggers a synchronized Character Selection class presentation effect:
+   * hydrates the real native CryEngine .prt library (nselect_lobby / sys_lobby / striker_lobby / lumies_lobby),
+   * spawns an immediate colored class aura burst around the character dais, and pulses a dynamic rim light.
+   */
+  triggerClassPresentationVfx(pos = [0, 0, 0], {
+    prtEffectName = '',
+    bucket = 'magic',
+    color = [0.55, 0.85, 1.0],
+    durationSec = 2.6,
+    radius = 1.15
+  } = {}) {
+    if (!Array.isArray(pos) || pos.length < 3) return 0;
+    // Remove previous character presentation bursts & temporary class rim lights
+    this.particles = this.particles.filter((p) => !p.isClassPresentation);
+    this.deferredLights = this.deferredLights.filter((l) => !l.isClassPresentation);
+    this.emitters = this.emitters.filter((e) => !e.isClassPresentation);
+
+    const ox = Number(pos[0]) || 0;
+    const oy = Number(pos[1]) || 0;
+    const oz = Number(pos[2]) || 0;
+    const rgb = Array.isArray(color) && color.length >= 3 ? color : [0.55, 0.85, 1.0];
+
+    // Add dynamic class accent rim light flanking the character dais
+    this.deferredLights.push({
+      name: 'CharSelect_Class_Presentation_Light',
+      layer: 'Select_FX',
+      pos: [ox, oy + 1.35, oz + 0.65],
+      color: rgb,
+      intensity: 1.65,
+      radius: 7.5,
+      isClassPresentation: true
+    });
+
+    // Hydrate real native .prt class effect asynchronously if specified
+    if (prtEffectName && this.wasmClient) {
+      this.emitters.push({
+        name: 'CharSelect_Class_Prt',
+        layer: 'Select_FX',
+        pos: [ox, oy + 0.35, oz],
+        scale: 1.0,
+        effectName: prtEffectName,
+        isClassPresentation: true
+      });
+      this._hydratePrtLibrariesAsync(++this._prtLoadGen).catch(() => {});
+    }
+
+    // Immediate synchronized class energy spiral & ground sparks (zero latency on character click)
+    const count = 26;
+    const rate = 1.0 / Math.max(0.8, Number(durationSec) || 2.6);
+    const styleKey = `cls_pres:${rgb.map((v) => v.toFixed(2)).join(',')}`;
+    const texPath = bucket === 'gold' ? BUCKET_PALETTES.gold.texPath : BUCKET_PALETTES.magic.texPath;
+    const styleSpec = {
+      texPath,
+      ambient: rgb,
+      emissive: 2.1,
+      additive: true,
+      opacity: 0.72,
+      driftSpeed: 0.72
+    };
+    const maxCap = Math.max(this.maxParticles, 380);
+    for (let i = 0; i < count; i++) {
+      if (this.particles.length >= maxCap) break;
+      const ang = (i / count) * Math.PI * 2;
+      const ringR = radius * (0.32 + (i % 5) * 0.16);
+      const yOff = 0.12 + (i / count) * 1.45;
+      this.particles.push({
+        bucket: BUCKET_PALETTES[bucket] ? bucket : 'magic',
+        oneShot: true,
+        isClassPresentation: true,
+        originX: ox,
+        originY: oy + yOff,
+        originZ: oz,
+        x: ox + Math.cos(ang) * ringR,
+        y: oy + yOff,
+        z: oz + Math.sin(ang) * ringR,
+        radius: ringR,
+        angle: ang,
+        life: (i % 6) * 0.035,
+        lifeRate: rate * (0.85 + (i % 4) * 0.08),
+        size: (i % 3 === 0 ? 0.42 : 0.24),
+        driftSpeed: 0.65,
+        styleKey,
+        styleSpec,
+        isStar: i % 2 === 0,
+        isLight: i % 5 === 0,
+        twinklePhase: ang,
+        twinkleFreq: 4.5
+      });
+    }
+    return count;
+  }
+
   update(dtSec = 0) {
     const dt = Math.max(0, Math.min(0.1, Number(dtSec) || 0));
     if (dt === 0 || this.particles.length === 0) return;

@@ -5,6 +5,7 @@ import { AionProtocolClient } from '../net/AionProtocolClient.js?v=etapa8';
 import { CryUiRenderer } from '../ui/CryUiRenderer.js?v=etapa8';
 import { WorldStreamingManager } from '../scene/WorldStreamingManager.js?v=phase8';
 import { AnimState } from '../scene/AnimationController.js';
+import { renderAionNameplateRgba } from '../scene/NameplateCanvasRenderer.js';
 import {
   LobbyStageCache,
   CLASS_CAM_TOKEN,
@@ -158,6 +159,7 @@ export const stageTransitionMethods = {
           this.cryUi?.refreshOpenGameplayWindows?.('quests');
         },
         onNearbyQuests: () => {
+          if (this.scene) this.scene._nearbyQuestsMap = this.protocolClient?.nearbyQuests || null;
           this.cryUi?.refreshQuestTracker?.();
           this.cryUi?.refreshOpenGameplayWindows?.('quests');
         },
@@ -193,7 +195,10 @@ export const stageTransitionMethods = {
           if (this.scene?.metrics) this.scene.metrics.networkRttMs = rttMs;
         },
         onGameTime: (gameTimeMin) => {
-          if (this.scene) this.scene.serverGameTimeMinutes = gameTimeMin;
+          if (this.scene) {
+            this.scene.serverGameTimeMinutes = gameTimeMin;
+            this.scene.serverGameTimeReceivedAtMs = Date.now();
+          }
         },
         onQunaBalance: () => this.cryUi?.refreshOpenGameplayWindows?.('inventory')
       });
@@ -707,6 +712,7 @@ export const stageTransitionMethods = {
 
   async _transitionToWorldLevel(spawnEv) {
     if (!spawnEv || !this.wasmClient || !this.scene) return;
+    const zoneLoadStartMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     this._worldTransitionInProgress = true;
     this.scene._suspendLivingPhysics = true;
     this._resetAfkTimer?.();
@@ -796,6 +802,8 @@ export const stageTransitionMethods = {
             brushScene: worldScene?.rawBrushScene || null,
             objectsScene: worldScene?.rawObjectsScene || null,
             visAreas: worldScene?.visAreas || [],
+            levelWaterTint: worldScene?.levelWaterTint,
+            detailLayerSize: this.graphicsProfileManager?.activePreset === 'LOW' ? 256 : 512,
             vramBudgetMb: this.graphicsProfileManager?.webSettings?.vramBudgetMb
           })
         : null;
@@ -870,8 +878,9 @@ export const stageTransitionMethods = {
         });
       }
 
-      const localPlateTex = (selChar.name && typeof this.wasmClient?.renderTextRgba === 'function')
-        ? this.wasmClient.renderTextRgba(String(selChar.name), 26, 0x84FF3AFF)
+      const localPlateTex = selChar.name
+        ? (renderAionNameplateRgba({ name: String(selChar.name), title: selChar.title || '', category: 'self' })
+          || (typeof this.wasmClient?.renderTextRgba === 'function' ? this.wasmClient.renderTextRgba(String(selChar.name), 26, 0x84FF3AFF) : null))
         : null;
       const hasLevelData = Boolean(
         streamer ||
@@ -906,13 +915,15 @@ export const stageTransitionMethods = {
       this.scene.setWasmWorldOrigin(resolvedSpawnEv, selChar.objectId);
       if (hasLevelData) {
         this.scene.elevation = 14.0;
-        this.scene.distance = 7.5;
+        this.scene.distance = this.scene.nativeThirdPersonRange || 5.95;
         this.scene.azimuth = (((yawRad * 180.0) / Math.PI) + 180.0 + 360.0) % 360.0;
         this.scene._springCamReset = true;
       }
       if (Number.isFinite(rawSpawnZ) && Math.abs(sampledGroundY - rawSpawnZ) > 0.5) {
         this.scene.onWasmPlayerMoved?.(spawnCryX, spawnCryY, sampledGroundY, Number(spawnEv.heading) || 0, 0xE0, 0);
       }
+      const zoneLoadMs = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - zoneLoadStartMs);
+      if (this.scene?.metrics) this.scene.metrics.zoneLoadTimeMs = zoneLoadMs;
       this.loadingScreenManager?.setProgress?.(100, isPt ? `${zoneLabel} PRONTO` : `${zoneLabel} READY`);
       this.canvas?.focus?.();
       if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
@@ -943,49 +954,37 @@ export const stageTransitionMethods = {
     }
   },
 
+  _showReloginPrompt(statusText) {
+    if (this.loadingScreen) {
+      this.loadingScreen.classList.remove('fading');
+      this.loadingScreen.style.display = 'flex';
+    }
+    this._setProgress(100, statusText);
+    if (this.loadingScreen && !this._reloginListenerAttached) {
+      this._reloginListenerAttached = true;
+      this.loadingScreen.addEventListener('click', () => {
+        if (this.session && !this.session.sessionId && !this._startupInProgress) this._continueStartup();
+      });
+    }
+  },
+
   handleSessionRedirectToLogin(msg = {}) {
     console.log('[Aion Web] Session isolated exit -> Redirecting to Login screen:', msg);
     this.cryUi?.dismissReviveDialog?.();
     if (this.scene) this.scene.pauseRendering();
     if (this.session) this.session.disconnect('IN_GAME_RETURN_TO_LOGIN');
-    if (this.loadingScreen) {
-      this.loadingScreen.classList.remove('fading');
-      this.loadingScreen.style.display = 'flex';
-    }
-    this._setProgress(100, 'SESSÃO ENCERRADA — REDIRECIONADO PARA TELA DE LOGIN (CLIQUE PARA RECONECTAR)');
-    if (this.loadingScreen && !this._reloginListenerAttached) {
-      this._reloginListenerAttached = true;
-      this.loadingScreen.addEventListener('click', () => {
-        if (this.session && !this.session.sessionId) this._continueStartup();
-      });
-    }
+    this._showReloginPrompt('SESSÃO ENCERRADA — REDIRECIONADO PARA TELA DE LOGIN (CLIQUE PARA RECONECTAR)');
   },
 
   _handleSessionRevoked(err = {}) {
-    if (this.scene) {
-      try { this.scene.pauseRendering(); } catch {}
-    }
-    if (this.connectionMonitor && typeof this.connectionMonitor.stop === 'function') {
-      try { this.connectionMonitor.stop(); } catch {}
-    }
+    if (this.scene) { try { this.scene.pauseRendering(); } catch {} }
+    if (this.connectionMonitor?.stop) { try { this.connectionMonitor.stop(); } catch {} }
     const code = err.code || '';
     if (code === 'ERR_SESSION_NOT_FOUND' || code === 'ERR_AFK_DISCONNECTED' || err.status === 401) {
       if (this.afkOverlay) this.afkOverlay.style.display = 'none';
       if (this.blockerModal) this.blockerModal.style.display = 'none';
-      if (this.loadingScreen) {
-        this.loadingScreen.classList.remove('fading');
-        this.loadingScreen.style.display = 'flex';
-      }
       const msg = err.message || 'Sessão desconectada pelo servidor ou por inatividade.';
-      this._setProgress(100, `${msg.toUpperCase()} (CLIQUE PARA RECONECTAR)`);
-      if (this.loadingScreen && !this._reloginListenerAttached) {
-        this._reloginListenerAttached = true;
-        this.loadingScreen.addEventListener('click', () => {
-          if (this.session && !this.session.sessionId && !this._startupInProgress) {
-            this._continueStartup();
-          }
-        });
-      }
+      this._showReloginPrompt(`${msg.toUpperCase()} (CLIQUE PARA RECONECTAR)`);
       return;
     }
     this._showBlockerModal(err);

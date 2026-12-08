@@ -164,30 +164,45 @@ export function applySkinnedSurface(renderer, el, skinName, w, h) {
 
 export function wireDragHandle(handleEl, targetEl, excludeEl = null) {
   if (typeof window === 'undefined' || !handleEl || typeof handleEl.addEventListener !== 'function') return;
-  handleEl.addEventListener('mousedown', (downEv) => {
-    if (excludeEl && (downEv.target === excludeEl || excludeEl.contains?.(downEv.target))) return;
-    if (downEv.button !== undefined && downEv.button !== 0) return;
+  const startDrag = (startX, startY, moveEvName, endEvName, getCoords) => {
     const rect = targetEl.getBoundingClientRect?.();
-    const startX = Number(downEv.clientX) || 0;
-    const startY = Number(downEv.clientY) || 0;
     const baseLeft = rect ? rect.left : (parseFloat(targetEl.style.left) || 200);
     const baseTop = rect ? rect.top : (parseFloat(targetEl.style.top) || 100);
     targetEl.style.transform = 'none';
     targetEl.style.left = `${Math.round(baseLeft)}px`;
     targetEl.style.top = `${Math.round(baseTop)}px`;
     const onMove = (mv) => {
+      const { x, y } = getCoords(mv);
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 720;
-      const nx = Math.max(0, Math.min(vw - 48, Math.round(baseLeft + ((Number(mv.clientX) || 0) - startX))));
-      const ny = Math.max(0, Math.min(vh - 34, Math.round(baseTop + ((Number(mv.clientY) || 0) - startY))));
+      const nx = Math.max(0, Math.min(vw - 48, Math.round(baseLeft + (x - startX))));
+      const ny = Math.max(0, Math.min(vh - 34, Math.round(baseTop + (y - startY))));
       targetEl.style.left = `${nx}px`;
       targetEl.style.top = `${ny}px`;
     };
     const onUp = () => {
-      window.removeEventListener?.('mousemove', onMove);
-      window.removeEventListener?.('mouseup', onUp);
+      window.removeEventListener?.(moveEvName, onMove);
+      window.removeEventListener?.(endEvName, onUp);
+      if (endEvName === 'pointerup') window.removeEventListener?.('pointercancel', onUp);
     };
-    window.addEventListener?.('mousemove', onMove);
-    window.addEventListener?.('mouseup', onUp);
+    window.addEventListener?.(moveEvName, onMove, { passive: true });
+    window.addEventListener?.(endEvName, onUp);
+    if (endEvName === 'pointerup') window.addEventListener?.('pointercancel', onUp);
+  };
+  handleEl.addEventListener('mousedown', (downEv) => {
+    if (excludeEl && (downEv.target === excludeEl || excludeEl.contains?.(downEv.target))) return;
+    if (downEv.button !== undefined && downEv.button !== 0) return;
+    startDrag(Number(downEv.clientX) || 0, Number(downEv.clientY) || 0, 'mousemove', 'mouseup', (e) => ({
+      x: Number(e.clientX) || 0,
+      y: Number(e.clientY) || 0
+    }));
+  });
+  handleEl.addEventListener('pointerdown', (downEv) => {
+    if (downEv.pointerType === 'mouse') return;
+    if (excludeEl && (downEv.target === excludeEl || excludeEl.contains?.(downEv.target))) return;
+    startDrag(Number(downEv.clientX) || 0, Number(downEv.clientY) || 0, 'pointermove', 'pointerup', (e) => ({
+      x: Number(e.clientX) || 0,
+      y: Number(e.clientY) || 0
+    }));
   });
 }

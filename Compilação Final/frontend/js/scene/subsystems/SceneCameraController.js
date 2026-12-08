@@ -868,7 +868,9 @@ export const sceneCameraMethods = {
       }
     }
 
-    Mat4.perspective(this.projMatrix, 55.0 * (Math.PI / 180.0), aspect, 0.25, 8000.0, zeroToOneDepth);
+    // Authentic CryEngine 1 Aion Classic vertical FOV (50 deg matches native 16:9 Aion0006/Aion0013 framing without edge distortion)
+    const worldFovDeg = Number.isFinite(Number(this.worldFovDeg)) ? this.worldFovDeg : 50.0;
+    Mat4.perspective(this.projMatrix, worldFovDeg * (Math.PI / 180.0), aspect, 0.25, 8000.0, zeroToOneDepth);
     Mat4.lookAt(this.viewMatrix, [eyeX, eyeY, eyeZ], this.target, [0, 1, 0]);
     Mat4.multiply(this.viewProjMatrix, this.projMatrix, this.viewMatrix);
   },

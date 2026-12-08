@@ -54,6 +54,11 @@ export class WebGL2Backend extends IRenderBackend {
     this._hdrActiveThisFrame = false;
     this._lastGamma = 2.2;
     this._colorGrade = { brightness: 1.0, contrast: 1.0, saturation: 1.0, colorProfile: 0, colorTemp: 0.0, sharpness: 0.0, gamma: 2.2 };
+    this.frameTriangles = 0;
+    this.lastGpuFrameTimeMs = null;
+    this.extTimerQuery = null;
+    this._timerQueries = [];
+    this._activeTimerQuery = null;
   }
 
   setColorGrading(cg = null) {
@@ -107,6 +112,7 @@ export class WebGL2Backend extends IRenderBackend {
       }
       this.extS3tc = gl.getExtension('WEBGL_compressed_texture_s3tc') || gl.getExtension('WEBKIT_WEBGL_compressed_texture_s3tc');
       this.extRgtc = gl.getExtension('EXT_texture_compression_rgtc');
+      this.extTimerQuery = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     }
     const extFloat = typeof gl.getExtension === 'function'
       ? gl.getExtension('EXT_color_buffer_float')
@@ -197,6 +203,37 @@ export class WebGL2Backend extends IRenderBackend {
     if (this.disposed || !this.gl) return;
     const gl = this.gl;
     this._inShadowPass = false;
+    this.frameTriangles = 0;
+    if (this.extTimerQuery && typeof gl.createQuery === 'function') {
+      // Poll oldest completed GPU timer query without blocking
+      while (this._timerQueries.length > 0) {
+        const q = this._timerQueries[0];
+        const avail = gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE);
+        const disjoint = gl.getParameter(this.extTimerQuery.GPU_DISJOINT_EXT);
+        if (avail && !disjoint) {
+          const ns = Number(gl.getQueryParameter(q, gl.QUERY_RESULT));
+          if (Number.isFinite(ns) && ns >= 0 && ns < 5e8) {
+            this.lastGpuFrameTimeMs = Number((ns * 1e-6).toFixed(2));
+          }
+          gl.deleteQuery(q);
+          this._timerQueries.shift();
+        } else if (disjoint) {
+          gl.deleteQuery(q);
+          this._timerQueries.shift();
+        } else {
+          break;
+        }
+      }
+      if (this._timerQueries.length < 4 && !this._activeTimerQuery) {
+        try {
+          const q = gl.createQuery();
+          gl.beginQuery(this.extTimerQuery.TIME_ELAPSED_EXT, q);
+          this._activeTimerQuery = q;
+        } catch {
+          this._activeTimerQuery = null;
+        }
+      }
+    }
     const wantHdr = frameOptions?.postProcess !== false && Boolean(this.hdrMsaaFbo && this.hdrResolveFbo);
     if (wantHdr && (!this._hdrTargetSize || this._hdrTargetSize[0] !== this.canvas.width || this._hdrTargetSize[1] !== this.canvas.height)) {
       this._createHdrBloomResources();
@@ -254,6 +291,7 @@ export class WebGL2Backend extends IRenderBackend {
     const count = submeshRange ? (submeshRange.indexCount >>> 0) : (mesh.indexCount >>> 0);
     if (count > 0) {
       gl.drawElements(gl.TRIANGLES, count, indexType, firstIndex * bytesPerIndex);
+      this.frameTriangles += (count / 3) | 0;
     }
   }
 
@@ -298,6 +336,7 @@ export class WebGL2Backend extends IRenderBackend {
     const idxCount = submeshRange ? (submeshRange.indexCount >>> 0) : (mesh.indexCount >>> 0);
     if (idxCount > 0) {
       gl.drawElementsInstanced(gl.TRIANGLES, idxCount, indexType, firstIndex * bytesPerIndex, count);
+      this.frameTriangles += ((idxCount / 3) | 0) * count;
     }
 
     for (let col = 0; col < 4; col++) {
@@ -365,6 +404,13 @@ export class WebGL2Backend extends IRenderBackend {
       if (this._hdrActiveThisFrame) {
         this._runBloomAndComposite();
       }
+      if (this._activeTimerQuery && this.extTimerQuery) {
+        try {
+          this.gl.endQuery(this.extTimerQuery.TIME_ELAPSED_EXT);
+          this._timerQueries.push(this._activeTimerQuery);
+        } catch { }
+        this._activeTimerQuery = null;
+      }
       if (typeof this.gl.disable === 'function') this.gl.disable(this.gl.CULL_FACE);
       if (typeof this.gl.depthMask === 'function') this.gl.depthMask(true);
       if (typeof this.gl.blendFunc === 'function') {
@@ -399,6 +445,14 @@ export class WebGL2Backend extends IRenderBackend {
       gl.deleteVertexArray(this.emptyVao);
       this.emptyVao = null;
     }
+    if (this._activeTimerQuery && typeof gl.deleteQuery === 'function') {
+      try { gl.deleteQuery(this._activeTimerQuery); } catch { }
+      this._activeTimerQuery = null;
+    }
+    for (const q of this._timerQueries) {
+      try { gl.deleteQuery?.(q); } catch { }
+    }
+    this._timerQueries.length = 0;
 
     this.allocatedBuffers.clear();
     this.allocatedTextures.clear();

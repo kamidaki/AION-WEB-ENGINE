@@ -11,7 +11,8 @@ export const ShaderMode = {
   GLASS: 4,
   SKIN_SSS: 5,
   HAIR_ANISO: 6,
-  TERRAIN_SPLAT: 7
+  TERRAIN_SPLAT: 7,
+  LOGIN_WATER: 8
 };
 
 const SHADER_VERSION_LS_KEY = 'aion_shader_cache_renew_version';
@@ -61,6 +62,9 @@ export class ShaderVariantManager {
   resolveShaderMode(shaderName = '', hints = null) {
     const raw = String(shaderName || '').toLowerCase();
     if (hints?.isTerrainArray) return ShaderMode.TERRAIN_SPLAT;
+    if (raw.includes('login_water') || raw.includes('login.login_water') || raw.includes('login_mirror')) {
+      return ShaderMode.LOGIN_WATER;
+    }
     if (raw.includes('water') || raw.includes('ocean') || raw.includes('river')) return ShaderMode.WATER;
     if (raw.includes('vegetation') || raw.includes('leaves') || raw.includes('foliage') || raw.includes('grass') || raw.includes('deform')) {
       return ShaderMode.VEGETATION;

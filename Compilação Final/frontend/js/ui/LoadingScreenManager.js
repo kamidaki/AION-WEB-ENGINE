@@ -60,6 +60,9 @@ export class LoadingScreenManager {
     this._tipsLoaded = false;
     this._progressTexApplied = false;
     this.activeArtworkPath = '';
+    this._isVisible = false;
+    this._currentProgress = 0;
+    this._hideTimer = null;
   }
 
   showInitialSplash() {
@@ -214,6 +217,17 @@ export class LoadingScreenManager {
   }
 
   showForLevel(wasmClient, levelName = 'ci', statusText = '') {
+    if (this._hideTimer) {
+      clearTimeout(this._hideTimer);
+      this._hideTimer = null;
+    }
+    const alreadyShowing = Boolean(
+      this._isVisible &&
+      this.loadingScreenEl &&
+      this.loadingScreenEl.style.display !== 'none' &&
+      !this.loadingScreenEl.classList.contains('fading')
+    );
+    this._isVisible = true;
     if (this.loadingScreenEl) {
       this.loadingScreenEl.classList.remove('fading');
       this.loadingScreenEl.style.display = 'flex';
@@ -221,12 +235,17 @@ export class LoadingScreenManager {
     if (this.statusEl && statusText) {
       this.statusEl.textContent = statusText;
     }
+    // Single coherent monotonic progress flow: never reset backwards to 18% when already showing a world transition
+    const nextPct = alreadyShowing ? Math.max(18, this._currentProgress || 18) : 18;
+    this._currentProgress = nextPct;
     if (this.progressBarEl) {
       this.progressBarEl.style.display = 'block';
       if (this.progressBarEl.parentElement) this.progressBarEl.parentElement.style.display = 'block';
-      this.progressBarEl.style.width = '18%';
+      this.progressBarEl.style.width = `${nextPct}%`;
     }
-    this._showRandomTip();
+    if (!alreadyShowing || !this.tipEl?.textContent) {
+      this._showRandomTip();
+    }
     if (wasmClient) {
       this._ensureProgressBarTexture(wasmClient).catch(() => {});
       this.applyClientLoadingArtwork(wasmClient, levelName).catch(() => {});
@@ -258,8 +277,10 @@ export class LoadingScreenManager {
     });
   }
 
-  setProgress(pct, statusText = '') {
-    const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  setProgress(pct, statusText = '', { allowRegress = false } = {}) {
+    const raw = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    const clamped = allowRegress ? raw : Math.max(this._currentProgress || 0, raw);
+    this._currentProgress = clamped;
     if (this.progressBarEl) {
       this.progressBarEl.style.width = `${clamped}%`;
     }
@@ -269,9 +290,13 @@ export class LoadingScreenManager {
   }
 
   hide() {
+    this._isVisible = false;
+    this._currentProgress = 0;
     if (!this.loadingScreenEl) return;
     this.loadingScreenEl.classList.add('fading');
-    setTimeout(() => {
+    if (this._hideTimer) clearTimeout(this._hideTimer);
+    this._hideTimer = setTimeout(() => {
+      this._hideTimer = null;
       if (this.loadingScreenEl && this.loadingScreenEl.classList.contains('fading')) {
         this.loadingScreenEl.style.display = 'none';
       }

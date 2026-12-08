@@ -1,46 +1,26 @@
 // frontend/js/scene/streaming/TerrainTileBuilder.js
-// Terrain coarse backdrop, 64x64 heightmap tile synthesis, detail Texture2DArray normalization, water plane & height sampling.
+// Terrain coarse backdrop, 128m H32 tiles with CryEngine cover.ctc high-res cover maps,
+// per-tile surfaceId lookup grid, 64x1 per-surface LUT, bilinear detail Texture2DArray, and depth-aware water plane.
 
 import { Mat4 } from '../Math3D.js';
+import {
+  parseTerrainCoverCtc,
+  extractChunkCoverTextureFromCtc,
+  resampleRgbaBilinear,
+  normalizeTerrainDetailRgba,
+  buildTerrainSurfaceLutRgba,
+  buildDepthAwareWaterMesh
+} from './TerrainCoverCtcDecoder.js';
 
 export function resampleRgba(rgba, srcW, srcH, dstW, dstH) {
-  if (srcW === dstW && srcH === dstH && rgba.byteLength === dstW * dstH * 4) return rgba;
-  const out = new Uint8Array(dstW * dstH * 4);
-  for (let y = 0; y < dstH; y++) {
-    const sy = Math.min(srcH - 1, Math.floor((y * srcH) / dstH));
-    for (let x = 0; x < dstW; x++) {
-      const sx = Math.min(srcW - 1, Math.floor((x * srcW) / dstW));
-      const si = (sy * srcW + sx) * 4;
-      const di = (y * dstW + x) * 4;
-      out[di] = rgba[si];
-      out[di + 1] = rgba[si + 1];
-      out[di + 2] = rgba[si + 2];
-      out[di + 3] = rgba[si + 3];
-    }
-  }
-  return out;
+  return resampleRgbaBilinear(rgba, srcW, srcH, dstW, dstH);
 }
 
-
 export function normalizeDetailRgba(rgba, pixelCount) {
-  let sum = 0;
-  for (let i = 0; i < pixelCount; i++) {
-    const o = i * 4;
-    sum += rgba[o] * 0.299 + rgba[o + 1] * 0.587 + rgba[o + 2] * 0.114;
-  }
-  const mean = Math.max(8, sum / Math.max(1, pixelCount));
-  const k = 128 / mean;
-  const out = new Uint8Array(pixelCount * 4);
-  for (let i = 0; i < pixelCount; i++) {
-    const o = i * 4;
-    const l = Math.min(255, Math.round((rgba[o] * 0.299 + rgba[o + 1] * 0.587 + rgba[o + 2] * 0.114) * k));
-    out[o] = l; out[o + 1] = l; out[o + 2] = l; out[o + 3] = 255;
-  }
-  return out;
+  return normalizeTerrainDetailRgba(rgba, pixelCount, 0.42);
 }
 
 /** Reorders tile indices so triangles of the same surface type are contiguous; returns draw ranges. */
-
 export function groupTrianglesBySurface(indices, surfaceIds) {
   const triCount = Math.floor(indices.length / 3);
   if (!surfaceIds || surfaceIds.length === 0 || triCount === 0) {
@@ -76,13 +56,11 @@ export function groupTrianglesBySurface(indices, surfaceIds) {
   return { indices: out, ranges };
 }
 
-
 export const terrainTileBuilderMethods = {
   _initCoarseBackdrop() {
     if (!this.wasm?.buildTerrainRegionFromH32FromPak || !this.h32Path || !this.backend?.createBuffer) return;
     try {
-      // Grid cells must align with the 128m detail chunks so the backdrop can be cut out exactly where
-      // detail tiles exist: (mapWorldSize / 32m) + 1 vertices per side (97 for a 3072m map).
+      // Grid cells align with 128m detail chunks so the backdrop can be cut out cleanly where detail tiles exist.
       const coarseCell = this.chunkSize / 4;
       const coarseVerts = Math.max(2, Math.round(this.mapWorldSize / coarseCell) + 1);
       const mesh = this.wasm.buildTerrainRegionFromH32FromPak(
@@ -96,8 +74,13 @@ export const terrainTileBuilderMethods = {
       );
       if (mesh?.vertices && mesh?.indices) {
         const verts = mesh.vertices.slice();
-        for (let i = 1; i < verts.length; i += 8) verts[i] -= 0.45; // Avoid Z-fighting beneath detailed 128m tiles
-        // Chunk key of every coarse triangle (by centroid) so loaded detail tiles can hide it.
+        const invWorld = 1.0 / Math.max(1.0, this.mapWorldSize);
+        for (let i = 0; i < verts.length; i += 8) {
+          verts[i + 1] -= 0.45; // Avoid Z-fighting beneath detailed 128m tiles
+          // Verified CryEngine cover_low_000.dds UV orientation (R^2 = 0.58 vs 0.027): u = CryY/S, v = CryX/S
+          verts[i + 6] = Math.max(0.0, Math.min(1.0, (-verts[i + 2]) * invWorld));
+          verts[i + 7] = Math.max(0.0, Math.min(1.0, verts[i + 0] * invWorld));
+        }
         const triCount = Math.floor(mesh.indices.length / 3);
         const triChunkKeys = new Array(triCount);
         const v = mesh.vertices, idx = mesh.indices;
@@ -121,16 +104,51 @@ export const terrainTileBuilderMethods = {
             gpuIndexBuffer: this.backend.createBuffer('index', mesh.indices, 'static')
           }
         };
+        // Rebuild subdivided water plane now that terrain heightfield is available for shoreline depth alpha
+        this._initWaterPlane();
       }
     } catch {}
   },
 
-  /**
-   * Loads each SurfaceType's DetailTexture and builds draw bundles indexed by terrain surface id
-   * (the per-vertex id from land_map.h32 indexes leveldata.xml <SurfaceTypes> in order).
-   * AION detail textures are fully colored; only their luminance pattern is kept (normalized to mean 0.5)
-   * so the shader's cover * detail * 2 keeps the cover map's color and brightness at every distance.
-   */
+  async _loadTerrainCoverCtc() {
+    if (!this.levelName || !this.wasm?.readEntryBytesAsync) return;
+    const ctcPath = `levels/${this.levelName}/terrain/cover.ctc`;
+    try {
+      const raw = await this.wasm.readEntryBytesAsync(ctcPath);
+      if (this._disposed || !raw || raw.byteLength < 2052) return;
+      const parsed = parseTerrainCoverCtc(raw, this.mapWorldSize);
+      if (!parsed) return;
+      this._coverCtc = parsed;
+      this.stats.coverCtcLoaded = true;
+      // Upgrade any already-built terrain tiles from coarse cover_low_000.dds to native 1m/px cover.ctc
+      for (const tile of this.terrainTiles.values()) {
+        if (!tile.hasCtcCover) {
+          this._upgradeTileWithCoverCtc(tile);
+        }
+      }
+    } catch {}
+  },
+
+  async _loadWorldWaterTextures() {
+    if (!this.wasm?.loadDdsFromPakAsync || !this.backend?.createRawTexture) return;
+    try {
+      await this.wasm.locateAndMountMissingPaks?.(['textures/waterbump.dds', 'textures/water_ripples.dds']);
+      const [bumpDesc, rippleDesc] = await Promise.all([
+        this.wasm.loadDdsFromPakAsync('textures/waterbump.dds').catch(() => null),
+        this.wasm.loadDdsFromPakAsync('textures/water_ripples.dds').catch(() => null)
+      ]);
+      if (this._disposed) return;
+      if (bumpDesc) this.waterBumpTex = this.backend.createRawTexture(bumpDesc);
+      if (rippleDesc) this.waterRipplesTex = this.backend.createRawTexture(rippleDesc);
+      this._waterMaterialBundle = {
+        diffuse: this.waterRipplesTex || null,
+        normal: this.waterBumpTex || null,
+        waterTint: Array.isArray(this.levelWaterTint) ? this.levelWaterTint : [0.10, 0.35, 0.36],
+        specularGain: 2.0,
+        detailArrayScales: [0.35, 0.35]
+      };
+    } catch {}
+  },
 
   async _loadDetailTextures() {
     const types = Array.isArray(this.levelInfo?.surfaceTypes) ? this.levelInfo.surfaceTypes : [];
@@ -147,7 +165,7 @@ export const terrainTileBuilderMethods = {
       try {
         const desc = await this.wasm.loadDdsFromPakAsync(entry, { wantRgbaFallback: true });
         if (!desc?.rgbaData || !desc.width || !desc.height) continue;
-        const rgbaData = normalizeDetailRgba(desc.rgbaData, desc.width * desc.height);
+        const rgbaData = normalizeTerrainDetailRgba(desc.rgbaData, desc.width * desc.height, 0.42);
         normByPath.set(p, { width: desc.width, height: desc.height, rgbaData });
         texByPath.set(p, this.backend.createRawTexture({ width: desc.width, height: desc.height, rgbaData, generateMips: true }));
       } catch {}
@@ -164,8 +182,9 @@ export const terrainTileBuilderMethods = {
     });
 
     if (typeof this.backend.createTextureArray === 'function' && normByPath.size > 0) {
-      const LAYER_SIZE = 256;
+      const LAYER_SIZE = this.detailLayerSize || 512;
       const layerRgbas = [];
+      const layerSpecs = [];
       this._surfaceLayerById = new Uint8Array(64);
       let scaleSumX = 0;
       let scaleSumY = 0;
@@ -178,7 +197,8 @@ export const terrainTileBuilderMethods = {
           continue;
         }
         this._surfaceLayerById[sId] = layerRgbas.length;
-        layerRgbas.push(resampleRgba(norm.rgbaData, norm.width, norm.height, LAYER_SIZE, LAYER_SIZE));
+        layerRgbas.push(resampleRgbaBilinear(norm.rgbaData, norm.width, norm.height, LAYER_SIZE, LAYER_SIZE));
+        layerSpecs.push(t);
         scaleSumX += Number(t.detailScaleX) || 0.15;
         scaleSumY += Number(t.detailScaleY) || Number(t.detailScaleX) || 0.15;
         scaleN++;
@@ -187,44 +207,176 @@ export const terrainTileBuilderMethods = {
         if (this.terrainDetailArrayTex) {
           this.backend?.deleteTexture?.(this.terrainDetailArrayTex);
         }
+        if (this.terrainSurfaceLutTex) {
+          this.backend?.deleteTexture?.(this.terrainSurfaceLutTex);
+        }
         this.terrainDetailArrayTex = this.backend.createTextureArray(layerRgbas, LAYER_SIZE, LAYER_SIZE);
+        const lutRgba = buildTerrainSurfaceLutRgba(layerSpecs);
+        this.terrainSurfaceLutTex = this.backend.createRawTexture({
+          width: 64,
+          height: 1,
+          rgbaData: lutRgba,
+          clamp: true,
+          noMips: true,
+          generateMips: false,
+          filterNearest: true
+        });
         const avgScaleX = scaleN > 0 ? (scaleSumX / scaleN) : 0.15;
         const avgScaleY = scaleN > 0 ? (scaleSumY / scaleN) : 0.15;
         this._terrainDetailArrayBundle = {
           diffuse: this.terrainTextureGpu || null,
+          specular: this.terrainSurfaceLutTex,
           detailArray: this.terrainDetailArrayTex,
           detailArrayScales: [avgScaleX, avgScaleY]
         };
+        // Rebuild surfaceId lookup textures on tiles built before surface mapping arrived
+        for (const tile of this.terrainTiles.values()) {
+          this._rebuildTileSurfaceIdTex(tile);
+        }
       }
     }
     this.stats.detailLayers = texByPath.size;
   },
 
-
   _initWaterPlane() {
     const wl = Number(this.levelInfo?.waterLevel);
     if (!Number.isFinite(wl) || wl <= 0.5 || !this.backend?.createBuffer) return;
+    if (this.waterPlane?.gpuMesh) {
+      this.backend.deleteBuffer?.(this.waterPlane.gpuMesh);
+    }
     const S = this.mapWorldSize;
-    const verts = new Float32Array([
-      0, wl,  0,   0, 1, 0,  0, 0,
-      S, wl,  0,   0, 1, 0,  16, 0,
-      0, wl, -S,   0, 1, 0,  0, 16,
-      S, wl, -S,   0, 1, 0,  16, 16
-    ]);
-    const indices = new Uint32Array([0, 1, 2, 1, 3, 2]);
+    const hFn = this.coarseTerrain?.mesh ? ((wx, wz) => this.sampleHeight(wx, wz)) : null;
+    const wm = buildDepthAwareWaterMesh(wl, S, hFn, 64);
     this.waterPlane = {
       waterLevel: wl,
       modelMatrix: Mat4.create(),
       gpuMesh: {
-        vertexCount: 4,
-        indexCount: 6,
+        vertexCount: wm.vertexCount,
+        indexCount: wm.indexCount,
         indexType: 32,
-        gpuVertexBuffer: this.backend.createBuffer('vertex', verts, 'static'),
-        gpuIndexBuffer: this.backend.createBuffer('index', indices, 'static')
+        vertexStride: wm.vertexStride,
+        gpuVertexBuffer: this.backend.createBuffer('vertex', wm.vertices48, 'static'),
+        gpuIndexBuffer: this.backend.createBuffer('index', wm.indices, 'static')
       }
     };
   },
 
+  _packTileVertices48(mesh, minCryX, minCryY, useCtcUv, ctcDim = 128) {
+    const v = mesh.vertices;
+    const vc = mesh.vertexCount;
+    const gDim = Math.max(2, Math.round(Math.sqrt(vc)));
+    const s = this.chunkSize;
+    const invWorld = 1.0 / Math.max(1.0, this.mapWorldSize);
+    const invS = 1.0 / Math.max(1.0, s);
+    const invG = 1.0 / Math.max(1, gDim - 1);
+    const sMap = this._surfaceLayerById;
+    const mapLayer = (sid) => (sid === 0x3F ? 0 : (sMap ? (sMap[sid & 63] || 0) : (sid & 63)));
+
+    const packed = new Uint8Array(vc * 48);
+    const dv = new DataView(packed.buffer);
+    const vBytes = new Uint8Array(v.buffer, v.byteOffset, vc * 32);
+
+    for (let vi = 0; vi < vc; vi++) {
+      const off = vi * 48;
+      packed.set(vBytes.subarray(vi * 32, vi * 32 + 32), off);
+      const wx = v[vi * 8 + 0];
+      const wy = -v[vi * 8 + 2];
+      let tu, tv;
+      if (useCtcUv) {
+        // Half-texel inset within 128x128 tile cover texture so adjacent chunks stitch seamlessly
+        const lu = Math.max(0.0, Math.min(1.0, (wy - minCryY) * invS));
+        const lv = Math.max(0.0, Math.min(1.0, (wx - minCryX) * invS));
+        tu = (0.5 + lu * (ctcDim - 1)) / ctcDim;
+        tv = (0.5 + lv * (ctcDim - 1)) / ctcDim;
+      } else {
+        tu = Math.max(0.0, Math.min(1.0, wy * invWorld));
+        tv = Math.max(0.0, Math.min(1.0, wx * invWorld));
+      }
+      dv.setFloat32(off + 24, tu, true);
+      dv.setFloat32(off + 28, tv, true);
+      dv.setInt16(off + 32, 32767, true);
+      dv.setInt16(off + 34, 0, true);
+      dv.setInt16(off + 36, 0, true);
+      dv.setInt16(off + 38, 32767, true);
+
+      const gy = Math.floor(vi / gDim);
+      const gx = vi - gy * gDim;
+      const lA = mesh.surfaceIds ? mapLayer(mesh.surfaceIds[vi]) : 0;
+      // vcolor.rg = exact normalized tile grid coordinate for shader 4-tap textureLoad(surfaceIdTex)
+      packed[off + 40] = Math.round(gx * invG * 255);
+      packed[off + 41] = Math.round(gy * invG * 255);
+      packed[off + 42] = lA;
+      packed[off + 43] = 255;
+    }
+    return packed;
+  },
+
+  _createTileSurfaceIdTex(mesh) {
+    if (!mesh?.surfaceIds || !this.backend?.createRawTexture) return null;
+    const vc = mesh.vertexCount;
+    const gDim = Math.round(Math.sqrt(vc));
+    if (gDim < 2 || gDim * gDim !== vc) return null;
+    const sMap = this._surfaceLayerById;
+    const mapLayer = (sid) => (sid === 0x3F ? 0 : (sMap ? (sMap[sid & 63] || 0) : (sid & 63)));
+    const rgba = new Uint8Array(vc * 4);
+    for (let i = 0; i < vc; i++) {
+      const l = mapLayer(mesh.surfaceIds[i]);
+      const o = i * 4;
+      rgba[o] = l;
+      rgba[o + 1] = l;
+      rgba[o + 2] = 0;
+      rgba[o + 3] = 255;
+    }
+    return this.backend.createRawTexture({
+      width: gDim,
+      height: gDim,
+      rgbaData: rgba,
+      clamp: true,
+      noMips: true,
+      generateMips: false,
+      filterNearest: true
+    });
+  },
+
+  _rebuildTileSurfaceIdTex(tile) {
+    if (!tile?.mesh || !this.backend?.createRawTexture) return;
+    if (tile.surfaceIdTex) this.backend.deleteTexture?.(tile.surfaceIdTex);
+    tile.surfaceIdTex = this._createTileSurfaceIdTex(tile.mesh);
+    tile._splatBundle = null;
+  },
+
+  _upgradeTileWithCoverCtc(tile) {
+    if (!tile || !this._coverCtc || !this.backend?.createRawTexture || !this.backend?.createBuffer) return;
+    const needRgba = !this.backend?.capabilities?.textureCompressionBC;
+    const ctcDesc = extractChunkCoverTextureFromCtc(this._coverCtc, tile.minCryX, tile.minCryY, this.chunkSize, needRgba);
+    if (!ctcDesc) return;
+    const covTex = this.backend.createRawTexture(ctcDesc);
+    if (!covTex) return;
+    if (tile.coverTex) this.backend.deleteTexture?.(tile.coverTex);
+    tile.coverTex = covTex;
+    tile.hasCtcCover = true;
+    tile._splatBundle = null;
+    if (tile.gpuMesh?.vertexStride === 48 && tile.mesh) {
+      const packed = this._packTileVertices48(tile.mesh, tile.minCryX, tile.minCryY, true, ctcDesc.width);
+      const oldVb = tile.gpuMesh.gpuVertexBuffer;
+      tile.gpuMesh.gpuVertexBuffer = this.backend.createBuffer('vertex', packed, 'static');
+      if (oldVb) this.backend.deleteBuffer?.(oldVb);
+    }
+  },
+
+  _disposeTileGpuResources(tile) {
+    if (!tile || !this.backend) return;
+    if (tile.gpuMesh) this.backend.deleteBuffer?.(tile.gpuMesh);
+    if (tile.coverTex) {
+      this.backend.deleteTexture?.(tile.coverTex);
+      tile.coverTex = null;
+    }
+    if (tile.surfaceIdTex) {
+      this.backend.deleteTexture?.(tile.surfaceIdTex);
+      tile.surfaceIdTex = null;
+    }
+    tile._splatBundle = null;
+  },
 
   _buildSingleTerrainTile(cx, cz) {
     if (!this.wasm?.buildTerrainTileFromH32FromPak || !this.h32Path || !this.backend?.createBuffer) return null;
@@ -251,61 +403,45 @@ export const terrainTileBuilderMethods = {
       if (v[i] > maxY) maxY = v[i];
     }
     const grouped = groupTrianglesBySurface(mesh.indices, mesh.surfaceIds);
+    let coverTex = null;
+    let ctcDim = 128;
+    if (this._coverCtc && this.backend?.createRawTexture) {
+      const needRgba = !this.backend?.capabilities?.textureCompressionBC;
+      const ctcDesc = extractChunkCoverTextureFromCtc(this._coverCtc, minCryX, minCryY, s, needRgba);
+      if (ctcDesc) {
+        coverTex = this.backend.createRawTexture(ctcDesc);
+        ctcDim = ctcDesc.width || 128;
+      }
+    }
+
     let vertexStride = 32;
     let vertexData = mesh.vertices;
+    let surfaceIdTex = null;
     if (mesh.surfaceIds && mesh.vertexCount >= 4) {
       vertexStride = 48;
-      const vc = mesh.vertexCount;
-      const gDim = Math.round(Math.sqrt(vc));
-      const sMap = this._surfaceLayerById;
-      const mapLayer = (sid) => {
-        if (sid === 0x3F) return 0;
-        return sMap ? (sMap[sid & 63] || 0) : (sid & 63);
-      };
-      const packed = new Uint8Array(vc * 48);
-      const dv = new DataView(packed.buffer);
-      const vBytes = new Uint8Array(v.buffer, v.byteOffset, vc * 32);
-      for (let vi = 0; vi < vc; vi++) {
-        const off = vi * 48;
-        packed.set(vBytes.subarray(vi * 32, vi * 32 + 32), off);
-        dv.setInt16(off + 32, 32767, true);
-        dv.setInt16(off + 34, 0, true);
-        dv.setInt16(off + 36, 0, true);
-        dv.setInt16(off + 38, 32767, true);
-        const sA = mesh.surfaceIds[vi];
-        const lA = mapLayer(sA);
-        let lB = lA;
-        let wB = 0;
-        if (gDim * gDim === vc) {
-          const r = Math.floor(vi / gDim);
-          const c = vi % gDim;
-          let diffN = 0;
-          const nbs = [
-            r > 0 ? mesh.surfaceIds[vi - gDim] : sA,
-            r + 1 < gDim ? mesh.surfaceIds[vi + gDim] : sA,
-            c > 0 ? mesh.surfaceIds[vi - 1] : sA,
-            c + 1 < gDim ? mesh.surfaceIds[vi + 1] : sA
-          ];
-          for (const ns of nbs) {
-            if (ns !== sA && ns !== 0x3F) {
-              lB = mapLayer(ns);
-              diffN++;
-            }
-          }
-          if (diffN > 0) wB = Math.min(128, diffN * 32);
-        }
-        packed[off + 40] = lA;
-        packed[off + 41] = lB;
-        packed[off + 42] = wB;
-        packed[off + 43] = 255;
+      vertexData = this._packTileVertices48(mesh, minCryX, minCryY, Boolean(coverTex), ctcDim);
+      surfaceIdTex = this._createTileSurfaceIdTex(mesh);
+    } else {
+      const fixedVerts = mesh.vertices.slice();
+      const invWorld = 1.0 / Math.max(1.0, this.mapWorldSize);
+      for (let i = 0; i < fixedVerts.length; i += 8) {
+        fixedVerts[i + 6] = Math.max(0.0, Math.min(1.0, (-fixedVerts[i + 2]) * invWorld));
+        fixedVerts[i + 7] = Math.max(0.0, Math.min(1.0, fixedVerts[i + 0] * invWorld));
       }
-      vertexData = packed;
+      vertexData = fixedVerts;
     }
+
     return {
       key: `${cx},${cz}`,
       cx,
       cz,
+      minCryX,
+      minCryY,
       mesh,
+      coverTex,
+      hasCtcCover: Boolean(coverTex),
+      surfaceIdTex,
+      _splatBundle: null,
       surfaceRanges: grouped.ranges,
       bounds: [minCryX, minY, -(minCryY + s), minCryX + s, maxY, -minCryY],
       gpuMesh: {
@@ -318,7 +454,6 @@ export const terrainTileBuilderMethods = {
       }
     };
   },
-
 
   sampleHeight(webX, webZ) {
     const cx = Math.floor(webX / this.chunkSize);
@@ -335,9 +470,6 @@ export const terrainTileBuilderMethods = {
     return undefined;
   },
 
-  // The coarse 32m backdrop interpolates over valleys, river beds and banks, so where a detail tile
-  // exists it can sit meters above the real ground and hide props. Rebuild its index buffer without
-  // the triangles of chunks that currently have a detail tile, whenever that set changes.
   _refreshCoarseCutout() {
     const coarse = this.coarseTerrain;
     if (!coarse?.gpuMesh || !this._coarseTriChunkKeys || !this.backend?.createBuffer) return;
@@ -356,7 +488,6 @@ export const terrainTileBuilderMethods = {
       kept[n++] = all[t * 3 + 2];
     }
 
-    // Free the buffer replaced last time (not the one just used this frame) to stay safe with in-flight GPU work.
     if (this._coarseRetiredIndexBuffer) {
       this.backend.deleteBuffer?.(this._coarseRetiredIndexBuffer);
     }
@@ -366,5 +497,4 @@ export const terrainTileBuilderMethods = {
       ? this.backend.createBuffer('index', n === kept.length ? kept : kept.slice(0, n), 'static')
       : null;
   }
-
 };

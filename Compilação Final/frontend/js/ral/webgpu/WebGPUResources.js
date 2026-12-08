@@ -255,17 +255,50 @@ export const webgpuResourceMethods = {
   },
 
   createTexture(image) {
+    const w = Math.max(1, image.width || 1);
+    const h = Math.max(1, image.height || 1);
+    const wantMips = w > 4 && h > 4 && (typeof OffscreenCanvas !== 'undefined' || typeof document !== 'undefined');
+    const mipLevelCount = wantMips ? (Math.floor(Math.log2(Math.max(w, h))) + 1) : 1;
     const texture = this.device.createTexture({
-      size: [image.width, image.height, 1],
+      size: [w, h, 1],
+      mipLevelCount,
       format: 'rgba8unorm',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
     });
     this.device.queue.copyExternalImageToTexture(
       { source: image },
-      { texture },
-      [image.width, image.height]
+      { texture, mipLevel: 0 },
+      [w, h]
     );
-    this._trackTextureAlloc(texture, image.width * image.height * 4);
+    let totalBytes = w * h * 4;
+    if (mipLevelCount > 1) {
+      try {
+        let mw = w;
+        let mh = h;
+        let prevSrc = image;
+        for (let lvl = 1; lvl < mipLevelCount; lvl++) {
+          mw = Math.max(1, mw >> 1);
+          mh = Math.max(1, mh >> 1);
+          const cv = typeof OffscreenCanvas !== 'undefined'
+            ? new OffscreenCanvas(mw, mh)
+            : Object.assign(document.createElement('canvas'), { width: mw, height: mh });
+          const ctx = cv.getContext('2d');
+          if (!ctx) break;
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(prevSrc, 0, 0, mw, mh);
+          this.device.queue.copyExternalImageToTexture(
+            { source: cv },
+            { texture, mipLevel: lvl },
+            [mw, mh]
+          );
+          totalBytes += mw * mh * 4;
+          prevSrc = cv;
+        }
+      } catch { }
+    }
+    texture._mipLevelCount = mipLevelCount;
+    this._trackTextureAlloc(texture, totalBytes);
     return texture;
   },
 
@@ -404,16 +437,19 @@ export const webgpuResourceMethods = {
       }
     }
 
-    const writeTint = (base, rgb) => {
-      const on = Boolean(tintMaskTex && Array.isArray(rgb));
+    const writeTint = (base, rgb, requireMask = true) => {
+      const on = Boolean((!requireMask || tintMaskTex) && Array.isArray(rgb));
       uData[base] = on ? rgb[0] : 0.5;
       uData[base + 1] = on ? rgb[1] : 0.5;
       uData[base + 2] = on ? rgb[2] : 0.5;
       uData[base + 3] = on ? 1.0 : 0.0;
     };
-    writeTint(100, isMatBundle ? texture.tintSkin : null);
-    writeTint(104, isMatBundle ? texture.tintHair : null);
-    writeTint(108, isMatBundle ? texture.tintDye : null);
+    writeTint(100, isMatBundle ? texture.tintSkin : null, true);
+    writeTint(104, isMatBundle ? texture.tintHair : null, true);
+    const waterTintRgb = (variant.shaderMode === 1)
+      ? ((isMatBundle && Array.isArray(texture.waterTint)) ? texture.waterTint : (Array.isArray(lighting.waterTint) ? lighting.waterTint : null))
+      : null;
+    writeTint(108, waterTintRgb || (isMatBundle ? texture.tintDye : null), !waterTintRgb);
 
     if (this._shadowCascadeMat[0]) uData.set(this._shadowCascadeMat[0], 112);
     if (this._shadowCascadeMat[1]) uData.set(this._shadowCascadeMat[1], 128);
@@ -439,8 +475,8 @@ export const webgpuResourceMethods = {
     uData[159] = cg?.colorProfile ?? 0.0;
     uData[160] = cg?.colorTemp ?? 0.0;
     uData[161] = cg?.sharpness ?? 0.0;
-    uData[162] = 0.0;
-    uData[163] = 0.0;
+    uData[162] = Number.isFinite(Number(lighting.fogStart)) ? Math.max(0.0, Number(lighting.fogStart)) : 0.0;
+    uData[163] = Number.isFinite(Number(lighting.fogEnd)) ? Math.max(0.0, Number(lighting.fogEnd)) : 0.0;
 
     this.device.queue.writeBuffer(this.uniformBuffer, byteOffset, uData);
     return { byteOffset, diffuseTex, normalTex, specularTex, emissiveTex, tintMaskTex, envCubeTex, detailArrayTex };

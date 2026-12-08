@@ -260,7 +260,13 @@ export const cryUiLayoutEngineMethods = {
       dlgX = (viewportW - dlgW) * 0.5;
       dlgY = (viewportH - dlgH) * 0.5;
     } else if (hudDock) {
-      scale = Math.max(0.65, Math.min(viewportW / Math.max(1, refScreenW), viewportH / Math.max(1, refScreenH), 1.0));
+      // Native Windows Aion Classic renders docked HUD dialogs at 1:1 native pixel fidelity on >=1180x680
+      // desktop viewports (respecting user hudUiScale), scaling proportionally only on compact viewports.
+      const userUiScale = Number.isFinite(Number(this.hudUiScale))
+        ? Math.max(0.75, Math.min(1.25, Number(this.hudUiScale)))
+        : 1.0;
+      const minFitScale = Math.min(viewportW / 1180, viewportH / 680, 1.0);
+      scale = Math.max(0.72, Math.min(1.15, minFitScale * userUiScale));
       dlgW = Math.max(1, Math.min(viewportW, dfw * scale));
       dlgH = Math.max(1, dfh * scale);
       const ha = forceHAlign || dialogNode.attrs?.h_pos_align || 'left';

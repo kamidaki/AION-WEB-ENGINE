@@ -120,18 +120,24 @@ export class AionScene {
     this.recentFrameTimes = []; // Backward-compatible view updated periodically
 
     this.metrics = {
-      fps: 120,
-      avgFrameTimeMs: 8.33,
-      frameTimeMs: '8.3',
-      low1PercentFps: 110,
-      low1Percent: 110,
-      cpuFrameTimeMs: 0.45,
-      gpuFrameTimeMs: 1.20,
-      memoryUsageMb: 48.0,
-      vramMb: '12.5',
+      fps: 0,
+      avgFrameTimeMs: 0,
+      frameTimeMs: '0.0',
+      p95FrameTimeMs: 0,
+      p99FrameTimeMs: 0,
+      low1PercentFps: 0,
+      low1Percent: 0,
+      cpuFrameTimeMs: 0,
+      gpuFrameTimeMs: null,
+      memoryUsageMb: 0,
+      vramMb: 0,
       droppedFrames: 0,
-      inputLatencyMs: 0.15,
-      drawCalls: 1,
+      inputLatencyMs: 0,
+      drawCalls: 0,
+      triangles: 0,
+      residentTextures: 0,
+      pendingAssets: 0,
+      zoneLoadTimeMs: null,
       vertexCount: 0
     };
 

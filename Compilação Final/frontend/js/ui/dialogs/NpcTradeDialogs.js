@@ -2,6 +2,7 @@
 // Authentic PAK XML windows for NPC HTML dialogs, Corpse Loot, Merchant Trade Shop & Warehouse.
 
 import { renderItemViewSlot } from '../CryPakDialogChrome.js';
+import { isMobileRuntimeActive, renderCinematicNpcDialog } from '../mobile/MobileDialogAdapter.js';
 
 export const npcTradeDialogMethods = {
   async handleDialogWindow(dialogEv) {
@@ -18,6 +19,11 @@ export const npcTradeDialogMethods = {
       nearbyQuests: this.protocol?.nearbyQuests
     });
     if (!vm || typeof document === 'undefined') return vm;
+
+    if (isMobileRuntimeActive()) {
+      renderCinematicNpcDialog(this, vm);
+      return vm;
+    }
 
     const rec = this._createPakDialogWindow(
       'cry-ui-dialog-window',
@@ -195,13 +201,22 @@ export const npcTradeDialogMethods = {
       } else {
         for (const entry of goods) {
           const itemId = Number(entry.tpl?.id || 0);
+          const dispName = this._resolveItemDisplayName(itemId, entry.itemKey);
           const row = document.createElement('div');
           row.className = 'cry-pak-list-row';
+          const iconBox = document.createElement('div');
+          iconBox.className = 'cry-pak-itemview cry-pak-row-icon';
+          renderItemViewSlot(this, iconBox, {
+            filled: true,
+            label: dispName,
+            iconName: entry.tpl?.iconName || '',
+            count: 1
+          });
           const info = document.createElement('div');
           info.className = 'cry-pak-row-info';
           const nm = document.createElement('div');
           nm.className = 'cry-pak-row-title';
-          nm.textContent = this._resolveItemDisplayName(itemId, entry.itemKey);
+          nm.textContent = dispName;
           const price = Number(entry.tpl?.price || 0);
           const meta = document.createElement('div');
           meta.className = 'cry-pak-row-meta';
@@ -215,6 +230,7 @@ export const npcTradeDialogMethods = {
           buyBtn.addEventListener('click', () => {
             if (itemId > 0) this.protocol?.sendBuyItemList?.(shopEv.targetObjectId, 0, [{ itemId, count: 1, tabId: entry.tabId }]);
           });
+          row.appendChild(iconBox);
           row.appendChild(info);
           row.appendChild(buyBtn);
           listHost.appendChild(row);
@@ -224,11 +240,22 @@ export const npcTradeDialogMethods = {
       const invItems = [...(this.protocol?.inventoryItems?.values?.() || [])]
         .filter((it) => Number(it.templateId) !== 182400001 && !it.soulBound);
       for (const it of invItems) {
+        const tpl = this.wasm?.lookupItemById?.(it.templateId) || null;
+        const dispName = this._resolveItemDisplayName(it.templateId);
         const row = document.createElement('div');
         row.className = 'cry-pak-list-row';
+        const iconBox = document.createElement('div');
+        iconBox.className = 'cry-pak-itemview cry-pak-row-icon';
+        renderItemViewSlot(this, iconBox, {
+          filled: true,
+          label: dispName,
+          iconName: tpl?.iconName || '',
+          count: Number(it.count || 1),
+          enchantLevel: Number(it.enchantLevel || 0)
+        });
         const nm = document.createElement('div');
         nm.className = 'cry-pak-row-title';
-        nm.textContent = `${this._resolveItemDisplayName(it.templateId)} x${it.count || 1}`;
+        nm.textContent = `${dispName} x${it.count || 1}`;
         const sellBtn = document.createElement('button');
         sellBtn.type = 'button';
         sellBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
@@ -236,6 +263,7 @@ export const npcTradeDialogMethods = {
         sellBtn.addEventListener('click', () => {
           this.protocol?.sendBuyItemList?.(shopEv.targetObjectId, 1, [{ objectId: it.objectId, count: it.count || 1, tabId: 0 }]);
         });
+        row.appendChild(iconBox);
         row.appendChild(nm);
         row.appendChild(sellBtn);
         listHost.appendChild(row);
@@ -278,16 +306,28 @@ export const npcTradeDialogMethods = {
       listHost.appendChild(empty);
     } else {
       for (const it of whItems) {
+        const tpl = this.wasm?.lookupItemById?.(it.templateId) || null;
+        const dispName = this._resolveItemDisplayName(it.templateId);
         const row = document.createElement('div');
         row.className = 'cry-pak-list-row';
+        const iconBox = document.createElement('div');
+        iconBox.className = 'cry-pak-itemview cry-pak-row-icon';
+        renderItemViewSlot(this, iconBox, {
+          filled: true,
+          label: dispName,
+          iconName: tpl?.iconName || '',
+          count: Number(it.count || 1),
+          enchantLevel: Number(it.enchantLevel || 0)
+        });
         const nm = document.createElement('div');
         nm.className = 'cry-pak-row-title';
-        nm.textContent = `${this._resolveItemDisplayName(it.templateId)} x${it.count || 1}`;
+        nm.textContent = `${dispName} x${it.count || 1}`;
         const wdBtn = document.createElement('button');
         wdBtn.type = 'button';
         wdBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
         wdBtn.textContent = 'Retirar';
         wdBtn.addEventListener('click', () => this.protocol?.sendMoveItem?.(it.objectId, whType, 0, -1));
+        row.appendChild(iconBox);
         row.appendChild(nm);
         row.appendChild(wdBtn);
         listHost.appendChild(row);

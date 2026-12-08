@@ -33,8 +33,12 @@
       <div class="webport-tel-row"><span>Backend:</span><strong id="wp-tel-backend">WebGPU</strong></div>
       <div class="webport-tel-row"><span>Perfil:</span><strong id="wp-tel-profile">HIGH (1.0x)</strong></div>
       <div class="webport-tel-row"><span>Render:</span><strong id="wp-tel-fps">0 FPS</strong></div>
-      <div class="webport-tel-row"><span>Draw Calls:</span><strong id="wp-tel-draws">0</strong></div>
+      <div class="webport-tel-row"><span>P95 / P99:</span><strong id="wp-tel-p95">- / - ms</strong></div>
+      <div class="webport-tel-row"><span>CPU / GPU:</span><strong id="wp-tel-cpu-gpu">- / N/A</strong></div>
+      <div class="webport-tel-row"><span>Draws / Tris:</span><strong id="wp-tel-draws">0</strong></div>
       <div class="webport-tel-row"><span>Streaming:</span><strong id="wp-tel-chunks">0 chunks</strong></div>
+      <div class="webport-tel-row"><span>Assets / Preload:</span><strong id="wp-tel-assets">0 tex / 0 pend</strong></div>
+      <div class="webport-tel-row"><span>Tempo Zona:</span><strong id="wp-tel-zone-load">-</strong></div>
       <div class="webport-tel-row"><span>Culling:</span><strong id="wp-tel-culling">-</strong></div>
       <div class="webport-tel-row"><span>WASM Heap:</span><strong id="wp-tel-wasm-mem">0 / 2048 MB</strong></div>
       <div class="webport-tel-row"><span>JS / GPU VRAM:</span><strong id="wp-tel-vram">0 / 0 MB</strong></div>
@@ -143,15 +147,19 @@
             </div>
           </div>
 
-          <div class="sheikah-section-title">TELEMETRIA EM TEMPO REAL (120 HZ &amp; INPUT)</div>
+          <div class="sheikah-section-title">TELEMETRIA REAL (RENDER, GPU &amp; STREAMING)</div>
           <div id="sheikah-telemetry-panel" class="sheikah-telemetry-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-size: 12px; color: #b8d4e3; margin-bottom: 12px;">
-            <div>FPS Real: <strong id="telemetry-fps">120</strong></div>
-            <div>1% Low FPS: <strong id="telemetry-low1">120</strong></div>
-            <div>Frame Time Médio: <strong id="telemetry-frametime">8.33 ms</strong></div>
-            <div>CPU / GPU Frame: <strong id="telemetry-cpu-gpu">0.40 / 1.80 ms</strong></div>
-            <div>Latência Input-Ação: <strong id="telemetry-input-latency">0.05 ms</strong></div>
+            <div>FPS Real: <strong id="telemetry-fps">-</strong></div>
+            <div>1% Low FPS: <strong id="telemetry-low1">-</strong></div>
+            <div>Frame Time (Avg): <strong id="telemetry-frametime">- ms</strong></div>
+            <div>Frame Time (P95/P99): <strong id="telemetry-p95-p99">- / - ms</strong></div>
+            <div>CPU / GPU Frame: <strong id="telemetry-cpu-gpu">- / N/A</strong></div>
+            <div>Draws / Triângulos: <strong id="telemetry-draws-tris">0 / 0</strong></div>
+            <div>Latência Input-Ação: <strong id="telemetry-input-latency">- ms</strong></div>
             <div>Fila de Inputs: <strong id="telemetry-input-queue">0</strong></div>
-            <div>Memória (RAM/VRAM): <strong id="telemetry-memory">64.0 / 8.0 MB</strong></div>
+            <div>Memória (RAM/VRAM): <strong id="telemetry-memory">- / - MB</strong></div>
+            <div>Texturas / Pendentes: <strong id="telemetry-assets">0 / 0</strong></div>
+            <div>Tempo de Zona: <strong id="telemetry-zone-load">-</strong></div>
             <div>Quadros Perdidos: <strong id="telemetry-dropped">0</strong></div>
           </div>
 

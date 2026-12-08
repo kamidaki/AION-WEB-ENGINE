@@ -5,6 +5,7 @@
 import { detectCapabilities, BackendType } from './ral/RAL.js';
 import { ClientSession } from './security/ClientSession.js';
 import { AssetCache } from './storage/AssetCache.js';
+import { AssetPreloadManager } from './storage/AssetPreloadManager.js';
 import { AionScene } from './scene/AionScene.js?v=etapa8';
 import { installClientProtection } from './security/ClientProtection.js';
 import { ConnectionMonitor } from './net/ConnectionMonitor.js';
@@ -99,6 +100,7 @@ class AionApp {
     this.compatibilityReport = null;
     if (typeof document !== 'undefined' && document.documentElement) {
       document.documentElement.dataset.platformRuntime = this.platformInfo.runtime;
+      document.body?.classList?.toggle?.('aion-mobile-runtime', Boolean(this.platformInfo.isMobile));
     }
 
     this.audioElements = new Set();
@@ -258,6 +260,9 @@ class AionApp {
 
       this._setProgress(75, 'INICIALIZANDO AION WEB ENGINE (WEBASSEMBLY)...');
       this.wasmClient = new CryEngineWasmClient({ assetCache });
+      this.preloadManager = new AssetPreloadManager({ wasmClient: this.wasmClient, assetCache, maxConcurrent: 6 });
+      this.wasmClient.preloadManager = this.preloadManager;
+      if (typeof window !== 'undefined') window.assetPreloadManager = this.preloadManager;
       const sceneData = await this.wasmClient.discoverAndMountClientPaks((msg) => {
         this._setProgress(84, msg);
       });
@@ -341,7 +346,10 @@ class AionApp {
       this._setProgress(100, 'AION WEB ENGINE PRONTA NO NAVEGADOR');
       setTimeout(() => {
         this._fadeLoadingScreen();
-      }, 400);
+        // Warm shared water/cubemap/UI atlases asynchronously after first frame without blocking boot
+        this.preloadManager?.scheduleBootCritical?.();
+        this.preloadManager?.scheduleSharedWorld?.();
+      }, 120);
 
       this._startupInProgress = false;
       this._startupCompleted = true;

@@ -180,6 +180,10 @@ export class GraphicsProfileManager {
     const clampedViewDist = Number.isFinite(detailDist) && detailDist > 0
       ? Math.max(240, Math.min(1050, Math.round(viewDist * 1.5)))
       : GRAPHICS_PRESETS[preset].viewDistance;
+    const thirdPersonRange = Number(cvars.g_ThirdPersonRange);
+    const camRotRatio = Number(cvars.g_cam_rot_ratio);
+    const waterRenderDist = Number(cvars.e_water_render_distance);
+    const waterTierRaw = Number(cvars.g_cfg_video_WATER);
 
     return {
       preset,
@@ -188,6 +192,10 @@ export class GraphicsProfileManager {
         vsync,
         fixedFrame,
         viewDistance: clampedViewDist,
+        waterQuality: Number.isFinite(waterTierRaw) ? Math.max(0, Math.min(2, Math.round(waterTierRaw * 0.5))) : GRAPHICS_PRESETS[preset].waterQuality,
+        thirdPersonRange: Number.isFinite(thirdPersonRange) ? Math.max(2.5, Math.min(20.0, thirdPersonRange)) : 5.95,
+        camRotRatio: Number.isFinite(camRotRatio) ? Math.max(0.08, Math.min(0.60, camRotRatio)) : 0.22,
+        waterRenderDistance: Number.isFinite(waterRenderDist) ? Math.max(128, Math.min(4096, waterRenderDist)) : 2048,
         lodBias: Number.isFinite(Number(cvars.sys_AdaptiveCharLOD))
           ? Math.max(0.5, Math.min(1.6, Number(cvars.sys_AdaptiveCharLOD)))
           : GRAPHICS_PRESETS[preset].lodBias
@@ -402,6 +410,13 @@ export class GraphicsProfileManager {
       if (scene.lighting) {
         scene.lighting.fogDensity = s.fogEnabled === false ? 0.0 : scene.lighting.fogDensity;
       }
+      const cvars = this.nativeClientConfigs?.systemCfg?.cvars || {};
+      const thirdPersonRange = Number(s.thirdPersonRange ?? cvars.g_ThirdPersonRange);
+      scene.nativeThirdPersonRange = Number.isFinite(thirdPersonRange) ? Math.max(2.5, Math.min(20.0, thirdPersonRange)) : 5.95;
+      const camRot = Number(s.camRotRatio ?? cvars.g_cam_rot_ratio);
+      scene.camRotRatio = Number.isFinite(camRot) ? Math.max(0.08, Math.min(0.60, camRot)) : 0.22;
+      const waterDist = Number(s.waterRenderDistance ?? cvars.e_water_render_distance);
+      scene.waterRenderDistance = Number.isFinite(waterDist) ? Math.max(128, Math.min(4096, waterDist)) : 2048;
     }
     if (backend && backend.shaderVariantManager) {
       backend.shaderVariantManager.setQualityTier(s.shaderQuality || 'HIGH', this.nativeClientConfigs?.scRenew?.shaderCacheVersion || '');

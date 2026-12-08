@@ -145,8 +145,10 @@ export const socialEndgameDialogMethods = {
         rec.bodyHost.appendChild(empty);
       }
     }
-    rec.el.style.left = '12px';
-    rec.el.style.top = '124px';
+    if (!rec.el.classList?.contains?.('aion-mob-sheet')) {
+      rec.el.style.left = '12px';
+      rec.el.style.top = '124px';
+    }
     (this._hudWidgets?.hud || document.body).appendChild(rec.el);
     this._partyPanelEl = rec.el;
     return this._partyPanelEl;

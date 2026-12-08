@@ -52,6 +52,59 @@ export class MapRadarWidget {
     this.currentWorldId = 0;
     this.currentZoneName = '';
     this.currentLevelName = '';
+    this._skinRenderer = options.skinRenderer || null;
+    this._radarSpriteImages = new Map();
+  }
+
+  setSkinRenderer(renderer) {
+    this._skinRenderer = renderer || null;
+  }
+
+  _getRadarSpriteImage(skinName, size = 16) {
+    if (!skinName || !this._skinRenderer?.renderSkinDataUrl || typeof Image === 'undefined') return null;
+    const key = `${skinName}:${size}`;
+    const existing = this._radarSpriteImages.get(key);
+    if (existing !== undefined) return existing && existing.complete && existing.naturalWidth > 0 ? existing : null;
+    const url = this._skinRenderer.renderSkinDataUrl(skinName, size, size);
+    if (!url) {
+      this._radarSpriteImages.set(key, null);
+      return null;
+    }
+    const img = new Image();
+    img.src = url;
+    this._radarSpriteImages.set(key, img);
+    return img.complete && img.naturalWidth > 0 ? img : null;
+  }
+
+  _classifyRadarEntityMarker(ent, nearbyQuests = null, activeQuests = null) {
+    if (!ent) return { skin: 'v5_radar_npc_icon1', fallbackColor: '#5ef27c', size: 11 };
+    if (!ent.isNpc) {
+      if (ent.isHostile || ent.isEnemy) return { skin: 'v5_radar_pc_enemy_icon1', fallbackColor: '#ff5252', size: 12 };
+      if (ent.isPartyMember) return { skin: 'v5_radar_party_icon1', fallbackColor: '#48d6ff', size: 13 };
+      return { skin: 'v5_radar_party_icon1', fallbackColor: '#53b8ff', size: 11 };
+    }
+    // Check specific per-NPC quest indicator from SM_NEARBY_QUESTS (never smear globally across all NPCs!)
+    const objId = Number(ent.objectId || 0);
+    const npcId = Number(ent.npcId || ent.templateId || 0);
+    const qInfo = (nearbyQuests instanceof Map)
+      ? ((objId > 0 ? nearbyQuests.get(objId) : null) || (npcId > 0 ? nearbyQuests.get(npcId) : null))
+      : null;
+    if (qInfo) {
+      const st = Number(qInfo.state ?? qInfo.status ?? 0);
+      if (qInfo.isMission || st === 1) return { skin: 'v5_radar_mission_icon', fallbackColor: '#ffd54f', size: 16 };
+      if (st === 4 || st === 5) return { skin: 'v5_radar_important_quest_give_icon', fallbackColor: '#ffda47', size: 15 };
+      return { skin: 'v5_radar_quest_give_icon', fallbackColor: '#56c8ff', size: 15 };
+    }
+    const hintText = `${ent.title || ''} ${ent.npcType || ''} ${ent.uiType || ''} ${ent.name || ''}`.toLowerCase();
+    if (ent.isHostile) return { skin: 'v5_radar_pc_enemy_icon1', fallbackColor: '#ff5c48', size: 11 };
+    if (/teleporter|flight|voo|teleporte|airship/i.test(hintText)) return { skin: 'v5_radar_icon_teleport', fallbackColor: '#7be3ff', size: 14 };
+    if (/warehouse|armaz|deposito|vault|legion.*bank/i.test(hintText)) return { skin: 'v5_radar_icon_warehouse', fallbackColor: '#f6d170', size: 14 };
+    if (/stigma|estigma/i.test(hintText)) return { skin: 'v5_radar_icon_stigma_master', fallbackColor: '#c699ff', size: 14 };
+    if (/mail|postbox|correio|caixa de correio/i.test(hintText)) return { skin: 'v5_radar_postbox_icon', fallbackColor: '#8ad4ff', size: 14 };
+    if (/bind|obelisk|obelisco|kisk/i.test(hintText)) return { skin: 'v5_radar_bindstone_icon', fallbackColor: '#8cf0ff', size: 14 };
+    if (/merchant|vendor|trader|shop|comerciante|mercador|vendedor|broker/i.test(hintText)) return { skin: 'v5_radar_icon_merchant', fallbackColor: '#ffd670', size: 14 };
+    if (/gather|herb|ore|aether|coleta/i.test(hintText)) return { skin: 'v5_radar_gather_icon', fallbackColor: '#98f57b', size: 12 };
+    return { skin: 'v5_radar_npc_icon1', fallbackColor: '#5ef27c', size: 10 };
   }
 
   _putZoneCache(key, entry) {
@@ -261,8 +314,10 @@ export class MapRadarWidget {
 
     const canvas = document.createElement('canvas');
     canvas.className = 'cry-ui-radar-canvas';
-    canvas.width = 126;
-    canvas.height = 126;
+    const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const res = Math.round(160 * dpr);
+    canvas.width = res;
+    canvas.height = res;
     host.appendChild(canvas);
     this.radarCanvas = canvas;
     return canvas;
@@ -370,11 +425,8 @@ export class MapRadarWidget {
 
         const radarRangeM = 140;
         const scalePxPerM = r / radarRangeM;
+        const dprScale = w / 160;
         const list = Array.isArray(entities) ? entities : [];
-        const hasRewardQuest = activeQuests instanceof Map
-          ? [...activeQuests.values()].some((q) => Number(q?.status) === 4)
-          : false;
-        const hasNearbyQuest = nearbyQuests instanceof Map && nearbyQuests.size > 0;
 
         for (let i = 0; i < list.length; i++) {
           const ent = list[i];
@@ -390,68 +442,72 @@ export class MapRadarWidget {
             px = cx + dx * scalePxPerM;
             py = cy - dy * scalePxPerM;
           }
-          if (Math.hypot(px - cx, py - cy) > r - 3) continue;
+          if (Math.hypot(px - cx, py - cy) > r - 5 * dprScale) continue;
 
-          ctx.beginPath();
-          ctx.fillStyle = ent.isNpc
-            ? ((hasRewardQuest || hasNearbyQuest) ? '#ffd54f' : '#5ef27c')
-            : '#53b8ff';
-          ctx.strokeStyle = '#09121a';
-          ctx.lineWidth = 0.8;
-          ctx.arc(px, py, 2.8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          const marker = this._classifyRadarEntityMarker(ent, nearbyQuests, activeQuests);
+          const spr = this._getRadarSpriteImage(marker.skin, marker.size);
+          if (spr) {
+            const sz = Math.round(marker.size * dprScale);
+            ctx.drawImage(spr, px - sz * 0.5, py - sz * 0.5, sz, sz);
+          } else {
+            ctx.beginPath();
+            ctx.fillStyle = marker.fallbackColor;
+            ctx.strokeStyle = '#09121a';
+            ctx.lineWidth = Math.max(0.8, 0.8 * dprScale);
+            ctx.arc(px, py, 2.8 * dprScale, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
         }
 
         const rad = ((Number(playerYawDeg) || 0) * Math.PI) / 180;
-        // Authentic CryEngine radar camera vision cone (Aion0020 parity)
+        // Authentic CryEngine radar camera vision cone + native v5_radar_pc_icon directional pointer
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(rad);
         if (typeof ctx.createRadialGradient === 'function') {
-          const coneGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 0.92);
-          coneGrad.addColorStop(0, 'rgba(218, 232, 248, 0.28)');
+          const coneGrad = ctx.createRadialGradient(0, 0, 2 * dprScale, 0, 0, r * 0.88);
+          coneGrad.addColorStop(0, 'rgba(218, 232, 248, 0.26)');
           coneGrad.addColorStop(1, 'rgba(218, 232, 248, 0.0)');
           ctx.beginPath();
           ctx.moveTo(0, 0);
-          ctx.arc(0, 0, r * 0.92, -Math.PI * 0.5 - 0.48, -Math.PI * 0.5 + 0.48);
+          ctx.arc(0, 0, r * 0.88, -Math.PI * 0.5 - 0.46, -Math.PI * 0.5 + 0.46);
           ctx.closePath();
           ctx.fillStyle = coneGrad;
           ctx.fill();
         }
 
-        ctx.beginPath();
-        ctx.moveTo(0, -6);
-        ctx.lineTo(4.5, 5);
-        ctx.lineTo(0, 2.5);
-        ctx.lineTo(-4.5, 5);
-        ctx.closePath();
-        ctx.fillStyle = '#fff5b8';
-        ctx.strokeStyle = '#1b160c';
-        ctx.lineWidth = 1.2;
-        ctx.fill();
-        ctx.stroke();
+        const isFlying = Boolean(flyState?.isFlying || flyState?.isGliding);
+        const pcSprite = this._getRadarSpriteImage(isFlying ? 'v5_radar_pc_icon_fly' : 'v5_radar_pc_icon', 18);
+        if (pcSprite) {
+          const ps = Math.round(18 * dprScale);
+          ctx.drawImage(pcSprite, -ps * 0.5, -ps * 0.5, ps, ps);
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(0, -6 * dprScale);
+          ctx.lineTo(4.5 * dprScale, 5 * dprScale);
+          ctx.lineTo(0, 2.5 * dprScale);
+          ctx.lineTo(-4.5 * dprScale, 5 * dprScale);
+          ctx.closePath();
+          ctx.fillStyle = '#fff5b8';
+          ctx.strokeStyle = '#1b160c';
+          ctx.lineWidth = 1.2 * dprScale;
+          ctx.fill();
+          ctx.stroke();
+        }
         ctx.restore();
 
         ctx.restore();
 
-        // Real CryEngine Fly Gauge radial perimeter ring (replaces legacy static green safe-zone ring)
+        // Authentic CryEngine subtle perimeter Flight Gauge arc (matches native thin green/cyan/amber/red v3_small_fly_gauge)
         const fRatio = Number.isFinite(Number(flyState?.ratio)) ? Math.max(0, Math.min(1, Number(flyState.ratio))) : 1.0;
         const canFlyNow = Boolean(flyState?.canFly || flyState?.isFlying || flyState?.isGliding);
         const isActiveFly = Boolean(flyState?.isFlying || flyState?.isGliding);
         const isLow = flyState?.severity === 'critical' || fRatio <= 0.20;
         const isWarn = flyState?.severity === 'warning' || (fRatio > 0.20 && fRatio <= 0.40);
 
-        // Recessed gauge track
-        ctx.strokeStyle = 'rgba(14, 24, 38, 0.86)';
-        ctx.lineWidth = 3.4;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r - 0.6, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // Active flight energy sweep (top clockwise; dimmed metallic slate when zone restricts flight)
         if (fRatio > 0.005) {
-          let arcColor = 'rgba(116, 154, 192, 0.44)';
+          let arcColor = 'rgba(72, 168, 96, 0.72)';
           if (canFlyNow || fRatio < 0.999) {
             if (isLow) {
               const pulse = 0.68 + 0.32 * Math.sin(Date.now() * 0.012);
@@ -459,39 +515,31 @@ export class MapRadarWidget {
             } else if (isWarn) {
               arcColor = 'rgba(255, 186, 74, 0.94)';
             } else {
-              arcColor = isActiveFly ? 'rgba(126, 242, 255, 0.98)' : 'rgba(72, 206, 255, 0.88)';
+              arcColor = isActiveFly ? 'rgba(92, 236, 152, 0.96)' : 'rgba(64, 206, 118, 0.88)';
             }
           }
           ctx.strokeStyle = arcColor;
-          ctx.lineWidth = isActiveFly ? 3.2 : 2.6;
+          ctx.lineWidth = (isActiveFly ? 2.4 : 1.9) * dprScale;
           ctx.lineCap = 'round';
           const startAng = -Math.PI * 0.5;
           const endAng = startAng + Math.PI * 2 * fRatio;
           ctx.beginPath();
-          ctx.arc(cx, cy, r - 0.6, startAng, endAng);
+          ctx.arc(cx, cy, r - 0.5 * dprScale, startAng, endAng);
           ctx.stroke();
           ctx.lineCap = 'butt';
         }
 
-        // Subtle gauge notch markers every 90 deg + authentic golden outer bezel
-        ctx.strokeStyle = 'rgba(222, 194, 128, 0.78)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + 1.1, 0, Math.PI * 2);
-        ctx.stroke();
-        for (let k = 0; k < 4; k++) {
-          const ang = k * Math.PI * 0.5;
-          ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(ang) * (r - 2.2), cy + Math.sin(ang) * (r - 2.2));
-          ctx.lineTo(cx + Math.cos(ang) * (r + 1.4), cy + Math.sin(ang) * (r + 1.4));
-          ctx.stroke();
-        }
-
+        // Only draw synthetic fallback bezel + 'N' label if the native XML radar_dialog frame is absent
         if (!this._hasXmlFrame) {
+          ctx.strokeStyle = 'rgba(222, 194, 128, 0.78)';
+          ctx.lineWidth = 1.2 * dprScale;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + 1.0 * dprScale, 0, Math.PI * 2);
+          ctx.stroke();
           ctx.fillStyle = '#f5da88';
-          ctx.font = 'bold 9px sans-serif';
+          ctx.font = `bold ${Math.round(9 * dprScale)}px sans-serif`;
           ctx.textAlign = 'center';
-          ctx.fillText('N', cx, 11);
+          ctx.fillText('N', cx, 11 * dprScale);
         }
       }
     }

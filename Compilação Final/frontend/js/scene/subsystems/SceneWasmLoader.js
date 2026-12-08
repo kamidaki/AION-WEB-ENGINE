@@ -36,6 +36,9 @@ export const sceneWasmLoaderMethods = {
       try { this.worldStreamer.dispose?.(); } catch {}
     }
     this.worldStreamer = streamer || null;
+    if (this.worldStreamer && this.envCubemapTex) {
+      this.worldStreamer.envCubemapTex = this.envCubemapTex;
+    }
   },
 
   relocateWithinCurrentWorld(spawnEv, localPlayerObjId = null) {
@@ -505,15 +508,23 @@ export const sceneWasmLoaderMethods = {
       this.wasmClient.preferBcNative = Boolean(this.backend?.capabilities?.textureCompressionBC);
       if (!this.envCubemapTex && !this._envCubeLoading && typeof this.wasmClient.loadDdsFromPakAsync === 'function' && typeof this.backend.createRawTexture === 'function') {
         this._envCubeLoading = true;
-        this.wasmClient.loadDdsFromPakAsync('textures/defaults/default_cubemap.dds', { wantRgbaFallback: !this.backend?.capabilities?.textureCompressionBC })
-          .then((cd) => {
-            this._envCubeLoading = false;
+        const cubePaths = ['textures/default_cubemap.dds', 'textures/defaults/default_cubemap.dds'];
+        const wantFallback = !this.backend?.capabilities?.textureCompressionBC;
+        (async () => {
+          try {
+            await this.wasmClient.locateAndMountMissingPaks?.(cubePaths);
+            let cd = null;
+            for (const cp of cubePaths) {
+              cd = await this.wasmClient.loadDdsFromPakAsync(cp, { wantRgbaFallback: wantFallback }).catch(() => null);
+              if (cd && cd.isCubemap) break;
+            }
             if (cd && cd.isCubemap && this.backend?.createRawTexture) {
               this.envCubemapTex = this.backend.createRawTexture(cd);
               if (this.worldStreamer) this.worldStreamer.envCubemapTex = this.envCubemapTex;
             }
-          })
-          .catch(() => { this._envCubeLoading = false; });
+          } catch { }
+          this._envCubeLoading = false;
+        })();
       }
     }
     let totalVerts = 0;
@@ -567,7 +578,7 @@ export const sceneWasmLoaderMethods = {
             const emissive = uploadTex(md.emissive, mips);
             const tint = md.tint || null;
             const tintMask = (tint && (tint.skin || tint.hair || tint.dye)) ? uploadTex(md.tintMask, mips) : null;
-            const gpuMaterial = (diffuse || normal || specular || emissive)
+            const gpuMaterial = (diffuse || normal || specular || emissive || md.waterTint)
               ? {
                   diffuse,
                   normal,
@@ -577,6 +588,9 @@ export const sceneWasmLoaderMethods = {
                   tintSkin: tintMask ? tint.skin : null,
                   tintHair: tintMask ? tint.hair : null,
                   tintDye: tintMask ? tint.dye : null,
+                  waterTint: Array.isArray(md.waterTint) ? md.waterTint : null,
+                  specularGain: Number.isFinite(md.specularGain) ? md.specularGain : 1.8,
+                  detailArrayScales: Array.isArray(md.detailArrayScales) ? md.detailArrayScales : undefined,
                   shaderName: md.shaderName || item.shaderName || '',
                   normalStrength: item.isTerrain ? 0.5 : 0.9,
                   emissiveStrength: item.selfIllum > 0 ? item.selfIllum : 0.75
@@ -593,15 +607,20 @@ export const sceneWasmLoaderMethods = {
             for (const sm of item.submeshes) {
               if (!sm || !sm.indexCount) continue;
               const smMtl = buildMat(sm.materialBundle || md);
+              const smBundle = sm.materialBundle || sm.material || null;
               item.gpuSubmeshes.push({
                 firstIndex: sm.firstIndex >>> 0,
                 indexCount: sm.indexCount >>> 0,
                 gpuTexture: smMtl.diffuse,
                 gpuMaterial: smMtl.gpuMaterial,
-                twoSided: sm.materialBundle?.twoSided,
-                additive: sm.materialBundle?.additive,
-                opacity: sm.materialBundle?.opacity,
-                alphaTest: sm.materialBundle?.alphaTest
+                shaderName: smBundle?.shaderName || null,
+                specLevel: Number.isFinite(smBundle?.specLevel) ? smBundle.specLevel : undefined,
+                specShininess: Number.isFinite(smBundle?.specShininess) ? smBundle.specShininess : undefined,
+                selfIllum: Number.isFinite(smBundle?.selfIllum) ? smBundle.selfIllum : undefined,
+                twoSided: smBundle?.twoSided,
+                additive: smBundle?.additive,
+                opacity: smBundle?.opacity,
+                alphaTest: smBundle?.alphaTest
               });
             }
           }

@@ -129,9 +129,11 @@ export const inWorldHudMethods = {
     };
 
     // 1. Basic Status Dialog (Classic 5.0 bottom-left Character Unit Frame next to quickbar: Portrait, Level, HP, MP, DP)
-    const qbEstW = Math.round(541 * Math.min(vw / 1920, vh / 1080));
-    const bsEstW = Math.round(384 * Math.min(vw / 1920, vh / 1080));
-    const basicLeftOffset = Math.max(10, Math.round((vw - qbEstW) * 0.5 - bsEstW - 14));
+    const hudUiScale = Number.isFinite(Number(this.hudUiScale)) ? Math.max(0.75, Math.min(1.25, Number(this.hudUiScale))) : 1.0;
+    const effHudScale = Math.max(0.72, Math.min(1.15, Math.min(vw / 1180, vh / 680, 1.0) * hudUiScale));
+    const qbEstW = Math.round(541 * effHudScale);
+    const bsEstW = Math.round(384 * effHudScale);
+    const basicLeftOffset = Math.max(8, Math.round((vw - qbEstW) * 0.5 - bsEstW - 10));
     const basicRes = mountTree(basicTree, {
       skipNames: new Set(['sp_gauge_bg', 'sp_gauge', 'ep_gauge_bg', 'ep_gauge', 'dp_level']),
       forceHAlign: 'left',
@@ -259,6 +261,7 @@ export const inWorldHudMethods = {
     }
     if (radarHostEl && typeof document !== 'undefined') {
       const radar = this._getMapRadar();
+      radar.setSkinRenderer?.(this);
       radar.currentWorldId = Number(worldId) || 0;
       radar.currentZoneName = zoneName || '';
       radar.attachToRadarContainer(radarRes.wrap || radarHostEl, radarCircleEl || radarHostEl);
@@ -268,6 +271,8 @@ export const inWorldHudMethods = {
           .catch(() => { });
       }
     }
+    const timeSlotEl = radarRes.widgets.get('time_slot') || null;
+    const radarArrowEl = radarRes.widgets.get('radar_arrow') || null;
     const flyGauge2El = radarRes.widgets.get('fly_gauge02') || null;
     if (flyGauge2El) this.setGaugeValue(flyGauge2El, 0, null);
 
@@ -519,6 +524,8 @@ export const inWorldHudMethods = {
       expGaugeEl,
       subzoneEl,
       timeTextEl,
+      timeSlotEl,
+      radarArrowEl,
       flyGaugeEl: radarRes.widgets.get('fly_gauge01') || null,
       flyBtnEl,
       flyTimeBadgeEl,
@@ -553,6 +560,7 @@ export const inWorldHudMethods = {
     if (latestStats) this.updatePlayerStats(latestStats);
     this.refreshFlyGaugeHud?.();
     this._refreshQuickbarSlots();
+    this.prewarmInventoryIcons?.().catch?.(() => {});
   },
 
   refreshStartBarConditions() {
@@ -881,13 +889,13 @@ export const inWorldHudMethods = {
       hud.appendChild(targetBuffStrip);
     }
 
-    // Quest Tracker: authentic ui/game/quest_indicator_dialog.xml
+    // Quest Tracker: authentic ui/game/quest_indicator_dialog.xml (anchored cleanly below top-right Radar)
     let trackerEl = null;
     if (mountTree && questIndTree) {
       const qRes = mountTree(questIndTree, {
         forceHAlign: 'right',
         forceVAlign: 'top',
-        topOffset: 245,
+        topOffset: 374,
         rightOffset: 10
       });
       if (qRes.wrap) {

@@ -620,7 +620,10 @@ export const wasmVfsMethods = {
       { key: 'quickbarDialog', pattern: /(?:^|\/)game_hud_s2\/quickbar_dialog\.xml$/i, fallback: /(?:^|\/)game_hud_s1\/quickbar_dialog\.xml$/i },
       { key: 'startDialog', pattern: /(?:^|\/)game_hud_s2\/start_dialog\.xml$/i, fallback: /(?:^|\/)game_hud_s1\/start_dialog\.xml$/i },
       { key: 'targetDialog', pattern: /(?:^|\/)game\/target_dialog\.xml$/i },
-      { key: 'chatDialog', pattern: /(?:^|\/)game\/chat_dialog\.xml$/i }
+      { key: 'chatDialog', pattern: /(?:^|\/)game\/chat_dialog\.xml$/i },
+      { key: 'mobileHudProfile', pattern: /(?:^|\/)mobile\/mobile_hud_profile\.xml$/i },
+      { key: 'mobileDialogRules', pattern: /(?:^|\/)mobile\/mobile_dialog_rules\.xml$/i },
+      { key: 'mobileTouchRules', pattern: /(?:^|\/)mobile\/touch_rules\.xml$/i }
     ];
     for (const target of uiScreenTargets) {
       const entry = xmlEntries.find((e) => target.pattern.test(e))

@@ -239,7 +239,9 @@ export const webgpuPipelineMethods = {
       ? detailArrayTex._cachedView
       : this.dummyArrayView;
 
-    const useClamp = Boolean(diffuseTex && diffuseTex._clampUv && this.clampSampler);
+    // When sampling a terrain 2D texture array, s_sampler MUST use repeat addressing so world-space detail
+    // layers tile seamlessly; the shader clamps cover UVs to half-texel bounds when detailArrayTex is active.
+    const useClamp = Boolean(diffuseTex && diffuseTex._clampUv && this.clampSampler && !(detailArrayTex && detailArrayTex._isArray));
     const activeSampler = useClamp ? this.clampSampler : this.defaultSampler;
 
     const key = `${useClamp ? 1 : 0}:${idOf(texView)}:${idOf(normView)}:${idOf(specView)}:${idOf(illumView)}:${idOf(maskView)}:${idOf(cubeView)}:${idOf(arrView)}`;

@@ -377,6 +377,9 @@ export const wasmCatalogMethods = {
           'data/pc/client_character_class_info.xml',
           'pc/client_pcrace.xml',
           'items/client_items.xml',
+          'items/special/client_items.xml',
+          'items/special2/client_items.xml',
+          'europe/items/client_items.xml',
           'npcs/client_npcs.xml',
           'data/npcs/client_npcs.xml'
         ]);
@@ -504,7 +507,7 @@ export const wasmCatalogMethods = {
           }
         }
 
-        const itemPaths = xmls.filter((e) => /(?:^|\/)items\/client_items[^/]*\.xml$/i.test(e));
+        const itemPaths = xmls.filter((e) => /(?:^|\/)(?:items|items\/special|items\/special2|europe\/items)\/client_items[^/]*\.xml$/i.test(e));
         if (itemPaths.length > 0) {
           for (const itemPath of itemPaths) {
             await this.indexItemsCatalogFromPakAsync(itemPath);

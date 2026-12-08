@@ -271,7 +271,9 @@ export const inWorldHotkeyMethods = {
           this._mapRadar.currentZoneName || this._currentZoneInfo?.zoneName || '',
           this.scene.charPos[0],
           -this.scene.charPos[2],
-          this._mapRadar.radarCanvas || null
+          this._mapRadar.radarCanvas || null,
+          this.scene.charPos[1],
+          flyState
         );
       }
     }
@@ -293,6 +295,9 @@ export const inWorldHotkeyMethods = {
       if (frac >= 1) {
         this._combatHud.castWrap.style.display = 'none';
         this._activeCastState = null;
+        this._mobileHud?.syncCastBar?.(null);
+      } else {
+        this._mobileHud?.syncCastBar?.(this._activeCastState, this._activeCastState.name || '');
       }
     }
     if (this._hudWidgets?.targetDistEl && this.protocol?.selectedTarget && this.scene?.charPos) {
