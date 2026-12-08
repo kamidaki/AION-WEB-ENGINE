@@ -5,7 +5,7 @@ Versão em inglês: [English version](./arquitetura.en.md)
 > [!IMPORTANT]
 > **REGRA ARQUITETURAL PERMANENTE:**  
 > `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.  
-> Nenhuma renderização remota de vídeo (`AionHostEngine`, `SceneServer`, `aion_bridge.exe`) existe no projeto. O navegador executa integralmente a engine CryEngine C++20 em WebAssembly, a camada gráfica WebGPU / WebGL 2.0, o áudio Web Audio + ADPCM e a criptografia Classic 5.0.
+> Nenhuma renderização remota de vídeo ou frame streaming existe no projeto. O navegador executa integralmente a engine CryEngine C++20 em WebAssembly, a camada gráfica WebGPU / WebGL 2.0, o áudio Web Audio + ADPCM e a criptografia Classic 5.0.
 
 ---
 
@@ -54,7 +54,7 @@ flowchart TB
 
 ## 2. Organização Estrutural e Modular dos Componentes
 
-- **[`Código Fonte - Aion Web Port/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/)**: Fonte puro para desenvolvimento e CI, sem artefatos finais compilados misturados, organizado em **135 módulos** (120 JS + 15 CSS), zero arquivos acima de 1.000 linhas e zero dependências circulares:
+- **[`Código Fonte - Aion Web Port/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/)**: Fonte puro para desenvolvimento e CI, sem artefatos finais compilados misturados, organizado em **149 módulos JS + 18 módulos CSS + 6 definições XML UI**, zero arquivos acima de 1.000 linhas e zero dependências circulares:
   - [`backend/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/backend/) (**27 módulos JS**):
     - **Fachada e Serviços Centrais**: `server.js` (orquestrador HTTP/WS preservando todos os exports públicos), `ConfigManager.js`, `SessionManager.js`, `ClientVfsService.js`, `AionWsTcpProxy.js`, `SecurityShield.js`, `GeoIPService.js`, `ClientProfileDetector.js`, `AppDataManager.js`, `GitHubUpdater.js`, `Logger.js`.
     - `backend/runtime/`: `ServerState.js` (estado global e recarga centralizada dos 5 subsistemas), `TelemetryCollector.js` (CPU/RAM/rede), `NetworkBootstrap.js` (porta e IP LAN).
@@ -63,7 +63,7 @@ flowchart TB
     - `backend/session/`: `QueueManager.js` (fila FIFO e promoções), `AdminSessionOps.js` (desconexão segura e snapshots admin).
     - `backend/vfs/`: `ClientConfigParsers.js` (parsers `.cfg`/`.ini`/XML), `PakDirectoryScanner.js` (indexação de `.pak` e mídia).
     - `backend/updater/`: `UpdateTransfer.js` (download, SHA-256 e extração de pacotes).
-  - [`frontend/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/) (**93 módulos JS + 15 módulos CSS**):
+  - [`frontend/`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/) (**122 módulos JS + 18 módulos CSS + 6 XML UI**):
     - **Orquestração da Aplicação (`js/app.js` + `js/app/`)**: `HardwareDiagnostics.js`, `AudioGovernance.js`, `FullscreenAfkController.js`, `SettingsTelemetryController.js`, `StageTransitionController.js`.
     - **Camada Gráfica RAL (`js/ral/`)**: `RAL.js`, `WebGPUBackend.js`, `WebGL2Backend.js`, `ShaderVariantManager.js`, `ShadowCascadeHelper.js`, `shaders/` (`WebGPUShaders.js`, `WebGL2Shaders.js`), `webgpu/` (`WebGPUPipelines.js`, `WebGPUResources.js`), `webgl2/` (`WebGL2Resources.js`).
     - **Ponte CryEngine WASM (`js/wasm/`)**: Fachada `CryEngineWasmClient.js` + 10 pontes de domínio (`WasmVfsBridge.js`, `WasmAssetDecoders.js`, `WasmLevelSceneLoader.js`, `WasmAnimationBridge.js`, `WasmCharacterEntityLoader.js`, `WasmAppearanceCodec.js`, `WasmPhysicsBridge.js`, `WasmMediaBridge.js`, `WasmCatalogBridge.js`, `WasmNetBridge.js`).

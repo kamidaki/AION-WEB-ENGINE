@@ -6,13 +6,13 @@ Versão em inglês: [English version](./webhooks-discord.en.md)
 
 ## 1. Pipeline de Telemetria Assíncrona
 
-O Launcher Desktop (`launcher/src/main.rs`) gerencia fila de despacho assíncrono com deduplicação de incidentes e respeito automático a cabeçalhos HTTP `429 Retry-After`, exigindo `DISCORD_WEBHOOK_URL` configurada em `.env` com prefixo HTTPS válido da API Discord.
+O Launcher Desktop (`launcher/src/main.rs`) gerencia fila de despacho assíncrono com deduplicação de incidentes e respeito automático a cabeçalhos HTTP `429 Retry-After`, exigindo `DISCORD_WEBHOOK_URL` configurada exclusivamente em `.env` local (nunca versionada no Git) com prefixo HTTPS válido da API Discord.
 
 ## 2. Eventos Oficiais Disparados
 
 | Evento | Gatilho Técnico | Conteúdo Entregue |
 | :--- | :--- | :--- |
-| **`ENGINE_STARTED`** | Gateway ativo respondendo `/api/health` | Nome `AION WEB ENGINE`, versão `1.2.5`, cliente detectado, horário local |
+| **`ENGINE_STARTED`** | Gateway ativo respondendo `/api/health` | Nome `AION WEB ENGINE`, versão `1.2.9`, cliente detectado, horário local |
 | **`ENGINE_RESTARTED`** | Hot-restart ou reinício a frio no painel | Perfil ativo, status `REINICIANDO`, versão atual |
 | **`SERVER_FULL`** | Lotação máxima atingida (`MAX_PLAYERS`) com fila FIFO | Jogadores online, tamanho da fila de espera (deduplicado) |
 | **`RESOURCE_ALERT` / `RECOVERED`** | Carga contínua >90% por >120s / retorno <80% | Recurso (`CPU`/`RAM`), utilização medida e processo monitorado |

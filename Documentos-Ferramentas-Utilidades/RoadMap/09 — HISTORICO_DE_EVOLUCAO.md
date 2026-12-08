@@ -128,7 +128,7 @@
 - **Data:** 2026-12-07
 - **Decisões & ações:**
   - **Fase 7 (`QA-01`, `QA-02`, `QA-03`):**
-    - Migrado caminho oficial do cliente para **`D:\GameForge\Aion Classic 5.0`** (com `L10N/BRA`, `L10N/ENG` e `L10N/MOB`) em `.env`, `backend/ClientProfileDetector.js`, `launcher/src/client_profiles.rs` e `build_l10n_mob.mjs`.
+    - Suporte padrão consolidado para o cliente **Aion Classic 5.0** via `AION_CLIENT_PATH` (com `L10N/BRA`, `L10N/ENG` e `L10N/MOB`) em `.env`, `backend/ClientProfileDetector.js`, `launcher/src/client_profiles.rs` e `build_l10n_mob.mjs`.
     - Criado `frontend/js/ui/dialogs/OptionsColorPanel.js` e expandidos `GraphicsProfileManager.js`, `WebGPUShaders.js`, `WebGL2Shaders.js`, `WebGPUBackend.js`, `WebGL2Backend.js` e `WorldSystemDialogs.js`: **9 perfis `cb_color`** + `slide_brightness` + **6 controles GPU zero-FPS-cost** (Contraste, Saturação, Gamma, Temperatura de Cor, Nitidez, Escala de Resolução) e botão `"Detecção automática"` alargado sem recorte.
     - Substituído o círculo azul artificial do botão de voo pelo sprite nativo autêntico **`v3_fly_btn`** do `ui.pak` (`InWorldHudController.js`, `HudConditionManager.js`, `cry-hud.css`).
   - **Fase 8 (`QA-04`, `QA-05`, `QA-06`, `QA-07`, `QA-08`):**
@@ -162,7 +162,7 @@
 
 - **Data:** 2026-12-08
 - **Decisões & ações:**
-  - **Auditoria Técnica & REA:** Inspecionados `Cry3DEngine.dll` via REA MCP / Ghidra 12.1.4, `system.cfg`, `SystemOptionGraphics.cfg`, PAKs nativos de `D:\GameForge\Aion Classic 5.0` e referências oficiais do Aion Classic Mobile (`aionm.web.sdo.com` e gameplay mobile), identificando regressões e lacunas reais que haviam passado despercebidas sob aprovações anteriores.
+  - **Auditoria Técnica & REA:** Inspecionados `Cry3DEngine.dll` via REA MCP / Ghidra 12.1.4, `system.cfg`, `SystemOptionGraphics.cfg`, PAKs nativos do cliente Aion Classic 5.0 (`AION_CLIENT_PATH`) e referências oficiais do Aion Classic Mobile (`aionm.web.sdo.com` e gameplay mobile), identificando regressões e lacunas reais que haviam passado despercebidas sob aprovações anteriores.
   - **Terreno, Água, Shaders, Iluminação & Câmera (`EVO-01`, `EVO-02`, `EVO-03`):**
     - Corrigidos UVs transpostos de terreno (`u = CryY/S, v = CryX/S`) simultaneamente em `engine/src/graphics/TerrainH32.cpp` (recompilado em `aion_cryengine.wasm`) e `TerrainTileBuilder.js` (salto comprovado de correlação `R²` de `0.0271` para `0.5830`/`0.6906`).
     - Criados `frontend/js/scene/streaming/TerrainCoverCtcDecoder.js` (decodificação nativa de `terrain/cover.ctc`, BC1 128×128 + cadeia de mipmaps + DXT1 RGBA fallback) e `frontend/js/wasm/LevelEnvironmentHelpers.js` (`staticdeferredlights.lst` v3 220B, `materials.xml` de água, triangulador ear-clipping côncavo XZ e VisArea).

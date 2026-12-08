@@ -1,6 +1,15 @@
 # 03 — Roadmap de Desenvolvimento Ordenado
 
-> **Plano Mestre de Execução Faseada** | Cada fase segue estritamente o ciclo: **Implementar -> Compilar -> Testar (`npm test` + `cargo test` + validação ao vivo no navegador) -> Atualizar RoadMap -> Commit Coerente -> `git push`**.
+> **Estágio Global do Projeto (< 40% da Visão Final) | Alvo Inicial Obrigatório: Aion Classic 5.0**
+>
+> **Macro-Roadmap Público de 5 Fases (Lost Academy Group):**
+> 1. **Fase 1 — Primeira Versão Estável para Navegadores:** Versão estável e jogável em navegadores desktop e mobile sobre o Aion Classic 5.0 (inicialmente BYOC em desenvolvimento).
+> 2. **Fase 2 — Centralização do Client no HOST:** Cliente original mantido exclusivamente no HOST (`HOST_VFS_AUTHORITATIVE=true`), sem necessidade de download completo pelos jogadores.
+> 3. **Fase 3 — Aplicativo Android WebView:** APK Android leve abrindo o Aion Web Engine hospedado publicamente em WebView (sem planos de app dedicado para iOS).
+> 4. **Fase 4 — Compatibilidade com Múltiplas Versões:** Expansão modular para **Aion Retail NA**, **Aion Retail EU** e **Aion Classic EU** após estabilizar o Classic 5.0.
+> 5. **Fase 5 — Engine Android Nativo (Opcional):** Estudo opcional de longo prazo independente de WebView (fora das prioridades imediatas).
+>
+> **Plano Mestre de Execução Técnica (Sprints Internos da Fase 1/2)** | Cada sprint segue o ciclo: **Implementar -> Compilar -> Testar (`npm test` + `cargo test` + validação ao vivo no navegador) -> Atualizar RoadMap -> Commit Coerente -> `git push`**.
 >
 > **Referências cruzadas:** [01 — Estado Atual](./01%20—%20ESTADO_ATUAL_DO_PROJETO.md) · [02 — Funcionalidades Pendentes](./02%20—%20FUNCIONALIDADES_PENDENTES.md) · [05 — Regras de Engenharia](./05%20—%20REGRAS_DE_ENGENHARIA_E_CUIDADOS.md) · [06 — Regras de Aceitação](./06%20—%20REGRAS_DE_ACEITACAO_E_TESTES.md) · [09 — Histórico de Evolução](./09%20—%20HISTORICO_DE_EVOLUCAO.md).
 
@@ -128,7 +137,7 @@ flowchart LR
 ## Fase 7 — Cliente `Aion Classic 5.0`, Gráficos Color/Bright/Filtros e Ícone de Voo Nativo (`QA-01`, `QA-02`, `QA-03`)
 
 - **Estado:** `APROVADO` (2026-12-07)
-- **Objetivo:** Migrar definitivamente para `D:\GameForge\Aion Classic 5.0` (atualizando `L10N/MOB` a partir de `L10N/BRA`), implementar controles reais de Cor/Brilho/Contraste/Saturação/Gamma/Filtros no shader WebGPU/WebGL2 sem perda de desempenho e restaurar o skin nativo do botão de voo em `radar_dialog.xml`.
+- **Objetivo:** Consolidar suporte ao cliente **Aion Classic 5.0** via `AION_CLIENT_PATH` (atualizando `L10N/MOB` a partir de `L10N/BRA`), implementar controles reais de Cor/Brilho/Contraste/Saturação/Gamma/Filtros no shader WebGPU/WebGL2 sem perda de desempenho e restaurar o skin nativo do botão de voo em `radar_dialog.xml`.
 - **Critério de conclusão:** Cliente `Aion Classic 5.0` carregado com `L10N/BRA` + `L10N/MOB`, sliders/filtros de cor e brilho visivelmente funcionais no shader sem queda de FPS, e ícone de voo 100% nativo (`v3_fly_btn`) sem SVG azul artificial.
 
 ---

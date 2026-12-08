@@ -1,23 +1,26 @@
 # Technical Community Code of Conduct — AION WEB ENGINE
 
-English version: [Portuguese version](../../../CODE_OF_CONDUCT.md)
+Portuguese version (canonical): [Versão em Português (PT-BR)](../../../CODE_OF_CONDUCT.md)
 
 > [!IMPORTANT]
-> **TECHNICAL RESEARCH PURPOSE:**  
-> **AION WEB ENGINE** is strictly dedicated to systems engineering research, WebAssembly (`WASM`) compilation, and browser-native **WebGPU / WebGL 2.0** rendering. This Code of Conduct applies to all GitHub activity (`Issues`, `Pull Requests`, `Commits`) and the official Discord community (`https://discord.gg/Sjdrsg3gcb`).
-> - **Permanent Directive:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"`.
-> - **BYOC Scope:** Restricted to development; in production only the Host retains game client assets while players access exclusively via URL.
+> **TECHNICAL PURPOSE, DEVELOPMENT LINE & MANDATORY LANGUAGE:**
+> **AION WEB ENGINE** (Lost Academy Group) is an early-stage (< 40% complete) Open Source project dedicated to browser-native execution of Aion via **WebAssembly (`C++20`) + WebGPU / WebGL 2.0**. This Code of Conduct governs all GitHub activity (`Issues`, `Pull Requests`, `Commits`) and the official Discord server ([`https://discord.gg/Sjdrsg3gcb`](https://discord.gg/Sjdrsg3gcb)).
+> - **Mandatory Discord Language:** **Brazilian Portuguese (`PT-BR`)** for all participants and contributors.
+> - **Permanent Directive:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"` (zero game streaming).
+> - **Initial Target:** **Aion Classic 5.0** (Phases 1–3) before modular multi-version support (Phase 4).
 
 <p align="center">
   <img src="../../diagramas/divider.svg" alt="Visual Divider" width="100%" />
 </p>
 
-## 1. Expected Technical Standards
+## 1. Expected Standards
 
-1. **Proportional Scope Validation:** Code changes inside [`Código Fonte - Aion Web Port/`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/) or [`Documentos-Ferramentas-Utilidades/testes/`](../../testes/) must maintain 100% pass rates on `npm test` and `ConfigManager.runAutomatedAudit()`. Documentation-only Pull Requests follow a Fast-Track automated review path.
-2. **Respect for Zero Technical Support (*AS-IS*):** Maintainers do not provide installation, emulator configuration, or troubleshooting support.
-3. **Visual & Formatting Discipline:** Keep all files, commits, and documentation free from Unicode emojis and ASCII art; use native GitHub alerts and Mermaid diagrams.
-4. **Optional Discord Write Unlock:** Contributors wanting Discord chat access unlocked after a merged PR may optionally include `Discord-User: @your_username` in the commit or PR description.
+1. **Development Line Alignment:** Contributions must follow the official 5-phase roadmap, prioritize Aion Classic 5.0 first, and preserve 100% browser-native execution without video streaming.
+2. **Self-Study Before Participating:** Explore the repository, understand the architecture, and run your own initial tests before joining technical discussions on Discord.
+3. **Proportional Validation:** Code changes inside [`Código Fonte - Aion Web Port/`](../../../Código%20Fonte%20-%20Aion%20Web%20Port/) or [`Documentos-Ferramentas-Utilidades/testes/`](../../testes/) must preserve 100% pass rates on `npm test` / `cargo test` and `ConfigManager.runAutomatedAudit()`. Pure documentation PRs follow the `docs-only` Fast-Track flow.
+4. **Respect for Zero Individual Support (*AS-IS*):** Maintainers do not provide individual installation, emulator setup, or troubleshooting assistance.
+5. **Clean Visual & Code Discipline:** Keep code, commits, and documentation free of Unicode emojis and ASCII art; use native GitHub alerts and Mermaid diagrams.
+6. **Optional Discord Write Unlock:** Contributors merging an approved PR on GitHub may optionally include `Discord-User: @your_username` to unlock write access in technical channels.
 
 ---
 
@@ -25,7 +28,8 @@ English version: [Portuguese version](../../../CODE_OF_CONDUCT.md)
 
 | Violation | Severity | Administrative Action |
 | :--- | :---: | :--- |
-| Requesting technical support, emulator setup help, or compilation assistance | Medium | Immediate closure of the Issue/PR or message removal under *AS-IS* rules. |
-| Submitting a code PR failing `npm test`, leaking secrets, or containing emojis | High | Flagged automatically by the PR Bot (`bot/needs-attention`) until fixed. |
-| Sharing links to client downloads, `.pak` files, original `.dll` binaries, or keys | Critical | Immediate content deletion and permanent ban across GitHub and Discord. |
-| Commercial sale, licensing, subscriptions, or server monetization attempts | Critical | Permanent ban and license violation record. |
+| Requesting individual technical support, emulator setup help, or compilation assistance | Medium | Immediate closure of the Issue/PR or message removal under *AS-IS* policy. |
+| Ignoring the mandatory **Brazilian Portuguese (`PT-BR`)** rule on the official Discord | Medium | Guidance or message removal to keep development channels organized. |
+| Submitting a code PR violating the development line, failing CI tests, leaking secrets, or containing emojis | High | Flagged automatically by the PR Bot (`bot/needs-attention`) until fixed. |
+| Sharing links to client downloads, `.pak` archives, original `.dll` binaries, or private keys | Critical | Immediate deletion and permanent ban across GitHub and Discord. |
+| Commercial sale, licensing, subscriptions, or monetization of engine instances | Critical | Permanent ban and license violation record. |

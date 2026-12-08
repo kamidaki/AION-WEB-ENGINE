@@ -20,5 +20,5 @@ Container Android nativo leve (`WebView` acelerado por hardware OpenGL ES 3.0 / 
    ```
 3. Antes de testar, garanta que `L10N/MOB` foi gerado sem alterar `L10N/BRA`:
    ```bash
-   node ../../Documentos-Ferramentas-Utilidades/ferramentas/mobile-l10n/build_l10n_mob.mjs --client "D:\GameForge\aionclassic"
+   node ../../Documentos-Ferramentas-Utilidades/ferramentas/mobile-l10n/build_l10n_mob.mjs --client "C:\path\to\your\aion"
    ```

@@ -1,19 +1,21 @@
-# Browser Platform, Audio, Cutscenes & XML UI — AION WEB ENGINE
+# Browser Platform, Audio, Cutscenes, XML UI & Mobile — AION WEB ENGINE
 
-English version: [Portuguese version](./plataforma-navegador.md)
+Portuguese version (canonical): [Versão em Português (PT-BR)](./plataforma-navegador.md)
 
 ---
 
 ## 1. URL-Only Initialization & Browser Caching
 
-- **Service Worker (`/sw.js`):** Accelerates static JS/HTML/CSS shell loads while strictly bypassing `/api/*` and `/ws/*` so byte-range `206` PAK streaming and WebSocket relays operate unmodified.
+- **Service Worker (`/sw.js` `v1.4.0`):** Accelerates static JS/HTML/CSS/XML shell loads while bypassing `/api/*` and `/ws/*` so byte-range `206` PAK streaming and WebSocket relays operate unmodified.
 - **OPFS / IndexedDB Persistence (`AssetCache.js`):** Stores validated `.pak` byte slices and compiled `'ACLG' v2` binary catalogs (items, skills, quests, fly paths, zones, NPC goodslists) for instant warm boots.
-- **Input, Viewport & Known Multiplatform Gaps:** Supports authentic game cursor states (`cursor_*.png`), O(1) VFS indexing, and basic touch controls (`MobileControls.js`). Pending items explicitly tracked for the upcoming parity phases: pre-boot browser compatibility gate, native `Options -> Graphics` & `F11` Fullscreen/Windowed replacing floating shell icons, strict keyboard/focus isolation (`TAB`/`CTRL`/`ALT`/`SHIFT`), Discord Activity runtime layer, and dedicated `L10N/MOB` mobile UI & Android WebView container.
+- **Cross-Platform Runtime Layer:** Pre-boot `BrowserCompatibilityGate.js`, dynamic WASM memory (`MAXIMUM_MEMORY=2GB`), authentic game cursor states (`cursor_*.png`), O(1) VFS indexing, strict in-game shortcut isolation, 4 runtime targets (`desktop-web`, `discord-activity`, `mobile-web`, `android-webview`), and the Phase 3 Kotlin/Gradle Android WebView scaffold (`Código Fonte - Aion Web Port/android-webview/`).
 
 ---
 
-## 2. Classic 5.0 XML UI, `0x81` HTML Dialogs, Audio & Cutscenes
+## 2. Declarative XML UI, Desktop/Mobile HUD, VFX & Audio
 
-- **Modular PAK UI & Lobby Parity (`CryUiRenderer.js` + `CryPakDialogChrome.js`):** Organized across `js/ui/{assets,pak,screens,hud,dialogs,mobile}/` with authentic PAK 9-slice chrome, O(1) `.dds` icon hydration (`CryUiAssetCatalog.js`), server selection cards, 8-slot sanctuary (`login_c50_select`), scrambled passkey keypad (`CM_CHARACTER_PASSKEY`), nickname validation (`CM_CHECK_NICKNAME`), and 76-byte interactive character customization.
-- **In-Game Systems — Verified vs Partial/Pending:** Verified core HUD & windows (Quickbars 1–4, Inventory `[I]` 9x3 + locked Cube 1 bars, Profile `[P]` `Info` tab with dark-sapphire front Studio Portrait & 17 DDS equipment slots, Skills `[K]`, Quests `[J]`, 639m `NewMap` Radar + Map `[M]`, Menu `[O]`, borderless chat, `0x81` HTML dialogs). Pending full native parity: live `SM_FLY_TIME` `Fly Gauge` markers/drain, complete Profile sub-tabs (`Stigma`, `Rank`, `Title`, `Account`, `Detailed Attributes`), complete native XML/`font/` layout fidelity, and unified HUD conditional visibility.
-- **Audio & Cutscenes:** In-WASM MS-ADPCM / IMA-ADPCM WAV decoding, dual-deck `MusicSystem`, and `CryMovieAion` in-engine cutscene sequencer (`Hermite/TCB`, camera SLERP, UTF-16LE captions, `CM_PLAY_MOVIE_END`).
+- **Centralized XML UI Engine (`frontend/ui/xml/` + `frontend/js/ui/xml/`):** 6 declarative XML files (`ui_manifest.xml`, `tokens.xml`, `components.xml`, `desktop_hud.xml`, `desktop_dialogs.xml`, `mobile_hud.xml`) with schema validation, multi-level `extends` inheritance, design tokens, layout solver, and continuous reflow verified live across **12 resolutions** (7 Desktop `1280x720..3840x2160` + Ultrawide `2560x1080`/`3440x1440` and 5 Mobile Portrait/Landscape `360x640..915x412`) with `0` out-of-bounds and `0` collisions.
+- **Native Desktop HUD & Dialogs:** 3×12 Quickbar (`2px` tight stack + numeric cooldowns), Target Info + attitude classification + ground runic ring, native tooltips with live side-by-side equipment comparison (`XmlTooltipManager.js`), Drag & Drop Inventory `[I]` with rarity frames & `T`/`B`/`E` badges (`InventoryInteractionController.js`), Profile `[P]` with 3D front Studio Portrait, Quests `[J]` parchment pane, Skills `[K]`, `NewMap` Radar + World Map `[M]`, Game Menu `[O]` with 5 sections & favorites, and XSS-safe `0x81` HTML NPC dialogs (`DialogHtmlEngine.js`).
+- **Exclusive Touch-First Mobile HUD (`L10N/MOB` + `frontend/js/ui/mobile/`):** Dedicated Portrait & Landscape mobile interface preserving native visual assets and aesthetics (virtual joystick, skill semi-arc, long-press chains, `2×3` utility grid, Mobile Inventory Touch Sheet).
+- **Centralized Visual Effects (`frontend/js/effects/`):** `VisualEffectsCatalog.js` + `VisualEffectsManager.js` unifying `world`, `object`, `entity`, and `ui` domains with zero-GC pooling and priority budgets across WebGPU and WebGL 2.0.
+- **Audio & Cutscenes:** In-WASM MS-ADPCM / IMA-ADPCM decoding, dual-deck `MusicSystem`, and `CryMovieAion` in-engine cutscene sequencer (`Hermite/TCB`, camera SLERP, UTF-16LE captions, `CM_PLAY_MOVIE_END`).

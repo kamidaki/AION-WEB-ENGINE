@@ -33,14 +33,14 @@ flowchart TD
 ### 2.2 Launcher Desktop em Rust (`Código Fonte - Aion Web Port/launcher/`)
 - **Manifesto:** [`launcher/Cargo.toml`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/Cargo.toml) (`name = "aion_web_engine"`, `version = "1.2.9"`).
 - **Recursos Embutidos:** [`build.rs`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/build.rs) e [`resource.rc`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/resource.rc) aplicam o ícone original [`app_icon.ico`](../../Código%20Fonte%20-%20Aion%20Web%20Port/launcher/app_icon.ico) e os metadados PE Win32 (`CompanyName = "Lost Academy Group"`, `ProductName = "AION WEB ENGINE"`, `ProductVersion = "1.2.9.0"`, `FileVersion = "1.2.9.0"`), enquanto `src/main.rs` incorpora via `include_bytes!` os ícones de interface, logotipo e backdrop para operação independente em [`Compilação Final/`](../../Compilação%20Final/).
-- **Saída Publicada:** `Compilação Final/Aion Web Engine.exe` (sem artefatos legados removidos como `aion_bridge.exe`).
+- **Saída Publicada:** `Compilação Final/Aion Web Engine.exe`.
 
 ### 2.3 Backend Node.js, Frontend Web e Gate de Integridade ESM
 - **Backend (`backend/`):** `27` módulos ESM nativos Node.js organizados por domínio (`runtime/`, `http/`, `routes/`, `session/`, `vfs/`, `updater/` e serviços centrais) com dependência única de runtime (`ws` instalada via `npm ci --omit=dev` dentro de `Compilação Final/`).
-- **Validação Sintática Integral (Etapa 3):** Percorre todos os `120` arquivos `.js` de `backend/` e `frontend/` (incluindo os `11` módulos de `frontend/js/wasm/`), ignorando exclusivamente `node_modules/` e os binários compilados em `frontend/wasm/`.
+- **Validação Sintática Integral (Etapa 3):** Percorre todos os arquivos `.js` de `backend/` e `frontend/` (`149` módulos na v1.2.9, incluindo `frontend/js/wasm/`, `frontend/js/ui/xml/` e `frontend/js/effects/`), ignorando exclusivamente `node_modules/` e os binários compilados em `frontend/wasm/`.
 - **Frontend (`frontend/`) & Exclusão Qualificada no Staging:** O `robocopy` utiliza `/XD "%SRC_ROOT%\frontend\wasm"` (caminho absoluto qualificado para excluir exclusivamente os binários pré-existentes da pasta raiz `frontend/wasm/` e preservar integralmente todos os módulos em `frontend/js/wasm/`).
 - **Gate Automático de Grafo ESM (Etapa 7):** Antes de promover `.staging-build` para `Compilação Final/`, o script verifica a presença obrigatória de `frontend/js/wasm/CryEngineWasmClient.js` e percorre recursivamente todo o grafo `import` / `export` a partir de `frontend/js/app.js` e `frontend/admin/admin.js`, abortando a publicação em caso de qualquer módulo ausente.
-- **Resiliência de Bootstrap & Service Worker:** `frontend/index.html` e `js/app.js` contam com tratamento de `document.readyState` e watchdog de erro em `#loading-status-text`; [`sw.js`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/sw.js) versiona o cache em `aion-web-engine-static-v1.2.9`.
+- **Resiliência de Bootstrap & Service Worker:** `frontend/index.html` e `js/app.js` contam com tratamento de `document.readyState` e watchdog de erro em `#loading-status-text`; [`sw.js`](../../Código%20Fonte%20-%20Aion%20Web%20Port/frontend/sw.js) versiona o cache em `aion-web-engine-static-v1.4.0` (incluindo definições `.xml`).
 
 ---
 

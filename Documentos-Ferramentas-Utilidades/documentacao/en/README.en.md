@@ -1,9 +1,16 @@
-# AION WEB PORT — AION WEB ENGINE
+# Aion Web Engine — Lost Academy Group | Open Source
 
-English version: [Portuguese version](../../../README.md)
+Portuguese version (canonical): [Versão em Português (PT-BR)](../../../README.md)
 
 <p align="center">
   <img src="../../../Código Fonte - Aion Web Port/frontend/assets/icons/logo-512x512.png" alt="AION WEB ENGINE — LOST ACADEMY GROUP" width="180" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Aion_Classic-5.0_(Initial_Target)-0ea5e9?style=for-the-badge" alt="Aion Classic 5.0" />
+  <img src="https://img.shields.io/badge/Runtime-WebAssembly_C++20_%2B_WebGPU-3b82f6?style=for-the-badge" alt="WebAssembly + WebGPU" />
+  <img src="https://img.shields.io/badge/Status-Early_Development_(%3C40%25)-f59e0b?style=for-the-badge" alt="Early Development" />
+  <img src="https://img.shields.io/badge/Discord_Language-PT--BR_Mandatory-10b981?style=for-the-badge" alt="PT-BR Mandatory" />
 </p>
 
 <p align="center">
@@ -12,71 +19,119 @@ English version: [Portuguese version](../../../README.md)
   <a href="../arquitetura.en.md">Architecture</a> |
   <a href="../sistema-build.en.md">Build &amp; Publish</a> |
   <a href="../matriz-validacao.en.md">Validation Matrix</a> |
+  <a href="https://discord.gg/Sjdrsg3gcb">Official Discord (PT-BR)</a> |
   <a href="https://aionlostacademy.com/">Web Portal</a>
 </p>
 
+> [!WARNING]
+> **CURRENT DEVELOPMENT STATUS (< 40% OF FINAL VISION):**
+> This project is still in its **early development stages** and has not yet reached **40%** of its intended final state. This public repository is not a finished product release: its purpose is to introduce the project, share current technical progress transparently, and invite interested developers aligned with the roadmap to collaborate toward completion.
+
 > [!IMPORTANT]
-> **NON-NEGOTIABLE ARCHITECTURAL DIRECTIVES:**
-> 1. **100% Browser-Native Execution:** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"` (zero remote frame or video streaming). All 3D graphics (**WebGPU / WebGL 2.0**), **CryPhysics**, spatial audio (**Web Audio + ADPCM**), CryEngine asset decoding, and binary packet cryptography run locally inside the player's browser in **WebAssembly (`C++20`)**.
-> 2. **Development-Only BYOC & Official 4-Phase Roadmap:**
->    - `1 - Fazer a portabilidade web funcionar 100%`
->    - `2 - Modificar para que só o HOST precise do CLIENT`
->    - `3 - Garantir que o jogador final só precisará acessar a URL para jogar.`
->    - `4 - Garantir que o web port esteja funcionando normalmente como mmorpg, igual era no cryengine windows, só que 100% no navegador`
-> 3. **Zero Proprietary Assets in Git:** Original `.pak`, `.dll`, and `Aion.bin` client files are never committed to this repository (only open UI custom package [`z_UI_WebPort.pak`](../../ferramentas/customizacao-ui/z_UI_WebPort.pak) is tracked).
+> **NON-NEGOTIABLE ARCHITECTURAL DIRECTIVES & MANDATORY DEVELOPMENT LINE:**
+> 1. **100% Browser-Native Execution (Zero Streaming):** `"NUNCA REALIZAR, NUNCA COGITAR, NUNCA PENSAR EM STREAM DO JOGO"` (zero remote frame or video streaming). All 3D graphics (**WebGPU / WebGL 2.0**), **CryPhysics**, spatial audio (**Web Audio + ADPCM**), CryEngine asset decoding (`.cgf`/`.chr`/`.caf`/`.cga`/`.dds`/`.h32`/XML), and binary packet cryptography execute locally inside the player's browser via **WebAssembly (`C++20`)**.
+> 2. **Mandatory Initial Target — Aion Classic 5.0:** Current development is based exclusively on the **[Aion Classic 5.0 EU client and emulator (Lost Academy Group)](https://forum.ragezone.com/threads/aion-classic-5-0-%E2%80%94-lost-academy-group-open-source.1278965/)**. The priority is making the engine stable and playable on Classic 5.0 before structuring modular support for additional versions (Retail NA/EU and Classic EU in Phase 4).
+> 3. **Zero Proprietary Assets in Git:** Original `.pak`, `.dll`, `Aion.bin`, `.lib`, `.pdb`, and real `.env` files are never committed to this repository (zero exceptions).
+> 4. **Mandatory Community Communication Language (`PT-BR`):** All development discussions, technical questions, suggestions, and contribution coordination happen exclusively on the official Discord server ([`https://discord.gg/Sjdrsg3gcb`](https://discord.gg/Sjdrsg3gcb)), where **Brazilian Portuguese (`PT-BR`) is mandatory** for all participants and contributors.
 
 ---
 
-## 1. Overview & Architecture
+**Desktop Host Manager & Monitor Interface:**
 
-Maintained by **Lost Academy Group** at [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE) (Release **`1.2.9`**), **AION WEB PORT — AION WEB ENGINE** pairs a clean **Host Web Port** (`backend/server.js` + `Aion Web Engine.exe`) with an Emscripten-compiled CryEngine WebAssembly client running directly inside modern browsers.
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/7e2f0b12-700e-48f6-8359-f9bff2f90757" width="49%" />
+  <img src="https://github.com/user-attachments/assets/e8a41a5b-2213-43d1-af41-af4be21ce672" width="49%" />
+</p>
 
-Only the Host maintains read-only access to local client packages (`AION_CLIENT_PATH`). End players visit the web URL without installing any native client or configuring local directories.
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/4e40f151-dcae-4c6f-a867-adee10d1b712" width="49%" />
+  <img src="https://github.com/user-attachments/assets/e4f33f69-b05e-4616-82c9-3bc00f1b6880" width="49%" />
+</p>
 
-```mermaid
-flowchart LR
-    DEV["Código Fonte - Aion Web Port/<br/>(backend, frontend, engine, launcher)"] -->|"build and publish.bat"| VERIFY["Full Validation<br/>(npm test + cargo test)"]
-    VERIFY -->|"100% Passing"| DIST["Compilação Final/<br/>(Standalone Production Bundle)"]
-    DOCS["Documentos-Ferramentas-Utilidades/<br/>(documentacao, testes, ferramentas, diagramas)"] -.->|"Supports"| DEV
-```
+**Current In-Game Progress of Aion Web Engine:**
 
----
-
-## 2. Implemented & Verified Subsystems vs Partial / Pending Scope
-
-- **Implemented & Verified:** C++20 WebAssembly core (`-O3 -flto -msimd128`, `2GB` heap limit, `374` exports, `CryPhysics` trimeshes + `stepHover = 0.42f`, humanoid NPC `<appearance>` + `<visible_equipments>`), modular WebGPU/WebGL2 RAL (`js/ral/{shaders,webgpu,webgl2}/`, native BCn mipmaps, NDC `[0,1]`/`[-1,1]` parity, CSM shadows, HDR MSAA 4x + Bloom, 64B GPU skinning, multi-layer SkyDome, dedicated dark-sapphire Studio Portrait pass, O(1) VFS entry index delivering `39–49 FPS` in `lc1a` Sanctum Gate, VRAM LRU), Lobby Stages 0–4 (Splash/Loading tips, 3D Login, EULA, Server Select, 8-slot Sanctuary, 76B Character Creator), core HUD (status frame, 3 quickbars with O(1) `.dds` icons, Target Frame, cropped `NewMap` Radar, Inventory `[I]` 9x3 + Cube 1 locked bars, Profile `[P]` `Info` tab, Skills `[K]`, Quests `[J]`, Map `[M]`, Menu `[O]`, floating transparent chat), `CryMovieAion`, `MusicSystem` ADPCM audio, Authoritative Host VFS Range 206, `/sw.js` + OPFS cache, Login/Game/Chat `:10241` proxy, modular admin dashboard (`/admin`), and unified Desktop Launcher (`Aion Web Engine.exe`).
-- **Partially Implemented / Pending Native Parity:** Full C++ source audit and equivalence matrix of `Version.dll`; genuine `Fly Gauge` markers/drain driven by live `SM_FLY_TIME` data; complete Profile sub-tabs (`Stigma`, `Rank / Competition`, `Title`, `Account Information`, `Detailed Attributes`, `Equipment Sets`); full native CryEngine XML & `font/` interpreter fidelity; unified HUD conditional visibility controller; systematic live combat & animation validation in `Poeta` / `Inggison` Dummy; removal of floating non-native Settings/Fullscreen shell icons in favor of native `Options -> Graphics` + `F11` Fullscreen/Windowed + strict browser input isolation; pre-boot browser compatibility gate; Discord Activity runtime adaptation; dedicated mobile `L10N/MOB` UI pack & Android WebView APK container.
-- **Ongoing Expansion:** Auxiliary non-core GameServer opcodes beyond the `93 SM_*` / `58 CM_*` core gameplay domains remain gracefully ignored.
-- **Explicitly Unsupported:** Remote game streaming (`AionHostEngine`, `SceneServer`, `aion_bridge.exe`) and legacy WebGL 1 (`WebGL1Backend.js`) are permanently removed.
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/1592f1e8-e1b5-4d17-a22f-a0cd61374bfc" width="72%" />
+</p>
 
 ---
 
-## 3. Repository Layout
+## 1. Main Objective & Ecosystem
 
-- **`Código Fonte - Aion Web Port/`:** Pure modular source code (`backend/` [27 JS across `runtime/`, `http/`, `routes/`, `session/`, `vfs/`, `updater/`], `frontend/` [93 JS + 15 CSS across `js/app/`, `js/ral/`, `js/wasm/`, `js/scene/`, `js/net/protocol/`, `js/ui/`, `css/modules/` (10 stylesheets), `admin/{modules,styles}/`], and `engine/` [`56` C/C++ units across `src/{core,graphics,animation,physics,data,media,net,exports}/` + `5` CMake modules in `cmake/`], plus `launcher/`, `cloudflare/`, `build and publish.bat`, `package.json`) with zero monoliths > 1,000 lines, zero circular dependencies, and zero compiled outputs mixed inside.
-- **`Compilação Final/`:** Standalone production bundle containing `Aion Web Engine.exe`, `backend/`, `frontend/` (with compiled `wasm/aion_cryengine.wasm` & `.js`), `node_modules/` (`--omit=dev`), `release_manifest.json`, `SHA256SUMS`, and `.env.example`.
-- **`Documentos-Ferramentas-Utilidades/`:** Bilingual technical docs ([`indice.en.md`](../indice.en.md)), visual diagrams ([`diagramas/`](../../diagramas/)), automated tests ([`testes/`](../../testes/)), utilities ([`ferramentas/`](../../ferramentas/)), release scripts ([`scripts/`](../../scripts/)), and build reports ([`relatorios/`](../../relatorios/)).
-- **Root Metadata:** `.env` (gitignored), `.env.example`, `.gitignore`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `LICENSE`, `README.md`, `SECURITY.md`, `SUPPORT.md`.
+Maintained by **Lost Academy Group** at [github.com/kamidaki/AION-WEB-ENGINE](https://github.com/kamidaki/AION-WEB-ENGINE) (current technical release **`1.2.9`**), **Aion Web Engine** aims to make **Aion** playable directly through modern desktop and mobile web browsers (including Android and iOS), without requiring players to download or install the traditional Windows game client.
+
+- **Companion Emulator Project:** [Aion Classic 5.0 EU — Lost Academy Group (Open Source)](https://forum.ragezone.com/threads/aion-classic-5-0-%E2%80%94-lost-academy-group-open-source.1278965/).
+- **Target Platforms:** Modern web browsers on Windows, Linux, macOS, Android, and iOS.
+- **Mobile Application Strategy:**
+  - **iOS:** There are currently **no plans** to develop a dedicated native iOS application (browser access is targeted instead).
+  - **Android:** Two roadmap options: (1) a lightweight **Android WebView APK** opening the hosted Aion Web Engine; (2) an **Optional Native Android Port** as a long-term exploration outside immediate priorities.
 
 ---
 
-## 4. Build, Test & Standalone Execution
+## 2. Official Development Roadmap (5 Phases)
+
+| Phase | Official Milestone | Scope & Priority |
+| :---: | :--- | :--- |
+| **Phase 1** | **Stable Browser Version** | Build a stable, playable version for desktop and mobile browsers targeting **Aion Classic 5.0**, initially using the BYOC (*Bring Your Own Client*) development model. |
+| **Phase 2** | **Centralized Client Hosting** | Store the original game client exclusively on the **HOST** (`HOST_VFS_AUTHORITATIVE=true`) so players connect via browser URL without downloading or installing the full client locally. |
+| **Phase 3** | **Android WebView Application** | Ship a lightweight Android APK (`Código Fonte - Aion Web Port/android-webview/`) connecting directly to the publicly hosted Aion Web Engine through an embedded hardware-accelerated WebView. |
+| **Phase 4** | **Multi-Version Compatibility** | Expand the modular profile architecture to support **Aion Retail NA**, **Aion Retail EU**, and **Aion Classic EU** once the Classic 5.0 core is stable. |
+| **Phase 5** | **Native Android Engine (Optional)** | Long-term optional study of a full native Android port independent of WebView (not an immediate priority). |
+
+---
+
+## 3. Why Is This Project Important?
+
+Beyond running Aion in a browser, this architecture introduces structural improvements in distribution, maintenance, accessibility, and security:
+
+1. **Reduced Exposure to Traditional Hacks and Cheats:** Most legacy Aion cheats target the native Windows executable; moving execution to a browser-native WASM/WebGPU runtime breaks compatibility with many traditional client modifications (without claiming absolute immunity).
+2. **No Complete Client Download Required:** Game resources are managed centrally by the HOST and streamed on demand with local OPFS/IndexedDB caching rather than full local installations.
+3. **Simplified Updates:** Fixes and updates roll out centrally on the HOST without new client installers or traditional launchers.
+4. **Modern Web Infrastructure and Protection:** Native compatibility with Cloudflare, WAF, DDoS mitigation, firewall rules, traffic filtering, and rate limiting.
+5. **Centralized Access and Abuse Management:** Unified session governance, per-device limits, FIFO waiting queue, GeoIP filtering, and audit logging.
+6. **Greater Control Over Game Distribution:** Operators control available versions and served resources without distributing raw local installs.
+7. **Cross-Platform Accessibility:** Potential access from Windows, Linux, macOS, Android, and iOS via modern compatible browsers.
+8. **Easier Long-Term Maintenance:** Centralized runtime deployment accelerates bug fixes, monitoring, and continuous evolution.
+
+---
+
+## 4. Current Technical Status by Subsystem (Classic 5.0 Base — Release `1.2.9`)
+
+| Subsystem | Current Status | Verified Scope & Known Limitations |
+| :--- | :---: | :--- |
+| **C++20 WebAssembly Core (`CryEngine`)** | **Active Base & Verified** | Emscripten (`-O3 -flto -msimd128`, `MAXIMUM_MEMORY=2GB`, `374` exports) with `CryPhysics` (`99.97%` LOC), `CryAnimation` + extra-bone remapping & rigid character slots (`16` slots), `CryStaticModelAion` (multi-mesh & negative-det winding fix), `TerrainH32`, `DdsDecoder`, `AionXml*` (`0x80`/`0x81`), `ClientCatalogsAion` (`ACLG v2`), `CrySoundAion` (MS/IMA ADPCM), `CryFontAion`, `CryMovieAion`, and `AionNet*`. |
+| **WebGPU / WebGL 2.0 (RAL) & VFX** | **Active Base & Verified** | `WebGPUBackend.js` and `WebGL2Backend.js` with native BCn mipmaps `0..N`, IBL cubemaps, Fresnel water, `Texture2DArray` terrain, 2-cascade `2048x2048` CSM, HDR `rgba16float` MSAA 4x + Dual-Kawase Bloom, `64B` GPU skinning, global character/NPC rendering pipeline (BC1/DXT5 cutout policy + `twoSided`), and centralized `VisualEffectsManager` across all 4 domains (`world`, `object`, `entity`, `ui`). |
+| **Declarative XML UI & Desktop/Mobile HUD** | **Active Base & Verified** | 6 genuine XML UI files (`frontend/ui/xml/`), schema validator, `extends` inheritance, design tokens, layout solver, and continuous reflow verified live across **12 resolutions** (7 Desktop `1280x720..3840x2160` + 5 Mobile Portrait/Landscape `360x640..915x412`), native tooltips with live equipment comparison, Drag & Drop Inventory, Target Info + ground runic ring, Quests parchment `[J]`, Game Menu `[O]`, and dedicated touch-first Mobile HUD. |
+| **Host Gateway, VFS Range 206 & Security** | **Active Base & Hardened** | Modular `backend/server.js` (`HOST_VFS_AUTHORITATIVE`, HTTP Range `206`, `ETag`/`304`, FIFO sessions, GeoIP, WAF, `/ws/aion` upgrade filtering, anti-CSRF/CORS guard on `/api/admin/*`, mutable env allowlist, CSPRNG secret generation in Rust Launcher `Aion Web Engine.exe`). |
+| **Full Classic 5.0 MMORPG Coverage** | **In Active Development (< 40%)** | `93 SM_*` and `58 CM_*` core gameplay opcodes + `100%` ChatServer active; secondary opcodes, full instance/skill breadth, full zone polish, physical `.apk` builds, and real Android/iOS hardware validation remain ongoing. |
+| **Video Streaming / Legacy WebGL 1** | **Prohibited / Unsupported** | Any remote video/frame streaming architecture or WebGL 1 fallback is permanently prohibited. |
+
+---
+
+## 5. Repository Layout, Build & Automated Tests
+
+- **`Código Fonte - Aion Web Port/`:** Pure modular source tree (`backend/`, `frontend/`, `engine/`, `launcher/`, `cloudflare/`, `android-webview/`, `build and publish.bat`, `package.json`) with zero monoliths > `1,000` lines, zero circular dependencies, and zero compiled outputs mixed in.
+- **`Compilação Final/`:** Standalone runtime bundle (`Aion Web Engine.exe`, `backend/`, `frontend/` including compiled `wasm/aion_cryengine.wasm` & `.js`, production `node_modules/`, `release_manifest.json`, `SHA256SUMS`, `.env.example`).
+- **`Documentos-Ferramentas-Utilidades/`:** Bilingual technical docs ([`indice.en.md`](../indice.en.md)), `RoadMap/`, diagrams, automated tests (`testes/`), tooling (`ferramentas/`), release scripts (`scripts/`), and build reports (`relatorios/`).
 
 ```powershell
-# Standalone host run
+# Standalone host execution (after configuring .env from .env.example)
 cd "Compilação Final"
 node backend/server.js
 
 # Full clean build, test verification & publication from source
 cmd /c "Código Fonte - Aion Web Port\build and publish.bat"
 
-# Run Node + WASM automated suite & Rust unit tests
+# Run full Node.js + WASM + security + modularity suite & Rust unit tests
 npm --prefix "Código Fonte - Aion Web Port" test
 cargo test --manifest-path "Código Fonte - Aion Web Port\launcher\Cargo.toml"
 ```
 
 ---
 
-## 5. Technical Index & Policies
+## 6. Community Participation, Mandatory Development Line & Policies
 
-See [`indice.en.md`](../indice.en.md) for architecture, build pipeline, rendering backends, REA forensic audits (`VERSION_DLL.en.md`), validation matrix, security policy, and legal interoperability terms (*AS-IS*, strictly non-commercial, zero individual support).
+- **Mandatory Adherence to the Development Line:** Pull Requests are accepted only when strictly aligned with the official 5-phase roadmap, the **Aion Classic 5.0** initial focus, and the 100% browser-native zero-streaming architecture. See [`CONTRIBUTING.en.md`](./CONTRIBUTING.en.md) for proportional CI, Dependabot, PR Bot auto-review/approval, and administrator bypass rules.
+- **Official Discord (PT-BR Mandatory):** All technical discussions, questions, suggestions, and contribution alignment happen exclusively on the official Discord server ([`https://discord.gg/Sjdrsg3gcb`](https://discord.gg/Sjdrsg3gcb)). **Brazilian Portuguese (`PT-BR`) is mandatory** for everyone participating in development.
+- **Self-Study Prerequisite & Zero Individual Support (*AS-IS*):** Explore the repository and run your own initial tests before joining development discussions on Discord. No individual setup or troubleshooting support is provided ([`SUPPORT.en.md`](./SUPPORT.en.md)).
+- **Security & Legal:** Report security vulnerabilities privately via [GitHub Security Advisories](https://github.com/kamidaki/AION-WEB-ENGINE/security/advisories/new) ([`SECURITY.en.md`](./SECURITY.en.md)). Distributed strictly *AS-IS* and non-commercially under [`LICENSE`](../../../LICENSE).
