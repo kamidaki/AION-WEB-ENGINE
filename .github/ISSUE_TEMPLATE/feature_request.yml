@@ -1,0 +1,33 @@
+name: Sugestao de Melhoria (Alinhada ao RoadMap)
+description: Proponha uma melhoria estritamente alinhada a linha de desenvolvimento do AION WEB ENGINE.
+title: "[FEAT]: "
+labels: ["kind/feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Obrigatorio:** Todas as propostas devem respeitar a linha de desenvolvimento oficial:
+        1. Execucao **100% nativa no navegador** (`WebAssembly C++20` + `WebGPU/WebGL2`, zero streaming de video).
+        2. Prioridade atual no **cliente e emulador Aion Classic 5.0** antes da adaptacao modular para outras versoes (Fase 4).
+        3. Comunicacao de desenvolvimento no Discord oficial em **Portugues-Brasil (PT-BR)**.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Componente Alvo
+      options:
+        - "Engine WebAssembly C++20 (Código Fonte - Aion Web Port/engine/)"
+        - "Renderizador WebGPU / WebGL2, Shaders e Efeitos Visuais"
+        - "Gameplay Classic 5.0, UI XML e HUD Desktop/Mobile"
+        - "Host Gateway, Centralizacao do Client no HOST (Fase 2) e Seguranca"
+        - "Launcher Desktop Rust"
+        - "Container Android WebView (Fase 3)"
+        - "Documentacao e Guias"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Descricao da Melhoria e Alinhamento ao RoadMap
+      description: Descreva o que deve ser implementado e como se encaixa nas Fases 1-5 do RoadMap oficial.
+    validations:
+      required: true

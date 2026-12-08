@@ -1,0 +1,375 @@
+/* ========================================================================= */
+/* AUTHENTIC PAK-DRIVEN CRYENGINE XML DIALOGS & HUD CHROME                   */
+/* ========================================================================= */
+
+.cry-pak-quickbars-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3150;
+}
+
+.cry-pak-qb-row {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+  pointer-events: auto;
+}
+
+.cry-pak-qb-row.secondary {
+  bottom: 54px;
+}
+
+.cry-pak-qb-slot-btn {
+  position: relative;
+  width: 38px;
+  height: 38px;
+}
+
+.cry-pak-qb-slot-btn,
+.cry-ui-qb-slot {
+  color: #edf2f8;
+  font-size: 10px;
+  cursor: pointer;
+  overflow: hidden;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  box-sizing: border-box;
+  background-color: transparent;
+  border: none;
+}
+
+.cry-ui-skin.cry-ui-qb-slot {
+  position: absolute;
+}
+
+.cry-ui-qb-slot.active-proc {
+  box-shadow: 0 0 10px rgba(255, 214, 92, 0.9);
+}
+
+.cry-ui-qb-slot.out-of-range .cry-ui-qb-hotkey {
+  color: #ff5b57;
+}
+
+.cry-ui-qb-hotkey {
+  position: absolute;
+  top: 1px;
+  left: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #e6f0fa;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.cry-ui-qb-slot .cry-pak-slot-icon {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+  border-radius: 1px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.cry-ui-qb-lv {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 8px;
+  font-weight: 700;
+  color: #f6e7b8;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.cry-ui-zone-banner {
+  position: fixed;
+  top: 22%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+  z-index: 3350;
+  transition: opacity 0.9s ease;
+}
+
+.cry-ui-zone-banner-title {
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: #f5dfb0;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.92), 0 0 18px rgba(0, 0, 0, 0.72);
+  margin-bottom: 10px;
+}
+
+.cry-ui-zone-banner-sub {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f7f4e8;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+
+.cry-ui-qb-label {
+  font-size: 9px;
+  line-height: 1.05;
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  z-index: 2;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+
+.cry-ui-qb-cd-sweep {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff2b2;
+  text-shadow: 0 1px 3px #000;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.cry-pak-castbar-wrap {
+  position: fixed;
+  left: 50%;
+  bottom: 184px;
+  transform: translateX(-50%);
+  width: 271px;
+  height: 36px;
+  padding: 4px 8px;
+  background: rgba(8, 13, 22, 0.85);
+  border: 1px solid rgba(176, 152, 98, 0.55);
+  display: none;
+  z-index: 3200;
+  pointer-events: none;
+}
+
+.cry-pak-castbar-fill {
+  height: 10px;
+  width: 0%;
+  background: linear-gradient(90deg, #3c8ce7, #80d8ff);
+}
+
+.cry-pak-buff-strip {
+  position: fixed;
+  top: 14px;
+  left: 320px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 280px;
+  z-index: 3120;
+  pointer-events: none;
+}
+
+.cry-pak-target-buff-strip {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 260px;
+  z-index: 3120;
+  pointer-events: none;
+}
+
+.cry-ui-buff-badge {
+  min-width: 26px;
+  padding: 2px 4px;
+  background: rgba(14, 24, 38, 0.88);
+  border: 1px solid rgba(110, 185, 235, 0.65);
+  color: #e6f4ff;
+  font-size: 9px;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.cry-pak-chain-popup {
+  position: fixed;
+  left: 50%;
+  bottom: 176px;
+  transform: translateX(-50%);
+  display: none;
+  gap: 6px;
+  padding: 4px 8px;
+  background: rgba(10, 16, 28, 0.88);
+  border: 1px solid rgba(235, 198, 108, 0.72);
+  z-index: 3250;
+  pointer-events: auto;
+}
+
+/* Official Classic 5.0 borderless transparent idle chat overlay (Aion0000/0006/0013/0035 parity) */
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] > *:not(.cry-ui-chat-host) {
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover > *:not(.cry-ui-chat-host),
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within > *:not(.cry-ui-chat-host),
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"].chat-typing > *:not(.cry-ui-chat-host) {
+  opacity: 0.94;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-host,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-log {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* Hide native scrollbar chrome when chat is idle so text floats borderlessly over the 3D scene (Aion0000/0006 parity) */
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-log {
+  scrollbar-width: none;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-log::-webkit-scrollbar {
+  width: 0px;
+  height: 0px;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-log,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-log {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(140, 168, 198, 0.5) transparent;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-log::-webkit-scrollbar,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-log::-webkit-scrollbar {
+  width: 5px;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-log::-webkit-scrollbar-thumb,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-log::-webkit-scrollbar-thumb {
+  background: rgba(132, 162, 194, 0.55);
+  border-radius: 3px;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-row {
+  color: #f4df86;
+  font-size: 11.5px;
+  line-height: 1.34;
+  text-shadow: 0 1px 2px #000, 1px 0 2px #000, 0 0 4px rgba(0, 0, 0, 0.92);
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-row.cry-ui-chat-channel {
+  color: #f4b7b3;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-row.cry-ui-chat-say {
+  color: #f7f9fc;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-input {
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover .cry-ui-chat-input,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within .cry-ui-chat-input,
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"].chat-typing .cry-ui-chat-input {
+  opacity: 0.96;
+}
+
+/* Authentic Bottom Full-Width EXP Bar (Aion0006.jpg parity) */
+.cry-ui-exp-bar-root {
+  position: fixed !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
+  width: 100vw !important;
+  max-width: 100% !important;
+  height: 6px !important;
+  background: linear-gradient(180deg, rgba(10, 15, 22, 0.92) 0%, rgba(4, 7, 12, 0.96) 100%);
+  border-top: 1px solid rgba(154, 134, 88, 0.55);
+  z-index: 3140;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.cry-ui-exp-bar-root > *,
+.cry-ui-exp-bar-root #cry-ui-exp_bar_dialog,
+.cry-ui-exp-bar-root #cry-ui-exp_gauge,
+.cry-ui-exp-bar-root #cry-ui-temp_exp_gauge {
+  position: absolute !important;
+  left: 0 !important;
+  top: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  height: 6px !important;
+}
+
+.cry-ui-exp-bar-root::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(10% - 1px),
+    rgba(0, 0, 0, 0.55) calc(10% - 1px),
+    rgba(0, 0, 0, 0.55) 10%
+  );
+  pointer-events: none;
+}
+
+/* Authentic Native CryUI Fly Gauge Button (v3_fly_btn DDS sprite states from hud_s2.xml — zero synthetic CSS/SVG) */
+.cry-ui-fly-btn-native {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  transition: opacity 0.16s ease, filter 0.16s ease;
+}
+
+.cry-ui-fly-btn-native[data-fly-state="VISIBLE_DISABLED"],
+.cry-ui-fly-btn-native[data-fly-state="TEMPORARILY_UNAVAILABLE"] {
+  opacity: 0.58;
+  filter: grayscale(0.45);
+}
+
+.cry-ui-fly-time-badge {
+  position: absolute;
+  bottom: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  border-radius: 2px;
+  background: rgba(6, 12, 20, 0.88);
+  border: 1px solid rgba(118, 186, 224, 0.5);
+  color: #bceeff;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+}
+
+/* Official Classic 5.0 floating borderless Quest Tracker (Aion0006/0013/0035 parity) */
+.cry-ui-hud-dialog[data-xml-dialog="quest_indicator_dialog"] > *:not(#cry-ui-quest-tracker) {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="quest_indicator_dialog"]:hover > *:not(#cry-ui-quest-tracker) {
+  opacity: 0.72;
+}
+

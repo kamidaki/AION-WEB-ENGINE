@@ -1,0 +1,132 @@
+# ==============================================================================
+# AION WEB ENGINE — Official Repository .gitignore
+# Universal Browser Port Runtime & Clean-Room Interoperability Infrastructure
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. PROPRIETARY GAME CLIENT ASSETS & COPYRIGHTED ORIGINAL BINARIES (DMCA COMPLIANCE)
+# Never commit original game archives, textures, audio, emulators, or proprietary binaries!
+# ------------------------------------------------------------------------------
+*.pak
+*.PAK
+Aion.bin
+Aion.exe
+bin32/
+bin64/
+Data/
+L10N/
+Levels/
+Objects/
+Textures/
+Sounds/
+Music/
+Animations/
+Effects/
+UI/
+Shaders/
+Screenshot/
+system.cfg
+SystemOptionGraphics.cfg
+cc.ini
+Pub.key
+
+# EXCEPTION: Web and C++ engine source modules inside directories sharing generic client names:
+!Código Fonte - Aion Web Port/engine/src/data/
+!Código Fonte - Aion Web Port/frontend/js/ui/
+!Código Fonte - Aion Web Port/frontend/ui/
+!Código Fonte - Aion Web Port/frontend/js/effects/
+!Código Fonte - Aion Web Port/frontend/js/ral/shaders/
+!Compilação Final/frontend/js/ui/
+!Compilação Final/frontend/ui/
+!Compilação Final/frontend/js/effects/
+!Compilação Final/frontend/js/ral/shaders/
+
+# ------------------------------------------------------------------------------
+# 2. LOCAL / THIRD-PARTY SDK WORKSPACES & BINARY LIBRARIES
+# External C++ SDK reference trees, proprietary static/dynamic libraries,
+# debug symbols, and third-party binary packages must remain local-only.
+# ------------------------------------------------------------------------------
+*.dll
+*.DLL
+*.lib
+*.LIB
+*.pdb
+*.ipdb
+*.iobj
+*.obj
+*.o
+*.a
+*.so
+*.dylib
+*.exp
+*.ilk
+*.aps
+*.tlog
+*.lastbuildstate
+*.vcproj
+*.vspscc
+*.SCC
+*.nupkg
+nuget.exe
+
+# EXCEPTION: Official compiled distribution executable & WASM in Compilação Final:
+!Compilação Final/Aion Web Engine.exe
+!Compilação Final/frontend/wasm/aion_cryengine.wasm
+!Compilação Final/frontend/wasm/aion_cryengine.js
+
+# ------------------------------------------------------------------------------
+# 3. INTERMEDIATE BUILD ARTIFACTS & COMPILER CACHES
+# ------------------------------------------------------------------------------
+**/launcher/target/
+**/engine/build-wasm/
+**/.staging-build/
+**/.staging-backup/
+build/
+dist/
+*.zip
+Documentos-Ferramentas-Utilidades/pacotes/
+**/Release/
+**/Debug/
+**/x64/
+**/Win32/
+
+# ------------------------------------------------------------------------------
+# 4. RUNTIME STATE, LOGS, TEMPORARY ASSETS & LOCAL CACHES
+# ------------------------------------------------------------------------------
+logs/
+test_output/
+*.log
+**/node_modules/
+**/__pycache__/
+*.py[cod]
+*$py.class
+cache/
+temp/
+updates/
+backups/
+
+# ------------------------------------------------------------------------------
+# 5. SECRETS, CREDENTIALS, TOKENS & LOCAL ENVIRONMENT OVERRIDES
+# ------------------------------------------------------------------------------
+.env
+**/.env
+.env.*
+!.env.example
+!Compilação Final/.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+
+# ------------------------------------------------------------------------------
+# 6. OPERATING SYSTEM & IDE ARTIFACTS
+# ------------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

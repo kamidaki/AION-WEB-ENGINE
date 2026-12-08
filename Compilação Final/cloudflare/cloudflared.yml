@@ -1,0 +1,36 @@
+# Cloudflare Argo Tunnel Configuration for AION WEB PORT / AION WEB ENGINE
+# High-Security Tunnel Specification
+
+tunnel: aion-web-port
+# credentials-file: ~/.cloudflared/<tunnel-id>.json
+
+# Performance & Keep-Alive Tuning
+originRequest:
+  connectTimeout: 30s
+  tcpKeepAlive: 30s
+  noHappyEyeballs: false
+  keepAliveConnections: 256
+  keepAliveTimeout: 90s
+  http2Origin: false # Node.js HTTP/1.1 origin: must be false to support native WebSocket upgrades over tunnel
+  disableChunkedEncoding: false
+
+# Ingress Rules — Route traffic securely to local node web runtime
+ingress:
+  # 1. AION Binary Protocol WebSocket Relay (/ws/aion)
+  - hostname: lostacademygroup-ext.com
+    path: ^/ws/aion
+    service: http://127.0.0.1:3000
+    originRequest:
+      noTLSVerify: true
+
+  # 2. Authentic Game API Endpoints (Strict Rate-Limiting & Origin Protection)
+  - hostname: lostacademygroup-ext.com
+    path: ^/api/
+    service: http://127.0.0.1:3000
+
+  # 3. Static Web Client & 3D Assets Viewport
+  - hostname: lostacademygroup-ext.com
+    service: http://127.0.0.1:3000
+
+  # 4. Catch-all fallback
+  - service: http_status:404

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UiManifest schemaVersion="1.0" theme="aion-classic-5.0" fallbackPolicy="controlled-fallback">
+  <Description>
+    Centralized declarative XML UI definition bundle for AION WEB ENGINE.
+    Defines design tokens, reusable inheritable components, responsive desktop HUD,
+    gameplay dialogs, and exclusive mobile portrait/landscape HUD profiles.
+  </Description>
+  <Modules>
+    <Module id="tokens" type="tokens" path="/ui/xml/tokens.xml" required="true" />
+    <Module id="components" type="components" path="/ui/xml/components.xml" required="true" />
+    <Module id="desktop_hud" type="layout" target="desktop" path="/ui/xml/desktop_hud.xml" required="true" />
+    <Module id="desktop_dialogs" type="dialogs" target="desktop" path="/ui/xml/desktop_dialogs.xml" required="true" />
+    <Module id="mobile_hud" type="layout" target="mobile" path="/ui/xml/mobile_hud.xml" required="true" />
+  </Modules>
+</UiManifest>

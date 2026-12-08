@@ -1,0 +1,47 @@
+name: Relato de Bug Tecnico
+description: Relate uma falha tecnica reproduzivel no AION WEB ENGINE (alvo inicial Aion Classic 5.0).
+title: "[BUG]: "
+labels: ["kind/bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por colaborar com o **AION WEB ENGINE — Lost Academy Group**.
+        Este projeto esta em estagio inicial de desenvolvimento (< 40% da visao final), distribuido **AS-IS (sem suporte tecnico individual)**, com foco atual exclusivo no **Aion Classic 5.0**.
+        Discussoes tecnicas de desenvolvimento acontecem exclusivamente no Discord oficial (idioma obrigatorio: **Portugues-Brasil / PT-BR**).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Componente Afetado
+      description: Selecione o subsistema onde o problema ocorre.
+      options:
+        - "Engine WebAssembly C++20 (Código Fonte - Aion Web Port/engine/)"
+        - "Renderizador WebGPU / WebGL2, Cena 3D e Efeitos (frontend/js/ral, js/scene, js/effects)"
+        - "Interface UI XML, HUD Desktop/Mobile e Audio (frontend/ui/xml, js/ui, js/audio)"
+        - "Protocolo Classic 5.0 e Proxy /ws/aion (frontend/js/net, backend/AionWsTcpProxy.js)"
+        - "Gateway Host, Sessoes, VFS e Seguranca (backend/, cloudflare/)"
+        - "Launcher Desktop Rust (Código Fonte - Aion Web Port/launcher/)"
+        - "Container Android WebView (Código Fonte - Aion Web Port/android-webview/)"
+        - "Documentacao e RoadMap (Documentos-Ferramentas-Utilidades/)"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Descricao do Problema
+      description: Explicacao objetiva do comportamento incorreto vs. comportamento esperado no cliente nativo Classic 5.0.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Passos para Reproduzir
+      description: Etapas objetivas (navegador, backend WebGPU/WebGL2, resolucao e acoes executadas).
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs do Console / Servidor (higienizados)
+      description: Opcional. Remova credenciais, tokens, IPs privados ou caminhos pessoais do PC antes de enviar.
+      render: shell

@@ -1,0 +1,338 @@
+/* frontend/css/modules/cry-lobby-modals.css — Passkey, Credits & EULA Lobby Modals */
+
+.cry-ui-passkey-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 4200;
+  background: rgba(3, 6, 12, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.cry-ui-passkey-dialog {
+  position: relative;
+  border: 1px solid rgba(190, 165, 105, 0.65);
+  background: rgba(11, 18, 30, 0.95);
+  color: #edf2e6;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.75);
+}
+
+.cry-ui-passkey-pin-dot {
+  text-align: center;
+  letter-spacing: 0.1em;
+  font-weight: 700;
+}
+
+.cry-ui-credits-box {
+  padding: 16px 22px 14px;
+  gap: 10px;
+}
+
+.cry-ui-credits-scroll {
+  width: 100%;
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+  background: rgba(6, 12, 20, 0.72);
+  border: 1px solid rgba(118, 146, 174, 0.25);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: center;
+}
+
+.cry-ui-credit-team {
+  font-size: 15px;
+  font-weight: 700;
+  margin-top: 12px;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+}
+
+.cry-ui-credit-role {
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 4px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+}
+
+.cry-ui-credit-name {
+  font-size: 12px;
+  color: #dce6ef;
+}
+
+.cry-ui-eula-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 20, 30, 0.92);
+  color: #e4ece4;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.82);
+  box-sizing: border-box;
+  padding: 6px 14px 12px;
+}
+
+.cry-ui-eula-title {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: #edece0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+}
+
+.cry-ui-eula-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 18px;
+  margin: 6px 0 14px;
+  background: rgba(7, 13, 21, 0.68);
+  border: 1px solid rgba(98, 126, 152, 0.24);
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #dde6e8;
+}
+
+.cry-ui-eula-content p {
+  margin: 0 0 10px;
+}
+
+.cry-ui-eula-heading {
+  text-decoration: underline;
+  font-weight: 600;
+  color: #f0f4f2;
+}
+
+.cry-ui-eula-link {
+  color: #e8cf6d;
+  text-decoration: none;
+  pointer-events: auto;
+}
+
+.cry-ui-eula-link:hover {
+  text-decoration: underline;
+  color: #fff0a8;
+}
+
+.cry-ui-eula-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px;
+}
+
+.cry-ui-eula-btn {
+  position: relative !important;
+  flex: 1;
+  height: 34px;
+  font-size: 14px;
+  color: #a8b8b8;
+}
+
+/* Fullscreen Animated Credits Screen (UI_Credit.xml — QA-07) */
+.cry-credits-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 4600;
+  background: radial-gradient(ellipse at 50% 32%, rgba(16, 26, 46, 0.96) 0%, rgba(4, 7, 14, 0.99) 76%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  pointer-events: auto;
+  color: #e6edf4;
+}
+
+.cry-credits-stage {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+}
+
+.cry-credits-roll {
+  width: min(820px, 90vw);
+  text-align: center;
+  will-change: transform;
+  padding-bottom: 180px;
+}
+
+.cry-credits-lost-academy-block {
+  margin-bottom: 54px;
+  padding: 18px 20px 28px;
+}
+
+.cry-credits-hero-title {
+  font-size: clamp(22px, 2.6vw, 34px);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #f6df9d;
+  text-shadow: 0 2px 16px rgba(240, 198, 102, 0.48), 0 2px 4px #000;
+  margin-bottom: 10px;
+}
+
+.cry-credits-hero-sub {
+  font-size: clamp(13px, 1.4vw, 18px);
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  color: #9ec9f2;
+  margin-bottom: 30px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
+}
+
+.cry-credits-la-row {
+  font-size: clamp(15px, 1.5vw, 20px);
+  font-weight: 600;
+  line-height: 2.15;
+  color: #fff6dc;
+  letter-spacing: 0.03em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 14px rgba(236, 200, 114, 0.25);
+}
+
+.cry-credits-divider {
+  width: 260px;
+  height: 1px;
+  margin: 34px auto 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(230, 198, 124, 0.85) 50%, transparent 100%);
+}
+
+.cry-credits-original-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cry-credit-team-line {
+  font-size: 18px;
+  font-weight: 700;
+  color: #f3dba0;
+  margin-top: 22px;
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 4px #000;
+}
+
+.cry-credit-role-line {
+  font-size: 14px;
+  font-weight: 600;
+  color: #a9cbe8;
+  margin-top: 8px;
+  text-shadow: 0 1px 3px #000;
+}
+
+.cry-credit-name-line {
+  font-size: 13.5px;
+  color: #dde6f0;
+  line-height: 1.55;
+  text-shadow: 0 1px 2px #000;
+}
+
+.cry-credits-fade-top,
+.cry-credits-fade-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.cry-credits-fade-top {
+  top: 0;
+  height: 110px;
+  background: linear-gradient(180deg, rgba(4, 7, 14, 0.98) 0%, rgba(4, 7, 14, 0) 100%);
+}
+
+.cry-credits-fade-bottom {
+  bottom: 58px;
+  height: 120px;
+  background: linear-gradient(0deg, rgba(4, 7, 14, 0.98) 0%, rgba(4, 7, 14, 0) 100%);
+}
+
+.cry-credits-footer-bar {
+  position: relative;
+  z-index: 5;
+  height: 58px;
+  padding: 8px 20px;
+  background: rgba(5, 9, 17, 0.94);
+  border-top: 1px solid rgba(176, 152, 98, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+.cry-credits-version-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cry-credits-tab-btn,
+.cry-credits-close-btn {
+  min-width: 92px;
+  height: 32px;
+  padding: 0 12px;
+  background: rgba(18, 28, 44, 0.85);
+  border: 1px solid rgba(164, 144, 96, 0.45);
+  color: #cbd8e6;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cry-credits-tab-btn.active {
+  color: #fff2be;
+  border-color: rgba(242, 206, 120, 0.88);
+  box-shadow: 0 0 10px rgba(235, 196, 108, 0.32);
+}
+
+.cry-credits-close-btn {
+  min-width: 130px;
+  color: #f4e6bf;
+}
+
+/* Delete Character Phrase Confirmation Modal (QA-08) */
+.cry-ui-delete-confirm-box {
+  padding: 18px 22px 16px;
+  gap: 10px;
+}
+
+.cry-ui-delete-phrase-hint {
+  font-size: 12px;
+  color: #f5d88c;
+  text-align: center;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+
+.cry-ui-delete-confirm-input {
+  width: 100%;
+  height: 30px;
+  padding: 4px 10px;
+  box-sizing: border-box;
+  background: rgba(5, 10, 18, 0.9);
+  border: 1px solid rgba(168, 146, 98, 0.65);
+  color: #f2f6fb;
+  font-size: 13px;
+  text-align: center;
+  outline: none;
+}
+
+.cry-ui-delete-confirm-input:focus {
+  border-color: #f0d27a;
+  box-shadow: 0 0 8px rgba(240, 210, 122, 0.35);
+}
+
+.cry-ui-msgbox-ok:disabled {
+  opacity: 0.42;
+  filter: grayscale(0.7);
+  cursor: not-allowed;
+}

@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UiTokens schemaVersion="1.0" theme="aion-classic-5.0">
+  <Palette>
+    <!-- Core Dark Slate-Navy Surfaces (calibrated from AAion0020..AAion0040) -->
+    <Token name="surfaceVoid" value="#05080d" />
+    <Token name="surfaceBase" value="rgba(10, 15, 24, 0.94)" />
+    <Token name="surfaceElevated" value="rgba(14, 21, 33, 0.96)" />
+    <Token name="surfaceHudGlass" value="rgba(8, 13, 21, 0.84)" />
+    <Token name="surfaceTooltip" value="rgba(8, 12, 18, 0.96)" />
+    <Token name="surfaceSlot" value="rgba(9, 14, 22, 0.90)" />
+    <Token name="surfaceSlotHover" value="rgba(28, 48, 72, 0.94)" />
+    <Token name="surfaceSlotSelected" value="rgba(34, 68, 104, 0.95)" />
+    <Token name="surfaceSlotLocked" value="rgba(12, 15, 20, 0.82)" />
+    <Token name="surfaceHeader" value="rgba(18, 28, 44, 0.96)" />
+    <Token name="surfaceParchment" value="#efe3c4" />
+    <Token name="surfaceParchmentEdge" value="#d5be8e" />
+    <Token name="surfaceAmberCard" value="rgba(78, 51, 18, 0.88)" />
+
+    <!-- Steel-Blue & Brass Native Borders -->
+    <Token name="borderSubtle" value="rgba(70, 98, 130, 0.55)" />
+    <Token name="borderPanel" value="#3c5674" />
+    <Token name="borderHighlight" value="#6fa8dc" />
+    <Token name="borderGold" value="#c8a45c" />
+    <Token name="borderBrass" value="#9b7b44" />
+    <Token name="borderActiveTab" value="#42b8ff" />
+    <Token name="borderTooltip" value="#4a6c91" />
+    <Token name="borderLocked" value="#4a5360" />
+
+    <!-- Typography Colors -->
+    <Token name="textPrimary" value="#eef3f8" />
+    <Token name="textSecondary" value="#b7c6d8" />
+    <Token name="textMuted" value="#7f93ab" />
+    <Token name="textGold" value="#f5d98a" />
+    <Token name="textCyan" value="#5ad4ff" />
+    <Token name="textParchmentInk" value="#2a1e12" />
+    <Token name="textParchmentSub" value="#5c4328" />
+    <Token name="textDanger" value="#ff5b52" />
+    <Token name="textSuccess" value="#67e883" />
+    <Token name="textCooldown" value="#ffe45e" />
+
+    <!-- Gameplay Gauge & Faction Colors -->
+    <Token name="gaugeHpStart" value="#c92e2b" />
+    <Token name="gaugeHpEnd" value="#e84b3e" />
+    <Token name="gaugeMpStart" value="#2863bd" />
+    <Token name="gaugeMpEnd" value="#4893f0" />
+    <Token name="gaugeDpStart" value="#d99726" />
+    <Token name="gaugeDpEnd" value="#ffd86b" />
+    <Token name="gaugeExpStart" value="#2094d8" />
+    <Token name="gaugeExpEnd" value="#4fd5ff" />
+    <Token name="gaugeFlyStart" value="#2ab84c" />
+    <Token name="gaugeFlyEnd" value="#5ef078" />
+    <Token name="targetHostile" value="#e03a35" />
+    <Token name="targetNeutral" value="#e8b848" />
+    <Token name="targetFriendly" value="#4bd972" />
+    <Token name="targetRingRed" value="#ff2c24" />
+    <Token name="radarAllyDot" value="#4ad4ff" />
+    <Token name="radarNpcDot" value="#62ee80" />
+    <Token name="radarEnemyDot" value="#ff4642" />
+
+    <!-- Item Rarity Colors (Aion Classic 5.0 Exact Quality Tiers) -->
+    <Token name="rarityJunk" value="#9a9a9a" />
+    <Token name="rarityCommon" value="#e6e6e6" />
+    <Token name="rarityRare" value="#5cd678" />
+    <Token name="rarityLegend" value="#4ca8ff" />
+    <Token name="rarityUnique" value="#f5c044" />
+    <Token name="rarityEpic" value="#ff8b3d" />
+    <Token name="rarityMythic" value="#c06eff" />
+  </Palette>
+
+  <Typography>
+    <Token name="fontDisplay" value="&quot;AIONAtreia&quot;, &quot;Cinzel&quot;, Georgia, serif" />
+    <Token name="fontBody" value="&quot;AIONAtreia&quot;, &quot;Inter&quot;, &quot;Segoe UI&quot;, sans-serif" />
+    <Token name="sizeXs" value="10px" />
+    <Token name="sizeSm" value="11px" />
+    <Token name="sizeBase" value="12px" />
+    <Token name="sizeMd" value="13px" />
+    <Token name="sizeLg" value="15px" />
+    <Token name="sizeTitle" value="18px" />
+    <Token name="weightNormal" value="400" />
+    <Token name="weightMedium" value="500" />
+    <Token name="weightSemi" value="600" />
+    <Token name="weightBold" value="700" />
+    <Token name="shadowCrisp" value="0 1px 2px rgba(0, 0, 0, 0.92)" />
+    <Token name="shadowGlowGold" value="0 0 8px rgba(245, 217, 138, 0.48), 0 1px 2px #000000" />
+  </Typography>
+
+  <Spacing>
+    <Token name="xxs" value="2px" />
+    <Token name="xs" value="4px" />
+    <Token name="sm" value="6px" />
+    <Token name="md" value="10px" />
+    <Token name="lg" value="14px" />
+    <Token name="xl" value="20px" />
+  </Spacing>
+
+  <Borders>
+    <Token name="hairline" value="1px solid ${palette.borderSubtle}" />
+    <Token name="panel" value="1px solid ${palette.borderPanel}" />
+    <Token name="tooltip" value="1px solid ${palette.borderTooltip}" />
+    <Token name="gold" value="1px solid ${palette.borderGold}" />
+    <Token name="activeTab" value="2px solid ${palette.borderActiveTab}" />
+  </Borders>
+
+  <Radii>
+    <Token name="none" value="0px" />
+    <Token name="sharp" value="2px" />
+    <Token name="panel" value="3px" />
+    <Token name="pill" value="999px" />
+  </Radii>
+
+  <Opacities>
+    <Token name="full" value="1" />
+    <Token name="panel" value="0.95" />
+    <Token name="hudGlass" value="0.88" />
+    <Token name="tooltip" value="0.97" />
+    <Token name="locked" value="0.72" />
+    <Token name="disabled" value="0.45" />
+  </Opacities>
+
+  <ZLayers>
+    <Token name="hudBase" value="3100" />
+    <Token name="hudChat" value="3140" />
+    <Token name="hudTarget" value="3180" />
+    <Token name="hudRadar" value="3200" />
+    <Token name="hudQuickbar" value="3220" />
+    <Token name="hudCastbar" value="3250" />
+    <Token name="dialogs" value="3420" />
+    <Token name="contextMenu" value="4320" />
+    <Token name="tooltip" value="4450" />
+    <Token name="dragGhost" value="4550" />
+    <Token name="toast" value="4620" />
+  </ZLayers>
+
+  <Sprites>
+    <Token name="quickbarSlot" value="v3_quickbar_slot" />
+    <Token name="flyButton" value="v3_fly_btn" />
+    <Token name="radarMask" value="v3_radar_mask" />
+    <Token name="buffSlot" value="v4_buff_slot" />
+    <Token name="inventorySlot" value="v3_item_slot" />
+  </Sprites>
+
+  <EffectsRef>
+    <Token name="windowOpen" value="ui.window.open" />
+    <Token name="windowClose" value="ui.window.close" />
+    <Token name="slotHover" value="ui.slot.hover" />
+    <Token name="slotSelect" value="ui.slot.select" />
+    <Token name="slotEquip" value="ui.slot.equip" />
+    <Token name="slotLocked" value="ui.slot.locked" />
+    <Token name="slotRarityGlint" value="ui.slot.rarity_glint" />
+    <Token name="cooldownReady" value="ui.cooldown.ready" />
+    <Token name="chainReady" value="ui.chain.ready" />
+    <Token name="tooltipEnter" value="ui.tooltip.enter" />
+    <Token name="targetAcquire" value="entity.target.ring" />
+  </EffectsRef>
+</UiTokens>

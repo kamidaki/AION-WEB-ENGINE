@@ -1,0 +1,22 @@
+{
+  "name": "aion-web-engine",
+  "version": "1.2.9",
+  "description": "AION WEB ENGINE — Browser-Native WebAssembly & WebGPU Port (Lost Academy Group)",
+  "main": "backend/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node backend/server.js",
+    "extract": "python \"../Documentos-Ferramentas-Utilidades/ferramentas/extrator-pak/PakExtractor.py\"",
+    "build:wasm": "cmd /c engine\\build_wasm.bat",
+    "build:publish": "cmd /c \"build and publish.bat\"",
+    "test": "node --test --test-concurrency=1 \"../Documentos-Ferramentas-Utilidades/testes\"",
+    "test:botw": "node --test \"../Documentos-Ferramentas-Utilidades/testes/botw_interaction_audit_suite.test.js\"",
+    "test:security": "node --test \"../Documentos-Ferramentas-Utilidades/testes/session_security.test.js\"",
+    "test:graphics": "node --test \"../Documentos-Ferramentas-Utilidades/testes/graphics_backends.test.js\"",
+    "test:rea": "node --test \"../Documentos-Ferramentas-Utilidades/testes/rea_acceptance.test.js\"",
+    "test:webport": "node --test \"../Documentos-Ferramentas-Utilidades/testes/webport_requirements.test.js\""
+  },
+  "dependencies": {
+    "ws": "^8.23.0"
+  }
+}

@@ -1,0 +1,24 @@
+# ==============================================================================
+# AION WEB ENGINE — LOST ACADEMY GROUP | GITHUB CODEOWNERS
+# ==============================================================================
+
+# Global maintainer and repository administrator
+* @kamidaki
+
+# Governance, CI/CD, PR Bot & Security Policies
+/.github/ @kamidaki
+/SECURITY.md @kamidaki
+/CONTRIBUTING.md @kamidaki
+
+# Core Source Tree (C++20 WASM, WebGPU/WebGL2, XML UI, Backend Gateway, Rust Launcher, Android WebView)
+/Código\ Fonte\ -\ Aion\ Web\ Port/ @kamidaki
+/Código\ Fonte\ -\ Aion\ Web\ Port/engine/ @kamidaki
+/Código\ Fonte\ -\ Aion\ Web\ Port/backend/ @kamidaki
+/Código\ Fonte\ -\ Aion\ Web\ Port/frontend/ @kamidaki
+/Código\ Fonte\ -\ Aion\ Web\ Port/launcher/ @kamidaki
+/Código\ Fonte\ -\ Aion\ Web\ Port/cloudflare/ @kamidaki
+/Código\ Fonte\ -\ Aion\ Web\ Port/android-webview/ @kamidaki
+
+# Standalone Compiled Distribution & Documentation / Tests
+/Compilação\ Final/ @kamidaki
+/Documentos-Ferramentas-Utilidades/ @kamidaki

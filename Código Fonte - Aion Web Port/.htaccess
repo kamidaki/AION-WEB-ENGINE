@@ -1,0 +1,34 @@
+# Aion Classic Web Runtime — Root Security Policy
+# Lost Academy Group — High-Security Server Hardening
+
+# 1. Disable Directory Listing and Index Browsing
+Options -Indexes -FollowSymLinks
+
+# 2. Block Access to Hidden & Sensitive Configuration Files
+<FilesMatch "^\.">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+<FilesMatch "(^#.*#|\.(bak|conf|dist|fla|in[ci]|log|psd|sh|sql|sw[op]|env|env\.example|json|lock|py|rs|toml|md))$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# 3. Deny direct access to backend and source code directories
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(server|tests|node_modules|launcher|docs)/ - [F,L,NC]
+</IfModule>
+
+# 4. Enforce Strict HTTP Security Headers
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set X-XSS-Protection "1; mode=block"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+    Header set X-Robots-Tag "noindex, nofollow, nosnippet, noarchive"
+    Header unset Server
+    Header unset X-Powered-By
+</IfModule>

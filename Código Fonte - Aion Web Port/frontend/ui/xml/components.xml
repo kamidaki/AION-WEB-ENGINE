@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UiComponents schemaVersion="1.0">
+  <!-- Base Declarative Building Blocks -->
+  <Component id="base_element"
+    fontFamily="${typography.fontBody}"
+    fontSize="${typography.sizeBase}"
+    color="${palette.textPrimary}"
+    opacity="${opacities.full}"
+    borderRadius="${radii.sharp}"
+    transitionMs="140" />
+
+  <Component id="base_panel" extends="base_element"
+    background="${palette.surfaceBase}"
+    border="${borders.panel}"
+    borderRadius="${radii.panel}"
+    opacity="${opacities.panel}"
+    padding="${spacing.sm}"
+    shadow="0 8px 26px rgba(0, 0, 0, 0.72)" />
+
+  <Component id="hud_cluster" extends="base_element"
+    background="transparent"
+    border="none"
+    zLayer="${zLayers.hudBase}"
+    pointerEvents="none" />
+
+  <Component id="pak_window" extends="base_panel"
+    zLayer="${zLayers.dialogs}"
+    headerBackground="${palette.surfaceHeader}"
+    headerHeight="30px"
+    titleColor="${palette.textGold}"
+    titleFont="${typography.fontDisplay}"
+    openEffect="${effectsRef.windowOpen}"
+    closeEffect="${effectsRef.windowClose}"
+    pointerEvents="auto" />
+
+  <!-- Reusable Slots (Inventory, Quickbar, Skill, Buff, Stigma) -->
+  <Component id="base_slot" extends="base_element"
+    background="${palette.surfaceSlot}"
+    border="${borders.hairline}"
+    borderRadius="${radii.sharp}"
+    hoverBackground="${palette.surfaceSlotHover}"
+    selectedBackground="${palette.surfaceSlotSelected}"
+    selectedBorder="1px solid ${palette.borderActiveTab}"
+    hoverEffect="${effectsRef.slotHover}"
+    selectEffect="${effectsRef.slotSelect}"
+    pointerEvents="auto" />
+
+  <Component id="inventory_slot" extends="base_slot"
+    width="38px"
+    height="38px"
+    sprite="${sprites.inventorySlot}"
+    lockedBackground="${palette.surfaceSlotLocked}"
+    lockedBorder="1px solid ${palette.borderLocked}"
+    equippedBorder="1px solid ${palette.borderGold}"
+    equipEffect="${effectsRef.slotEquip}"
+    rarityGlintEffect="${effectsRef.slotRarityGlint}"
+    draggable="true"
+    showTradeBadge="true"
+    showStackCount="true" />
+
+  <Component id="skill_slot" extends="base_slot"
+    width="36px"
+    height="36px"
+    sprite="${sprites.quickbarSlot}"
+    cooldownColor="${palette.textCooldown}"
+    cooldownReadyEffect="${effectsRef.cooldownReady}"
+    chainReadyEffect="${effectsRef.chainReady}"
+    showHotkey="true" />
+
+  <Component id="buff_slot" extends="base_slot"
+    width="26px"
+    height="26px"
+    sprite="${sprites.buffSlot}"
+    fontSize="${typography.sizeXs}" />
+
+  <Component id="stigma_slot" extends="base_slot"
+    width="42px"
+    height="42px"
+    borderRadius="${radii.pill}"
+    border="1px solid ${palette.borderHighlight}" />
+
+  <!-- Gauges & Telemetry -->
+  <Component id="base_bar" extends="base_element"
+    background="rgba(6, 10, 16, 0.90)"
+    border="${borders.hairline}"
+    borderRadius="${radii.sharp}"
+    fontSize="${typography.sizeXs}"
+    textShadow="${typography.shadowCrisp}" />
+
+  <Component id="hp_bar" extends="base_bar"
+    fillStart="${palette.gaugeHpStart}"
+    fillEnd="${palette.gaugeHpEnd}" />
+
+  <Component id="mp_bar" extends="base_bar"
+    fillStart="${palette.gaugeMpStart}"
+    fillEnd="${palette.gaugeMpEnd}" />
+
+  <Component id="dp_bar" extends="base_bar"
+    fillStart="${palette.gaugeDpStart}"
+    fillEnd="${palette.gaugeDpEnd}" />
+
+  <Component id="exp_bar" extends="base_bar"
+    height="5px"
+    border="none"
+    fillStart="${palette.gaugeExpStart}"
+    fillEnd="${palette.gaugeExpEnd}" />
+
+  <Component id="fly_arc" extends="base_element"
+    fillStart="${palette.gaugeFlyStart}"
+    fillEnd="${palette.gaugeFlyEnd}"
+    sprite="${sprites.flyButton}" />
+
+  <!-- Target Info & Telemetry (AAion0032..AAion0040) -->
+  <Component id="target_bar" extends="hud_cluster"
+    zLayer="${zLayers.hudTarget}"
+    background="${palette.surfaceHudGlass}"
+    border="${borders.panel}"
+    borderRadius="${radii.panel}"
+    hostileColor="${palette.targetHostile}"
+    neutralColor="${palette.targetNeutral}"
+    friendlyColor="${palette.targetFriendly}"
+    acquireEffect="${effectsRef.targetAcquire}"
+    pointerEvents="auto" />
+
+  <Component id="target_telemetry_box" extends="base_element"
+    background="rgba(6, 11, 18, 0.88)"
+    border="${borders.hairline}"
+    fontSize="${typography.sizeXs}"
+    color="${palette.textSecondary}"
+    padding="2px 6px" />
+
+  <!-- Rich Native Tooltip (AAion0031) & Context Menu -->
+  <Component id="tooltip_card" extends="base_panel"
+    background="${palette.surfaceTooltip}"
+    border="${borders.tooltip}"
+    opacity="${opacities.tooltip}"
+    zLayer="${zLayers.tooltip}"
+    padding="8px 10px"
+    minWidth="220px"
+    maxWidth="340px"
+    openEffect="${effectsRef.tooltipEnter}"
+    pointerEvents="none" />
+
+  <Component id="context_menu" extends="base_panel"
+    background="${palette.surfaceTooltip}"
+    border="${borders.tooltip}"
+    zLayer="${zLayers.contextMenu}"
+    padding="4px"
+    minWidth="148px"
+    pointerEvents="auto" />
+
+  <!-- Specialized Native Widgets -->
+  <Component id="tab_strip" extends="base_element"
+    borderBottom="1px solid ${palette.borderSubtle}"
+    activeBorderBottom="${borders.activeTab}"
+    activeColor="${palette.textPrimary}"
+    inactiveColor="${palette.textMuted}"
+    fontSize="${typography.sizeBase}" />
+
+  <Component id="parchment_pane" extends="base_element"
+    background="${palette.surfaceParchment}"
+    border="1px solid ${palette.surfaceParchmentEdge}"
+    color="${palette.textParchmentInk}"
+    secondaryColor="${palette.textParchmentSub}"
+    padding="${spacing.md}" />
+
+  <Component id="padlock_expansion_bar" extends="base_element"
+    background="linear-gradient(180deg, rgba(35,45,58,0.95), rgba(16,22,30,0.98))"
+    border="1px solid ${palette.borderBrass}"
+    color="${palette.textGold}"
+    height="34px"
+    fontSize="${typography.sizeSm}" />
+
+  <Component id="menu_tile" extends="base_element"
+    background="rgba(16, 25, 38, 0.72)"
+    hoverBackground="rgba(34, 58, 86, 0.88)"
+    border="${borders.hairline}"
+    color="${palette.textPrimary}"
+    fontSize="${typography.sizeSm}"
+    pointerEvents="auto" />
+
+  <Component id="hud_button" extends="base_element"
+    background="rgba(16, 26, 40, 0.88)"
+    hoverBackground="rgba(32, 54, 80, 0.94)"
+    border="${borders.panel}"
+    color="${palette.textPrimary}"
+    fontSize="${typography.sizeSm}"
+    pointerEvents="auto" />
+
+  <Component id="badge_pill" extends="base_element"
+    background="rgba(10, 16, 26, 0.90)"
+    border="${borders.gold}"
+    borderRadius="${radii.pill}"
+    color="${palette.textGold}"
+    fontSize="${typography.sizeXs}" />
+</UiComponents>

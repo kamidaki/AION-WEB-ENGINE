@@ -1,0 +1,4 @@
+/* frontend/admin/admin.css — Modular Stylesheet Entrypoint */
+@import url("./styles/base.css");
+@import url("./styles/dashboard.css");
+@import url("./styles/responsive.css");

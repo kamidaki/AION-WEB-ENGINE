@@ -1,0 +1,61 @@
+/* ========================================================================= */
+/* VIEWPORT CANVAS & AUTHENTIC AION CUSTOM CURSORS                           */
+/* ========================================================================= */
+
+#game-canvas,
+canvas {
+  position: absolute !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  width: 100vw !important;
+  width: 100dvw !important;
+  height: 100% !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  height: -webkit-fill-available !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  outline: none !important;
+  background: #000000 !important;
+  background-color: #000000 !important;
+  display: block !important;
+  z-index: 1 !important;
+  /* Authentic Aion Classic Cursor applied to canvas */
+  cursor: url('/assets/cursors/cursor_basic.png') 2 2, auto;
+}
+
+#game-canvas.pointer-locked {
+  cursor: none !important;
+}
+
+/* Native Aion cursor replaces browser OS cursor globally across viewport, menus, inputs, and dialogs */
+html,
+body,
+#app-container,
+#game-canvas,
+canvas,
+#cry-ui-root,
+#cry-ui-root *,
+.corner-hud-btn,
+.sheikah-slate-window,
+.sheikah-slate-window *,
+.sheikah-btn,
+.cry-ui-panel-btn,
+button,
+select,
+input,
+textarea,
+a,
+label {
+  cursor: var(--aion-active-cursor) !important;
+}
+
+#game-canvas.pointer-locked {
+  cursor: none !important;
+}
+

@@ -1,0 +1,19 @@
+{
+  "version": "1.2.9",
+  "tag": "webport-v1.2.9",
+  "aliasTag": "v1.2.9",
+  "releaseDate": "2026-12-08T13:59:45.782Z",
+  "channel": "stable",
+  "minUpdaterVersion": "1.0.0",
+  "files": {
+    "Aion Web Engine.exe": "d3202175e84f37939ed0d35eced14e24ed030193cd47329db502a84d6f5f1499",
+    "Aion.Web.Engine.exe": "d3202175e84f37939ed0d35eced14e24ed030193cd47329db502a84d6f5f1499",
+    "frontend/wasm/aion_cryengine.wasm": "d23b2916a7dfbad041f4ec3af2ee9f6334fd457614a53987261303b4299d9f72",
+    "frontend/wasm/aion_cryengine.js": "5fa9a4c58609b118a16c808eb2d602ad9d789810f61caaaaf0a17bb60b903fb8",
+    "AION-WEB-ENGINE-v1.2.9-windows-x64.zip": "3c9d8b4d52a51c766c6594d40601a4eab5276c2b975c316a28f578b6273f4710"
+  },
+  "compatibility": {
+    "minNodeVersion": "20.0.0",
+    "targetClient": "Aion Classic 5.0 (Primary — Lost Academy Group)"
+  }
+}

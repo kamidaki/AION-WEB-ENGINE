@@ -1,0 +1,780 @@
+/* ========================================================================= */
+/* PHASE 4: MOBILE CONTROLS (JOYSTICK, CAMERA & ACTION BUTTONS)             */
+/* ========================================================================= */
+
+.mobile-controls-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 500;
+  overflow: hidden;
+}
+
+/* 360 Analog Virtual Joystick - Compact Zelda BOTW / Sheikah Aesthetic */
+.mobile-joystick-container {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  width: 100px;
+  height: 100px;
+  pointer-events: auto;
+  z-index: 10;
+}
+
+.mobile-joystick-base {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(10, 18, 30, 0.7) 0%, rgba(4, 8, 14, 0.85) 100%);
+  border: 1.5px solid rgba(0, 229, 255, 0.45);
+  box-shadow: 0 0 16px rgba(0, 229, 255, 0.2), inset 0 0 12px rgba(0, 229, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.joystick-ring-outer {
+  position: absolute;
+  width: 86%;
+  height: 86%;
+  border-radius: 50%;
+  border: 1px dashed rgba(0, 229, 255, 0.35);
+}
+
+.joystick-crosshair-h {
+  position: absolute;
+  width: 100%;
+  height: 1px;
+  background: rgba(0, 229, 255, 0.18);
+}
+
+.joystick-crosshair-v {
+  position: absolute;
+  height: 100%;
+  width: 1px;
+  background: rgba(0, 229, 255, 0.18);
+}
+
+.mobile-joystick-thumb {
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(0, 229, 255, 0.55) 0%, rgba(8, 20, 34, 0.95) 100%);
+  border: 1.5px solid var(--sheikah-cyan);
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: none;
+  transition: transform 0.04s ease-out;
+}
+
+.thumb-core {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 6px var(--sheikah-cyan);
+}
+
+/* Dedicated Camera Touch Zone (Full-viewport underlay for gestures & camera drag) */
+.mobile-camera-zone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 1;
+}
+
+/* Voice Command Feedback Toast - Zelda BOTW Sheikah Banner */
+.voice-toast {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+  background: radial-gradient(circle, rgba(14, 26, 42, 0.92) 0%, rgba(4, 9, 16, 0.97) 100%);
+  border: 1.5px solid var(--sheikah-cyan);
+  border-radius: 24px;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.45);
+  z-index: 600;
+  pointer-events: none;
+  animation: sheikahFadeIn 0.25s ease-out;
+}
+
+.voice-toast-icon {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  filter: brightness(0) invert(1);
+}
+
+.voice-toast-text {
+  font-family: var(--font-cinzel);
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+}
+
+/* Tactical Action Buttons Container */
+.mobile-action-buttons {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: auto;
+  z-index: 10;
+}
+
+/* Tactical Action Buttons Arc (Pure White Icons in Zelda BOTW Style) */
+.mobile-action-arc {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.touch-btn {
+  background: radial-gradient(circle, rgba(16, 26, 40, 0.82) 0%, rgba(6, 12, 20, 0.92) 100%);
+  border: 1.5px solid rgba(0, 229, 255, 0.5);
+  border-radius: 50%;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.2);
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.1s ease, border-color 0.1s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-btn:active,
+.touch-btn.active {
+  transform: scale(0.92);
+  background: rgba(0, 229, 255, 0.35);
+  border-color: #00e5ff;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.75);
+}
+
+.touch-icon-img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  filter: brightness(0) invert(1);
+  pointer-events: none;
+}
+
+.touch-icon-attack {
+  width: 28px;
+  height: 28px;
+}
+
+/* Attack Button: Dominant Zelda BOTW Primary Trigger */
+.touch-btn-attack {
+  width: 58px;
+  height: 58px;
+  border-color: #00e5ff;
+  box-shadow: 0 0 18px rgba(0, 229, 255, 0.45);
+}
+
+.touch-btn-jump {
+  width: 44px;
+  height: 44px;
+}
+
+.touch-btn-target {
+  width: 42px;
+  height: 42px;
+}
+
+.touch-btn-sit {
+  width: 38px;
+  height: 38px;
+}
+
+.touch-btn-voice {
+  width: 38px;
+  height: 38px;
+}
+
+.touch-btn-voice.listening {
+  background: rgba(0, 229, 255, 0.4);
+  border-color: #00e5ff;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.8);
+  animation: sheikahMicPulse 1s infinite alternate;
+}
+
+@keyframes sheikahMicPulse {
+  0% {
+    box-shadow: 0 0 12px rgba(0, 229, 255, 0.4);
+  }
+
+  100% {
+    box-shadow: 0 0 24px rgba(0, 229, 255, 0.9);
+  }
+}
+
+.touch-btn-interact {
+  width: 38px;
+  height: 38px;
+}
+
+/* Skill Quickbar Rows */
+.mobile-skills-row {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.mobile-skills-tier1 {
+  margin-top: 2px;
+}
+
+.mobile-skills-tier2 {
+  animation: sheikahSlideUp 0.15s ease-out;
+}
+
+@keyframes sheikahSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.touch-btn-skill {
+  width: 36px;
+  height: 36px;
+  font-family: var(--font-cinzel);
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  border-color: rgba(0, 229, 255, 0.55);
+}
+
+.touch-svg {
+  width: 20px;
+  height: 20px;
+  stroke: var(--sheikah-cyan);
+}
+
+/* ========================================================================= */
+/* ETAPA 10/11: ASIAN AION CLASSIC MOBILE TOUCH-FIRST HUD (SCOPED)           */
+/* Strictly active ONLY when body.aion-mobile-hud-active is set              */
+/* ========================================================================= */
+body.aion-mobile-hud-active #cry-ui-inworld-hud > *:not(#aion-mobile-hud-root):not([data-xml-dialog="chat_dialog"]):not(.cry-ui-zone-banner),
+body.aion-mobile-hud-active #mobile-controls-layer {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:not(.chat-typing) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"].chat-typing {
+  position: fixed !important;
+  left: 50% !important;
+  bottom: 12px !important;
+  top: auto !important;
+  transform: translateX(-50%) !important;
+  z-index: 3900 !important;
+  pointer-events: auto !important;
+}
+
+.aion-mob-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 3300;
+  pointer-events: none;
+  font-family: "Inter", "Segoe UI", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.aion-mob-top-left {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.aion-mob-unit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.aion-mob-portrait-btn {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(212, 182, 114, 0.85);
+  background: radial-gradient(circle, rgba(20, 32, 50, 0.92), rgba(7, 12, 22, 0.96));
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.72);
+  cursor: pointer;
+  overflow: visible;
+}
+
+#aion-mobile-hud-root canvas.aion-mob-portrait-canvas {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  display: block !important;
+  z-index: 1 !important;
+}
+
+.aion-mob-lvl-badge {
+  position: absolute;
+  bottom: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #3c5474, #18273a);
+  border: 1px solid rgba(232, 200, 126, 0.85);
+  color: #f7e4b2;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aion-mob-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 136px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(8, 14, 24, 0.72);
+  border: 1px solid rgba(154, 178, 206, 0.24);
+}
+
+.aion-mob-char-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #eef5fc;
+  line-height: 1.1;
+  text-shadow: 0 1px 2px #000;
+}
+
+.aion-mob-bar {
+  position: relative;
+  height: 10px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.aion-mob-bar-hp .aion-mob-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #a61e24, #e03c32);
+}
+
+.aion-mob-bar-mp .aion-mob-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #1b5eb8, #3d98f5);
+}
+
+.aion-mob-bar-txt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+
+.aion-mob-target-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 128px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(24, 10, 14, 0.78);
+  border: 1px solid rgba(226, 98, 92, 0.55);
+}
+
+.aion-mob-tgt-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffd7d4;
+}
+
+.aion-mob-quest-card {
+  width: 186px;
+  background: rgba(8, 14, 24, 0.66);
+  border: 1px solid rgba(196, 168, 98, 0.35);
+  border-radius: 6px;
+  padding: 4px 8px;
+  pointer-events: auto;
+}
+
+.aion-mob-quest-head {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  font-size: 10px;
+  font-weight: 700;
+  color: #f0cf7b;
+  cursor: pointer;
+}
+
+.aion-mob-quest-body {
+  margin-top: 2px;
+  font-size: 9.5px;
+  color: #dce7f2;
+  line-height: 1.25;
+}
+
+.aion-mob-top-right {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.aion-mob-util-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 18px;
+  background: rgba(8, 14, 24, 0.66);
+  border: 1px solid rgba(180, 200, 224, 0.25);
+  pointer-events: auto;
+}
+
+.aion-mob-util-toggle {
+  width: 22px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: #dce8f4;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.aion-mob-util-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.aion-mob-util-btn {
+  width: 30px;
+  height: 30px;
+  padding: 5px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(16, 26, 40, 0.72);
+  color: #f4f8fc;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aion-mob-util-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.aion-mob-minimap {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(196, 174, 118, 0.78);
+  background: rgba(8, 16, 26, 0.88);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#aion-mobile-hud-root canvas.aion-mob-minimap-canvas {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  display: block !important;
+  z-index: 1 !important;
+}
+
+.aion-mob-minimap-coords {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  padding: 2px 4px;
+  background: rgba(5, 10, 18, 0.8);
+  color: #d8e7f4;
+  font-size: 8px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aion-mob-bottom-left {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.aion-mob-joystick {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(14, 24, 38, 0.45), rgba(6, 12, 22, 0.74));
+  border: 1.5px solid rgba(164, 198, 232, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.aion-mob-joy-ring {
+  position: absolute;
+  width: 78%;
+  height: 78%;
+  border-radius: 50%;
+  border: 1px dashed rgba(206, 224, 244, 0.25);
+}
+
+.aion-mob-joy-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(220, 236, 255, 0.85), rgba(74, 114, 158, 0.92));
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+}
+
+.aion-mob-chat-mini {
+  width: 190px;
+  min-height: 32px;
+  max-height: 44px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(6, 12, 22, 0.62);
+  border: 1px solid rgba(164, 188, 214, 0.22);
+  color: #e6eff8;
+  font-size: 9.5px;
+  line-height: 1.25;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.aion-mob-chat-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aion-mob-exp-ring {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(212, 178, 96, 0.85);
+  background: rgba(8, 14, 24, 0.82);
+  color: #f4dca0;
+  font-size: 9px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aion-mob-bottom-right {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: 224px;
+  height: 224px;
+  pointer-events: none;
+}
+
+.aion-mob-attack-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 2px solid rgba(236, 198, 114, 0.9);
+  background: radial-gradient(circle at 35% 30%, rgba(164, 46, 42, 0.92), rgba(56, 14, 18, 0.96));
+  color: #fff6df;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.aion-mob-attack-btn svg {
+  width: 28px;
+  height: 28px;
+}
+
+.aion-mob-skill-btn {
+  position: absolute;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(188, 208, 232, 0.65);
+  background: radial-gradient(circle, rgba(20, 34, 54, 0.88), rgba(8, 14, 24, 0.94));
+  color: #eef6ff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.aion-mob-skill-outer {
+  width: 38px;
+  height: 38px;
+}
+
+.aion-mob-skill-icon {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background-size: cover;
+  background-position: center;
+}
+
+.aion-mob-skill-lbl {
+  position: relative;
+  z-index: 2;
+  font-size: 9px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+
+.aion-mob-skill-cd {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: rgba(4, 8, 16, 0.78);
+  color: #ffd87a;
+  font-size: 11px;
+  font-weight: 700;
+  align-items: center;
+  justify-content: center;
+}
+
+.aion-mob-action-btn {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(190, 210, 236, 0.55);
+  background: rgba(12, 22, 36, 0.84);
+  color: #eef5fc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.aion-mob-action-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.aion-mob-pos-swap { right: 86px; bottom: 8px; }
+.aion-mob-pos-jump { right: 130px; bottom: 8px; }
+.aion-mob-pos-wings { right: 10px; bottom: 184px; }
+.aion-mob-pos-target { right: 54px; bottom: 186px; }
+.aion-mob-pos-interact { right: 98px; bottom: 182px; }
+
+.aion-mob-page-tag {
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #224468;
+  border: 1px solid #d6b668;
+  font-size: 8.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+

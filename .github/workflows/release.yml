@@ -1,0 +1,130 @@
+name: Publish Official Release
+
+on:
+  push:
+    tags:
+      - 'webport-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    name: Build & Publish Release Artifacts
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'Código Fonte - Aion Web Port/package-lock.json'
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Node Dependencies
+        working-directory: ./Código Fonte - Aion Web Port
+        run: npm ci
+
+      - name: Run Test Suites (Node.js + Rust)
+        shell: pwsh
+        run: |
+          Copy-Item ".env.example" ".env" -Force
+          if (Test-Path "Documentos-Ferramentas-Utilidades/testes") {
+            npm --prefix "./Código Fonte - Aion Web Port" test
+          }
+          cargo test --manifest-path "./Código Fonte - Aion Web Port/launcher/Cargo.toml"
+
+      - name: Build Launcher Executable
+        working-directory: ./Código Fonte - Aion Web Port/launcher
+        run: cargo build --release
+
+      - name: Stage Artifacts & Generate Manifest
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "./Compilação Final" -Force | Out-Null
+          New-Item -ItemType Directory -Path "./Documentos-Ferramentas-Utilidades/pacotes" -Force | Out-Null
+          $exeSrc = "./Código Fonte - Aion Web Port/launcher/target/release/aion_web_engine.exe"
+          Copy-Item -Path $exeSrc -Destination "./Compilação Final/Aion Web Engine.exe" -Force
+          Copy-Item -Path $exeSrc -Destination "./Documentos-Ferramentas-Utilidades/pacotes/Aion Web Engine.exe" -Force
+          Copy-Item -Path $exeSrc -Destination "./Documentos-Ferramentas-Utilidades/pacotes/Aion.Web.Engine.exe" -Force
+
+          $tag = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "webport-v1.2.9" }
+          $version = ($tag -replace '^webport-v', '') -replace '^v', ''
+          $exeHash = (Get-FileHash -Path "./Compilação Final/Aion Web Engine.exe" -Algorithm SHA256).Hash.ToLower()
+
+          $manifest = @{
+            version = $version
+            tag = $tag
+            releaseDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            channel = "stable"
+            minUpdaterVersion = "1.0.0"
+            files = @{
+              "Aion Web Engine.exe" = $exeHash
+              "Aion.Web.Engine.exe" = $exeHash
+            }
+            compatibility = @{
+              minNodeVersion = "20.0.0"
+              targetClient = "Aion Classic 5.0 (Primary — Lost Academy Group)"
+            }
+          }
+
+          $manifestJson = $manifest | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText("$PWD/Compilação Final/release_manifest.json", $manifestJson)
+          [System.IO.File]::WriteAllText("$PWD/Documentos-Ferramentas-Utilidades/pacotes/release_manifest.json", $manifestJson)
+
+          "$exeHash *Aion Web Engine.exe" | Out-File -FilePath "./Compilação Final/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion.Web.Engine.exe" | Add-Content -Path "./Compilação Final/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion Web Engine.exe" | Out-File -FilePath "./Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS" -Encoding ascii
+          "$exeHash *Aion.Web.Engine.exe" | Add-Content -Path "./Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS" -Encoding ascii
+
+          Write-Host "Artifacts staged successfully:"
+          Get-ChildItem "./Compilação Final"
+
+      - name: Check Existing Official Release
+        id: check_release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          try {
+            $headers = @{
+              Authorization = "Bearer $env:GITHUB_TOKEN"
+              Accept = "application/vnd.github+json"
+              "User-Agent" = "AionWebEngine-ReleaseWorkflow"
+            }
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:GITHUB_REF_NAME" -Headers $headers -Method Get
+            if ($rel -and $rel.assets -and $rel.assets.Count -ge 3) {
+              Write-Host "Release $env:GITHUB_REF_NAME already published with $($rel.assets.Count) assets; skipping overwrite."
+              "exists=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              exit 0
+            }
+          } catch {
+            Write-Host "No pre-existing full release found for $env:GITHUB_REF_NAME; proceeding with release creation."
+          }
+          "exists=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Create Official GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') && steps.check_release.outputs.exists != 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "AION WEB ENGINE ${{ github.ref_name }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            Documentos-Ferramentas-Utilidades/pacotes/Aion Web Engine.exe
+            Documentos-Ferramentas-Utilidades/pacotes/Aion.Web.Engine.exe
+            Documentos-Ferramentas-Utilidades/pacotes/release_manifest.json
+            Documentos-Ferramentas-Utilidades/pacotes/SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

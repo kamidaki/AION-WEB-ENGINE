@@ -1,0 +1,28 @@
+#define IDI_ICON1 101
+IDI_ICON1 ICON "app_icon.ico"
+
+1 VERSIONINFO
+FILEVERSION 1,2,9,0
+PRODUCTVERSION 1,2,9,0
+FILEOS 0x40004
+FILETYPE 0x1
+{
+  BLOCK "StringFileInfo"
+  {
+    BLOCK "040904B0"
+    {
+      VALUE "CompanyName", "Lost Academy Group"
+      VALUE "FileDescription", "AION WEB ENGINE — Desktop Control Center & Runtime Server"
+      VALUE "FileVersion", "1.2.9.0"
+      VALUE "InternalName", "Aion Web Engine"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Lost Academy Group"
+      VALUE "OriginalFilename", "Aion Web Engine.exe"
+      VALUE "ProductName", "AION WEB ENGINE"
+      VALUE "ProductVersion", "1.2.9.0"
+    }
+  }
+  BLOCK "VarFileInfo"
+  {
+    VALUE "Translation", 0x0409, 0x04B0
+  }
+}

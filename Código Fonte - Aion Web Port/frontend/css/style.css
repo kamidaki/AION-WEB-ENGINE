@@ -1,0 +1,14 @@
+/* frontend/css/style.css — Modular Stylesheet Entrypoint (preserves exact CryEngine/Sheikah cascade order) */
+@import url("./modules/base.css");
+@import url("./modules/cursors.css");
+@import url("./modules/shell-controls.css");
+@import url("./modules/mobile-controls.css");
+@import url("./modules/overlays.css");
+@import url("./modules/cry-lobby-ui.css");
+@import url("./modules/cry-lobby-modals.css");
+@import url("./modules/cry-hud.css");
+@import url("./modules/cry-pak-dialogs.css");
+@import url("./modules/cry-char-create.css");
+@import url("./modules/mobile-aion-hud.css");
+@import url("./modules/mobile-aion-dialogs.css");
+@import url("./modules/cry-xml-ui-parity.css");
