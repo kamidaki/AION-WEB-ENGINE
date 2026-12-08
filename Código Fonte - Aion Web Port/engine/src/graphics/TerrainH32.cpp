@@ -168,8 +168,9 @@ bool BuildTerrainRegionFromH32(
       dst[0] = wx;
       dst[1] = y;
       dst[2] = -wy;
-      dst[6] = u;
-      dst[7] = v;
+      // Verified against cover_low_000.dds & cover.ctc (R^2 = 0.69 vs 0.027): u = CryY/S, v = CryX/S
+      dst[6] = v;
+      dst[7] = u;
       out.surfaceIds[vertIdx] = h32Bytes[off + 2] & TerrainMeshBuffer::kSurfaceMask;
     }
   }
@@ -317,8 +318,9 @@ bool BuildTerrainTileFromH32(
       dst[3] = nx;
       dst[4] = ny;
       dst[5] = nz;
-      dst[6] = u;
-      dst[7] = v;
+      // Verified against cover_low_000.dds & cover.ctc: u = CryY/S, v = CryX/S
+      dst[6] = v;
+      dst[7] = u;
       out.surfaceIds[vertIdx] = h32Bytes[(size_t(ix) * hmapDim + iy) * 3 + 2] & TerrainMeshBuffer::kSurfaceMask;
     }
   }
