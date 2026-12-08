@@ -4,6 +4,7 @@
 import { DialogHtmlEngine } from '../DialogHtmlEngine.js';
 import { MapRadarWidget } from '../MapRadarWidget.js';
 import { buildXmlDialogWindow } from '../CryPakDialogChrome.js';
+import { adaptOpenedDialogForMobile } from '../mobile/MobileDialogAdapter.js';
 
 export const dialogWindowHostMethods = {
   _getDialogEngine() {
@@ -113,6 +114,7 @@ export const dialogWindowHostMethods = {
 
     document.body.appendChild(rec.el);
     this._gameplayWindows.set(id, rec);
+    adaptOpenedDialogForMobile(this, rec, screenKey);
     return rec;
   },
 
@@ -148,6 +150,10 @@ export const dialogWindowHostMethods = {
   },
 
   refreshOpenGameplayWindows(kind = null) {
+    if (!kind || kind === 'inventory') {
+      this.prewarmInventoryIcons?.().catch?.(() => {});
+      this._mobileHud?.skillArc?.syncInventoryPotion?.();
+    }
     if (!this._gameplayWindows) return;
     if ((!kind || kind === 'inventory') && this._gameplayWindows.has('cry-ui-inventory-window')) {
       this.renderInventoryWindow(this._inventoryTab || 'all');

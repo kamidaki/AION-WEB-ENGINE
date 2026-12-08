@@ -33,7 +33,11 @@ export const cryUiAssetCatalogMethods = {
     const base = `${clean.split('/').pop()}.dds`;
     const candidates = [
       `items/${clean}.dds`,
+      `items/special/${clean}.dds`,
+      `items/special2/${clean}.dds`,
+      `europe/items/${clean}.dds`,
       `skills/${clean}.dds`,
+      `skills/special/${clean}.dds`,
       `data/items/${clean}.dds`,
       `data/skills/${clean}.dds`,
       `textures/ui/icons/${clean}.dds`,
@@ -71,6 +75,9 @@ export const cryUiAssetCatalogMethods = {
         try {
           await this.wasm?.locateAndMountMissingPaks?.([
             `items/${clean}.dds`,
+            `items/special/${clean}.dds`,
+            `items/special2/${clean}.dds`,
+            `europe/items/${clean}.dds`,
             `skills/${clean}.dds`,
             `textures/ui/icons/${clean}.dds`,
             `${clean}.dds`
@@ -87,7 +94,47 @@ export const cryUiAssetCatalogMethods = {
         this._lruSet(this._iconDataUrls, clean, null, this._maxIconDataUrls);
         return null;
       }
-      const url = cv.toDataURL('image/png');
+      // CryEngine pads 40x40 item/skill icons into top-left of 64x64 POT DDS textures;
+      // detect transparent/black right+bottom padding and crop tightly so icons fill 100% of every slot.
+      let outCv = cv;
+      if (cv.width >= 48 && cv.height >= 48 && typeof document !== 'undefined') {
+        try {
+          const sctx = cv.getContext?.('2d');
+          const img = sctx?.getImageData?.(0, 0, cv.width, cv.height);
+          if (img?.data) {
+            const d = img.data;
+            const w = cv.width;
+            const h = cv.height;
+            let maxX = 0;
+            let maxY = 0;
+            for (let y = 0; y < h; y++) {
+              const row = y * w;
+              for (let x = 0; x < w; x++) {
+                const o = (row + x) * 4;
+                if (d[o + 3] > 14 && (d[o] + d[o + 1] + d[o + 2]) > 8) {
+                  if (x > maxX) maxX = x;
+                  if (y > maxY) maxY = y;
+                }
+              }
+            }
+            const cropW = maxX + 1;
+            const cropH = maxY + 1;
+            if (cropW >= 24 && cropH >= 24 && (cropW <= w - 8 || cropH <= h - 8)) {
+              const side = Math.min(w, h, Math.max(cropW, cropH));
+              const snapped = (side >= 38 && side <= 42) ? Math.min(w, h, 40) : side;
+              const cropped = document.createElement('canvas');
+              cropped.width = snapped;
+              cropped.height = snapped;
+              const cctx = cropped.getContext?.('2d');
+              if (cctx) {
+                cctx.drawImage(cv, 0, 0, snapped, snapped, 0, 0, snapped, snapped);
+                outCv = cropped;
+              }
+            }
+          }
+        } catch { }
+      }
+      const url = outCv.toDataURL('image/png');
       this._lruSet(this._iconDataUrls, clean, url, this._maxIconDataUrls);
       return url;
     })().finally(() => {
@@ -439,6 +486,34 @@ export const cryUiAssetCatalogMethods = {
     return { texturesLoaded: requiredTex.size };
   },
 
+
+  async prewarmInventoryIcons() {
+    if (!this.wasm || !this.protocol || typeof document === 'undefined') return 0;
+    const inv = [...(this.protocol.inventoryItems?.values?.() || []), ...(this.protocol.equippedItems?.values?.() || [])];
+    if (inv.length === 0) return 0;
+    try {
+      if (typeof this.wasm.ensureClientCatalogsAsync === 'function') {
+        await this.wasm.ensureClientCatalogsAsync();
+      }
+    } catch { }
+    const iconNames = [];
+    const seen = new Set();
+    for (const it of inv) {
+      const tid = Number(it?.templateId || it?.itemId || 0);
+      if (!tid || tid === 182400001) continue;
+      const tpl = this.wasm.lookupItemById?.(tid) || null;
+      const nm = String(tpl?.iconName || '').trim();
+      if (!nm) continue;
+      const low = nm.toLowerCase();
+      if (!seen.has(low) && !this._iconDataUrls?.has?.(low)) {
+        seen.add(low);
+        iconNames.push(nm);
+      }
+    }
+    if (iconNames.length === 0) return 0;
+    await Promise.allSettled(iconNames.slice(0, 36).map((nm) => this.resolveIconDataUrlAsync(nm)));
+    return iconNames.length;
+  },
 
   _playUiSound(kind = 'click', volume = 0.72) {
     try {

@@ -3,6 +3,7 @@
 
 import { Mat4 } from '../Math3D.js';
 import { AnimState, resolvePcCafCandidates } from '../AnimationController.js';
+import { renderAionNameplateRgba } from '../NameplateCanvasRenderer.js';
 import {
   clearRemoteModelQueue,
   drainRemoteModelQueue,
@@ -383,20 +384,44 @@ export const sceneRemoteEntityMethods = {
       if (isInternalTriggerNpc) {
         continue;
       }
-      const labelText = rawLabelText.normalize ? rawLabelText.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : rawLabelText;
-      const cacheKey = `${ent.isNpc ? 'n' : 'p'}:${labelText}`;
+      // Preserve full Unicode/Portuguese accents (never strip diacritics!) and resolve NPC <Title> + quest emblem
+      const labelText = String(rawLabelText || '').trim();
+      const rawTitle = String(ent.title || '').trim();
+      const npcTitleText = rawTitle && !/^#\d+$/.test(rawTitle) ? rawTitle : '';
+      const isHostile = Boolean(ent.isHostile);
+      const isTeleporter = Boolean(ent.isNpc && /teleporter|flight|voo|teleporte|airship/i.test(`${npcTitleText} ${labelText}`));
+      const qState = this._nearbyQuestsMap instanceof Map ? this._nearbyQuestsMap.get(Number(ent.objectId || 0)) : null;
+      const questMarker = qState
+        ? (qState.isMission ? 'mission' : ((Number(qState.state ?? qState.status) === 4 || Number(qState.state ?? qState.status) === 5) ? 'reward' : 'quest'))
+        : '';
+      const category = ent.isNpc
+        ? (isHostile ? 'hostileNpc' : 'friendlyNpc')
+        : (isHostile ? 'enemyPc' : 'friendlyPc');
+      const cacheKey = `${category}:${labelText}|${npcTitleText}|${questMarker}`;
       let plateEntry = this._remotePlateCache.get(cacheKey);
-      if (!plateEntry && this.wasmClient?.renderTextRgba && typeof this.backend.createRawTexture === 'function') {
-        const texDesc = this.wasmClient.renderTextRgba(labelText, 22, ent.isNpc ? 0x63F2C4FF : 0x84FF3AFF);
-        if (texDesc && texDesc.rgbaData) {
-          const cleanRgba = new Uint8Array(texDesc.rgbaData);
-          for (let pi = 0; pi < cleanRgba.length; pi += 4) {
-            if (cleanRgba[pi] === 6 && cleanRgba[pi + 1] === 14 && cleanRgba[pi + 2] === 24 && cleanRgba[pi + 3] === 165) {
-              cleanRgba[pi] = 0; cleanRgba[pi + 1] = 0; cleanRgba[pi + 2] = 0; cleanRgba[pi + 3] = 0;
+      if (!plateEntry && typeof this.backend.createRawTexture === 'function') {
+        let cleanTexDesc = renderAionNameplateRgba({
+          name: labelText,
+          title: npcTitleText,
+          category,
+          questMarker,
+          isTeleporter
+        });
+        if (!cleanTexDesc && this.wasmClient?.renderTextRgba) {
+          const fallbackTxt = labelText.normalize ? labelText.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : labelText;
+          const texDesc = this.wasmClient.renderTextRgba(fallbackTxt, 22, ent.isNpc ? 0x63F2C4FF : 0x84FF3AFF);
+          if (texDesc && texDesc.rgbaData) {
+            const cleanRgba = new Uint8Array(texDesc.rgbaData);
+            for (let pi = 0; pi < cleanRgba.length; pi += 4) {
+              if (cleanRgba[pi] === 6 && cleanRgba[pi + 1] === 14 && cleanRgba[pi + 2] === 24 && cleanRgba[pi + 3] === 165) {
+                cleanRgba[pi] = 0; cleanRgba[pi + 1] = 0; cleanRgba[pi + 2] = 0; cleanRgba[pi + 3] = 0;
+              }
             }
+            cleanTexDesc = { ...texDesc, rgbaData: cleanRgba, clamp: true };
           }
-          const cleanTexDesc = { ...texDesc, rgbaData: cleanRgba };
-          const h = 0.26;
+        }
+        if (cleanTexDesc && cleanTexDesc.rgbaData) {
+          const h = (cleanTexDesc.hasTitle ? 0.38 : 0.25) + (cleanTexDesc.hasQuest ? 0.16 : 0.0);
           const hw = h * (cleanTexDesc.width / Math.max(1, cleanTexDesc.height)) * 0.5;
           const hh = h * 0.5;
           const pv = new Float32Array([

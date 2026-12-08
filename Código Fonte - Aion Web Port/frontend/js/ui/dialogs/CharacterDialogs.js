@@ -156,19 +156,29 @@ export const characterDialogMethods = {
       if (bottomBar) bottomBar.style.top = `${Math.round(inv1Bottom + 8)}px`;
       if (rec.body) rec.body.style.height = `${compactClientH}px`;
       rec.el.style.height = `${compactWinH}px`;
-      // Dock Inventory cleanly to the left of Profile [P] if open, or center-left
-      const profWin = this._gameplayWindows?.get('cry-ui-profile-window')?.el;
-      if (profWin && typeof window !== 'undefined') {
-        const vw = window.innerWidth || 1280;
-        const invW = parseFloat(rec.el.style.width) || 300;
-        const profL = parseFloat(profWin.style.left) || Math.round(vw * 0.52);
-        rec.el.style.left = `${Math.max(12, Math.round(profL - invW - 12))}px`;
-        rec.el.style.top = `${Math.max(24, Math.round(parseFloat(profWin.style.top) || 64))}px`;
-      } else if (typeof window !== 'undefined') {
-        const vw = window.innerWidth || 1280;
-        const invW = parseFloat(rec.el.style.width) || 300;
-        rec.el.style.left = `${Math.max(18, Math.round(vw * 0.24 - invW * 0.5))}px`;
-        rec.el.style.top = `${Math.max(48, Math.round((window.innerHeight - compactWinH) * 0.34))}px`;
+      if (rec.el.classList?.contains?.('aion-mob-sheet') && typeof window !== 'undefined') {
+        const vw = Math.max(320, window.innerWidth || 844);
+        const vh = Math.max(240, window.innerHeight || 390);
+        const rawW = parseFloat(rec.el.style.width) || 390;
+        const fitScale = Math.max(0.55, Math.min(1.0, (vw - 24) / Math.max(1, rawW), (vh - 20) / Math.max(1, compactWinH)));
+        rec.el.style.left = '50%';
+        rec.el.style.top = '50%';
+        rec.el.style.transform = `translate(-50%, -50%) scale(${fitScale.toFixed(3)})`;
+      } else {
+        // Dock Inventory cleanly to the left of Profile [P] if open, or center-left
+        const profWin = this._gameplayWindows?.get('cry-ui-profile-window')?.el;
+        if (profWin && typeof window !== 'undefined') {
+          const vw = window.innerWidth || 1280;
+          const invW = parseFloat(rec.el.style.width) || 300;
+          const profL = parseFloat(profWin.style.left) || Math.round(vw * 0.52);
+          rec.el.style.left = `${Math.max(12, Math.round(profL - invW - 12))}px`;
+          rec.el.style.top = `${Math.max(24, Math.round(parseFloat(profWin.style.top) || 64))}px`;
+        } else if (typeof window !== 'undefined') {
+          const vw = window.innerWidth || 1280;
+          const invW = parseFloat(rec.el.style.width) || 300;
+          rec.el.style.left = `${Math.max(18, Math.round(vw * 0.24 - invW * 0.5))}px`;
+          rec.el.style.top = `${Math.max(48, Math.round((window.innerHeight - compactWinH) * 0.34))}px`;
+        }
       }
     }
 
@@ -378,7 +388,7 @@ export const characterDialogMethods = {
     }
 
     // Dock Profile [P] cleanly without overlapping top-right radar or bottom quickbar (Aion0000.jpg parity)
-    if (rec.isPakXml && typeof window !== 'undefined') {
+    if (rec.isPakXml && typeof window !== 'undefined' && !rec.el.classList?.contains?.('aion-mob-sheet')) {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 720;
       const profW = parseFloat(rec.el.style.width) || 540;
@@ -684,7 +694,7 @@ export const characterDialogMethods = {
     if (!rec) return false;
     // Dock Skill Information cleanly to the left of Skills [K] (Aion0030 parity)
     const sbWin = this._gameplayWindows?.get('cry-ui-skillbook-window')?.el;
-    if (sbWin && typeof window !== 'undefined') {
+    if (sbWin && typeof window !== 'undefined' && !rec.el.classList?.contains?.('aion-mob-sheet')) {
       const vw = window.innerWidth || 1280;
       const dicW = parseFloat(rec.el.style.width) || 720;
       const sbW = parseFloat(sbWin.style.width) || 430;
@@ -898,6 +908,7 @@ export const characterDialogMethods = {
   },
 
   refreshQuestTracker() {
+    this._mobileHud?.syncQuestTracker?.();
     const tracker = this._questTrackerEl;
     if (!tracker) return;
     const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
