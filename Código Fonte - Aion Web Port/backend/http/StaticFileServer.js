@@ -80,11 +80,11 @@ export function serveStaticAsset(req, res, pathname, { rootDir, publicDir, wasmF
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const acceptEncoding = req.headers['accept-encoding'] || '';
-    const shouldGzip = /\b(gzip)\b/.test(acceptEncoding) && ['.html', '.css', '.js', '.json', '.bin', '.dds'].includes(ext);
+    const shouldGzip = /\b(gzip)\b/.test(acceptEncoding) && ['.html', '.css', '.js', '.json', '.xml', '.bin', '.dds'].includes(ext);
 
     const headers = {
       'Content-Type': contentType,
-      'Cache-Control': ['.html', '.js', '.css', '.wasm', '.wgsl', '.json'].includes(ext)
+      'Cache-Control': ['.html', '.js', '.css', '.wasm', '.wgsl', '.json', '.xml'].includes(ext)
         ? 'no-cache'
         : 'public, max-age=3600',
       'ETag': `"${stats.size.toString(16)}-${stats.mtimeMs.toString(16)}"`,

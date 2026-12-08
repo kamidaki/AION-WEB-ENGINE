@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UiLayout schemaVersion="1.0" target="mobile" referenceWidth="844" referenceHeight="390">
+  <!-- Exclusive Touch-First Mobile Profiles (Portrait 360x640..412x915 AND Landscape 844x390..915x412) -->
+  <!-- Preserves native Aion visual identity, palette, typography & effects without copying Desktop layout! -->
+  <Profiles>
+    <Profile id="mobile_portrait" orientation="portrait" maxWidth="640"
+      hudScale="0.94" arcRadius="96" joystickSize="104" minimapSize="78"
+      safeTop="8" safeBottom="12" safeLeft="8" safeRight="8">
+      <Elements>
+        <Element id="mob_top_left" domId="aion-mob-top-left" component="hud_cluster"
+          anchor="top-left" offsetX="8" offsetY="8"
+          width="216" height="72" minWidth="182" maxWidth="248" minHeight="62" maxHeight="88"
+          zLayer="${zLayers.hudBase}" collisionGroup="mob-top" />
+
+        <Element id="mob_top_right" domId="aion-mob-top-right" component="hud_cluster"
+          anchor="top-right" offsetX="8" offsetY="8"
+          width="118" height="106" minWidth="98" maxWidth="148" minHeight="92" maxHeight="132"
+          zLayer="${zLayers.hudRadar}" collisionGroup="mob-top" avoidOverlap="mob_top_left" />
+
+        <!-- Portrait Target Frame cleanly stacked BELOW the taller top-right radar cluster so ZERO overlap on 360px -->
+        <Element id="mob_target_box" domId="aion-mob-target-box" component="target_bar"
+          anchor="top-center" anchorTo="mob_top_right" anchorEdge="bottom" anchorAlign="center" gap="8"
+          offsetX="0" offsetY="0"
+          width="264" height="52" minWidth="220" maxWidth="332" minHeight="44" maxHeight="64"
+          zLayer="${zLayers.hudTarget}" collisionGroup="mob-mid" avoidOverlap="mob_top_left,mob_top_right" optional="true" />
+
+        <Element id="mob_joystick_cluster" domId="aion-mob-joystick-wrap" component="hud_cluster"
+          anchor="bottom-left" offsetX="12" offsetY="16"
+          width="116" height="116" minWidth="96" maxWidth="136" minHeight="96" maxHeight="136"
+          zLayer="${zLayers.hudQuickbar}" collisionGroup="mob-bottom" />
+
+        <Element id="mob_action_cluster" domId="aion-mob-action-cluster" component="hud_cluster"
+          anchor="bottom-right" offsetX="8" offsetY="14"
+          width="206" height="202" minWidth="178" maxWidth="248" minHeight="176" maxHeight="236"
+          zLayer="${zLayers.hudQuickbar}" collisionGroup="mob-bottom" avoidOverlap="mob_joystick_cluster" />
+
+        <Element id="mob_chat_box" domId="aion-mob-chat-box" component="hud_cluster"
+          anchor="bottom-left" anchorTo="mob_joystick_cluster" anchorEdge="top" anchorAlign="left" gap="10"
+          offsetX="0" offsetY="0"
+          width="196" height="64" minWidth="156" maxWidth="240" minHeight="48" maxHeight="88"
+          zLayer="${zLayers.hudChat}" collisionGroup="mob-mid" avoidOverlap="mob_action_cluster" />
+
+        <Element id="mob_cast_bar" domId="aion-mob-cast-bar" component="hud_cluster"
+          anchor="bottom-center" anchorTo="mob_action_cluster" anchorEdge="top" anchorAlign="center" gap="8"
+          offsetX="0" offsetY="0"
+          width="208" height="28" minWidth="168" maxWidth="256" minHeight="24" maxHeight="36"
+          zLayer="${zLayers.hudCastbar}" collisionGroup="mob-mid" optional="true" />
+      </Elements>
+    </Profile>
+
+    <Profile id="mobile_landscape" orientation="landscape" maxHeight="600"
+      hudScale="1.00" arcRadius="114" joystickSize="112" minimapSize="96"
+      safeTop="6" safeBottom="10" safeLeft="12" safeRight="12">
+      <Elements>
+        <Element id="mob_top_left" domId="aion-mob-top-left" component="hud_cluster"
+          anchor="top-left" offsetX="12" offsetY="6"
+          width="244" height="106" minWidth="206" maxWidth="288" minHeight="80" maxHeight="132"
+          zLayer="${zLayers.hudBase}" collisionGroup="mob-top" />
+
+        <Element id="mob_target_box" domId="aion-mob-target-box" component="target_bar"
+          anchor="top-center" offsetX="0" offsetY="6"
+          width="236" height="50" minWidth="192" maxWidth="284" minHeight="44" maxHeight="60"
+          zLayer="${zLayers.hudTarget}" collisionGroup="mob-top" avoidOverlap="mob_top_left,mob_top_right" optional="true" />
+
+        <Element id="mob_top_right" domId="aion-mob-top-right" component="hud_cluster"
+          anchor="top-right" offsetX="12" offsetY="6"
+          width="246" height="108" minWidth="198" maxWidth="296" minHeight="92" maxHeight="128"
+          zLayer="${zLayers.hudRadar}" collisionGroup="mob-top" />
+
+        <Element id="mob_joystick_cluster" domId="aion-mob-joystick-wrap" component="hud_cluster"
+          anchor="bottom-left" offsetX="16" offsetY="12"
+          width="124" height="124" minWidth="104" maxWidth="144" minHeight="104" maxHeight="144"
+          zLayer="${zLayers.hudQuickbar}" collisionGroup="mob-bottom" />
+
+        <Element id="mob_chat_box" domId="aion-mob-chat-box" component="hud_cluster"
+          anchor="bottom-left" anchorTo="mob_joystick_cluster" anchorEdge="right" anchorAlign="bottom" gap="10"
+          offsetX="0" offsetY="0"
+          width="224" height="64" minWidth="168" maxWidth="296" minHeight="48" maxHeight="84"
+          zLayer="${zLayers.hudChat}" collisionGroup="mob-bottom" avoidOverlap="mob_action_cluster" />
+
+        <Element id="mob_action_cluster" domId="aion-mob-action-cluster" component="hud_cluster"
+          anchor="bottom-right" offsetX="12" offsetY="10"
+          width="256" height="222" minWidth="216" maxWidth="300" minHeight="190" maxHeight="252"
+          zLayer="${zLayers.hudQuickbar}" collisionGroup="mob-bottom" avoidOverlap="mob_chat_box" />
+
+        <Element id="mob_cast_bar" domId="aion-mob-cast-bar" component="hud_cluster"
+          anchor="bottom-center" offsetX="0" offsetY="82"
+          width="216" height="28" minWidth="172" maxWidth="264" minHeight="24" maxHeight="36"
+          zLayer="${zLayers.hudCastbar}" collisionGroup="mob-mid" optional="true" />
+      </Elements>
+    </Profile>
+  </Profiles>
+</UiLayout>

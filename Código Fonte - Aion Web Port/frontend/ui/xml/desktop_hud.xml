@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UiLayout schemaVersion="1.0" target="desktop" referenceWidth="1920" referenceHeight="1080">
+  <!-- Breakpoints matching ALL 7 Desktop/Ultrawide resolutions (1280x720..3840x2160 & 2560x1080..3440x1440) -->
+  <Breakpoints>
+    <Breakpoint id="desktop_720" minWidth="0" maxWidth="1320" hudScale="0.82" radarSize="164" quickbarWidth="448" statusWidth="292" chatWidth="288" chatHeight="156" />
+    <Breakpoint id="desktop_768" minWidth="1321" maxWidth="1599" hudScale="0.88" radarSize="174" quickbarWidth="478" statusWidth="318" chatWidth="306" chatHeight="168" />
+    <Breakpoint id="desktop_1080" minWidth="1600" maxWidth="2200" hudScale="1.00" radarSize="190" quickbarWidth="536" statusWidth="368" chatWidth="356" chatHeight="192" />
+    <Breakpoint id="desktop_uw1080" minWidth="2201" maxWidth="2800" minAspect="2.1" hudScale="1.00" radarSize="194" quickbarWidth="540" statusWidth="372" chatWidth="372" chatHeight="196" />
+    <Breakpoint id="desktop_1440" minWidth="2201" maxWidth="3199" hudScale="1.12" radarSize="212" quickbarWidth="592" statusWidth="402" chatWidth="400" chatHeight="218" />
+    <Breakpoint id="desktop_uw1440" minWidth="3200" maxWidth="3600" minAspect="2.1" hudScale="1.12" radarSize="216" quickbarWidth="598" statusWidth="406" chatWidth="416" chatHeight="224" />
+    <Breakpoint id="desktop_4k" minWidth="3601" maxWidth="9999" hudScale="1.25" radarSize="238" quickbarWidth="660" statusWidth="448" chatWidth="448" chatHeight="248" />
+  </Breakpoints>
+
+  <Elements>
+    <!-- Bottom Full-Width Flush Cyan EXP Bar (AAion0020..AAion0040) -->
+    <Element id="exp_bar_cluster" domId="cry-ui-exp-bar-wrap" component="exp_bar"
+      anchor="bottom-left" offsetX="0" offsetY="0"
+      width="100%" height="5" minHeight="4" maxHeight="6"
+      zLayer="${zLayers.hudQuickbar}" collisionGroup="bottom-edge" />
+
+    <!-- Bottom-Center 3x12 Quickbar Cluster -->
+    <Element id="quickbar_cluster" domId="cry-ui-quickbars" component="hud_cluster"
+      anchor="bottom-center" offsetX="0" offsetY="9"
+      width="536" height="122" minWidth="420" maxWidth="680" minHeight="104" maxHeight="156"
+      zLayer="${zLayers.hudQuickbar}" collisionGroup="bottom-hud" />
+
+    <!-- Bottom-Center-Left Sleek Player Status Docked Immediately Left of Quickbar (AAion0020/0022/0035) -->
+    <Element id="player_status_cluster" domId="cry-ui-basic-status-wrap" component="hud_cluster"
+      anchor="bottom-left" anchorTo="quickbar_cluster" anchorEdge="left" anchorAlign="bottom" gap="10"
+      offsetX="0" offsetY="0"
+      width="368" height="72" minWidth="276" maxWidth="456" minHeight="60" maxHeight="92"
+      zLayer="${zLayers.hudBase}" collisionGroup="bottom-hud" />
+
+    <!-- Bottom-Left Chat Cluster (automatically docks above player status on narrow viewports to guarantee 0 overlap) -->
+    <Element id="chat_cluster" domId="cry-ui-chat-wrap" component="hud_cluster"
+      anchor="bottom-left" offsetX="8" offsetY="102"
+      width="356" height="192" minWidth="264" maxWidth="460" minHeight="138" maxHeight="260"
+      zLayer="${zLayers.hudChat}" collisionGroup="bottom-hud" avoidOverlap="player_status_cluster,quickbar_cluster" />
+
+    <!-- Bottom-Right Start Bar & Favourites Cluster -->
+    <Element id="start_bar_cluster" domId="cry-ui-start-bar-wrap" component="hud_cluster"
+      anchor="bottom-right" offsetX="10" offsetY="10"
+      width="248" height="44" minWidth="196" maxWidth="320" minHeight="36" maxHeight="56"
+      zLayer="${zLayers.hudQuickbar}" collisionGroup="bottom-hud" avoidOverlap="quickbar_cluster" />
+
+    <!-- Top-Right Proportional Circular Radar + Brass Ring + Green Fly Arc + Clock Pill (AAion0020..AAion0040) -->
+    <Element id="radar_cluster" domId="cry-ui-radar-wrap" component="hud_cluster"
+      anchor="top-right" offsetX="12" offsetY="10"
+      width="216" height="236" minWidth="176" maxWidth="272" minHeight="196" maxHeight="294"
+      zLayer="${zLayers.hudRadar}" collisionGroup="top-hud" />
+
+    <!-- Right-Side Quest Tracker Strictly Docked Below Radar -->
+    <Element id="quest_tracker_cluster" domId="cry-ui-quest-tracker" component="hud_cluster"
+      anchor="top-right" anchorTo="radar_cluster" anchorEdge="bottom" anchorAlign="right" gap="10"
+      offsetX="0" offsetY="0"
+      width="242" height="220" minWidth="196" maxWidth="300" minHeight="120" maxHeight="360"
+      zLayer="${zLayers.hudBase}" collisionGroup="right-hud" avoidOverlap="start_bar_cluster" />
+
+    <!-- Top-Center Native Target Info Frame (Level Badge + Rank Emblem + HP + Altitude/Distance — AAion0032..0040) -->
+    <Element id="target_info_cluster" domId="cry-ui-target-dialog" component="target_bar"
+      anchor="top-center" offsetX="0" offsetY="12"
+      width="318" height="64" minWidth="264" maxWidth="390" minHeight="54" maxHeight="82"
+      zLayer="${zLayers.hudTarget}" collisionGroup="top-hud" optional="true" />
+
+    <!-- Target Debuff/Buff Strip Strictly Docked Below Target Info -->
+    <Element id="target_buff_cluster" domId="cry-ui-target-buff-strip" component="hud_cluster"
+      anchor="top-center" anchorTo="target_info_cluster" anchorEdge="bottom" anchorAlign="center" gap="4"
+      offsetX="0" offsetY="0"
+      width="308" height="32" minWidth="220" maxWidth="390" minHeight="26" maxHeight="40"
+      zLayer="${zLayers.hudTarget}" collisionGroup="top-hud" optional="true" />
+
+    <!-- Top-Left Player Buff Strip -->
+    <Element id="player_buff_cluster" domId="cry-ui-buff-strip" component="hud_cluster"
+      anchor="top-left" offsetX="14" offsetY="12"
+      width="280" height="34" minWidth="180" maxWidth="380" minHeight="28" maxHeight="44"
+      zLayer="${zLayers.hudBase}" collisionGroup="top-hud" optional="true" />
+
+    <!-- Center-Bottom Cast Bar Docked Above Quickbar -->
+    <Element id="cast_bar_cluster" domId="cry-ui-castbar" component="hud_cluster"
+      anchor="bottom-center" anchorTo="quickbar_cluster" anchorEdge="top" anchorAlign="center" gap="12"
+      offsetX="0" offsetY="0"
+      width="260" height="32" minWidth="200" maxWidth="340" minHeight="26" maxHeight="42"
+      zLayer="${zLayers.hudCastbar}" collisionGroup="center-hud" optional="true" />
+
+    <!-- Floating Chain Skill Proc Strip Above Cast Bar -->
+    <Element id="chain_proc_cluster" domId="cry-ui-chain-popup" component="hud_cluster"
+      anchor="bottom-center" anchorTo="cast_bar_cluster" anchorEdge="top" anchorAlign="center" gap="8"
+      offsetX="0" offsetY="0"
+      width="260" height="44" minWidth="180" maxWidth="360" minHeight="38" maxHeight="56"
+      zLayer="${zLayers.hudCastbar}" collisionGroup="center-hud" optional="true" />
+  </Elements>
+</UiLayout>

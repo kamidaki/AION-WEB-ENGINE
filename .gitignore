@@ -34,8 +34,12 @@ Pub.key
 !Documentos-Ferramentas-Utilidades/ferramentas/customizacao-ui/z_UI_WebPort.pak
 !Código Fonte - Aion Web Port/engine/src/data/
 !Código Fonte - Aion Web Port/frontend/js/ui/
+!Código Fonte - Aion Web Port/frontend/ui/
+!Código Fonte - Aion Web Port/frontend/js/effects/
 !Código Fonte - Aion Web Port/frontend/js/ral/shaders/
 !Compilação Final/frontend/js/ui/
+!Compilação Final/frontend/ui/
+!Compilação Final/frontend/js/effects/
 !Compilação Final/frontend/js/ral/shaders/
 
 # ------------------------------------------------------------------------------

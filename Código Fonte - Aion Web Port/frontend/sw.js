@@ -2,7 +2,7 @@
 // AION WEB PORT — Service Worker Cache & Offline-First Static Asset Accelerator (Release 1.3.0)
 // Caches versioned WASM/JS/CSS/WGSL/UI assets on host origin for instant boot without client installation.
 
-const CACHE_NAME = 'aion-web-engine-static-v1.3.0';
+const CACHE_NAME = 'aion-web-engine-static-v1.4.0';
 const CORE_SHELL_URLS = [
   '/',
   '/index.html',
@@ -17,12 +17,29 @@ const CORE_SHELL_URLS = [
   '/js/scene/WorldStreamingManager.js?v=phase8',
   '/js/scene/streaming/TerrainCoverCtcDecoder.js',
   '/js/scene/NameplateCanvasRenderer.js',
+  '/js/effects/VisualEffectsCatalog.js',
+  '/js/effects/VisualEffectsManager.js',
   '/js/ui/CryUiRenderer.js?v=etapa8',
+  '/js/ui/XmlTooltipManager.js',
+  '/js/ui/xml/XmlUiSchemaValidator.js',
+  '/js/ui/xml/XmlUiRegistry.js',
+  '/js/ui/xml/XmlUiLayoutSolver.js',
+  '/js/ui/xml/XmlUiRuntimeRenderer.js',
+  '/js/ui/dialogs/InventoryInteractionController.js',
+  '/js/ui/hud/TargetInfoEnhancer.js',
+  '/js/ui/hud/DesktopHudReflowHelper.js',
   '/js/ui/mobile/MobileSkillArcController.js',
   '/js/ui/mobile/MobileDialogAdapter.js',
   '/js/ui/mobile/MobileHudLayoutController.js',
+  '/ui/xml/ui_manifest.xml',
+  '/ui/xml/tokens.xml',
+  '/ui/xml/components.xml',
+  '/ui/xml/desktop_hud.xml',
+  '/ui/xml/desktop_dialogs.xml',
+  '/ui/xml/mobile_hud.xml',
   '/css/modules/mobile-aion-hud.css',
-  '/css/modules/mobile-aion-dialogs.css'
+  '/css/modules/mobile-aion-dialogs.css',
+  '/css/modules/cry-xml-ui-parity.css'
 ];
 
 self.addEventListener('install', (event) => {
@@ -54,7 +71,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isStaticExt = /\.(js|css|wasm|wgsl|png|ico|svg|json|html)$/i.test(url.pathname) || url.pathname === '/';
+  const isStaticExt = /\.(js|css|wasm|wgsl|xml|png|ico|svg|json|html)$/i.test(url.pathname) || url.pathname === '/';
   if (!isStaticExt) return;
 
   event.respondWith(
