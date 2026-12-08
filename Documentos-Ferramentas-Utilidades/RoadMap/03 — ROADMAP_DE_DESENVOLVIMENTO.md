@@ -16,7 +16,8 @@ flowchart LR
     F3 --> F4["Fase 4: Options & Gate (APROVADO)"]
     F4 --> F5["Fase 5: L10N/MOB & Mobile (APROVADO)"]
     F5 --> F6["Fase 6: Baseline v1.2.9 (APROVADO)"]
-    F6 --> F7["Fases 7-11: QA-01..QA-14 & Build Final (APROVADO)"]
+    F6 --> F7["Fases 7-11: QA-01..QA-14 (APROVADO)"]
+    F7 --> F12["Fase 12: Auditoria Profunda, Graficos, Perf & Mobile (VALIDADO)"]
 ```
 
 ---
@@ -161,3 +162,11 @@ flowchart LR
 - **Estado:** `APROVADO` (2026-12-07 — build final v1.2.9 publicado via `build and publish.bat`, `269/269` `npm test`, `14/14` `cargo test`, `0` achados de auditoria)
 - **Objetivo:** Corrigir o travamento de deslocamento no WASD, habilitar corrida com LMB+RMB simultâneos e Click-to-Move no chão; eliminar estruturas renderizadas pela metade via CryEngine `VisArea` + `Portal` + bounds dinâmicos por chunk e otimizar o pipeline WebGPU/WebGL2 para 60+ FPS sustentados (**65–189 FPS** em Sanctum / **134–257 FPS** em Poeta); interpolar suavemente NPCs com troca real de animação `WALK`/`RUN`/`IDLE` sem micro-teleportes congelados.
 - **Critério de conclusão:** Testes unitários + validação ao vivo (Rodadas #1–#3) comprovando movimento WASD/LMB+RMB/Click-to-Move com mudança real de coordenadas, NPCs caminhando animados sem teleporte, cenário completo sem cortes e FPS estável, seguidos por `build and publish.bat` (100% PASS) e push final em `origin/main`.
+
+---
+
+## Fase 12 — Auditoria Profunda Pós-v1.2.9, Evolução Gráfica (Terreno/Água/Shaders), Correções Desktop, Preloading/Telemetria Real e Reconstrução Mobile `L10N/MOB` (`EVO-01`..`EVO-06`)
+
+- **Estado:** `APROVADO E VALIDADO` (Desktop WebGPU/WebGL2 + Mobile `L10N/MOB` ao vivo, com limitações remanescentes documentadas com honestidade em `01` e `02` — 2026-12-08)
+- **Objetivo:** Reauditar integralmente o projeto sem confiar em marcas anteriores do RoadMap, corrigir causas raiz em terreno (`H32`/`cover.ctc`), água de mundo, reflexos/mipmaps/deferred lights, câmera `system.cfg`, ícones full-bleed 64→40px, radar nativo por entidade, Quest Tracker sem sobreposição, Nameplates HiDPI PT-BR, loading único, preloading em 4 camadas, telemetria real GPU/CPU no F3 e reconstrução integral da UX Mobile touch-first consumindo XMLs reais de `L10N/MOB`.
+- **Critério de conclusão:** `build and publish.bat` 100% PASS (`274/274` `npm test`, `14/14` `cargo test`, `139` arquivos JS checados, `0` achados de auditoria), validação ao vivo sem erros de console em Desktop WebGPU (`210 FPS / GPU 2.23 ms`), Desktop WebGL2 (`?renderer=webgl2`, `0` erros GLSL) e Mobile `844×390` (`185 FPS / GPU 1.97 ms`, `L10N/MOB` ativo), commits semânticos granulares e `git push origin main`.
