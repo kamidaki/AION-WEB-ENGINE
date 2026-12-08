@@ -35,7 +35,7 @@
   font-size: 10px;
   cursor: pointer;
   overflow: hidden;
-  padding: 2px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -71,7 +71,7 @@
 
 .cry-ui-qb-slot .cry-pak-slot-icon {
   position: absolute;
-  inset: 1px;
+  inset: 0;
   background-repeat: no-repeat;
   background-position: center;
   background-size: 100% 100%;

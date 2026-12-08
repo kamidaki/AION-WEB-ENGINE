@@ -77,14 +77,16 @@ export const inWorldCombatHudMethods = {
 
     const tpl = this.wasm?.lookupSkillById?.(ev.spellId) || null;
     const rawName = (tpl?.desc && this.wasm?.lookupString?.(tpl.desc)) || tpl?.name || `Skill #${ev.spellId}`;
+    const cleanCastName = (this._cleanDisplayText(rawName) || `Skill #${ev.spellId}`).replace(/\s+(?:eu|i)$/i, ' I');
     this._activeCastState = {
       spellId: ev.spellId,
+      name: cleanCastName,
       startMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       durationMs: dur
     };
+    this._mobileHud?.syncCastBar?.(this._activeCastState, cleanCastName);
     if (this._combatHud?.castWrap) {
       this._combatHud.castWrap.style.display = 'block';
-      const cleanCastName = (this._cleanDisplayText(rawName) || `Skill #${ev.spellId}`).replace(/\s+(?:eu|i)$/i, ' I');
       if (this._combatHud.castNameEl) {
         const inner = this._combatHud.castNameEl.querySelector?.('.cry-ui-widget-text') || this._combatHud.castNameEl;
         inner.textContent = cleanCastName;
@@ -101,6 +103,7 @@ export const inWorldCombatHudMethods = {
   handleCastSpellResult(ev) {
     if (!ev) return;
     this._activeCastState = null;
+    this._mobileHud?.syncCastBar?.(null);
     if (this._combatHud?.castWrap) this._combatHud.castWrap.style.display = 'none';
     const myId = this.protocol?.selectedChar?.objectId;
     if (!myId || ev.effectorId === myId) {
@@ -123,6 +126,7 @@ export const inWorldCombatHudMethods = {
 
   handleSkillCancel(ev) {
     this._activeCastState = null;
+    this._mobileHud?.syncCastBar?.(null);
     if (this._combatHud?.castWrap) this._combatHud.castWrap.style.display = 'none';
   },
 
@@ -145,8 +149,10 @@ export const inWorldCombatHudMethods = {
       }
       list = [...merged.values()];
     }
-    if (isSelf) this._playerBuffs = list;
-    else this._targetBuffs = list;
+    if (isSelf) {
+      this._playerBuffs = list;
+      this._mobileHud?.syncBuffs?.(list);
+    } else this._targetBuffs = list;
 
     const stripEl = isSelf ? this._combatHud?.buffStrip : this._combatHud?.targetBuffStrip;
     if (stripEl) {
@@ -445,13 +451,40 @@ export const inWorldCombatHudMethods = {
   updateWorldCoords(x, y, z) {
     if (!this._hudWidgets) return;
     if (this._hudWidgets.timeTextEl && Number.isFinite(Number(x))) {
-      const baseAtreiaMin = 9 * 60 + 28 + Math.floor((Date.now() / 5000) % 60);
-      const hh = String(Math.floor(baseAtreiaMin / 60) % 24).padStart(2, '0');
-      const mm = String(baseAtreiaMin % 60).padStart(2, '0');
-      this._hudWidgets.timeTextEl.textContent = `${hh}:${mm}`;
+      // Authentic Atreia server clock from SM_GAME_TIME (1 real sec = 12 game sec = 0.2 game min)
+      let atreiaMin;
+      if (Number.isFinite(Number(this.scene?.serverGameTimeMinutes))) {
+        const elapsedSec = this.scene?.serverGameTimeReceivedAtMs
+          ? Math.max(0, (Date.now() - this.scene.serverGameTimeReceivedAtMs) * 0.001)
+          : 0;
+        atreiaMin = Math.floor(Number(this.scene.serverGameTimeMinutes) + elapsedSec * 0.2) % 1440;
+      } else {
+        atreiaMin = Math.floor((Date.now() * 0.0002) % 1440);
+      }
+      const hr = Math.floor(atreiaMin / 60) % 24;
+      const mn = atreiaMin % 60;
+      this._hudWidgets.timeTextEl.textContent = `${String(hr).padStart(2, '0')}:${String(mn).padStart(2, '0')}`;
       this._hudWidgets.timeTextEl.title = `X: ${Math.round(x)}, Y: ${Math.round(y)}, Z: ${Math.round(Number(z) || 0)}`;
       this._hudWidgets.timeTextEl.style.color = '#dde9f0';
       this._hudWidgets.timeTextEl.style.fontSize = '10.5px';
+
+      const timeSlotEl = this._hudWidgets.timeSlotEl;
+      if (timeSlotEl && typeof this.renderSkinDataUrl === 'function') {
+        const phase = hr >= 5 && hr < 7 ? 'dawn'
+          : (hr >= 7 && hr < 11 ? 'morning'
+            : (hr >= 11 && hr < 17 ? 'day'
+              : (hr >= 17 && hr < 19 ? 'dusk'
+                : (hr >= 19 && hr < 21 ? 'evening' : 'night'))));
+        if (this._lastRadarTimePhase !== phase) {
+          this._lastRadarTimePhase = phase;
+          const skinName = `v5_radar_time_${phase}`;
+          const url = this.renderSkinDataUrl(skinName, 26, 26);
+          if (url) {
+            timeSlotEl.style.backgroundImage = `url("${url}")`;
+            timeSlotEl.style.backgroundSize = '100% 100%';
+          }
+        }
+      }
     }
   },
 
