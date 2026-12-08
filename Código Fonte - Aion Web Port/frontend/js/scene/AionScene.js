@@ -9,6 +9,7 @@ import { AnimationController } from './AnimationController.js';
 import { CharacterLODManager } from './CharacterLODManager.js';
 import { DecalManager } from './DecalManager.js';
 import { CombatTextManager } from './CombatTextManager.js';
+import { VisualEffectsManager } from '../effects/VisualEffectsManager.js';
 
 import { sceneCameraMethods } from './subsystems/SceneCameraController.js';
 import { sceneInputMethods } from './subsystems/SceneInputController.js';
@@ -205,6 +206,8 @@ export class AionScene {
     this.vfxSystem = null;
     this.decalManager = new DecalManager({ backend: this.backend });
     this.combatTextManager = new CombatTextManager({ wasmClient: this.wasmClient, backend: this.backend });
+    this.visualEffects = options.visualEffects || new VisualEffectsManager({ scene: this });
+    this.visualEffects.attachScene(this);
     this._flyMode = 0; // 0 = ground, 1 = flying, 2 = gliding
     this._inWindstream = null;
     this.noGlideZones = [];
@@ -306,6 +309,7 @@ export class AionScene {
       this.decalManager._texCache?.clear?.();
     }
     if (this.combatTextManager) this.combatTextManager.backend = newBackend;
+    this.visualEffects?.attachScene?.(this);
     if (this.vfxSystem) {
       this.vfxSystem.backend = newBackend;
       this.vfxSystem.unitQuadMesh = null;
@@ -390,6 +394,7 @@ export class AionScene {
     this._releaseAnimInstances();
     this.setWorldStreamer(null);
     this.vfxSystem?.dispose?.();
+    this.visualEffects?.dispose?.();
     this.decalManager?.dispose?.();
     this.combatTextManager?.dispose?.();
     if (this.ws) {
