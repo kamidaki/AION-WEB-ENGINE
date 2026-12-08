@@ -1,46 +1,93 @@
 // frontend/js/ui/mobile/MobileHudLayoutController.js
-// Asian Aion Classic Mobile touch-first HUD (Etapa 10 & 11 — RoadMap/12 specification).
+// Touch-First Asian Aion Classic Mobile HUD (driven by L10N/MOB mobile_hud_profile.xml & touch_rules.xml).
 // Strictly scoped to mobile-web / android-webview runtimes (zero Desktop HUD regression).
 
-const SVG_ICONS = {
-  profile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-4 5-6 8-6s6.4 2 8 6"/></svg>',
-  skills: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3 7h7l-5.5 4.2L18.5 21 12 16.5 5.5 21l2-7.8L2 9h7z"/></svg>',
-  quests: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h12v18l-6-3-6 3V3z"/><path d="M9 8h6M9 12h4"/></svg>',
-  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>',
+import { MobileSkillArcController, findXmlTagNode } from './MobileSkillArcController.js';
+import { toggleMobileMenuDrawer } from './MobileDialogAdapter.js';
+
+const UTIL_SVGS = {
   bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 8h12l1.2 12H4.8L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
-  menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
-  attack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 4.5L19.5 9.5 9 20H4v-5L14.5 4.5z"/><path d="M12 7l5 5"/></svg>',
-  jump: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
-  wings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12c3-5 7-6 10-2 3-4 7-3 10 2-3 2-6 4-10 7-4-3-7-5-10-7z"/></svg>',
-  target: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
-  interact: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 11V6a2 2 0 1 1 4 0v4M11 8V5a2 2 0 1 1 4 0v5M15 9V7a2 2 0 1 1 4 0v7a6 6 0 0 1-6 6h-2a5 5 0 0 1-5-5v-4a2 2 0 1 1 4 0"/></svg>',
-  swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 8h11l-3-3M17 16H6l3 3"/></svg>'
+  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>',
+  quests: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h12v18l-6-3-6 3V3z"/><path d="M9 8h6M9 12h4"/></svg>',
+  skills: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3 7h7l-5.5 4.2L18.5 21 12 16.5 5.5 21l2-7.8L2 9h7z"/></svg>',
+  profile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-4 5-6 8-6s6.4 2 8 6"/></svg>',
+  menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
 };
+
+const CLASS_SHORT_TAG = {
+  0: 'WAR', 1: 'GLD', 2: 'TMP', 3: 'SCT', 4: 'ASN', 5: 'RNG',
+  6: 'MAG', 7: 'SRC', 8: 'SMN', 9: 'PRS', 10: 'CLR', 11: 'CHT',
+  12: 'ENG', 13: 'GNR', 14: 'ATH', 15: 'ART', 16: 'BRD', 17: 'PNT'
+};
+
+export function parseMobileHudProfileFromWasm(wasmClient) {
+  const hudTree = wasmClient?.uiScreens?.mobileHudProfile?.tree || null;
+  const touchTree = wasmClient?.uiScreens?.mobileTouchRules?.tree || null;
+  const arcNode = findXmlTagNode(hudTree, 'SkillArc');
+  const joyNode = findXmlTagNode(hudTree, 'VirtualJoystick');
+  const mapNode = findXmlTagNode(hudTree, 'MiniMap');
+  const chatNode = findXmlTagNode(hudTree, 'CompactChat');
+  const gestNode = findXmlTagNode(touchTree, 'Gestures');
+  return {
+    loadedFromPak: Boolean(hudTree || touchTree),
+    mainSlots: Math.max(5, Math.min(5, Number(arcNode?.attrs?.slots) || 5)),
+    arcRadius: Math.max(106, Number(arcNode?.attrs?.arcRadius) || 116),
+    longPressMs: Math.max(180, Number(gestNode?.attrs?.longPressMs || arcNode?.attrs?.longPressMs) || 300),
+    secondaryBarOffset: Number(arcNode?.attrs?.secondaryBarOffset) || 1,
+    maxChainSlots: Math.max(3, Math.min(6, Number(arcNode?.attrs?.maxChainSlots) || 5)),
+    joystickDeadzone: Math.max(0.05, Math.min(0.35, Number(joyNode?.attrs?.deadzone) || 0.10)),
+    joystickMaxRadius: Math.max(28, Number(joyNode?.attrs?.maxRadius) || 40),
+    cameraOrbitSensitivity: Math.max(0.1, Number(gestNode?.attrs?.cameraOrbitSensitivity) || 0.28),
+    minimapDiameter: Math.max(84, Number(mapNode?.attrs?.diameter) || 108),
+    chatMaxLines: Math.max(2, Math.min(5, Number(chatNode?.attrs?.maxLines) || 3))
+  };
+}
 
 export class MobileHudLayoutController {
   constructor(cryUi) {
     this.cryUi = cryUi;
     this.root = null;
-    this.activeBarPage = 0; // 0, 1, 2
+    this.mobProfile = parseMobileHudProfileFromWasm(cryUi?.wasm);
+    this.skillArc = null;
     this.utilityCollapsed = false;
     this.questCollapsed = false;
     this._joyActive = false;
     this._joyPointerId = null;
     this._joyKeys = new Set();
+    this._camPointers = new Map();
+    this._camPinchDist = 0;
     this._skillBtns = [];
     this._els = {};
+  }
+
+  get activeBarPage() {
+    return this.skillArc ? this.skillArc.activeBarPage : 0;
+  }
+
+  set activeBarPage(val) {
+    if (this.skillArc) this.skillArc.activeBarPage = Number(val) || 0;
   }
 
   mount(parentEl) {
     if (typeof document === 'undefined' || !parentEl) return null;
     this.destroy();
 
-    document.body?.classList?.add('aion-mobile-hud-active');
+    this.mobProfile = parseMobileHudProfileFromWasm(this.cryUi?.wasm);
+    document.body?.classList?.add?.('aion-mobile-runtime', 'aion-mobile-hud-active');
+
     const root = document.createElement('div');
     root.id = 'aion-mobile-hud-root';
     root.className = 'aion-mob-hud';
+    root.dataset.l10nMobLoaded = this.mobProfile.loadedFromPak ? 'true' : 'false';
 
-    // 1. TOP-LEFT: Compact Player Unit Frame + Target Strip + Collapsible Quest Tracker
+    // 0. Full-viewport open-area Touch Camera Orbit + Two-Finger Pinch-Zoom + Tap-to-Target layer
+    const camZone = document.createElement('div');
+    camZone.id = 'aion-mob-camera-zone';
+    camZone.className = 'aion-mob-camera-zone';
+    this._bindCameraZone(camZone);
+    root.appendChild(camZone);
+
+    // 1. TOP-LEFT: Hex Class/Faction Portrait + HP/MP Bars + Live Buff Strip + Collapsible Quest Tracker
     const topLeft = document.createElement('div');
     topLeft.id = 'aion-mob-top-left';
     topLeft.className = 'aion-mob-top-left';
@@ -51,19 +98,24 @@ export class MobileHudLayoutController {
     const portraitWrap = document.createElement('button');
     portraitWrap.type = 'button';
     portraitWrap.className = 'aion-mob-portrait-btn';
-    portraitWrap.title = 'Profile';
+    portraitWrap.title = 'Perfil';
     portraitWrap.addEventListener('click', (e) => {
-      e.stopPropagation();
+      e.stopPropagation?.();
       this.cryUi?.toggleProfileWindow?.();
     });
     const portraitCanvas = document.createElement('canvas');
-    portraitCanvas.width = 48;
-    portraitCanvas.height = 48;
+    portraitCanvas.width = 52;
+    portraitCanvas.height = 52;
     portraitCanvas.className = 'aion-mob-portrait-canvas';
+    const classBadge = document.createElement('span');
+    classBadge.className = 'aion-mob-class-badge';
+    const clsId = Number(this.cryUi?.protocol?.selectedChar?.classId ?? -1);
+    classBadge.textContent = CLASS_SHORT_TAG[clsId] || 'DAE';
     const lvlBadge = document.createElement('span');
     lvlBadge.className = 'aion-mob-lvl-badge';
-    lvlBadge.textContent = '1';
+    lvlBadge.textContent = String(this.cryUi?.protocol?.selectedChar?.level || 1);
     portraitWrap.appendChild(portraitCanvas);
+    portraitWrap.appendChild(classBadge);
     portraitWrap.appendChild(lvlBadge);
 
     const barsWrap = document.createElement('div');
@@ -71,6 +123,7 @@ export class MobileHudLayoutController {
     const nameEl = document.createElement('div');
     nameEl.className = 'aion-mob-char-name';
     nameEl.textContent = this.cryUi?.protocol?.selectedChar?.name || 'Daeva';
+
     const hpTrack = document.createElement('div');
     hpTrack.className = 'aion-mob-bar aion-mob-bar-hp';
     const hpFill = document.createElement('div');
@@ -99,7 +152,39 @@ export class MobileHudLayoutController {
     unitRow.appendChild(portraitWrap);
     unitRow.appendChild(barsWrap);
 
-    // Compact Target Pill (hidden when no target selected)
+    const buffStrip = document.createElement('div');
+    buffStrip.id = 'aion-mob-buff-strip';
+    buffStrip.className = 'aion-mob-buff-strip';
+    buffStrip.style.display = 'none';
+
+    const questCard = document.createElement('div');
+    questCard.id = 'aion-mob-quest-card';
+    questCard.className = 'aion-mob-quest-card';
+    const questHead = document.createElement('button');
+    questHead.type = 'button';
+    questHead.className = 'aion-mob-quest-head';
+    questHead.textContent = 'Missões';
+    const questBody = document.createElement('div');
+    questBody.className = 'aion-mob-quest-body';
+    questBody.textContent = 'Sem missões ativas.';
+    questHead.addEventListener('click', (e) => {
+      e.stopPropagation?.();
+      this.questCollapsed = !this.questCollapsed;
+      questBody.style.display = this.questCollapsed ? 'none' : 'block';
+      questCard.classList?.toggle?.('collapsed', this.questCollapsed);
+    });
+    questBody.addEventListener('click', (e) => {
+      e.stopPropagation?.();
+      this.cryUi?.toggleQuestWindow?.();
+    });
+    questCard.appendChild(questHead);
+    questCard.appendChild(questBody);
+
+    topLeft.appendChild(unitRow);
+    topLeft.appendChild(buffStrip);
+    topLeft.appendChild(questCard);
+
+    // 2. TOP-CENTER: Authentic Target Frame (Dismiss X, Level/Name, Distance, Crimson HP Bar, Target-of-Target)
     const targetBox = document.createElement('div');
     targetBox.id = 'aion-mob-target-box';
     targetBox.className = 'aion-mob-target-box';
@@ -110,42 +195,40 @@ export class MobileHudLayoutController {
     tgtName.className = 'aion-mob-tgt-name';
     const tgtDist = document.createElement('span');
     tgtDist.className = 'aion-mob-tgt-dist';
+    const tgtDismiss = document.createElement('button');
+    tgtDismiss.type = 'button';
+    tgtDismiss.className = 'aion-mob-tgt-close';
+    tgtDismiss.textContent = 'X';
+    tgtDismiss.title = 'Desmarcar Alvo';
+    tgtDismiss.addEventListener('click', (e) => {
+      e.stopPropagation?.();
+      this.cryUi?.protocol?.sendTargetSelect?.(0, false);
+      this.syncTarget(null);
+    });
     tgtHeader.appendChild(tgtName);
     tgtHeader.appendChild(tgtDist);
+    tgtHeader.appendChild(tgtDismiss);
+
     const tgtHpTrack = document.createElement('div');
-    tgtHpTrack.className = 'aion-mob-bar aion-mob-bar-hp';
+    tgtHpTrack.className = 'aion-mob-bar aion-mob-bar-hp aion-mob-tgt-bar';
     const tgtHpFill = document.createElement('div');
     tgtHpFill.className = 'aion-mob-bar-fill';
     tgtHpFill.style.width = '100%';
+    const tgtHpPctTxt = document.createElement('span');
+    tgtHpPctTxt.className = 'aion-mob-bar-txt';
+    tgtHpPctTxt.textContent = '100%';
     tgtHpTrack.appendChild(tgtHpFill);
+    tgtHpTrack.appendChild(tgtHpPctTxt);
+
+    const totLine = document.createElement('div');
+    totLine.className = 'aion-mob-tot-line';
+    totLine.style.display = 'none';
+
     targetBox.appendChild(tgtHeader);
     targetBox.appendChild(tgtHpTrack);
-    unitRow.appendChild(targetBox);
+    targetBox.appendChild(totLine);
 
-    // Collapsible translucent Quest Tracker
-    const questCard = document.createElement('div');
-    questCard.id = 'aion-mob-quest-card';
-    questCard.className = 'aion-mob-quest-card';
-    const questHead = document.createElement('button');
-    questHead.type = 'button';
-    questHead.className = 'aion-mob-quest-head';
-    questHead.textContent = 'Quest Tracker';
-    const questBody = document.createElement('div');
-    questBody.className = 'aion-mob-quest-body';
-    questBody.textContent = 'Speak with Sanctum Guardsman.';
-    questHead.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.questCollapsed = !this.questCollapsed;
-      questBody.style.display = this.questCollapsed ? 'none' : 'block';
-      questCard.classList.toggle('collapsed', this.questCollapsed);
-    });
-    questCard.appendChild(questHead);
-    questCard.appendChild(questBody);
-
-    topLeft.appendChild(unitRow);
-    topLeft.appendChild(questCard);
-
-    // 2. TOP-RIGHT: 6 Minimalist White SVG Utility Icons (Collapsible) + Compact Circular Minimap
+    // 3. TOP-RIGHT: Collapsible Utility Bar + Circular HiDPI Minimap (Zone + X,Y,Z)
     const topRight = document.createElement('div');
     topRight.id = 'aion-mob-top-right';
     topRight.className = 'aion-mob-top-right';
@@ -160,12 +243,12 @@ export class MobileHudLayoutController {
     iconStrip.className = 'aion-mob-util-icons';
 
     const utilActions = [
-      ['profile', 'Profile', () => this.cryUi?.toggleProfileWindow?.()],
-      ['skills', 'Skills', () => this.cryUi?.toggleSkillbookWindow?.()],
-      ['quests', 'Quests', () => this.cryUi?.toggleQuestWindow?.()],
-      ['map', 'Map', () => this.cryUi?.toggleWorldMapWindow?.()],
-      ['bag', 'Inventory', () => this.cryUi?.toggleInventoryWindow?.()],
-      ['menu', 'Menu', () => this.cryUi?.toggleSystemMenuWindow?.()]
+      ['bag', 'Inventário', () => this.cryUi?.toggleInventoryWindow?.()],
+      ['map', 'Mapa', () => this.cryUi?.toggleWorldMapWindow?.()],
+      ['quests', 'Missões', () => this.cryUi?.toggleQuestWindow?.()],
+      ['skills', 'Habilidades', () => this.cryUi?.toggleSkillbookWindow?.()],
+      ['profile', 'Perfil', () => this.cryUi?.toggleProfileWindow?.()],
+      ['menu', 'Menu', () => toggleMobileMenuDrawer(this.cryUi)]
     ];
     for (const [id, title, fn] of utilActions) {
       const btn = document.createElement('button');
@@ -173,16 +256,16 @@ export class MobileHudLayoutController {
       btn.className = 'aion-mob-util-btn';
       btn.dataset.mobUtil = id;
       btn.title = title;
-      btn.innerHTML = SVG_ICONS[id];
+      btn.innerHTML = UTIL_SVGS[id];
       btn.addEventListener('click', (e) => {
-        e.stopPropagation();
+        e.stopPropagation?.();
         globalThis.window?.aionApp?.androidBridge?.vibrate?.(12);
         fn();
       });
       iconStrip.appendChild(btn);
     }
     collapseBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
+      e.stopPropagation?.();
       this.utilityCollapsed = !this.utilityCollapsed;
       iconStrip.style.display = this.utilityCollapsed ? 'none' : 'flex';
       collapseBtn.textContent = this.utilityCollapsed ? '>' : '<';
@@ -190,29 +273,36 @@ export class MobileHudLayoutController {
     utilBar.appendChild(collapseBtn);
     utilBar.appendChild(iconStrip);
 
+    const miniCol = document.createElement('div');
+    miniCol.className = 'aion-mob-minimap-col';
+
     const miniMapWrap = document.createElement('button');
     miniMapWrap.type = 'button';
     miniMapWrap.id = 'aion-mob-minimap';
     miniMapWrap.className = 'aion-mob-minimap';
-    miniMapWrap.title = 'World Map';
+    miniMapWrap.style.width = `${this.mobProfile.minimapDiameter}px`;
+    miniMapWrap.style.height = `${this.mobProfile.minimapDiameter}px`;
+    miniMapWrap.title = 'Mapa-Múndi';
     miniMapWrap.addEventListener('click', (e) => {
-      e.stopPropagation();
+      e.stopPropagation?.();
       this.cryUi?.toggleWorldMapWindow?.();
     });
     const miniCanvas = document.createElement('canvas');
-    miniCanvas.width = 84;
-    miniCanvas.height = 84;
+    miniCanvas.width = 168;
+    miniCanvas.height = 168;
     miniCanvas.className = 'aion-mob-minimap-canvas';
+    miniMapWrap.appendChild(miniCanvas);
+
     const miniCoords = document.createElement('div');
     miniCoords.className = 'aion-mob-minimap-coords';
-    miniCoords.textContent = 'Sanctum';
-    miniMapWrap.appendChild(miniCanvas);
-    miniMapWrap.appendChild(miniCoords);
+    miniCoords.textContent = 'Atreia';
+    miniCol.appendChild(miniMapWrap);
+    miniCol.appendChild(miniCoords);
 
     topRight.appendChild(utilBar);
-    topRight.appendChild(miniMapWrap);
+    topRight.appendChild(miniCol);
 
-    // 3. BOTTOM-LEFT: Dynamic Virtual Joystick + 2-Line Translucent Chat + Tiny EXP Ring
+    // 4. BOTTOM-LEFT: Clean Translucent Floating Virtual Joystick
     const bottomLeft = document.createElement('div');
     bottomLeft.id = 'aion-mob-bottom-left';
     bottomLeft.className = 'aion-mob-bottom-left';
@@ -227,147 +317,166 @@ export class MobileHudLayoutController {
     joyZone.appendChild(joyRing);
     joyZone.appendChild(joyThumb);
     this._bindJoystick(joyZone, joyThumb);
+    bottomLeft.appendChild(joyZone);
+
+    // 5. BOTTOM-CENTER: Cast Bar + 3-Line Translucent Chat + Razor-Thin Cyan EXP Bar Flush at Bottom
+    const bottomCenter = document.createElement('div');
+    bottomCenter.id = 'aion-mob-bottom-center';
+    bottomCenter.className = 'aion-mob-bottom-center';
+
+    const castBar = document.createElement('div');
+    castBar.id = 'aion-mob-cast-bar';
+    castBar.className = 'aion-mob-cast-bar';
+    castBar.style.display = 'none';
+    const castFill = document.createElement('div');
+    castFill.className = 'aion-mob-cast-fill';
+    const castLabel = document.createElement('span');
+    castLabel.className = 'aion-mob-cast-lbl';
+    const castTime = document.createElement('span');
+    castTime.className = 'aion-mob-cast-time';
+    castBar.appendChild(castFill);
+    castBar.appendChild(castLabel);
+    castBar.appendChild(castTime);
 
     const chatMini = document.createElement('div');
     chatMini.id = 'aion-mob-chat-mini';
     chatMini.className = 'aion-mob-chat-mini';
-    chatMini.title = 'Tap to open chat';
+    chatMini.title = 'Toque para abrir o chat';
     chatMini.addEventListener('click', (e) => {
-      e.stopPropagation();
+      e.stopPropagation?.();
       const inp = document.getElementById('cry-ui-chat-input');
       if (inp) {
-        inp.closest?.('.cry-ui-hud-dialog')?.classList?.add('chat-typing');
+        inp.closest?.('.cry-ui-hud-dialog')?.classList?.add?.('chat-typing');
         inp.focus();
       }
     });
 
-    const expRing = document.createElement('div');
+    bottomCenter.appendChild(castBar);
+    bottomCenter.appendChild(chatMini);
+
+    const expBarWrap = document.createElement('div');
+    expBarWrap.id = 'aion-mob-exp-bar';
+    expBarWrap.className = 'aion-mob-exp-bar';
+    const expBarFill = document.createElement('div');
+    expBarFill.className = 'aion-mob-exp-bar-fill';
+    expBarFill.style.width = '0%';
+    const expRing = document.createElement('span');
     expRing.id = 'aion-mob-exp-ring';
-    expRing.className = 'aion-mob-exp-ring';
+    expRing.className = 'aion-mob-exp-pct';
     expRing.textContent = '0%';
+    expBarWrap.appendChild(expBarFill);
+    expBarWrap.appendChild(expRing);
 
-    bottomLeft.appendChild(joyZone);
-    bottomLeft.appendChild(chatMini);
-    bottomLeft.appendChild(expRing);
-
-    // 4. BOTTOM-RIGHT: Large Primary Attack + 2 Concentric Skill Arcs + Jump/Wings/Target/Swap
-    const bottomRight = document.createElement('div');
-    bottomRight.id = 'aion-mob-bottom-right';
-    bottomRight.className = 'aion-mob-bottom-right';
-
-    const attackBtn = document.createElement('button');
-    attackBtn.type = 'button';
-    attackBtn.id = 'aion-mob-btn-attack';
-    attackBtn.className = 'aion-mob-attack-btn';
-    attackBtn.title = 'Attack';
-    attackBtn.innerHTML = SVG_ICONS.attack;
-    attackBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      globalThis.window?.aionApp?.androidBridge?.vibrate?.(18);
-      this.cryUi?.triggerQuickbarSlot?.(this.activeBarPage, 0);
-    });
-    bottomRight.appendChild(attackBtn);
-
-    // Inner arc (4 circular skill slots: 1..4) & Outer arc (4 circular skill slots: 5..8)
-    this._skillBtns = [];
-    const innerAnglesDeg = [184, 214, 244, 274];
-    const outerAnglesDeg = [178, 206, 234, 262];
-    const makeArcSkill = (slotIdx, radiusPx, angleDeg, ringName) => {
-      const rad = (angleDeg * Math.PI) / 180;
-      const dx = Math.cos(rad) * radiusPx;
-      const dy = Math.sin(rad) * radiusPx;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `aion-mob-skill-btn aion-mob-skill-${ringName}`;
-      btn.dataset.mobSlot = String(slotIdx);
-      btn.style.right = `${Math.round(32 - dx)}px`;
-      btn.style.bottom = `${Math.round(32 - dy)}px`;
-
-      const icon = document.createElement('span');
-      icon.className = 'aion-mob-skill-icon';
-      const lbl = document.createElement('span');
-      lbl.className = 'aion-mob-skill-lbl';
-      lbl.textContent = String(slotIdx + 1);
-      const cd = document.createElement('span');
-      cd.className = 'aion-mob-skill-cd';
-      cd.style.display = 'none';
-
-      btn.appendChild(icon);
-      btn.appendChild(lbl);
-      btn.appendChild(cd);
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        globalThis.window?.aionApp?.androidBridge?.vibrate?.(14);
-        this.cryUi?.triggerQuickbarSlot?.(this.activeBarPage, slotIdx);
-      });
-      bottomRight.appendChild(btn);
-      this._skillBtns.push({ slotIdx, btn, icon, lbl, cd });
-    };
-    innerAnglesDeg.forEach((deg, idx) => makeArcSkill(idx + 1, 84, deg, 'inner'));
-    outerAnglesDeg.forEach((deg, idx) => makeArcSkill(idx + 5, 138, deg, 'outer'));
-
-    // Secondary action buttons: Page Switch, Jump, Flight/Wings, Target Lock, Interact
-    const makeActionBtn = (id, cls, iconSvg, title, onClick) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.id = id;
-      b.className = `aion-mob-action-btn ${cls}`;
-      b.title = title;
-      b.innerHTML = iconSvg;
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        globalThis.window?.aionApp?.androidBridge?.vibrate?.(12);
-        onClick(b);
-      });
-      bottomRight.appendChild(b);
-      return b;
-    };
-
-    const pageBtn = makeActionBtn('aion-mob-btn-swap', 'aion-mob-pos-swap', `${SVG_ICONS.swap}<span class="aion-mob-page-tag">1</span>`, 'Switch Skill Bar', (b) => {
-      this.activeBarPage = (this.activeBarPage + 1) % 3;
-      const tag = b.querySelector('.aion-mob-page-tag');
-      if (tag) tag.textContent = String(this.activeBarPage + 1);
-      this.syncQuickbar();
-    });
-    const jumpBtn = makeActionBtn('aion-mob-btn-jump', 'aion-mob-pos-jump', SVG_ICONS.jump, 'Jump', () => {
-      this._pulseKey('Space', 120);
-    });
-    const wingsBtn = makeActionBtn('aion-mob-btn-wings', 'aion-mob-pos-wings', SVG_ICONS.wings, 'Flight / Glide', () => {
-      this.cryUi?.scene?.toggleFlightMode?.();
-    });
-    const targetBtn = makeActionBtn('aion-mob-btn-target', 'aion-mob-pos-target', SVG_ICONS.target, 'Target Lock', () => {
-      this.cryUi?.onNextTargetRequested?.();
-    });
-    const interactBtn = makeActionBtn('aion-mob-btn-interact', 'aion-mob-pos-interact', SVG_ICONS.interact, 'Interact', () => {
-      const tgt = this.cryUi?.protocol?.selectedTarget || (this.cryUi?.scene?.selectedTargetObjectId ? { objectId: this.cryUi.scene.selectedTargetObjectId } : null);
-      if (tgt) this.cryUi?._interactWithTarget?.(tgt);
-    });
+    // 6. BOTTOM-RIGHT: Authentic 5-Slot Semi-Arc + Long-Press Additional Slot + Chains Row Above
+    this.skillArc = new MobileSkillArcController(this.cryUi, this.mobProfile);
+    this.skillArc.mount(root, { onPulseKey: (code, ms) => this._pulseKey(code, ms) });
+    this._skillBtns = this.skillArc.skillBtns;
 
     root.appendChild(topLeft);
+    root.appendChild(targetBox);
     root.appendChild(topRight);
     root.appendChild(bottomLeft);
-    root.appendChild(bottomRight);
+    root.appendChild(bottomCenter);
+    root.appendChild(expBarWrap);
     parentEl.appendChild(root);
 
     this.root = root;
     this._els = {
-      portraitCanvas, lvlBadge, nameEl, hpFill, hpTxt, mpFill, mpTxt,
-      targetBox, tgtName, tgtDist, tgtHpFill,
+      portraitCanvas, classBadge, lvlBadge, nameEl, hpFill, hpTxt, mpFill, mpTxt,
+      buffStrip, targetBox, tgtName, tgtDist, tgtHpFill, tgtHpPctTxt, totLine,
       questCard, questHead, questBody,
-      miniCanvas, miniCoords, chatMini, expRing,
-      pageBtn, jumpBtn, wingsBtn, targetBtn, interactBtn
+      miniCanvas, miniCoords, chatMini, castBar, castFill, castLabel, castTime,
+      expBarWrap, expBarFill, expRing
     };
 
     this.cryUi?.scene?.captureCharacterPortraitTo2D?.(portraitCanvas);
-    // Re-capture portrait once StudioPortraitPass completes after world settle
     const pTimer = setTimeout(() => {
       if (this.root && this._els.portraitCanvas) {
         this.cryUi?.scene?.captureCharacterPortraitTo2D?.(this._els.portraitCanvas);
       }
     }, 1500);
     if (pTimer?.unref) pTimer.unref();
+
+    this.syncQuestTracker();
     this.syncQuickbar();
     return root;
+  }
+
+  _bindCameraZone(zone) {
+    let downX = 0;
+    let downY = 0;
+    let downAt = 0;
+    let moved = false;
+    const sens = this.mobProfile.cameraOrbitSensitivity || 0.28;
+
+    zone.addEventListener('pointerdown', (e) => {
+      this._camPointers.set(e.pointerId ?? 0, { x: Number(e.clientX) || 0, y: Number(e.clientY) || 0 });
+      zone.setPointerCapture?.(e.pointerId);
+      if (this._camPointers.size === 1) {
+        downX = Number(e.clientX) || 0;
+        downY = Number(e.clientY) || 0;
+        downAt = Date.now();
+        moved = false;
+      } else if (this._camPointers.size === 2) {
+        const pts = [...this._camPointers.values()];
+        this._camPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        moved = true;
+      }
+    });
+
+    zone.addEventListener('pointermove', (e) => {
+      const pid = e.pointerId ?? 0;
+      const prev = this._camPointers.get(pid);
+      if (!prev) return;
+      const nx = Number(e.clientX) || 0;
+      const ny = Number(e.clientY) || 0;
+      const dx = nx - prev.x;
+      const dy = ny - prev.y;
+      prev.x = nx;
+      prev.y = ny;
+
+      const sc = this.cryUi?.scene;
+      if (!sc) return;
+
+      if (this._camPointers.size === 2) {
+        const pts = [...this._camPointers.values()];
+        const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (this._camPinchDist > 1) {
+          const delta = (this._camPinchDist - curDist) * 0.045;
+          sc.distance = Math.max(1.8, Math.min(28.0, (Number(sc.distance) || 5.95) + delta));
+        }
+        this._camPinchDist = curDist;
+        moved = true;
+      } else if (this._camPointers.size === 1) {
+        if (Math.hypot(nx - downX, ny - downY) > 8) moved = true;
+        if (moved) {
+          sc.azimuth = ((Number(sc.azimuth) || 0) - dx * sens + 360) % 360;
+          sc.elevation = Math.max(-25, Math.min(82, (Number(sc.elevation) || 14) + dy * sens * 0.72));
+        }
+      }
+    });
+
+    const endPtr = (e) => {
+      const pid = e.pointerId ?? 0;
+      const wasSingle = this._camPointers.size === 1 && this._camPointers.has(pid);
+      this._camPointers.delete(pid);
+      if (this._camPointers.size < 2) this._camPinchDist = 0;
+      if (wasSingle && !moved && (Date.now() - downAt) < 320) {
+        // Clean tap on open 3D world selects NPC/monster or triggers world pick
+        this.skillArc?.dismissLongPress?.();
+        const sc = this.cryUi?.scene;
+        const rect = sc?.canvas?.getBoundingClientRect?.();
+        if (sc && rect && rect.width > 0 && rect.height > 0 && typeof sc._handleCanvasWorldClick === 'function') {
+          sc._handleCanvasWorldClick(
+            (Number(e.clientX) - rect.left) / rect.width,
+            (Number(e.clientY) - rect.top) / rect.height,
+            0
+          );
+        }
+      }
+    };
+    zone.addEventListener('pointerup', endPtr);
+    zone.addEventListener('pointercancel', endPtr);
   }
 
   _pulseKey(code, holdMs = 100) {
@@ -383,14 +492,15 @@ export class MobileHudLayoutController {
   }
 
   _bindJoystick(zone, thumb) {
-    const maxR = 36;
+    const maxR = this.mobProfile.joystickMaxRadius || 40;
+    const dz = this.mobProfile.joystickDeadzone || 0.10;
     const applyDir = (nx, ny) => {
       const sc = this.cryUi?.scene;
       const wanted = new Set();
-      if (ny < -0.22) wanted.add('KeyW');
-      if (ny > 0.22) wanted.add('KeyS');
-      if (nx < -0.22) wanted.add('KeyA');
-      if (nx > 0.22) wanted.add('KeyD');
+      if (ny < -dz * 2.0) wanted.add('KeyW');
+      if (ny > dz * 2.0) wanted.add('KeyS');
+      if (nx < -dz * 2.0) wanted.add('KeyA');
+      if (nx > dz * 2.0) wanted.add('KeyD');
       for (const k of this._joyKeys) {
         if (!wanted.has(k)) {
           sc?.activeKeys?.delete?.(k);
@@ -410,6 +520,7 @@ export class MobileHudLayoutController {
       this._joyActive = false;
       this._joyPointerId = null;
       thumb.style.transform = 'translate(0px, 0px)';
+      zone.classList?.remove?.('active');
       applyDir(0, 0);
     };
 
@@ -429,19 +540,20 @@ export class MobileHudLayoutController {
     };
 
     zone.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
+      e.stopPropagation?.();
       this._joyActive = true;
-      this._joyPointerId = e.pointerId;
+      this._joyPointerId = e.pointerId ?? 0;
+      zone.classList?.add?.('active');
       zone.setPointerCapture?.(e.pointerId);
       updateFromClient(e.clientX, e.clientY);
     });
     zone.addEventListener('pointermove', (e) => {
-      if (!this._joyActive || e.pointerId !== this._joyPointerId) return;
-      e.stopPropagation();
+      if (!this._joyActive || (e.pointerId ?? 0) !== this._joyPointerId) return;
+      e.stopPropagation?.();
       updateFromClient(e.clientX, e.clientY);
     });
     zone.addEventListener('pointerup', (e) => {
-      if (e.pointerId === this._joyPointerId) resetJoy();
+      if ((e.pointerId ?? 0) === this._joyPointerId) resetJoy();
     });
     zone.addEventListener('pointercancel', resetJoy);
   }
@@ -461,6 +573,7 @@ export class MobileHudLayoutController {
     if (Number.isFinite(Number(stats.exp)) && Number(stats.maxExp) > 0) {
       const expPct = Math.min(100, Math.max(0, Math.round((Number(stats.exp) / Number(stats.maxExp)) * 100)));
       this._els.expRing.textContent = `${expPct}%`;
+      if (this._els.expBarFill) this._els.expBarFill.style.width = `${expPct}%`;
     }
   }
 
@@ -469,6 +582,7 @@ export class MobileHudLayoutController {
     const objId = Number(target?.objectId || ev?.targetObjectId || 0);
     if (!target && !objId) {
       this._els.targetBox.style.display = 'none';
+      this.skillArc?.syncInteractState?.(null);
       return;
     }
     this._els.targetBox.style.display = 'flex';
@@ -477,53 +591,111 @@ export class MobileHudLayoutController {
     const hpPct = Number.isFinite(Number(ev?.hpPercent))
       ? Number(ev.hpPercent)
       : (Number.isFinite(Number(target?.hpPercent)) ? Number(target.hpPercent) : 100);
-    this._els.tgtHpFill.style.width = `${Math.max(0, Math.min(100, hpPct)).toFixed(1)}%`;
+    const clampedPct = Math.max(0, Math.min(100, hpPct));
+    this._els.tgtHpFill.style.width = `${clampedPct.toFixed(1)}%`;
+    if (this._els.tgtHpPctTxt) this._els.tgtHpPctTxt.textContent = `${Math.round(clampedPct)}%`;
+
+    const dist = this.skillArc?._computeTargetDist?.(target);
+    if (this._els.tgtDist) {
+      this._els.tgtDist.textContent = Number.isFinite(dist) ? `${dist.toFixed(1)}m` : '';
+    }
+    if (this._els.totLine) {
+      const totName = target?.targetOfTargetName || ev?.targetOfTargetName || '';
+      if (totName) {
+        this._els.totLine.style.display = 'block';
+        this._els.totLine.textContent = `Alvo: ${totName}`;
+      } else {
+        this._els.totLine.style.display = 'none';
+      }
+    }
+    this.skillArc?.syncInteractState?.(target);
   }
 
-  syncQuickbar() {
-    if (!this.root || !this.cryUi?._quickbars) return;
-    const bar = this.cryUi._quickbars[this.activeBarPage] || [];
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    for (const s of this._skillBtns) {
-      const entry = bar[s.slotIdx] || null;
-      if (!entry) {
-        s.icon.style.backgroundImage = '';
-        s.lbl.textContent = '';
-        s.cd.style.display = 'none';
-        s.btn.classList.remove('has-skill');
-        continue;
-      }
-      s.btn.classList.add('has-skill');
-      s.btn.title = entry.label || '';
-      const iconNm = entry.iconName || '';
-      if (iconNm && s.icon.dataset.icon !== iconNm && typeof this.cryUi.resolveIconDataUrlAsync === 'function') {
-        s.icon.dataset.icon = iconNm;
-        this.cryUi.resolveIconDataUrlAsync(iconNm).then((url) => {
-          if (url && s.icon.dataset.icon === iconNm) {
-            s.icon.style.backgroundImage = `url("${url}")`;
-            s.lbl.style.display = 'none';
-          }
+  syncBuffs(buffs = []) {
+    if (!this.root || !this._els.buffStrip) return;
+    const list = Array.isArray(buffs) ? buffs.slice(0, 6) : [];
+    const strip = this._els.buffStrip;
+    strip.innerHTML = '';
+    if (list.length === 0) {
+      strip.style.display = 'none';
+      return;
+    }
+    strip.style.display = 'flex';
+    for (const ef of list) {
+      const badge = document.createElement('div');
+      badge.className = 'aion-mob-buff-ico';
+      const tpl = this.cryUi?.wasm?.lookupSkillById?.(ef.skillId) || null;
+      const sec = Math.max(0, Math.ceil((Number(ef.remainingMs) || 0) / 1000));
+      badge.title = tpl?.name || `#${ef.skillId}`;
+      badge.textContent = sec > 0 ? `${sec}s` : '';
+      if (tpl?.iconName && typeof this.cryUi?.resolveIconDataUrlAsync === 'function') {
+        this.cryUi.resolveIconDataUrlAsync(tpl.iconName).then((url) => {
+          if (url) badge.style.backgroundImage = `url("${url}")`;
         }).catch(() => {});
       }
-      if (!s.icon.style.backgroundImage) {
-        s.lbl.style.display = '';
-        s.lbl.textContent = (entry.shortLabel || entry.label || '').slice(0, 4);
-      }
-      const cdInfo = entry.skillId ? this.cryUi._skillCooldowns?.get(Number(entry.skillId)) : null;
-      if (cdInfo && cdInfo.endMs > now) {
-        s.cd.style.display = 'flex';
-        s.cd.textContent = String(Math.ceil((cdInfo.endMs - now) / 1000));
-      } else {
-        s.cd.style.display = 'none';
-      }
+      strip.appendChild(badge);
     }
   }
 
-  syncMinimap(zoneName = '', x = 0, y = 0, srcCanvas = null) {
+  syncCastBar(castState = null, skillName = '') {
+    if (!this.root || !this._els.castBar) return;
+    if (!castState) {
+      this._els.castBar.style.display = 'none';
+      return;
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const elapsed = Math.max(0, now - Number(castState.startMs || now));
+    const dur = Math.max(1, Number(castState.durationMs || 1));
+    const frac = Math.min(1, elapsed / dur);
+    if (frac >= 1) {
+      this._els.castBar.style.display = 'none';
+      return;
+    }
+    this._els.castBar.style.display = 'flex';
+    this._els.castFill.style.width = `${Math.round(frac * 100)}%`;
+    if (skillName) this._els.castLabel.textContent = skillName;
+    this._els.castTime.textContent = `${Math.max(0, (dur - elapsed) / 1000).toFixed(1)}s`;
+  }
+
+  syncQuestTracker() {
+    if (!this.root || !this._els.questBody) return;
+    const active = this.cryUi?.protocol?.activeQuests;
+    const rows = [];
+    const resolveTitle = (qid, q) => {
+      if (q?.title) return q.title;
+      const meta = this.cryUi?.wasm?.lookupQuestById?.(qid) || null;
+      const raw = (meta?.desc && this.cryUi?.wasm?.lookupString?.(meta.desc)) || meta?.name || '';
+      const clean = raw ? (this.cryUi?._cleanDisplayText?.(raw) || raw) : '';
+      return clean || `Missão #${qid}`;
+    };
+    if (active instanceof Map) {
+      for (const [qid, q] of active.entries()) {
+        if (q?.status === 4) continue;
+        rows.push(resolveTitle(qid, q));
+        if (rows.length >= 3) break;
+      }
+    } else if (Array.isArray(active)) {
+      for (const q of active.slice(0, 3)) {
+        rows.push(resolveTitle(q?.questId || 0, q));
+      }
+    }
+    this._els.questBody.textContent = rows.length > 0 ? rows.join('\n') : 'Nenhuma missão ativa.';
+  }
+
+  syncQuickbar() {
+    this.skillArc?.syncQuickbar?.();
+  }
+
+  syncMinimap(zoneName = '', x = 0, y = 0, srcCanvas = null, z = null, flyState = null) {
     if (!this.root) return;
     if (this._els.miniCoords) {
       const label = zoneName || 'Atreia';
-      this._els.miniCoords.textContent = Number.isFinite(Number(x)) ? `${label} ${Math.round(x)},${Math.round(y)}` : label;
+      if (Number.isFinite(Number(x)) && Number.isFinite(Number(y))) {
+        const zPart = Number.isFinite(Number(z)) ? `,${Math.round(z)}` : '';
+        this._els.miniCoords.textContent = `${label} ${Math.round(x)},${Math.round(y)}${zPart}`;
+      } else {
+        this._els.miniCoords.textContent = label;
+      }
     }
     if (srcCanvas && this._els.miniCanvas && srcCanvas !== this._els.miniCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
       try {
@@ -534,6 +706,7 @@ export class MobileHudLayoutController {
         }
       } catch {}
     }
+    if (flyState) this.skillArc?.syncFlightState?.(flyState);
   }
 
   appendChat(lineText = '') {
@@ -542,20 +715,25 @@ export class MobileHudLayoutController {
     row.className = 'aion-mob-chat-line';
     row.textContent = lineText;
     this._els.chatMini.appendChild(row);
-    while (this._els.chatMini.children.length > 2) {
+    const maxLines = this.mobProfile.chatMaxLines || 3;
+    while (this._els.chatMini.children.length > maxLines) {
       this._els.chatMini.removeChild(this._els.chatMini.firstChild);
     }
   }
 
   destroy() {
     if (typeof document !== 'undefined') {
-      document.body?.classList?.remove('aion-mobile-hud-active');
+      document.body?.classList?.remove?.('aion-mobile-hud-active');
+      document.getElementById('aion-mob-menu-drawer')?.remove?.();
     }
+    this.skillArc?.destroy?.();
+    this.skillArc = null;
     if (this.root) {
-      this.root.remove();
+      this.root.remove?.();
       this.root = null;
     }
     this._skillBtns = [];
+    this._camPointers.clear();
     this._els = {};
   }
 }

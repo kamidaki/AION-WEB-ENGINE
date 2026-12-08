@@ -115,39 +115,58 @@ function buildMobileUiXmlEntries() {
 <MobileHudProfile version="5.0" orientation="landscape" reference="aion-classic-asian-mobile">
   <Viewport centerClearRatio="0.78" safeAreaInsets="true" minTouchTargetPx="44" />
   <Zone id="top_left" anchor="top-left">
-    <UnitFrame portraitDiameter="46" showLevelBadge="true" barHeight="7" />
-    <QuestTracker collapsible="true" defaultCollapsed="false" maxLines="3" opacity="0.74" />
+    <UnitFrame emblemStyle="hex-class" portraitDiameter="50" showLevelBadge="true" barWidth="148" barHeight="11" maxBuffs="6" />
+    <QuestTracker collapsible="true" defaultCollapsed="false" maxLines="3" opacity="0.72" />
+  </Zone>
+  <Zone id="top_center" anchor="top-center">
+    <TargetFrame width="216" showDistance="true" showTargetOfTarget="true" showDismissButton="true" />
   </Zone>
   <Zone id="top_right" anchor="top-right">
-    <UtilityBar collapsible="true" iconStyle="minimal-white-svg" icons="profile,skills,quests,map,bag,menu" />
-    <MiniMap shape="circle" diameter="84" showCoords="true" showZoneName="true" />
+    <UtilityBar collapsible="true" iconStyle="silver-glass" minHitPx="40" icons="bag,map,quests,skills,profile,menu" />
+    <MiniMap shape="circle" diameter="108" showCoords="true" showZoneName="true" showFlightRing="true" />
   </Zone>
   <Zone id="bottom_left" anchor="bottom-left">
-    <VirtualJoystick dynamicAnchor="true" diameter="108" deadzone="0.10" />
-    <CompactChat maxLines="2" translucent="true" tapToExpand="true" />
-    <ExpRing diameter="34" />
+    <VirtualJoystick dynamicAnchor="true" diameter="114" deadzone="0.10" maxRadius="40" />
+  </Zone>
+  <Zone id="bottom_center" anchor="bottom-center">
+    <CastBar aboveChat="true" width="230" />
+    <CompactChat maxLines="3" translucent="true" tapToExpand="true" />
+    <ExpBar flushBottom="true" height="4" showBadge="true" />
   </Zone>
   <Zone id="bottom_right" anchor="bottom-right">
-    <PrimaryAttack diameter="66" slot="0" />
-    <SkillArc ring="inner" radius="82" slots="1,2,3,4" buttonDiameter="44" />
-    <SkillArc ring="outer" radius="132" slots="5,6,7,8" buttonDiameter="40" />
-    <ActionControls pageSwitch="true" jump="true" flight="true" targetLock="true" interact="true" />
+    <PrimaryAttack diameter="68" slot="0" />
+    <SkillArc slots="5" arcRadius="116" startDeg="168" endDeg="272" buttonDiameter="46" longPressMs="300" secondaryBarOffset="1" chainRowAbove="true" maxChainSlots="5" />
+    <ActionControls pageSwitch="true" jump="true" flight="true" potion="true" targetLock="true" interact="true" minHitPx="44" />
   </Zone>
 </MobileHudProfile>
 `;
 
   const dialogRulesXml = `<?xml version="1.0" encoding="utf-8"?>
 <MobileDialogRules version="5.0">
-  <DrawerMode dialogs="inventory_dialog,v3_player_info_dialog,skill_dialog,quest_dialog,v3_map_dialog,global_option_dialog,system_menu_dialog">
-    <Layout mode="fullscreen-drawer" maxWidthPct="94" maxHeightPct="90" closeButtonPx="44" />
-  </DrawerMode>
+  <CinematicBottom dialogs="dlg_dialog,npcHtmlDialog">
+    <Layout mode="cinematic-bottom" dividerGlow="#63ddff" actionMinHeightPx="44" closeButtonPx="44" />
+  </CinematicBottom>
+  <MenuDrawer dialogs="system_menu_dialog,mobileMenuDrawer">
+    <Layout mode="right-drawer-grid" columns="3" tileMinPx="64" />
+  </MenuDrawer>
+  <TouchSheet dialogs="inventory_dialog,v3_player_info_dialog,skill_dialog,quest_dialog,v3_map_dialog,shop_dialog,warehouse_dialog,trade_dialog,mail_dialog,party_dialog,friend_dialog,global_option_dialog,loot_dialog">
+    <Layout mode="fullscreen-sheet" singleWindowFocus="true" maxWidthPct="94" maxHeightPct="88" closeButtonPx="44" />
+  </TouchSheet>
   <DesktopParity preserveSourceL10n="BRA" neverMutateSource="true" />
 </MobileDialogRules>
 `;
 
+  const touchRulesXml = `<?xml version="1.0" encoding="utf-8"?>
+<MobileTouchRules version="5.0">
+  <Gestures longPressMs="300" slideCancelPx="26" doubleTapMs="260" pinchZoom="true" cameraOrbitSensitivity="0.28" />
+  <Targets minHitTargetPx="44" safeAreaAware="true" hapticFeedback="true" />
+</MobileTouchRules>
+`;
+
   return [
     { name: 'ui/mobile/mobile_hud_profile.xml', data: hudProfileXml },
-    { name: 'ui/mobile/mobile_dialog_rules.xml', data: dialogRulesXml }
+    { name: 'ui/mobile/mobile_dialog_rules.xml', data: dialogRulesXml },
+    { name: 'ui/mobile/touch_rules.xml', data: touchRulesXml }
   ];
 }
 

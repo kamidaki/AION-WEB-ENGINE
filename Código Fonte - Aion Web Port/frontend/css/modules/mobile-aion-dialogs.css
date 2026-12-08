@@ -1,0 +1,215 @@
+/* frontend/css/modules/mobile-aion-dialogs.css
+ * Asian Aion Classic Mobile Cinematic NPC Dialog (0:10), Right Touch Menu Drawer (0:17),
+ * and Responsive Touch Sheet Adaptation for all gameplay dialogs and pre-world screens.
+ */
+
+/* CINEMATIC MOBILE NPC DIALOG (0:10 REFERENCE) */
+.aion-mob-cinematic-dialog {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+}
+
+.aion-mob-cin-close {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(212, 234, 255, 0.7);
+  background: rgba(6, 12, 22, 0.84);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.aion-mob-cin-band {
+  width: 100%;
+  padding: 16px max(18px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  background: linear-gradient(180deg, rgba(6, 12, 22, 0.08) 0%, rgba(6, 12, 22, 0.88) 22%, rgba(4, 9, 18, 0.96) 100%);
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  pointer-events: auto;
+}
+
+.aion-mob-cin-text-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.aion-mob-cin-speaker {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f4f9ff;
+  margin-bottom: 6px;
+}
+
+.aion-mob-cin-divider {
+  height: 1.5px;
+  width: 100%;
+  margin-bottom: 8px;
+  background: linear-gradient(90deg, #63ddff, rgba(99, 221, 255, 0.15));
+}
+
+.aion-mob-cin-prose {
+  max-height: 24vh;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #dce9f5;
+}
+
+.aion-mob-cin-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 186px;
+  max-width: 36vw;
+}
+
+.aion-mob-cin-action-btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 22px;
+  border: 1px solid rgba(99, 221, 255, 0.58);
+  background: rgba(10, 22, 40, 0.9);
+  color: #eef8ff;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* RIGHT SLIDE-OVER TOUCH MENU DRAWER (0:17 REFERENCE) */
+.aion-mob-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3950;
+  background: rgba(2, 6, 14, 0.54);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.aion-mob-drawer-panel {
+  width: min(86vw, 340px);
+  height: 100%;
+  padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) 14px;
+  background: rgba(6, 14, 26, 0.95);
+  border-left: 1px solid rgba(99, 221, 255, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.8);
+}
+
+.aion-mob-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #e5c77b;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.aion-mob-drawer-close {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(212, 234, 255, 0.45);
+  background: rgba(18, 32, 52, 0.85);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.aion-mob-drawer-grid {
+  display: grid;
+  gap: 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.aion-mob-drawer-tile {
+  min-height: 64px;
+  padding: 8px 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(212, 234, 255, 0.24);
+  background: rgba(12, 24, 42, 0.84);
+  color: #e8f4ff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.aion-mob-drawer-ico svg {
+  width: 22px;
+  height: 22px;
+  color: #9be4ff;
+}
+
+.aion-mob-drawer-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.aion-mob-drawer-sys-btn {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 8px;
+  border: 1px solid rgba(229, 199, 123, 0.55);
+  background: rgba(24, 34, 52, 0.9);
+  color: #f4dfab;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* TOUCH SHEET ADAPTATION FOR ALL GAMEPLAY DIALOGS & PRE-WORLD SCREENS */
+body.aion-mobile-runtime .cry-pak-dialog.cry-pak-headless-fallback,
+body.aion-mobile-hud-active .cry-pak-dialog.aion-mob-sheet.cry-pak-headless-fallback {
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  width: min(94vw, 640px) !important;
+  max-width: 94vw !important;
+  max-height: calc(100vh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+body.aion-mobile-hud-active .cry-pak-dialog.aion-mob-sheet[data-pak-xml="true"] {
+  left: 50% !important;
+  top: 50% !important;
+  overflow: visible !important;
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.82);
+}
+
+body.aion-mobile-runtime .cry-pak-close-btn,
+body.aion-mobile-hud-active .cry-pak-close-btn {
+  min-width: 30px;
+  min-height: 30px;
+}
+
+body.aion-mobile-runtime .cry-pak-mini-btn,
+body.aion-mobile-runtime .cry-pak-action-btn,
+body.aion-mobile-runtime .cry-pak-tabbtn,
+body.aion-mobile-runtime .cry-ui-login-btn {
+  min-height: 36px;
+}
+
+body.aion-mobile-runtime input,
+body.aion-mobile-runtime select {
+  min-height: 36px;
+  font-size: 13px;
+}

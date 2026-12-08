@@ -161,7 +161,14 @@ export class MobileControls {
 
   applySettings() {
     if (!this.container) return;
-    this.container.style.display = this.enabled ? 'block' : 'none';
+    const suppressedByAionMobile = Boolean(
+      (typeof window !== 'undefined' && window.aionApp?.platformInfo?.isMobile) ||
+      (typeof document !== 'undefined' && (
+        document.body?.classList?.contains?.('aion-mobile-hud-active') ||
+        document.body?.classList?.contains?.('aion-mobile-runtime')
+      ))
+    );
+    this.container.style.display = (this.enabled && !suppressedByAionMobile) ? 'block' : 'none';
     this.container.style.opacity = `${this.opacity}`;
   }
 

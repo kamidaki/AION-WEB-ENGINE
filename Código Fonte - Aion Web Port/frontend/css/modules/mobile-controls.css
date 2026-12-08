@@ -777,12 +777,4 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   justify-content: center;
 }
 
-body.aion-mobile-hud-active .cry-pak-dialog {
-  top: 44px !important;
-  height: auto !important;
-  max-width: 92vw !important;
-  max-height: calc(100vh - 56px) !important;
-  overflow: auto !important;
-}
-
 
