@@ -46,24 +46,36 @@ export const sceneWasmRendererMethods = {
 
     // Recompute aggregated telemetry every 15 frames (~8 times/sec) with zero heap allocations
     if ((this.frameTimeIndex & 15) === 0 && this.frameTimeCount > 0) {
+      // Recompute real FPS, P95/P99 frame times, GPU timer query, triangles & resident counts using pre-allocated scratch
       let sum = 0;
       let maxDt = 0;
-      for (let i = 0; i < this.frameTimeCount; i++) {
+      const nFrames = this.frameTimeCount;
+      const scratch = this.frameTimeScratch || (this.frameTimeScratch = new Float32Array(120));
+      for (let i = 0; i < nFrames; i++) {
         const v = this.frameTimeRing[i];
+        scratch[i] = v;
         sum += v;
         if (v > maxDt) maxDt = v;
       }
-      const avg = sum / this.frameTimeCount;
+      const sortedView = scratch.subarray(0, nFrames);
+      sortedView.sort();
+      const p95Dt = sortedView[Math.min(nFrames - 1, Math.floor(nFrames * 0.95))];
+      const p99Dt = sortedView[Math.min(nFrames - 1, Math.floor(nFrames * 0.99))];
+      const avg = sum / nFrames;
       const fps = Math.round(1000 / Math.max(0.1, avg));
-      const low1Fps = Math.round(1000 / Math.max(avg, maxDt));
+      const low1Fps = Math.round(1000 / Math.max(avg, p99Dt || maxDt));
 
       this.metrics.fps = fps;
       this.metrics.avgFrameTimeMs = Number(avg.toFixed(2));
       this.metrics.frameTimeMs = avg.toFixed(1);
+      this.metrics.p95FrameTimeMs = Number(p95Dt.toFixed(2));
+      this.metrics.p99FrameTimeMs = Number(p99Dt.toFixed(2));
       this.metrics.low1PercentFps = low1Fps;
       this.metrics.low1Percent = low1Fps;
       this.metrics.cpuFrameTimeMs = Number(cpuElapsed.toFixed(2));
-      this.metrics.gpuFrameTimeMs = Number(Math.max(0.2, avg * 0.22).toFixed(2));
+      const realGpuMs = this.backend?.lastGpuFrameTimeMs;
+      this.metrics.gpuFrameTimeMs = Number.isFinite(realGpuMs) ? Number(realGpuMs.toFixed(2)) : null;
+      this.metrics.triangles = Number(this.backend?.frameTriangles || 0);
 
       if (typeof performance !== 'undefined' && performance.memory && performance.memory.usedJSHeapSize) {
         this.metrics.memoryUsageMb = Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1));
@@ -87,6 +99,9 @@ export const sceneWasmRendererMethods = {
       this.metrics.gpuStats = typeof this.backend?.getResourceStats === 'function'
         ? this.backend.getResourceStats()
         : null;
+      this.metrics.residentTextures = Number(this.metrics.gpuStats?.activeTextures || 0);
+      this.metrics.pendingAssets = Number(streamStats.pendingUploads || 0) + Number(this.worldStreamer?._pendingGeomQueue?.length || 0);
+      this.metrics.preloadStats = this.wasmClient?.preloadManager?.getStats?.() || null;
       this.metrics.wasmMemory = typeof this.wasmClient?.getMemoryDiagnostics === 'function'
         ? this.wasmClient.getMemoryDiagnostics()
         : null;
@@ -223,8 +238,10 @@ export const sceneWasmRendererMethods = {
         this.backend?.setColorGrading?.(this.colorGrading);
       }
 
-      const opaqueItems = [];
-      const transparentItems = [];
+      const opaqueItems = this._opaqueItemsScratch || (this._opaqueItemsScratch = []);
+      const transparentItems = this._transparentItemsScratch || (this._transparentItemsScratch = []);
+      opaqueItems.length = 0;
+      transparentItems.length = 0;
       const dyChar = Number.isFinite(this.wasmCharHomeCenterY) ? (this.charPos[1] - this.wasmCharHomeCenterY) : 0;
       const yawC = Math.cos(this.charRotY || 0);
       const yawS = Math.sin(this.charRotY || 0);
@@ -612,6 +629,7 @@ export const sceneWasmRendererMethods = {
             // only skinned character parts carry a reliable flag; everything else stays double-sided
             twoSided: item.isSkinned ? item.twoSided !== false : true,
             shaderName: item.materialDescs?.shaderName || item.shaderName || 'Illum',
+            waterTint: item.materialDescs?.waterTint || null,
             hasTexture: item.gpuTexture ? 1.0 : 0.0,
             bonePalette: item.bonePalette || null
           };
@@ -623,6 +641,10 @@ export const sceneWasmRendererMethods = {
                 this.viewProjMatrix,
                 {
                   ...baseLighting,
+                  shaderName: sm.shaderName || baseLighting.shaderName,
+                  specularStrength: Number.isFinite(sm.specLevel) ? sm.specLevel : baseLighting.specularStrength,
+                  shininess: Number.isFinite(sm.specShininess) ? sm.specShininess : baseLighting.shininess,
+                  emissiveStrength: Number.isFinite(sm.selfIllum) ? sm.selfIllum : baseLighting.emissiveStrength,
                   twoSided: sm.twoSided ?? baseLighting.twoSided,
                   additive: Boolean(sm.additive ?? baseLighting.additive),
                   opacity: Number.isFinite(sm.opacity) ? sm.opacity : baseLighting.opacity,

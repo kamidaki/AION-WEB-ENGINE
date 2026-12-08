@@ -36,7 +36,8 @@ export const worldChunkRendererMethods = {
 
     // 2. High-detail seamless 128m terrain tiles (sorted front-to-back for Early-Z and Hi-Z occlusion)
     const camPos = lighting?.cameraPos || [0, 0, 0];
-    const visibleTiles = [];
+    const visibleTiles = this._visibleTilesScratch || (this._visibleTilesScratch = []);
+    visibleTiles.length = 0;
     for (const tile of this.terrainTiles.values()) {
       const b = tile.bounds;
       if (culler && !culler.testAabbFrustum(b[0], b[1], b[2], b[3], b[4], b[5])) {
@@ -65,25 +66,36 @@ export const worldChunkRendererMethods = {
       const tile = visibleTiles[i];
       const tileMatrix = Mat4.identity(tile.modelMatrix || (tile.modelMatrix = Mat4.create()));
       const ranges = tile.surfaceRanges;
-      // Distant tiles show no detail (it fades out by 140m), so draw them in one call with the cover map only.
-      if (arrayBundle && tile.gpuMesh?.vertexStride === 48 && tile._distSq <= 256 * 256) {
+      // Distant tiles show no detail (it fades out by 185m), so draw them in one call with their cover map.
+      const tileCover = tile.coverTex || this.terrainTextureGpu || null;
+      if (arrayBundle && tile.gpuMesh?.vertexStride === 48 && tile._distSq <= 288 * 288) {
+        if (!tile._splatBundle || tile._splatBundle.detailArray !== arrayBundle.detailArray || tile._splatBundle.diffuse !== tileCover) {
+          tile._splatBundle = {
+            diffuse: tileCover,
+            specular: this.terrainSurfaceLutTex || arrayBundle.specular || null,
+            tintMask: tile.surfaceIdTex || null,
+            detailArray: arrayBundle.detailArray,
+            detailArrayScales: arrayBundle.detailArrayScales
+          };
+        }
         backend.drawIndexed(
           tile.gpuMesh,
           tileMatrix,
           viewProjMatrix,
           { ...tileLighting, shaderName: 'terrain_splat', envCubemap: this.envCubemapTex || tileLighting.envCubemap },
-          arrayBundle
+          tile._splatBundle
         );
         drawCalls++;
       } else if (detailBundles && ranges && ranges.length > 0 && tile._distSq <= 256 * 256) {
         for (let r = 0; r < ranges.length; r++) {
           const range = ranges[r];
-          const bundle = detailBundles[range.surfaceId] || this.terrainTextureGpu || null;
+          const baseBundle = detailBundles[range.surfaceId];
+          const bundle = baseBundle ? (tile.coverTex ? { ...baseBundle, diffuse: tileCover } : baseBundle) : tileCover;
           backend.drawIndexed(tile.gpuMesh, tileMatrix, viewProjMatrix, tileLighting, bundle, range);
           drawCalls++;
         }
       } else {
-        backend.drawIndexed(tile.gpuMesh, tileMatrix, viewProjMatrix, tileLighting, this.terrainTextureGpu || null);
+        backend.drawIndexed(tile.gpuMesh, tileMatrix, viewProjMatrix, tileLighting, tileCover);
         drawCalls++;
       }
     }
@@ -140,7 +152,8 @@ export const worldChunkRendererMethods = {
 
     // 4. Submit GPU instanced batches per submesh (multi-submaterial CGF fidelity)
     let instancedBatches = 0;
-    const transparentBatches = [];
+    const transparentBatches = this._transparentBatchesScratch || (this._transparentBatchesScratch = []);
+    transparentBatches.length = 0;
 
     for (const [geomPath, pool] of this._batchPools.entries()) {
       if (pool.count === 0) continue;
@@ -209,8 +222,15 @@ export const worldChunkRendererMethods = {
       instancedBatches++;
     }
 
-    // 5. Render AION_Bg_Water Plane from leveldata.xml WaterLevel
+    // 5. Render authentic CryEngine World Water Plane from leveldata.xml WaterLevel with native bump/ripple maps & depth alpha
     if (this.waterPlane?.gpuMesh) {
+      const waterBundle = this._waterMaterialBundle || {
+        diffuse: this.waterRipplesTex || null,
+        normal: this.waterBumpTex || null,
+        waterTint: Array.isArray(this.levelWaterTint) ? this.levelWaterTint : [0.10, 0.35, 0.36],
+        specularGain: 2.0,
+        detailArrayScales: [0.35, 0.35]
+      };
       backend.drawIndexed(
         this.waterPlane.gpuMesh,
         this.waterPlane.modelMatrix,
@@ -219,17 +239,18 @@ export const worldChunkRendererMethods = {
           ...lighting,
           shaderName: 'AION_Bg_Water',
           envCubemap: this.envCubemapTex || lighting.envCubemap,
+          waterTint: waterBundle.waterTint,
           specularStrength: 0.92,
           shininess: 140.0,
           unlitMode: 0.0,
           depthWrite: false,
           additive: false,
           alphaTest: 0.0,
-          opacity: 0.74,
+          opacity: 0.88,
           diffuseGain: 1.0,
           twoSided: true
         },
-        null
+        waterBundle
       );
       drawCalls++;
     }

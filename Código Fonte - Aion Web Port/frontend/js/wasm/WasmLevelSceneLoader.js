@@ -1,6 +1,13 @@
 // frontend/js/wasm/WasmLevelSceneLoader.js
 // Level scene XML/skybox/VisArea loader and mission asset assembly.
 
+import {
+  parseStaticDeferredLightsLst,
+  parseLevelWaterMaterialsXml,
+  buildWaterVolumePropsFromMissionXml,
+  parseVisAreasFromMissionXml
+} from './LevelEnvironmentHelpers.js';
+
 export const wasmLevelSceneMethods = {
   _parseXmlAttrMap(attrText) {
     const out = {};
@@ -77,6 +84,9 @@ export const wasmLevelSceneMethods = {
     await this.init();
     const isLoginScene = /^login$/i.test(levelName);
     const levelPrefix = `levels/${String(levelName || 'login').toLowerCase()}`;
+    if (!isLoginScene && this.preloadManager) {
+      this.preloadManager.scheduleZoneAssets(levelName);
+    }
     const loginCache = isLoginScene
       ? (this._loginAssetCache ||= {
           availablePaks: null,
@@ -296,7 +306,9 @@ export const wasmLevelSceneMethods = {
         sunColor,
         ambientColor,
         fogColor: parseRgb255(activeTimeEnv.fog_color, [0.76, 0.78, 0.86]),
-        fogDensity: Number((0.26 / fogEnd).toFixed(6))
+        fogDensity: Number((0.26 / fogEnd).toFixed(6)),
+        fogStart: Math.max(0, Number(activeTimeEnv.fog_start) || 0),
+        fogEnd
       };
     } else {
       environmentLighting = {
@@ -819,11 +831,45 @@ export const wasmLevelSceneMethods = {
       }
     }
 
+    // Load native staticdeferredlights.lst (220B CryEngine v3 light records) for world maps
+    if (!isLoginScene) {
+      try {
+        const sdlBytes = await this.readEntryBytesAsync(`${levelPrefix}/staticdeferredlights.lst`);
+        if (sdlBytes && sdlBytes.byteLength >= 16) {
+          const staticLights = parseStaticDeferredLightsLst(sdlBytes);
+          for (let li = 0; li < staticLights.length; li++) {
+            deferredLights.push(staticLights[li]);
+          }
+        }
+      } catch { }
+    }
+
+    // Load native levels/<lvl>/materials.xml water color/opacity/reflection definitions & water bump/ripple DDS
+    let waterMaterials = { byKey: new Map(), defaultWaterTint: null };
+    let worldWaterTexBundle = null;
+    if (!isLoginScene) {
+      try {
+        const matBytes = await this.readEntryBytesAsync(`${levelPrefix}/materials.xml`);
+        if (matBytes && matBytes.byteLength > 0) {
+          waterMaterials = parseLevelWaterMaterialsXml(new TextDecoder('utf-8').decode(matBytes));
+        }
+      } catch { }
+      try {
+        await this.locateAndMountMissingPaks?.(['textures/waterbump.dds', 'textures/water_ripples.dds'], null);
+        const [wb, wr] = await Promise.all([
+          this.loadDdsFromPakAsync('textures/waterbump.dds').catch(() => null),
+          this.loadDdsFromPakAsync('textures/water_ripples.dds').catch(() => null)
+        ]);
+        if (wb || wr) worldWaterTexBundle = { normal: wb, diffuse: wr };
+      } catch { }
+    }
+
     const visAreas = this._parseVisAreasFromMissionXml(missionXmlText);
     const waterVolumeProps = this._buildWaterVolumePropsFromMissionXml(
       missionXmlText,
       isLoginScene ? (cameraPreset?.pos || (Array.isArray(options?.focusPos) ? options.focusPos : null)) : null,
-      isLoginScene ? 220 : 1e9
+      isLoginScene ? 220 : 1e9,
+      { isLoginScene, waterMaterials, worldWaterTexBundle }
     );
     if (waterVolumeProps.length > 0) {
       worldProps.push(...waterVolumeProps);
@@ -835,6 +881,7 @@ export const wasmLevelSceneMethods = {
       rawBrushScene: brushScene,
       rawObjectsScene: objectsScene,
       visAreas,
+      levelWaterTint: waterMaterials.defaultWaterTint || [0.10, 0.35, 0.36],
       cameraPreset,
       camerasByName,
       charSelectAnchors,
@@ -856,110 +903,11 @@ export const wasmLevelSceneMethods = {
     };
   },
 
-  _buildWaterVolumePropsFromMissionXml(missionXmlText, focusPos = null, maxDist = 220) {
-    if (!missionXmlText) return [];
-    const out = [];
-    let volIdx = 0;
-    for (const m of missionXmlText.matchAll(/<Object\b([^>]*Type="WaterVolume"[^>]*)>([\s\S]*?)<\/Object>/gi)) {
-      const attrs = this._parseXmlAttrMap(m[1]);
-      if (attrs.WaterRender === '0') continue;
-      const pts = [];
-      for (const pm of m[2].matchAll(/<Point\b([^>]+?)\/?>/gi)) {
-        const pa = this._parseXmlAttrMap(pm[1]);
-        const coords = (pa.Pos || '').split(',').map(Number);
-        if (coords.length >= 3 && coords.every(Number.isFinite)) {
-          pts.push([coords[0], coords[2], -coords[1]]);
-        }
-      }
-      if (pts.length < 3) continue;
-      let cx = 0, cy = 0, cz = 0;
-      for (const p of pts) { cx += p[0]; cy += p[1]; cz += p[2]; }
-      cx /= pts.length; cy /= pts.length; cz /= pts.length;
-      if (focusPos) {
-        const d = Math.hypot(cx - focusPos[0], cy - focusPos[1], cz - focusPos[2]);
-        if (d > maxDist) continue;
-      }
-      const verts = [];
-      const indices = [];
-      const uvScale = 0.08;
-      verts.push(cx, cy, cz, 0, 1, 0, cx * uvScale, cz * uvScale);
-      for (const p of pts) {
-        verts.push(p[0], p[1], p[2], 0, 1, 0, p[0] * uvScale, p[2] * uvScale);
-      }
-      for (let i = 0; i < pts.length; i++) {
-        const next = (i + 1) % pts.length;
-        indices.push(0, i + 1, next + 1);
-      }
-      const identityMat = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-      out.push({
-        id: `water_volume_${volIdx++}_${attrs.Name || 'wv'}`,
-        name: attrs.Name || 'WaterVolume',
-        label: attrs.Name || 'WaterVolume',
-        mesh: {
-          vertices: new Float32Array(verts),
-          indices: new Uint32Array(indices),
-          material: { shaderName: 'Aion_System_WaterVolume', opacity: 0.92, twoSided: true }
-        },
-        materialBundle: { shaderName: 'Aion_System_WaterVolume', opacity: 0.92, twoSided: true },
-        modelMatrix: identityMat,
-        unlit: false,
-        ignoreFog: 0.0,
-        isTransparent: true,
-        depthWrite: false,
-        twoSided: true,
-        alphaTest: 0.0,
-        opacity: 0.92
-      });
-    }
-    return out;
+  _buildWaterVolumePropsFromMissionXml(missionXmlText, focusPos = null, maxDist = 220, ctx = {}) {
+    return buildWaterVolumePropsFromMissionXml(missionXmlText, focusPos, maxDist, ctx);
   },
 
   _parseVisAreasFromMissionXml(missionXmlText) {
-    if (!missionXmlText) return [];
-    const out = [];
-    for (const m of missionXmlText.matchAll(/<Object\b([^>]*Type="(?:VisArea|Portal)"[^>]*)>([\s\S]*?)<\/Object>/gi)) {
-      const attrs = this._parseXmlAttrMap(m[1]);
-      const type = String(attrs.Type || '');
-      const height = Math.max(0.5, Number(attrs.Height) || 8.0);
-      const pts = [];
-      for (const pm of m[2].matchAll(/<Point\b([^>]+?)\/?>/gi)) {
-        const pa = this._parseXmlAttrMap(pm[1]);
-        const coords = (pa.Pos || '').split(',').map(Number);
-        if (coords.length >= 3 && coords.every(Number.isFinite)) {
-          pts.push([coords[0], coords[2], -coords[1]]);
-        }
-      }
-      if (pts.length < 3) continue;
-      let minX = Infinity, minY = Infinity, minZ = Infinity;
-      let maxX = -Infinity, maxZ = -Infinity;
-      for (const p of pts) {
-        if (p[0] < minX) minX = p[0];
-        if (p[0] > maxX) maxX = p[0];
-        if (p[1] < minY) minY = p[1];
-        if (p[2] < minZ) minZ = p[2];
-        if (p[2] > maxZ) maxZ = p[2];
-      }
-      const maxY = minY + height;
-      const parseRgb = (str, fallback) => {
-        const parts = String(str || '').split(',').map(Number);
-        return (parts.length >= 3 && parts.every(Number.isFinite)) ? [parts[0], parts[1], parts[2]] : fallback;
-      };
-      out.push({
-        name: attrs.Name || type,
-        isPortal: /^Portal$/i.test(type),
-        affectedBySun: attrs.AffectedBySun !== '0',
-        skyOnly: attrs.SkyOnly === '1',
-        hideEntitiesThroughPortals: attrs.HideEntitiesThroughPortals === '1',
-        viewDistRatio: Number(attrs.ViewDistRatio) || 100,
-        ambientColor: parseRgb(attrs.AmbientColor, [0.45, 0.45, 0.45]),
-        dynAmbientColor: parseRgb(attrs.DynAmbientColor, [0, 0, 0]),
-        height,
-        minY,
-        maxY,
-        bounds: [minX, minY, minZ, maxX, maxY, maxZ],
-        polygonXZ: pts.map((p) => [p[0], p[2]])
-      });
-    }
-    return out;
+    return parseVisAreasFromMissionXml(missionXmlText);
   }
 };

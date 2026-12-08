@@ -420,15 +420,31 @@ export const settingsTelemetryMethods = {
       const el = document.getElementById(id);
       if (el) el.textContent = String(val);
     };
-    setEl('telemetry-fps', metrics.fps ?? 120);
-    setEl('telemetry-low1', metrics.low1PercentFps ?? metrics.low1Percent ?? 120);
-    setEl('telemetry-frametime', `${metrics.avgFrameTimeMs ?? metrics.frameTimeMs ?? 8.33} ms`);
-    setEl('telemetry-cpu-gpu', `${metrics.cpuFrameTimeMs ?? 0.4} / ${metrics.gpuFrameTimeMs ?? 1.8} ms`);
-    const inLat = metrics.inputLatency?.inputToActionLatencyMs ?? 0.05;
+    setEl('telemetry-fps', metrics.fps ?? 0);
+    setEl('telemetry-low1', metrics.low1PercentFps ?? metrics.low1Percent ?? 0);
+    setEl('telemetry-frametime', `${metrics.avgFrameTimeMs ?? metrics.frameTimeMs ?? 0} ms`);
+    const p95Text = Number.isFinite(Number(metrics.p95FrameTimeMs)) ? Number(metrics.p95FrameTimeMs).toFixed(2) : '-';
+    const p99Text = Number.isFinite(Number(metrics.p99FrameTimeMs)) ? Number(metrics.p99FrameTimeMs).toFixed(2) : '-';
+    setEl('telemetry-p95-p99', `${p95Text} / ${p99Text} ms`);
+    const cpuMsText = Number.isFinite(Number(metrics.cpuFrameTimeMs)) ? `${Number(metrics.cpuFrameTimeMs).toFixed(2)} ms` : '-';
+    const gpuMsText = (metrics.gpuFrameTimeMs !== null && metrics.gpuFrameTimeMs !== undefined && Number.isFinite(Number(metrics.gpuFrameTimeMs)))
+      ? `${Number(metrics.gpuFrameTimeMs).toFixed(2)} ms`
+      : 'N/A';
+    setEl('telemetry-cpu-gpu', `${cpuMsText} / ${gpuMsText}`);
+    const triCount = Number(metrics.triangles || 0);
+    const triLabel = triCount >= 1000000 ? `${(triCount / 1000000).toFixed(2)}M` : (triCount >= 1000 ? `${(triCount / 1000).toFixed(1)}k` : String(triCount));
+    setEl('telemetry-draws-tris', `${metrics.drawCalls ?? 0} / ${triLabel}`);
+    const inLat = metrics.inputLatency?.inputToActionLatencyMs ?? 0;
     const inQueue = metrics.inputLatency?.inputQueueDepth ?? 0;
     setEl('telemetry-input-latency', `${inLat} ms`);
     setEl('telemetry-input-queue', inQueue);
-    setEl('telemetry-memory', `${metrics.memoryUsageMb ?? 64.0} / ${metrics.vramMb ?? 8.0} MB`);
+    setEl('telemetry-memory', `${metrics.memoryUsageMb ?? 0} / ${metrics.vramMb ?? 0} MB`);
+    const resTex = Number(metrics.residentTextures ?? metrics.gpuStats?.activeTextures ?? 0);
+    const preStats = metrics.preloadStats || this.preloadManager?.getStats?.() || null;
+    const pendCount = Number(metrics.pendingAssets || 0) + Number(preStats?.queued || 0) + Number(preStats?.inFlight || 0);
+    setEl('telemetry-assets', `${resTex} tex / ${pendCount} pend`);
+    const zoneMs = Number.isFinite(Number(metrics.zoneLoadTimeMs)) ? `${Math.round(Number(metrics.zoneLoadTimeMs))} ms` : '-';
+    setEl('telemetry-zone-load', zoneMs);
     setEl('telemetry-dropped', metrics.droppedFrames ?? 0);
 
     const wpOverlay = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
@@ -438,8 +454,13 @@ export const settingsTelemetryMethods = {
       const rScale = Number(prof.renderScale ?? this.scene?.renderScale ?? 1.0);
       setEl('wp-tel-profile', `${prof.activePreset || this.scene?.graphicsQuality || 'HIGH'} (${rScale.toFixed(2)}x)`);
       setEl('wp-tel-fps', `${metrics.fps ?? 0} FPS (${metrics.avgFrameTimeMs ?? 0} ms)`);
-      setEl('wp-tel-draws', `${metrics.drawCalls ?? 0} (${metrics.instancedBatches ?? 0} instanced)`);
+      setEl('wp-tel-p95', `${p95Text} / ${p99Text} ms`);
+      setEl('wp-tel-cpu-gpu', `${cpuMsText} / ${gpuMsText}`);
+      setEl('wp-tel-draws', `${metrics.drawCalls ?? 0} (${metrics.instancedBatches ?? 0} inst) / ${triLabel} tris`);
       setEl('wp-tel-chunks', `${metrics.activeChunks ?? 0} chunks / ${metrics.loadedTerrainTiles ?? 0} tiles`);
+      const preText = preStats ? ` | pre:${preStats.completed}/${preStats.inFlight}f/${preStats.queued}q` : '';
+      setEl('wp-tel-assets', `${resTex} tex / ${pendCount} pend${preText}`);
+      setEl('wp-tel-zone-load', zoneMs);
       setEl('wp-tel-culling', `Vis:${Math.max(0, metrics.renderedInstances ?? 0)} | Culled Frust:${Math.max(0, metrics.frustumCulled ?? 0)} HiZ:${Math.max(0, metrics.occlusionCulled ?? 0)} LOD:${Math.max(0, metrics.lodCulled ?? 0)}`);
 
       const wm = metrics.wasmMemory || this.wasmClient?.getMemoryDiagnostics?.() || {};
