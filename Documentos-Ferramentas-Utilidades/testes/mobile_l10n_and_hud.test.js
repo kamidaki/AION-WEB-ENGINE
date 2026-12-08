@@ -106,19 +106,46 @@ test('Fase 5 (Etapa 10/11) - MobileHudLayoutController mounts Asian 4-quadrant t
   };
   try {
     let triggeredSlot = null;
+    let castPayload = null;
     const cryUiStub = {
-      protocol: { selectedChar: { name: 'Elyotaqa' } },
+      wasm: {
+        uiScreens: {
+          mobileHudProfile: {
+            tree: {
+              tag: 'MobileHudProfile',
+              children: [
+                { tag: 'SkillArc', attrs: { slots: '5', arcRadius: '98', longPressMs: '280', secondaryBarOffset: '1', maxChainSlots: '5' } },
+                { tag: 'MiniMap', attrs: { diameter: '108' } }
+              ]
+            }
+          }
+        },
+        lookupSkillById: (sid) => ({ skillId: sid, name: `Skill_${sid}`, iconName: `icon_${sid}.dds`, chainCategory: sid === 201 ? 'cat_add_1' : '' }),
+        chainQueryNext: (cat) => (cat === 'cat_add_1'
+          ? [{ skillId: 301, name: 'Chain Strike I', reqLevel: 1 }, { skillId: 302, name: 'Chain Finisher II', reqLevel: 1 }]
+          : [])
+      },
+      protocol: {
+        selectedChar: { name: 'Elyotaqa', classId: 1, objectId: 1001 },
+        selectedTarget: { objectId: 9001, name: 'Training Dummy', level: 1 },
+        sendCastSpell(payload) { castPayload = payload; return true; }
+      },
       scene: { activeKeys: new Set(), captureCharacterPortraitTo2D() {} },
-      _quickbars: [[{ type: 'attack', label: 'Atk' }, { type: 'skill', skillId: 101, label: 'Slash', shortLabel: 'Slsh' }], [], []],
+      _quickbars: [
+        [{ type: 'attack', label: 'Atk' }, { type: 'skill', skillId: 101, label: 'Slash', shortLabel: 'Slsh' }],
+        [null, { type: 'skill', skillId: 201, label: 'Ferocious Strike', shortLabel: 'Fero', chainCategory: 'cat_add_1' }],
+        []
+      ],
       _skillCooldowns: new Map(),
-      triggerQuickbarSlot(bar, slot) { triggeredSlot = [bar, slot]; }
+      triggerQuickbarSlot(bar, slot) { triggeredSlot = [bar, slot]; return true; }
     };
     const host = makeEl('div');
     const mob = new MobileHudLayoutController(cryUiStub);
     const root = mob.mount(host);
     assert.ok(root, 'Mobile HUD root should mount');
     assert.equal(body.classList.contains('aion-mobile-hud-active'), true);
-    assert.equal(mob._skillBtns.length, 8, 'Must render 2 concentric arcs of 4 + 4 circular skill slots');
+    assert.equal(mob.mobProfile.loadedFromPak, true, 'Mobile HUD must parse L10N/MOB XML profile');
+    assert.equal(mob._skillBtns.length, 5, 'Must render authentic 5 main skill slots in a curved semi-arc');
 
     mob.syncStats({ currentHp: 1200, maxHp: 1625, currentMp: 180, maxMp: 230, level: 1, exp: 50, maxExp: 100 });
     assert.equal(mob._els.hpTxt.textContent, '1,200/1,625');
@@ -129,7 +156,16 @@ test('Fase 5 (Etapa 10/11) - MobileHudLayoutController mounts Asian 4-quadrant t
     assert.equal(mob._els.tgtName.textContent, 'Lv1 Training Dummy');
 
     mob._skillBtns[0].btn._listeners.click({ stopPropagation() {} });
-    assert.deepEqual(triggeredSlot, [0, 1], 'Tapping inner-arc skill 1 must trigger quickbar slot [0, 1]');
+    assert.deepEqual(triggeredSlot, [0, 1], 'Tapping main semi-arc slot 1 must trigger quickbar slot [0, 1]');
+
+    // Verify Long-Press opens Additional Skill Slot AND renders its chains horizontally above the semi-arc
+    const lpState = mob.skillArc.openLongPressForSlot(1, 1);
+    assert.equal(lpState.additionalInfo.entry.skillId, 201, 'Long-press must reveal linked secondary skill 201');
+    assert.equal(mob.skillArc.additionalSlotEl.style.display, 'flex', 'Additional slot must become visible on long-press');
+    assert.equal(mob.skillArc.chainRowEl.style.display, 'flex', 'Horizontal chain row above semi-arc must open on long-press');
+    assert.equal(mob.skillArc.chainRowEl.children.length, 2, 'Additional slot chains must render in the horizontal chain row');
+    mob.skillArc.chainRowEl.children[0]._listeners.click({ stopPropagation() {} });
+    assert.equal(castPayload?.spellId, 301, 'Tapping chain skill in horizontal row must cast chain skill 301');
 
     mob.destroy();
     assert.equal(body.classList.contains('aion-mobile-hud-active'), false, 'Destroying mobile HUD must remove body class cleanly');

@@ -272,7 +272,9 @@ test('Phase 2 Wave 1: 2 GB WASM Memory, Profiles, Shaders & Zero-Reflow Input', 
     });
     let rStats = gpuBackend.getResourceStats();
     assert.equal(rStats.geometryBytes, 4096);
-    assert.equal(rStats.textureBytes, 128 + 256);
+    // 16x16 BC1 (128B) + 8x8 RGBA8 full 4-level mip chain (256+64+16+4 = 340B)
+    assert.equal(rStats.textureBytes, 128 + 340);
+    assert.equal(rgbaTex._mipLevelCount, 4);
     assert.equal(rStats.activeBuffers, 1);
     assert.equal(rStats.activeTextures, 2);
     assert.equal(rStats.loadedResources, 3);
