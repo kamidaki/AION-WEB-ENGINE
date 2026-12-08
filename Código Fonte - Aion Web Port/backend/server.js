@@ -177,6 +177,24 @@ server.on('upgrade', (request, socket, head) => {
   try {
     const pathname = new URL(request.url || '/', 'http://localhost').pathname;
     if (pathname === '/ws/aion') {
+      if (!securityShield.validateHostHeader(request)) {
+        socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const effectiveIp = geoIPService.getEffectiveIp(request);
+      const geoResult = geoIPService.evaluate(request);
+      if (!geoResult.allowed || securityShield.isIpBlocked(effectiveIp)) {
+        logger.logEvent('SECURITY_BLOCKED', {
+          ip: effectiveIp,
+          country: geoResult.country,
+          reason: geoResult.allowed ? 'IP_TEMP_BLOCKED' : geoResult.reason,
+          path: pathname
+        });
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       aionTcpProxy.wss.handleUpgrade(request, socket, head, (ws) => {
         aionTcpProxy.wss.emit('connection', ws, request);
       });

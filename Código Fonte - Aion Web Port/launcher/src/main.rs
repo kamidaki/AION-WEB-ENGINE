@@ -433,7 +433,86 @@ impl EnvConfig {
             }
         }
 
+fn generate_random_hex_secret(num_bytes: usize) -> String {
+    let mut buf = vec![0u8; num_bytes];
+    let mut filled = false;
+
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                h_algorithm: *mut std::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status == 0 {
+            filled = true;
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            if f.read_exact(&mut buf).is_ok() {
+                filled = true;
+            }
+        }
+    }
+
+    if !filled {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut state = (nanos as u64)
+            ^ ((nanos >> 64) as u64)
+            ^ ((std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        for b in &mut buf {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *b = (state & 0xFF) as u8;
+        }
+    }
+
+    let mut hex = String::with_capacity(buf.len() * 2);
+    for b in buf {
+        hex.push_str(&format!("{:02x}", b));
+    }
+    hex
+}
+
+fn is_insecure_placeholder_secret(val: &str) -> bool {
+    let low = val.trim().to_ascii_lowercase();
+    low.len() < 16
+        || matches!(
+            low.as_str(),
+            "generate_secure_random_secret_hex_here"
+                | "generate_secure_jwt_secret_token_here"
+                | "changeme"
+                | "change_me"
+                | "default"
+                | "secret"
+                | "admin"
+        )
+}
+
         // Essential default configurations for all environment variables
+        let generated_admin_secret = generate_random_hex_secret(32);
+        let generated_session_secret = generate_random_hex_secret(32);
         let defaults = [
             ("NODE_ENV", "production"),
             ("PORT", "3000"),
@@ -468,7 +547,7 @@ impl EnvConfig {
             ("BLOCK_DURATION", "300"),
             ("TRUSTED_PROXY_CIDRS", ""),
             ("ADMIN_ACCESS_LAN_ONLY", "true"),
-            ("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988"),
+            ("AION_ADMIN_SECRET", generated_admin_secret.as_str()),
             ("AION_CLIENT_PATH", r"C:\path\to\your\aionclassic"),
             (
                 "AION_BIN_START_COMMAND",
@@ -480,7 +559,7 @@ impl EnvConfig {
             ("AION_LANG_PARAM", "-lang:BRA"),
             ("AION_CC_PARAM", "-cc:2"),
             ("AION_SESSION_LEASE_MS", "15000"),
-            ("AION_SESSION_SECRET", "aion_classic_jwt_secret_token_99882233"),
+            ("AION_SESSION_SECRET", generated_session_secret.as_str()),
             ("AION_RECONNECT_GRACE_MS", "30000"),
             ("AION_TARGET_FPS", "120"),
             ("AION_DEFAULT_BACKEND", "AUTO"),
@@ -505,8 +584,15 @@ impl EnvConfig {
         ];
 
         for (k, v) in defaults {
-            if !vars.contains_key(k) {
-                keys_order.push(k.to_string());
+            let needs_replace = match vars.get(k) {
+                None => true,
+                Some(existing) if (k == "AION_ADMIN_SECRET" || k == "AION_SESSION_SECRET") && is_insecure_placeholder_secret(existing) => true,
+                _ => false,
+            };
+            if needs_replace {
+                if !vars.contains_key(k) {
+                    keys_order.push(k.to_string());
+                }
                 vars.insert(k.to_string(), v.to_string());
             }
         }
@@ -4591,7 +4677,7 @@ impl AionDashboardApp {
 
                 ui.add_space(10.0);
 
-                let mut admin_sec = self.get_env_str("AION_ADMIN_SECRET", "aion_lost_academy_admin_secret_9988");
+                let mut admin_sec = self.get_env_str("AION_ADMIN_SECRET", "");
                 if render_stylized_input(ui, "Chave Secreta Administrativa:", &mut admin_sec, "", 280.0, text_dim) {
                     self.set_env_str("AION_ADMIN_SECRET", admin_sec);
                 }
@@ -7133,6 +7219,19 @@ mod tests {
         assert_eq!(cfg.vars.get("UPDATE_GITHUB_OWNER").map(|s| s.as_str()), Some("kamidaki"));
         assert_eq!(cfg.vars.get("UPDATE_GITHUB_REPOSITORY").map(|s| s.as_str()), Some("AION-WEB-ENGINE"));
         assert_eq!(cfg.vars.get("AUTO_UPDATE_ENABLED").map(|s| s.as_str()), Some("true"));
+
+        let sec1 = cfg.vars.get("AION_ADMIN_SECRET").cloned().unwrap_or_default();
+        let sess1 = cfg.vars.get("AION_SESSION_SECRET").cloned().unwrap_or_default();
+        assert_eq!(sec1.len(), 64, "Generated AION_ADMIN_SECRET must be 64 hex chars");
+        assert_eq!(sess1.len(), 64, "Generated AION_SESSION_SECRET must be 64 hex chars");
+        assert_ne!(sec1, sess1, "Admin and session secrets must be distinct random values");
+
+        let cfg2 = EnvConfig::load(&missing_env);
+        assert_ne!(
+            sec1,
+            cfg2.vars.get("AION_ADMIN_SECRET").cloned().unwrap_or_default(),
+            "Each fresh EnvConfig must generate a unique random admin secret"
+        );
     }
 
     #[test]

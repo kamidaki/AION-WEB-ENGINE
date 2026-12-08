@@ -147,6 +147,20 @@ echo.
 REM ------------------------------------------------------------------------------
 echo [ETAPA 6/9] Compilando Launcher Desktop Rust ^(Aion Web Engine.exe^)...
 REM ------------------------------------------------------------------------------
+where cl >nul 2>&1
+if errorlevel 1 (
+    set "VCVARS_BAT="
+    if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
+        for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do (
+            if exist "%%i\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS_BAT=%%i\VC\Auxiliary\Build\vcvars64.bat"
+        )
+    )
+    if not defined VCVARS_BAT if exist "%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS_BAT=%ProgramFiles%\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+    if not defined VCVARS_BAT if exist "%ProgramFiles%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" set "VCVARS_BAT=%ProgramFiles%\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+    if defined VCVARS_BAT (
+        call "!VCVARS_BAT!" >nul
+    )
+)
 cargo build --release --manifest-path "%SRC_ROOT%\launcher\Cargo.toml"
 if errorlevel 1 (
     echo [ERRO] Falha na compilacao Rust do Launcher em launcher/Cargo.toml.

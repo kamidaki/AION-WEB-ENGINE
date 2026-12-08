@@ -63,7 +63,12 @@ function isMaliciousUserAgent(ua) {
 
 // Verify URL & Query for common exploit vectors (Path traversal, SQLi, XSS)
 function hasExploitPayload(url) {
-  const decoded = decodeURIComponent(url);
+  let decoded;
+  try {
+    decoded = decodeURIComponent(url);
+  } catch {
+    return true;
+  }
   return (
     decoded.includes('../') ||
     decoded.includes('..\\') ||
@@ -71,6 +76,16 @@ function hasExploitPayload(url) {
     /union\s+select/i.test(decoded) ||
     /exec\s*\(/i.test(decoded)
   );
+}
+
+function isExactAllowedOrigin(originOrReferer, allowedOrigins) {
+  if (!originOrReferer) return false;
+  try {
+    const parsed = new URL(originOrReferer);
+    return allowedOrigins.includes(parsed.origin);
+  } catch {
+    return false;
+  }
 }
 
 export default {
@@ -115,7 +130,11 @@ export default {
     // 5. Origin & Client Verification for API Endpoints
     // Ensures only connections originating from Aion Web client runtime are authorized
     if (isApi) {
-      if (url.pathname.startsWith('/api/admin/')) {
+      if (
+        url.pathname.startsWith('/api/admin/') ||
+        url.pathname.startsWith('/api/setup/') ||
+        url.pathname.startsWith('/api/update/')
+      ) {
         return new Response(JSON.stringify({
           error: 'Forbidden',
           message: 'Administrative endpoints are not accessible via Cloudflare Edge.'
@@ -127,10 +146,14 @@ export default {
 
       const origin = request.headers.get('Origin') || '';
       const referer = request.headers.get('Referer') || '';
-      const clientToken = request.headers.get('X-Aion-Client-Token');
+      const clientToken = request.headers.get('X-Aion-Client-Token') || '';
+      const configuredToken = (env && env.CLIENT_INTEGRITY_TOKEN) || CONFIG.CLIENT_INTEGRITY_TOKEN;
+      const isPlaceholderToken = !configuredToken || configuredToken === 'GENERATE_SECURE_TOKEN_HERE';
 
-      const hasValidToken = clientToken === CONFIG.CLIENT_INTEGRITY_TOKEN;
-      const hasValidOrigin = CONFIG.ALLOWED_ORIGINS.some(o => origin.startsWith(o) || referer.startsWith(o));
+      const hasValidToken = !isPlaceholderToken && clientToken.length >= 16 && clientToken === configuredToken;
+      const hasValidOrigin =
+        isExactAllowedOrigin(origin, CONFIG.ALLOWED_ORIGINS) ||
+        isExactAllowedOrigin(referer, CONFIG.ALLOWED_ORIGINS);
 
       if (!hasValidToken && !hasValidOrigin) {
         return new Response(JSON.stringify({

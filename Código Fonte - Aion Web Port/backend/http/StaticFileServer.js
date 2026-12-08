@@ -82,16 +82,24 @@ export function serveStaticAsset(req, res, pathname, { rootDir, publicDir, wasmF
     const acceptEncoding = req.headers['accept-encoding'] || '';
     const shouldGzip = /\b(gzip)\b/.test(acceptEncoding) && ['.html', '.css', '.js', '.json', '.xml', '.bin', '.dds'].includes(ext);
 
+    const isAdminAsset = reqPath === '/admin' || reqPath.startsWith('/admin/');
     const headers = {
       'Content-Type': contentType,
       'Cache-Control': ['.html', '.js', '.css', '.wasm', '.wgsl', '.json', '.xml'].includes(ext)
         ? 'no-cache'
         : 'public, max-age=3600',
       'ETag': `"${stats.size.toString(16)}-${stats.mtimeMs.toString(16)}"`,
-      'Last-Modified': stats.mtime.toUTCString()
+      'Last-Modified': stats.mtime.toUTCString(),
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin'
     };
     if (ext === '.html') {
-      headers['Content-Security-Policy'] = "frame-ancestors 'self' https://discord.com https://*.discord.com https://*.discordsays.com";
+      if (isAdminAsset) {
+        headers['X-Frame-Options'] = 'DENY';
+        headers['Content-Security-Policy'] = "frame-ancestors 'none'";
+      } else {
+        headers['Content-Security-Policy'] = "frame-ancestors 'self' https://discord.com https://*.discord.com https://*.discordsays.com";
+      }
     }
 
     if (req.headers['if-none-match'] === headers['ETag']) {
