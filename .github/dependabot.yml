@@ -1,11 +1,11 @@
 version: 2
 updates:
-  # Dependencias Node.js (Gateway & Ferramentas Web)
+  # Dependencias Node.js (Gateway Web & Testes)
   - package-ecosystem: "npm"
     directory: "/Código Fonte - Aion Web Port"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 10
     labels:
       - "dependencies"
       - "area/server-gateway"
@@ -19,6 +19,16 @@ updates:
     labels:
       - "dependencies"
       - "area/launcher-rust"
+
+  # Dependencias Gradle Android (Container WebView APK)
+  - package-ecosystem: "gradle"
+    directory: "/Código Fonte - Aion Web Port/android-webview"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "area/android-webview"
 
   # GitHub Actions Workflows
   - package-ecosystem: "github-actions"

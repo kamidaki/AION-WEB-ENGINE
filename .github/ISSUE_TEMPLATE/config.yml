@@ -1,5 +1,8 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
-  - name: Vulnerabilidades de Seguranca
+  - name: Vulnerabilidades de Seguranca (Privado)
     url: https://github.com/kamidaki/AION-WEB-ENGINE/security/advisories/new
-    about: Canal privado para reporte confidencial de falhas de seguranca.
+    about: Canal confidencial obrigatorio para reportar falhas de seguranca sem exposicao publica.
+  - name: Discord Oficial — Discussoes de Desenvolvimento (PT-BR Obrigatorio)
+    url: https://discord.gg/Sjdrsg3gcb
+    about: Discussoes tecnicas e colaboracao de desenvolvimento (nao e canal de suporte individual; idioma obrigatorio PT-BR).

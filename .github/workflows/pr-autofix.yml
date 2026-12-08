@@ -71,15 +71,26 @@ jobs:
             core.setOutput('head_ref', pr.head.ref);
             core.setOutput('targets_json', JSON.stringify(targets));
 
+      - name: Checkout Seguro do Script pr_autofix.py (Branch Padrao)
+        if: steps.precheck.outputs.allowed == 'true'
+        uses: actions/checkout@v7
+        with:
+          path: _trusted_ci
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/pr_autofix.py
+          sparse-checkout-cone-mode: false
+
       - name: Checkout do Branch do PR
         if: steps.precheck.outputs.allowed == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
+          path: pr_repo
           ref: ${{ steps.precheck.outputs.head_ref }}
           token: ${{ secrets.BOT_PAT || secrets.GITHUB_TOKEN }}
           fetch-depth: 1
 
-      - name: Executar pr_autofix.py nos Arquivos Alterados
+      - name: Executar pr_autofix.py Confiavel nos Arquivos Alterados
         if: steps.precheck.outputs.allowed == 'true'
         id: run_fix
         env:
@@ -89,7 +100,7 @@ jobs:
           import json, os, subprocess, sys
           targets = json.loads(os.environ.get("TARGETS_JSON", "[]"))
           proc = subprocess.run(
-              ["python3", ".github/scripts/pr_autofix.py", "--repo-root", ".", "--files", *targets],
+              ["python3", "_trusted_ci/.github/scripts/pr_autofix.py", "--repo-root", "pr_repo", "--files", *targets],
               capture_output=True,
               text=True,
           )
@@ -105,6 +116,7 @@ jobs:
 
       - name: Enviar Commit de Auto-Correcao
         if: steps.precheck.outputs.allowed == 'true' && steps.run_fix.outputs.modified_count != '0'
+        working-directory: pr_repo
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

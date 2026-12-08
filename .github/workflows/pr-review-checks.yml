@@ -23,6 +23,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Checkout Seguro do Analisador (Branch Base Confiavel)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.base_ref }}
+          path: _trusted_ci
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/pr_analyzer.py
+          sparse-checkout-cone-mode: false
+
       - name: Coletar Arquivos e Metadados do PR
         uses: actions/github-script@v9
         with:
@@ -53,9 +63,9 @@ jobs:
             fs.writeFileSync(path.join(tmpDir, 'pr-event.json'), JSON.stringify(eventData), 'utf8');
             core.info(`Coletados ${files.length} arquivo(s) para o PR #${pr.number}.`);
 
-      - name: Executar Analisador Proporcional do PR
+      - name: Executar Analisador Proporcional Confiavel do PR
         run: |
-          python3 .github/scripts/pr_analyzer.py \
+          python3 _trusted_ci/.github/scripts/pr_analyzer.py \
             --files-json "${{ runner.temp }}/pr-files.json" \
             --event-json "${{ runner.temp }}/pr-event.json" \
             --repo-root . \
@@ -70,6 +80,8 @@ jobs:
           retention-days: 1
 
       - name: Verificar Resultado dos Checks
+        id: check_gate
+        continue-on-error: ${{ github.event.pull_request.user.login == github.repository_owner }}
         run: |
           python3 - <<'PY'
           import json, os, sys
@@ -84,3 +96,8 @@ jobs:
           if not report.get("passed", False):
               sys.exit(1)
           PY
+
+      - name: Bypass de Validacao para o Proprietario
+        if: steps.check_gate.outcome == 'failure' && github.event.pull_request.user.login == github.repository_owner
+        run: |
+          echo "::warning::Verificacoes automaticas apontaram pendencias, mas o status foi liberado pela imunidade do proprietario (${{ github.repository_owner }})."

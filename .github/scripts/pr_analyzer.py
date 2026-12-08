@@ -2,7 +2,8 @@
 """
 Analisador proporcional de Pull Requests do repositorio AION WEB ENGINE.
 Classifica o escopo do PR (ex.: docs-only vs codigo WASM/Web/Server/Rust), gera labels automaticas,
-valida integridade sintatica/seguranca e identifica melhorias aplicaveis via /autofix.
+valida integridade sintatica/seguranca, verifica aderencia a linha de desenvolvimento oficial
+e identifica melhorias aplicaveis via /autofix.
 100% Python padrao (zero dependencias externas).
 """
 
@@ -24,6 +25,7 @@ DOC_EXTENSIONS = {".md", ".markdown", ".txt", ".rst"}
 DOC_ASSET_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 DOC_ASSET_MARKERS = (
     "documentos-ferramentas-utilidades/documentacao/",
+    "documentos-ferramentas-utilidades/roadmap/",
     "documentos-ferramentas-utilidades/diagramas/",
     ".github/",
 )
@@ -39,6 +41,13 @@ CC_TITLE_RE = re.compile(
 WIP_PREFIX_RE = re.compile(r"^(?:WIP\s*:|\[WIP\])\s*", re.IGNORECASE)
 
 _GF_RE = re.compile(r"(?i)[A-Za-z]:\\(?:Game" + r"Forge|AionClassic_Private)\\")
+_FORBIDDEN_DEV_LINE_FILES = (
+    "aionhostengine",
+    "sceneserver",
+    "aion_bridge",
+    "webgl1backend",
+    "z_ui_webport",
+)
 
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Chave privada exposta detectada", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
@@ -56,6 +65,8 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "Caminho pessoal privado de usuario vazado (Users)",
         re.compile(r"(?i)[A-Za-z]:\\Users\\(?!<|\.\.\.|your|user|example|usuario|nome|seu_|public)([A-Za-z0-9._-]+)\\"),
     ),
+    ("Caminho local privado detectado (I:\\Aion)", re.compile(r"(?i)I:\\Aion")),
+    ("Caminho local privado detectado (E:\\Programas instalados)", re.compile(r"(?i)E:\\Programas instalados")),
 )
 
 SKIP_SCAN_PATHS = {
@@ -100,14 +111,18 @@ def _infer_area_labels(filenames: list[str]) -> set[str]:
             areas.add("area/engine-wasm")
         elif "/frontend/js/ral/" in low or "/frontend/js/scene/" in low:
             areas.add("area/renderer-ral")
-        elif "/frontend/js/ui/" in low or "/frontend/js/audio/" in low:
+        elif "/frontend/js/effects/" in low:
+            areas.add("area/effects")
+        elif "/frontend/js/ui/" in low or "/frontend/ui/" in low or "/frontend/css/" in low or "/frontend/js/audio/" in low:
             areas.add("area/ui-xml")
         elif "/frontend/js/net/" in low:
             areas.add("area/network")
-        elif "/backend/" in low:
+        elif "/backend/" in low or "/cloudflare/" in low:
             areas.add("area/server-gateway")
         elif "/launcher/" in low:
             areas.add("area/launcher-rust")
+        elif "/android-webview/" in low:
+            areas.add("area/android-webview")
         elif (
             low.startswith(".github/")
             or low.startswith("documentos-ferramentas-utilidades/scripts/")
@@ -172,7 +187,7 @@ def _suggest_docs_title(title: str, filenames: list[str]) -> str:
         candidate = f"docs: adicionar {m_add.group(2).strip()}"
     elif m_del:
         candidate = f"docs: remover {m_del.group(2).strip()}"
-    elif low in {"update", "docs", "readme", "atualizacao"} and len(filenames) == 1:
+    elif low in {"update", "docs", "readme", "atualizacao", "atualização"} and len(filenames) == 1:
         candidate = f"docs: atualizar {Path(filenames[0]).name}"
     else:
         first_lower = stripped[0].lower() + stripped[1:] if len(stripped) > 1 else stripped.lower()
@@ -306,6 +321,7 @@ def analyze_pr(
             "Código Fonte - Aion Web Port/backend/",
             "Código Fonte - Aion Web Port/frontend/",
             "Código Fonte - Aion Web Port/engine/",
+            "Código Fonte - Aion Web Port/cloudflare/",
             "Compilação Final/",
             "Documentos-Ferramentas-Utilidades/testes/",
             "Documentos-Ferramentas-Utilidades/scripts/",
@@ -320,6 +336,10 @@ def analyze_pr(
     )
     needs_rust_build = any(
         f.startswith("Código Fonte - Aion Web Port/launcher/") or f == ".github/workflows/ci.yml"
+        for f in filenames
+    )
+    modifies_ci_governance = any(
+        f.lower().startswith((".github/workflows/", ".github/scripts/")) or f.lower() == ".github/codeowners"
         for f in filenames
     )
 
@@ -339,7 +359,7 @@ def analyze_pr(
     blocking_issues: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
     autofix_candidates: set[str] = set()
-    checks_run: list[str] = ["leak_scan", "syntax_check", "policy_check"]
+    checks_run: list[str] = ["leak_scan", "syntax_check", "policy_check", "development_line_check"]
 
     if is_docs_only:
         checks_run.append("docs_fast_track")
@@ -362,19 +382,46 @@ def analyze_pr(
         if status == "removed":
             continue
 
-        # Bloqueio contra comitar arquivos proprietarios pesados (.pak / .dll / Aion.bin) exceto z_UI_WebPort.pak
         base_lower = Path(rel_path).name.lower()
-        if base_lower.endswith((".pak", ".dll")) or base_lower in {"aion.bin", "aion.exe"}:
-            if base_lower != "z_ui_webport.pak":
-                blocking_issues.append(
-                    {
-                        "file": rel_path,
-                        "line": 1,
-                        "rule": "proprietary-asset",
-                        "message": "Arquivos binarios proprietarios do cliente (.pak/.dll/Aion.bin) nao podem ser comitados no repositorio.",
-                    }
-                )
-                continue
+
+        # Bloqueio absoluto contra comitar .env reais com credenciais
+        if base_lower == ".env" or (base_lower.startswith(".env.") and base_lower != ".env.example"):
+            blocking_issues.append(
+                {
+                    "file": rel_path,
+                    "line": 1,
+                    "rule": "secret-env-file",
+                    "message": "Arquivos .env reais nunca podem ser comitados no repositorio (use apenas .env.example sem segredos).",
+                }
+            )
+            continue
+
+        # Bloqueio absoluto contra arquivos binarios proprietarios (.pak / .dll / .lib / .pdb / Aion.bin) — ZERO excecoes
+        if base_lower.endswith((".pak", ".dll", ".lib", ".pdb")) or base_lower in {"aion.bin", "aion.exe"}:
+            blocking_issues.append(
+                {
+                    "file": rel_path,
+                    "line": 1,
+                    "rule": "proprietary-asset",
+                    "message": "Arquivos binarios proprietarios ou pacotes .pak/.dll/.lib/.pdb/Aion.bin nao podem ser comitados no repositorio (zero excecoes).",
+                }
+            )
+            continue
+
+        # Obrigatoriedade de seguir a linha de desenvolvimento oficial (zero streaming / artefatos obsoletos removidos)
+        if not is_owner and any(marker in base_lower for marker in _FORBIDDEN_DEV_LINE_FILES):
+            blocking_issues.append(
+                {
+                    "file": rel_path,
+                    "line": 1,
+                    "rule": "development-line",
+                    "message": (
+                        "Arquivo viola a linha de desenvolvimento oficial (streaming de jogo, WebGL1 legado ou pacotes "
+                        "obsoletos como z_UI_WebPort.pak sao proibidos). O projeto executa 100% no navegador via WASM + WebGPU/WebGL2."
+                    ),
+                }
+            )
+            continue
 
         disk_path = _resolve_safe_path(repo_root, rel_path)
         if disk_path is None or not disk_path.is_file():
@@ -385,7 +432,7 @@ def analyze_pr(
         ext = disk_path.suffix.lower()
         is_doc_ext = ext in DOC_EXTENSIONS
 
-        # 1. Varredura de segredos e caminhos privados (em codigo operacional checa também caminhos de drive)
+        # 1. Varredura de segredos e caminhos privados em TODOS os arquivos (incluindo documentacao)
         if rel_path not in SKIP_SCAN_PATHS:
             patch = item.get("patch")
             lines_to_scan: list[tuple[int, str]] = []
@@ -399,8 +446,6 @@ def analyze_pr(
 
             for line_no, content in lines_to_scan:
                 for label_msg, pat in SECRET_PATTERNS:
-                    if is_doc_ext and "Users" in label_msg:
-                        continue
                     if pat.search(content):
                         blocking_issues.append(
                             {
@@ -410,13 +455,13 @@ def analyze_pr(
                                 "message": label_msg,
                             }
                         )
-                if not is_doc_ext and not low_path.startswith("documentos-ferramentas-utilidades/testes/") and _GF_RE.search(content):
+                if not low_path.startswith("documentos-ferramentas-utilidades/testes/") and _GF_RE.search(content):
                     blocking_issues.append(
                         {
                             "file": rel_path,
                             "line": line_no,
                             "rule": "hardcoded-path",
-                            "message": "Caminho local fixo de instalacao detectado em codigo operacional (use AION_CLIENT_PATH via .env).",
+                            "message": "Caminho local privado detectado (use AION_CLIENT_PATH ou placeholder neutro como C:\\path\\to\\your\\aion).",
                         }
                     )
 
@@ -519,6 +564,7 @@ def analyze_pr(
         "is_docs_only": is_docs_only,
         "needs_node_tests": needs_node_tests,
         "needs_rust_build": needs_rust_build,
+        "modifies_ci_governance": modifies_ci_governance,
         "stats": {
             "files_changed": len(filenames),
             "doc_files": len(doc_files),

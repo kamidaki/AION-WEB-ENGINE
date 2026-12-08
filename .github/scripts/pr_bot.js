@@ -12,15 +12,17 @@ const DEFAULT_AI_MODEL = "openai/gpt-4o-mini";
 const LABEL_DEFINITIONS = {
   "documentation": { color: "0075ca", description: "Melhorias ou adicoes de documentacao" },
   "docs-only": { color: "10b981", description: "Via rapida: alteracao exclusiva de documentacao" },
-  "area/engine-wasm": { color: "3b82f6", description: "Nucleo CryEngine C/C++ compilado para WebAssembly" },
+  "area/engine-wasm": { color: "3b82f6", description: "Nucleo CryEngine C++20 compilado para WebAssembly" },
   "area/renderer-ral": { color: "0ea5e9", description: "Pipeline grafico WebGPU / WebGL2 e cena 3D" },
-  "area/ui-xml": { color: "8b5cf6", description: "Interface nativa XML 0x80, audio e controles" },
+  "area/effects": { color: "06b6d4", description: "Sistema centralizado de efeitos visuais (world/object/entity/ui)" },
+  "area/ui-xml": { color: "8b5cf6", description: "Interface XML declarativa, HUD Desktop/Mobile, audio e controles" },
   "area/network": { color: "6366f1", description: "Protocolo Aion Classic 5.0 e cliente WebSocket" },
-  "area/server-gateway": { color: "0284c7", description: "Gateway Host Node.js, sessoes e VFS HTTP 206" },
+  "area/server-gateway": { color: "0284c7", description: "Gateway Host Node.js, sessoes, Cloudflare e VFS HTTP 206" },
   "area/launcher-rust": { color: "f97316", description: "Launcher e orquestrador desktop em Rust" },
+  "area/android-webview": { color: "16a34a", description: "Container Android WebView APK (Fase 3)" },
   "area/ci": { color: "0f172a", description: "Workflows, testes e automacao GitHub" },
   "kind/bug": { color: "d73a4a", description: "Correcao de bug ou regressao" },
-  "kind/feature": { color: "0ea5e9", description: "Nova funcionalidade ou evolucao da portabilidade web" },
+  "kind/feature": { color: "0ea5e9", description: "Nova funcionalidade ou evolucao alinhada ao RoadMap" },
   "kind/perf": { color: "22c55e", description: "Otimizacao de desempenho, memoria WASM ou VRAM" },
   "kind/security": { color: "b91c1c", description: "Correcao ou hardening de seguranca" },
   "kind/refactor": { color: "a855f7", description: "Refatoracao ou organizacao de codigo" },
@@ -31,7 +33,8 @@ const LABEL_DEFINITIONS = {
   "size/L": { color: "fed7aa", description: "Alteracao grande (<= 1000 linhas)" },
   "size/XL": { color: "fecaca", description: "Alteracao muito grande (> 1000 linhas)" },
   "bot/approved": { color: "16a34a", description: "Validado e aprovado automaticamente pelo bot" },
-  "bot/needs-attention": { color: "dc2626", description: "Requer ajustes apontados pelo bot de revisao" },
+  "bot/owner-bypass": { color: "0284c7", description: "Aprovado com imunidade do proprietario/administrador" },
+  "bot/needs-attention": { color: "dc2626", description: "Requer ajustes ou revisao manual antes do merge" },
   "dependencies": { color: "0369a1", description: "Pull requests de dependencias" },
   "ci/cd": { color: "475569", description: "Automacao de CI/CD" },
   "triage": { color: "fbca04", description: "Aguardando triagem tecnica" },
@@ -238,9 +241,9 @@ async function fetchAdvisoryAiSummary(github, owner, repo, prNumber, report, cor
             {
               role: "system",
               content:
-                "Voce e o revisor tecnico do projeto AION WEB ENGINE (portabilidade 100% Web em WebAssembly + WebGPU/WebGL2). " +
+                "Voce e o revisor tecnico do projeto AION WEB ENGINE (portabilidade 100% Web em WebAssembly + WebGPU/WebGL2, alvo inicial Aion Classic 5.0). " +
                 "Responda em Portugues (PT-BR) sem usar emojis, em ate 4 bullets objetivos, analisando apenas o diff fornecido: " +
-                "1) resumo da mudanca, 2) possiveis bugs/riscos (se houver), 3) clareza/qualidade. Nunca invente erros.",
+                "1) resumo da mudanca, 2) aderencia a linha de desenvolvimento, 3) possiveis bugs/riscos (se houver). Nunca invente erros.",
             },
             {
               role: "user",
@@ -264,10 +267,32 @@ async function fetchAdvisoryAiSummary(github, owner, repo, prNumber, report, cor
   }
 }
 
+function computeDecision({ pr, report, checkState, isOwner, requiresManualOwnerReview }) {
+  if (pr.draft) {
+    return { decision: "DRAFT", ownerBypassed: false };
+  }
+  if (isOwner) {
+    const hadIssues = !report.passed || checkState.failing.length > 0 || checkState.pending.length > 0;
+    return { decision: "APPROVE", ownerBypassed: hadIssues };
+  }
+  if (requiresManualOwnerReview) {
+    return { decision: "MANUAL_REVIEW", ownerBypassed: false };
+  }
+  if (!report.passed || checkState.failing.length > 0) {
+    return { decision: "CHANGES_REQUESTED", ownerBypassed: false };
+  }
+  if (checkState.pending.length > 0) {
+    return { decision: "PENDING", ownerBypassed: false };
+  }
+  return { decision: "APPROVE", ownerBypassed: false };
+}
+
 function buildStickyBody({
   pr,
   report,
   decision,
+  ownerBypassed,
+  requiresManualOwnerReview,
   appliedLabels,
   checkState,
   titleRenamedTo,
@@ -281,9 +306,17 @@ function buildStickyBody({
     : "Validacao Leve de Configuracao / Metadados";
 
   let statusHeader = "**[AGUARDANDO] Verificacoes em andamento**";
-  if (decision === "APPROVE") statusHeader = "**[APROVADO] PR Validado e Autorizado Automaticamente pelo Bot**";
-  else if (decision === "CHANGES_REQUESTED") statusHeader = "**[ATENCAO] Ajustes Necessarios Antes do Merge**";
-  else if (decision === "DRAFT") statusHeader = "**[RASCUNHO] Draft — Aguardando Ready for Review**";
+  if (decision === "APPROVE" && ownerBypassed) {
+    statusHeader = "**[APROVADO — BYPASS ADMINISTRADOR] Imunidade do Proprietario Aplicada**";
+  } else if (decision === "APPROVE") {
+    statusHeader = "**[APROVADO] PR Validado e Autorizado Automaticamente pelo Bot**";
+  } else if (decision === "MANUAL_REVIEW") {
+    statusHeader = "**[REVISAO MANUAL OBRIGATORIA] Alteracao em Workflows/Governanca (.github/)**";
+  } else if (decision === "CHANGES_REQUESTED") {
+    statusHeader = "**[ATENCAO] Ajustes Necessarios Antes do Merge**";
+  } else if (decision === "DRAFT") {
+    statusHeader = "**[RASCUNHO] Draft — Aguardando Ready for Review**";
+  }
 
   const statusText = (run, skipReason) => {
     if (skipReason) return `Dispensado (${skipReason})`;
@@ -313,11 +346,19 @@ function buildStickyBody({
     "",
     "| Verificacao | Status |",
     "| :--- | :--- |",
-    `| Revisao Automatica (Sintaxe, Segredos e Escopo) | ${report.passed ? "Passou" : "Falhou"} |`,
+    `| Revisao Automatica (Sintaxe, Segredos e Linha de Desenvolvimento) | ${report.passed ? "Passou" : "Falhou"} |`,
     `| Titulo Semantico / Fast-Track | ${statusText(checkState.commitLintRun, "")} |`,
     `| Testes Node.js & WASM | ${statusText(checkState.nodeCiRun, report.needs_node_tests ? "" : "via rapida docs/config")} |`,
-    `| Build Launcher Rust | ${statusText(checkState.rustCiRun, report.needs_rust_build ? "" : "sem alteracoes em launcher/")} |`
+    `| Build & Testes Launcher Rust | ${statusText(checkState.rustCiRun, report.needs_rust_build ? "" : "sem alteracoes em launcher/")} |`
   );
+
+  if (requiresManualOwnerReview) {
+    lines.push(
+      "",
+      "> [!IMPORTANT]",
+      "> Este PR externo modifica workflows, scripts ou `CODEOWNERS` em `.github/`. Por seguranca de repositorio publico, a auto-aprovacao foi bloqueada e requer revisao manual do proprietario (`@kamidaki`)."
+    );
+  }
 
   if (report.blocking_issues && report.blocking_issues.length > 0) {
     lines.push("", "#### Pontos Bloqueantes Encontrados");
@@ -412,8 +453,33 @@ async function run({ github, context, core, reportPath = "" }) {
     return;
   }
 
+  // Seguranca: valida integridade do artefato contra PR e commit reais da API GitHub
+  if (Number(report.pr_number) !== Number(pr.number) || String(report.head_sha || "") !== String(pr.head.sha || "")) {
+    core.warning(`Artefato divergente (report PR #${report.pr_number} / ${report.head_sha} vs PR #${pr.number} / ${pr.head.sha}); abortando auto-revisao.`);
+    return;
+  }
+
+  // Seguranca: nunca confiar em is_owner vindo de artefato — recalcular sempre via API confiavel
+  const liveAuthor = (pr.user?.login || "").toLowerCase();
+  const isOwner = Boolean(owner && liveAuthor === owner.toLowerCase());
+
+  // Seguranca: PRs externos que alterem workflows/scripts/CODEOWNERS jamais recebem auto-aprovacao
+  let requiresManualOwnerReview = false;
+  if (!isOwner) {
+    const liveFiles = await github.paginate(github.rest.pulls.listFiles, {
+      owner,
+      repo,
+      pull_number: pr.number,
+      per_page: 100,
+    });
+    requiresManualOwnerReview = liveFiles.some((f) => {
+      const low = String(f.filename || "").replace(/\\/g, "/").toLowerCase();
+      return low.startsWith(".github/workflows/") || low.startsWith(".github/scripts/") || low === ".github/codeowners";
+    });
+  }
+
   let titleRenamedTo = "";
-  if (report.is_docs_only && report.suggested_title && pr.title !== report.suggested_title) {
+  if (report.is_docs_only && report.suggested_title && pr.title !== report.suggested_title && !requiresManualOwnerReview) {
     try {
       await github.rest.pulls.update({
         owner,
@@ -429,20 +495,19 @@ async function run({ github, context, core, reportPath = "" }) {
   }
 
   const checkState = await evaluateCheckRuns(github, owner, repo, pr.head.sha, report);
-
-  let decision = "APPROVE";
-  if (!report.passed || checkState.failing.length > 0) {
-    decision = "CHANGES_REQUESTED";
-  } else if (checkState.pending.length > 0) {
-    decision = "PENDING";
-  } else if (pr.draft) {
-    decision = "DRAFT";
-  }
+  const { decision, ownerBypassed } = computeDecision({
+    pr,
+    report,
+    checkState,
+    isOwner,
+    requiresManualOwnerReview,
+  });
 
   const desiredManagedLabels = new Set(report.labels || []);
   if (decision === "APPROVE") {
     desiredManagedLabels.add("bot/approved");
-  } else if (decision === "CHANGES_REQUESTED") {
+    if (ownerBypassed) desiredManagedLabels.add("bot/owner-bypass");
+  } else if (decision === "CHANGES_REQUESTED" || decision === "MANUAL_REVIEW") {
     desiredManagedLabels.add("bot/needs-attention");
   }
 
@@ -463,7 +528,7 @@ async function run({ github, context, core, reportPath = "" }) {
   }
 
   let aiSummary = "";
-  if (decision === "APPROVE" || decision === "CHANGES_REQUESTED") {
+  if (decision === "APPROVE" || decision === "CHANGES_REQUESTED" || decision === "MANUAL_REVIEW") {
     aiSummary = await fetchAdvisoryAiSummary(github, owner, repo, pr.number, report, core);
   }
 
@@ -490,7 +555,9 @@ async function run({ github, context, core, reportPath = "" }) {
     if (!alreadySubmitted) {
       const reviewBody =
         decision === "APPROVE"
-          ? `${STICKY_MARKER}\nAprovado e autorizado automaticamente pelo Bot: todas as validacoes proporcionais passaram para o commit \`${pr.head.sha.slice(0, 8)}\`.`
+          ? ownerBypassed
+            ? `${STICKY_MARKER}\nAprovado com imunidade de proprietario/administrador para o commit \`${pr.head.sha.slice(0, 8)}\` (ver relatorio consultivo no comentario).`
+            : `${STICKY_MARKER}\nAprovado e autorizado automaticamente pelo Bot: todas as validacoes proporcionais passaram para o commit \`${pr.head.sha.slice(0, 8)}\`.`
           : `${STICKY_MARKER}\nRevisao automatica solicitou ajustes antes do merge (ver detalhes no comentario do bot).`;
       try {
         await github.rest.pulls.createReview({
@@ -518,6 +585,8 @@ async function run({ github, context, core, reportPath = "" }) {
     pr,
     report,
     decision,
+    ownerBypassed,
+    requiresManualOwnerReview,
     appliedLabels: finalLabels,
     checkState,
     titleRenamedTo,
@@ -527,4 +596,4 @@ async function run({ github, context, core, reportPath = "" }) {
   await upsertStickyComment(github, owner, repo, pr.number, stickyBody);
 }
 
-module.exports = { run, buildStickyBody, isBotManagedLabel };
+module.exports = { run, buildStickyBody, isBotManagedLabel, computeDecision };

@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - '**.md'
       - 'Documentos-Ferramentas-Utilidades/documentacao/**'
+      - 'Documentos-Ferramentas-Utilidades/RoadMap/**'
       - 'Documentos-Ferramentas-Utilidades/diagramas/**'
       - 'Documentos-Ferramentas-Utilidades/relatorios/**'
   pull_request:
@@ -51,6 +52,7 @@ jobs:
               n.startsWith('Código Fonte - Aion Web Port/backend/') ||
               n.startsWith('Código Fonte - Aion Web Port/frontend/') ||
               n.startsWith('Código Fonte - Aion Web Port/engine/') ||
+              n.startsWith('Código Fonte - Aion Web Port/cloudflare/') ||
               n.startsWith('Compilação Final/') ||
               n.startsWith('Documentos-Ferramentas-Utilidades/testes/') ||
               n.startsWith('Documentos-Ferramentas-Utilidades/scripts/') ||
@@ -81,6 +83,8 @@ jobs:
       - name: Checkout Source Code
         if: needs.scope.outputs.needs_node_tests == 'true'
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         if: needs.scope.outputs.needs_node_tests == 'true'
@@ -123,12 +127,25 @@ jobs:
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Launcher Unit Tests
+        id: cargo_test
+        working-directory: ./Código Fonte - Aion Web Port/launcher
+        continue-on-error: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == github.repository_owner }}
+        run: cargo test
 
       - name: Build Launcher Release Binary
         id: cargo_build
         working-directory: ./Código Fonte - Aion Web Port/launcher
         continue-on-error: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == github.repository_owner }}
         run: cargo build --release
+
+      - name: Bypass de Validacao Rust para o Proprietario
+        if: (steps.cargo_test.outcome == 'failure' || steps.cargo_build.outcome == 'failure') && github.event_name == 'pull_request' && github.event.pull_request.user.login == github.repository_owner
+        run: |
+          echo "::warning::Build/testes Rust falharam, mas o status foi liberado pela imunidade do proprietario (${{ github.repository_owner }})."
