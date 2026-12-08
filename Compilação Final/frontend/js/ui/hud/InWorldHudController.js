@@ -561,6 +561,7 @@ export const inWorldHudMethods = {
     this.refreshFlyGaugeHud?.();
     this._refreshQuickbarSlots();
     this.prewarmInventoryIcons?.().catch?.(() => {});
+    this.xmlUi?.ensureLoaded?.().then(() => this.xmlUi?.applyResponsiveReflow?.()).catch(() => {});
   },
 
   refreshStartBarConditions() {
@@ -650,6 +651,11 @@ export const inWorldHudMethods = {
         e.stopPropagation();
         this.triggerQuickbarSlot(barIdx, slotIdx);
       });
+      slotEl.addEventListener('mouseenter', (e) => {
+        const entry = this._quickbars?.[barIdx]?.[slotIdx];
+        if (entry) this.tooltipManager?.showSkillTooltip?.(entry, e.clientX, e.clientY);
+      });
+      slotEl.addEventListener('mouseleave', () => this.tooltipManager?.hide?.());
       slotEls[barIdx][slotIdx] = { btn: slotEl, lbl, cd, iconEl, lvBadge };
     };
 

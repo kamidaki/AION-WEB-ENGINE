@@ -121,6 +121,11 @@ export const wasmAnimationMethods = {
         true
       );
       materialBundle.twoSided = m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 3) > 0.5;
+      materialBundle.additive = m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 4) > 0.5;
+      const rootOp = m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 5);
+      if (Number.isFinite(rootOp) && rootOp > 0) materialBundle.opacity = rootOp;
+      const rootAt = m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 6);
+      if (Number.isFinite(rootAt) && rootAt > 0) materialBundle.alphaTest = rootAt;
 
       const submeshes = [];
       for (const rs of rawSubmeshes) {

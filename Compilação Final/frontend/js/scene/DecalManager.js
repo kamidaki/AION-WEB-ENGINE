@@ -17,7 +17,15 @@ function createRingTextureRGBA(size = 128, variant = 'target', colorRgb = [255, 
       const ang = Math.atan2(dy, dx);
       let alpha = 0;
 
-      if (variant === 'target') {
+      if (variant === 'target_runic') {
+        // Authentic Aion Classic 5.0 crisp semi-translucent runic ground target circle (AAion0033..0035)
+        const outerRing = Math.exp(-Math.pow((r - 0.88) / 0.028, 2)) * 0.92;
+        const midRing = Math.exp(-Math.pow((r - 0.74) / 0.020, 2)) * 0.65;
+        const runeTicks = (Math.abs(Math.cos(ang * 8)) > 0.90 && r >= 0.75 && r <= 0.86) ? 0.62 : 0.0;
+        const cardinalSpears = (Math.abs(Math.cos(ang * 2)) > 0.97 && r >= 0.70 && r <= 0.96) ? 0.80 : 0.0;
+        const softDisc = r < 0.86 ? Math.pow(r / 0.86, 2.4) * 0.12 : 0;
+        alpha = Math.min(0.86, outerRing + midRing + runeTicks + cardinalSpears + softDisc);
+      } else if (variant === 'target') {
         const outerRing = Math.exp(-Math.pow((r - 0.84) / 0.055, 2));
         const innerRing = Math.exp(-Math.pow((r - 0.68) / 0.035, 2)) * 0.55;
         const tick = (Math.abs(Math.cos(ang * 4)) > 0.94 && r >= 0.72 && r <= 0.95) ? 0.9 : 0.0;
@@ -204,6 +212,18 @@ export class DecalManager {
       d.gpuMesh = this._buildProjectedGridMesh(x, y, z, effRadius, d.yawRad, sampleHeight);
     }
     return d;
+  }
+
+  upsert(id, opts = {}) {
+    return this.upsertDecal(id, {
+      ...opts,
+      ttlSec: opts.ttlSec ?? opts.ttl ?? 0,
+      spinRadPerSec: opts.spinRadPerSec ?? opts.spinSpeed ?? 0.55
+    });
+  }
+
+  remove(id) {
+    return this.removeDecal(id);
   }
 
   removeDecal(id) {

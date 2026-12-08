@@ -115,10 +115,13 @@ export const dialogWindowHostMethods = {
     document.body.appendChild(rec.el);
     this._gameplayWindows.set(id, rec);
     adaptOpenedDialogForMobile(this, rec, screenKey);
+    this.xmlUi?.triggerUiEffect?.('windowOpen', rec.el);
     return rec;
   },
 
   closeGameplayWindow(id) {
+    this.tooltipManager?.hide?.();
+    this.inventoryController?.closeContextMenu?.();
     const rec = this._gameplayWindows?.get(id);
     if (rec?.el?.parentNode) {
       rec.el.parentNode.removeChild(rec.el);
@@ -132,6 +135,8 @@ export const dialogWindowHostMethods = {
   },
 
   closeAllGameplayWindows() {
+    this.tooltipManager?.hide?.();
+    this.inventoryController?.closeContextMenu?.();
     if (this._gameplayWindows) {
       for (const id of [...this._gameplayWindows.keys()]) {
         this.closeGameplayWindow(id);

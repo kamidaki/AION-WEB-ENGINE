@@ -10,6 +10,7 @@ export const MIME_TYPES = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.wasm': 'application/wasm',
   '.json': 'application/json; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.dds': 'application/octet-stream',

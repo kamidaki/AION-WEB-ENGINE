@@ -48,10 +48,11 @@ export function renderAionNameplateRgba({
 
   const nameFont = `600 ${namePx}px ${fontFamily}`;
   const titleFont = `500 ${titlePx}px ${fontFamily}`;
-  const displayName = isTarget ? `\u25C6 ${cleanName} \u25C6` : cleanName;
+  const displayName = cleanName;
+  const targetOrbPad = isTarget ? 44 : 0;
 
   mctx.font = nameFont;
-  const nameW = Math.ceil(mctx.measureText(displayName).width) + (isTeleporter ? 26 : 0);
+  const nameW = Math.ceil(mctx.measureText(displayName).width) + targetOrbPad + (isTeleporter ? 26 : 0);
   let titleW = 0;
   if (formattedTitle) {
     mctx.font = titleFont;
@@ -123,6 +124,28 @@ export function renderAionNameplateRgba({
   }
   curY += namePx * 0.5;
   drawOutlinedText(displayName, cx, curY, nameFont, pal.name, 4.8);
+
+  // Authentic Aion Classic 5.0 glowing crimson flanking target spheres (AAion0032..AAion0035)
+  if (isTarget) {
+    ctx.font = nameFont;
+    const rawW = ctx.measureText(displayName).width;
+    const orbOffset = rawW * 0.5 + 16;
+    const drawOrb = (ox, oy) => {
+      const grad = ctx.createRadialGradient(ox - 2, oy - 2, 1, ox, oy, 8);
+      grad.addColorStop(0, '#ffecec');
+      grad.addColorStop(0.35, '#ff4842');
+      grad.addColorStop(0.8, '#b81612');
+      grad.addColorStop(1, 'rgba(184, 22, 18, 0)');
+      ctx.save();
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(ox, oy, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    drawOrb(cx - orbOffset, curY);
+    drawOrb(cx + orbOffset, curY);
+  }
 
   const imgData = ctx.getImageData(0, 0, width, height);
   return {

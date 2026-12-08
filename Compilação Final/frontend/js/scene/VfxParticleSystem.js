@@ -760,6 +760,47 @@ export class VfxParticleSystem {
     return draws;
   }
 
+  spawnBurst({ position = [0, 1, 0], bucket = 'gold', count = 12, radius = 1.2, durationSec = 0.9 } = {}) {
+    const cx = Number(position[0]) || 0;
+    const cy = Number(position[1]) || 1;
+    const cz = Number(position[2]) || 0;
+    const n = Math.max(2, Math.min(28, Number(count) || 12));
+    const maxTotal = Math.max(this.maxParticles, 320);
+    const safeBucket = bucket in BUCKET_PALETTES ? bucket : 'gold';
+    const ttl = Math.max(0.25, Math.min(4.0, Number(durationSec) || 0.9));
+    const rate = 1.0 / ttl;
+    for (let i = 0; i < n; i++) {
+      if (this.particles.length >= maxTotal) {
+        const dropIdx = this.particles.findIndex((p) => p.oneShot);
+        if (dropIdx >= 0) this.particles.splice(dropIdx, 1);
+        else break;
+      }
+      const ang = (i / n) * Math.PI * 2 + (Math.random() * 0.4);
+      const rad = (0.25 + Math.random() * 0.75) * Math.max(0.3, Number(radius) || 1.2);
+      this.particles.push({
+        bucket: safeBucket,
+        oneShot: true,
+        isBurst: true,
+        originX: cx,
+        originY: cy,
+        originZ: cz,
+        x: cx + Math.cos(ang) * rad * 0.35,
+        y: cy + (Math.random() * 0.4),
+        z: cz + Math.sin(ang) * rad * 0.35,
+        radius: rad,
+        angle: ang,
+        life: 0,
+        lifeRate: rate * (0.85 + Math.random() * 0.3),
+        size: 0.28 + Math.random() * 0.32,
+        driftSpeed: 0.65 + Math.random() * 0.45,
+        isStar: i % 2 === 0,
+        twinklePhase: ang,
+        twinkleFreq: 4.0
+      });
+    }
+    return n;
+  }
+
   getStats() {
     return {
       emitterCount: this.emitters.length,

@@ -2,6 +2,7 @@
 // Skill list, castbar, cooldowns, abnormal buffs/debuffs, chain-skill procs, revive dialog, stats & chat stream.
 
 import { buildXmlDialogWindow, renderItemViewSlot } from '../CryPakDialogChrome.js';
+import { syncTargetTelemetryAndRing } from './TargetInfoEnhancer.js';
 
 export const inWorldCombatHudMethods = {
   setSkillList(evOrSkills) {
@@ -213,6 +214,7 @@ export const inWorldCombatHudMethods = {
           btn.textContent = idx === 0 ? `[Q] ${lbl}` : lbl;
           btn.addEventListener('click', () => this.triggerChainProc(idx));
           box.appendChild(btn);
+          this.xmlUi?.triggerUiEffect?.('chainReady', btn);
         });
       } else {
         box.style.display = 'none';
@@ -375,6 +377,7 @@ export const inWorldCombatHudMethods = {
     const objectId = Number(target?.objectId || ev?.targetObjectId || 0);
     if (!target && !objectId) {
       targetWrap.style.display = 'none';
+      syncTargetTelemetryAndRing(this, null, null, { isSelf: false, objectId: 0 });
       return;
     }
     targetWrap.style.display = 'block';
@@ -445,6 +448,7 @@ export const inWorldCombatHudMethods = {
       targetDistEl.style.color = '#d9e7ef';
       targetDistEl.style.fontSize = '10px';
     }
+    syncTargetTelemetryAndRing(this, targetWrap, mergedTgt, { isSelf, objectId });
     this._mobileHud?.syncTarget?.(mergedTgt, ev);
   },
 

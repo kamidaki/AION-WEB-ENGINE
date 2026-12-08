@@ -25,6 +25,11 @@ import { inWorldHudMethods } from './hud/InWorldHudController.js';
 import { inWorldHotkeyMethods } from './hud/InWorldHotkeyController.js';
 import { inWorldCombatHudMethods } from './hud/InWorldCombatHud.js';
 import { HudConditionManager } from './hud/HudConditionManager.js';
+import { XmlUiRuntimeRenderer } from './xml/XmlUiRuntimeRenderer.js';
+import { XmlTooltipManager } from './XmlTooltipManager.js';
+import { InventoryInteractionController } from './dialogs/InventoryInteractionController.js';
+import { applyDesktopHudReflow } from './hud/DesktopHudReflowHelper.js';
+import { VisualEffectsManager } from '../effects/VisualEffectsManager.js';
 import { dialogWindowHostMethods } from './dialogs/DialogWindowHost.js';
 import { characterDialogMethods } from './dialogs/CharacterDialogs.js';
 import { npcTradeDialogMethods } from './dialogs/NpcTradeDialogs.js';
@@ -72,6 +77,15 @@ export class CryUiRenderer {
     this._maxIconDataUrls = 256;
     this._zIndexCounter = 3420;
     this.hudConditions = new HudConditionManager();
+    this.visualEffects = options.visualEffects || this.scene?.visualEffects || new VisualEffectsManager({ scene: this.scene });
+    this.xmlUi = new XmlUiRuntimeRenderer(this, { vfxManager: this.visualEffects });
+    this.tooltipManager = new XmlTooltipManager(this);
+    this.inventoryController = new InventoryInteractionController(this);
+    if (typeof window !== 'undefined') {
+      window.aionXmlUi = this.xmlUi;
+      window.aionVfx = this.visualEffects;
+      this.xmlUi.ensureLoaded().catch(() => {});
+    }
     this.fontLoaded = false;
     this.fontFamilyName = 'AIONAtreia';
     this._currentScreenMode = 'login';
@@ -87,6 +101,10 @@ export class CryUiRenderer {
     this._activeChatTab = 0;
   }
 
+
+  reflowDesktopHudClusters(solution) {
+    return applyDesktopHudReflow(this, solution);
+  }
 
   dispose() {
     if (this._lastResizeHandler && typeof window !== 'undefined') {
@@ -104,6 +122,9 @@ export class CryUiRenderer {
     }
     this.dismissCreditsScreen?.();
     this.closeAllGameplayWindows();
+    this.tooltipManager?.dispose?.();
+    this.inventoryController?.dispose?.();
+    this.xmlUi?.dispose?.();
     this._mapRadar?.dispose?.();
     this.textureCanvases?.clear?.();
     this.spriteDataUrls?.clear?.();

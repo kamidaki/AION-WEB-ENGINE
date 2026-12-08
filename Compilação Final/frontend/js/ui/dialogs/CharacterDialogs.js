@@ -135,6 +135,7 @@ export const characterDialogMethods = {
           lockGlyph.className = 'cry-pak-lock-icon';
           bar.appendChild(lockGlyph);
           bar.title = isPt ? 'Expansão de Cubo bloqueada' : 'Locked Cube Expansion';
+          bar.addEventListener('click', () => this.xmlUi?.triggerUiEffect?.('slotLocked', bar));
           stack.appendChild(bar);
         }
         list1.appendChild(stack);
@@ -219,6 +220,7 @@ export const characterDialogMethods = {
       slotEl.className = 'cry-pak-itemview cry-pak-cube-slot';
       if (!it) {
         renderItemViewSlot(this, slotEl, { filled: false, preset: 'v3_itemview' });
+        this.inventoryController?.decorateInventorySlot?.(slotEl, null, null, idx, {});
         slotGrid.appendChild(slotEl);
         continue;
       }
@@ -252,6 +254,7 @@ export const characterDialogMethods = {
         else this.protocol?.sendUseItem?.(it.objectId, 0, 0, 0);
       });
       slotEl.appendChild(actBtn);
+      this.inventoryController?.decorateInventorySlot?.(slotEl, it, tpl, idx, { isEquipable });
       slotGrid.appendChild(slotEl);
     }
 
@@ -811,6 +814,7 @@ export const characterDialogMethods = {
 
     const showSummary = (q) => {
       if (!summaryHost) return;
+      summaryHost.classList?.add?.('cry-quest-parchment-pane');
       summaryHost.innerHTML = '';
       if (!q) return;
       selectedQuestId = q.questId;

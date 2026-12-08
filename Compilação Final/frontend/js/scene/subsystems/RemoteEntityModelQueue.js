@@ -101,9 +101,12 @@ function uploadResolvedEntityToGpu(scene, resolved) {
     };
     const md = rp.materialBundle || {};
     const mainMat = upMat(md);
-    const gpuSubmeshes = Array.isArray(rp.submeshes) && rp.submeshes.length > 0
-      ? rp.submeshes.map((sm) => {
-          const smMb = sm.materialBundle || md;
+    const srcSubmeshes = Array.isArray(rp.submeshes) && rp.submeshes.length > 0
+      ? rp.submeshes
+      : (Array.isArray(rp.mesh?.submeshes) && rp.mesh.submeshes.length > 0 ? rp.mesh.submeshes : null);
+    const gpuSubmeshes = srcSubmeshes
+      ? srcSubmeshes.map((sm) => {
+          const smMb = sm.materialBundle || sm.material || md;
           const smUp = upMat(smMb);
           return {
             firstIndex: sm.firstIndex,
@@ -111,6 +114,8 @@ function uploadResolvedEntityToGpu(scene, resolved) {
             gpuTexture: smUp.diffuse || mainMat.diffuse,
             gpuMaterial: smUp.gpuMaterial || mainMat.gpuMaterial,
             twoSided: smMb?.twoSided !== false,
+            additive: Boolean(smMb?.additive),
+            opacity: Number.isFinite(smMb?.opacity) ? smMb.opacity : (Number.isFinite(md.opacity) ? md.opacity : 1.0),
             alphaTest: smMb?.alphaTest ?? (md.alphaTest ?? 0.0)
           };
         })
@@ -124,6 +129,9 @@ function uploadResolvedEntityToGpu(scene, resolved) {
       specLevel: md.specLevel ?? 0.32,
       specShininess: md.specShininess ?? 36.0,
       selfIllum: md.selfIllum ?? 0.0,
+      twoSided: md.twoSided !== false,
+      additive: Boolean(md.additive),
+      opacity: Number.isFinite(md.opacity) ? md.opacity : 1.0,
       alphaTest: md.alphaTest ?? 0.0
     };
   };

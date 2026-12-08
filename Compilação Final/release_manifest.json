@@ -2,15 +2,15 @@
   "version": "1.2.9",
   "tag": "webport-v1.2.9",
   "aliasTag": "v1.2.9",
-  "releaseDate": "2026-12-08T02:49:36.902Z",
+  "releaseDate": "2026-12-08T11:50:59.971Z",
   "channel": "stable",
   "minUpdaterVersion": "1.0.0",
   "files": {
     "Aion Web Engine.exe": "6c252fc5482c4838db8e432187f4ab685ae13f04795cb552b903506657482efb",
     "Aion.Web.Engine.exe": "6c252fc5482c4838db8e432187f4ab685ae13f04795cb552b903506657482efb",
-    "frontend/wasm/aion_cryengine.wasm": "9f12fbf8300780aea0cac25f70fa1df1ade8b0a714dcd58026e4c156e1928484",
-    "frontend/wasm/aion_cryengine.js": "ef207856c28a37a262685281ca341f4b80a5823c3f33262c17d6d699cce3d412",
-    "AION-WEB-ENGINE-v1.2.9-windows-x64.zip": "5f1303bc666aba919080e979b35f56747dea088a45cf03f171273debe3db9b4f"
+    "frontend/wasm/aion_cryengine.wasm": "d23b2916a7dfbad041f4ec3af2ee9f6334fd457614a53987261303b4299d9f72",
+    "frontend/wasm/aion_cryengine.js": "5fa9a4c58609b118a16c808eb2d602ad9d789810f61caaaaf0a17bb60b903fb8",
+    "AION-WEB-ENGINE-v1.2.9-windows-x64.zip": "c4e01d46ae5f40729bf5a118b46eed4cfa695b7106389ed379360b8854b7a9cc"
   },
   "compatibility": {
     "minNodeVersion": "20.0.0",

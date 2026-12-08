@@ -29,6 +29,7 @@ export const sceneWasmRendererMethods = {
     const simDtSec = Math.min(0.1, (now - this.lastSimTime) * 0.001);
     this.lastSimTime = now;
     this._updateSimulation(simDtSec);
+    this.visualEffects?.update?.(simDtSec);
 
     // Render frame and measure CPU frame submission cost
     const cpuStart = performance.now();

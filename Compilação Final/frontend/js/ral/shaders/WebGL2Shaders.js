@@ -426,9 +426,18 @@ void main() {
 
   if (!isTerrainSplat && !isWorldWater && (uTintSkin.w + uTintHair.w + uTintDye.w > 0.5)) {
     vec3 tm = texture(uTintMask, sampleUv).rgb;
-    texColor.rgb = mix(texColor.rgb, texColor.rgb * uTintSkin.rgb * 1.32, tm.r * uTintSkin.w);
-    texColor.rgb = mix(texColor.rgb, texColor.rgb * uTintHair.rgb * 1.50, tm.g * uTintHair.w);
-    texColor.rgb = mix(texColor.rgb, texColor.rgb * uTintDye.rgb * 1.55, tm.b * uTintDye.w);
+    float wR = tm.r * uTintSkin.w;
+    float wG = tm.g * uTintHair.w;
+    float wB = tm.b * uTintDye.w;
+    float wSum = clamp(wR + wG + wB, 0.0, 1.0);
+    if (wSum > 0.001) {
+      float invSum = min(1.0, 1.0 / max(wR + wG + wB, 1.0));
+      vec3 maskTint = vec3(1.0 - wSum)
+        + (uTintSkin.rgb * 1.32) * (wR * invSum)
+        + (uTintHair.rgb * 1.50) * (wG * invSum)
+        + (uTintDye.rgb * 1.55) * (wB * invSum);
+      texColor.rgb *= maskTint;
+    }
   }
 
   float outAlpha = clamp(texColor.a * uOpacity, 0.0, 1.0);

@@ -534,13 +534,22 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
     detColor = vec4<f32>(rawColor.rgb * detMod, rawColor.a);
   }
 
-  // AION character tint (<diffuse>_mask.dds: R skin, G hair, B dye).
-  // Skip on terrain splat (t_tintmask holds surface IDs) and world water (tintDye carries water color).
+  // Native NCSoft AionChar / CGRCAion_CharBaseDir.crycg tint formula (<diffuse>_mask.dds: R skin, G hair, B dye):
+  // rgbMasked = (1 - dot(1, mask)) + CustomColor * mask; rgbaBase.rgb *= rgbMasked
   var tinted = detColor.rgb;
   if (!isTerrainSplat && !isWorldWater) {
-    tinted = mix(tinted, tinted * u.tintSkin.rgb * 1.32, tintMaskS.r * u.tintSkin.w);
-    tinted = mix(tinted, tinted * u.tintHair.rgb * 1.50, tintMaskS.g * u.tintHair.w);
-    tinted = mix(tinted, tinted * u.tintDye.rgb * 1.55, tintMaskS.b * u.tintDye.w);
+    let wR = tintMaskS.r * u.tintSkin.w;
+    let wG = tintMaskS.g * u.tintHair.w;
+    let wB = tintMaskS.b * u.tintDye.w;
+    let wSum = clamp(wR + wG + wB, 0.0, 1.0);
+    if (wSum > 0.001) {
+      let invSum = min(1.0, 1.0 / max(wR + wG + wB, 1.0));
+      let maskTint = vec3<f32>(1.0 - wSum)
+        + (u.tintSkin.rgb * 1.32) * (wR * invSum)
+        + (u.tintHair.rgb * 1.50) * (wG * invSum)
+        + (u.tintDye.rgb * 1.55) * (wB * invSum);
+      tinted = tinted * maskTint;
+    }
   }
   let texColor = vec4<f32>(tinted, detColor.a);
 

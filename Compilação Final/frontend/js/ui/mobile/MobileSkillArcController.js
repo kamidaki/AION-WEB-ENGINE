@@ -55,6 +55,22 @@ export class MobileSkillArcController {
     this._onDocPointerDown = null;
   }
 
+  updateArcRadius(newRadius) {
+    const r = Math.max(88, Math.min(132, Math.round(Number(newRadius) || 114)));
+    if (r === this.arcRadius && this.skillBtns.length > 0) return;
+    this.arcRadius = r;
+    const anglesDeg = [168, 194, 220, 246, 272];
+    const centerR = 48;
+    const centerB = 48;
+    this.skillBtns.forEach((entry, idx) => {
+      const btnEl = entry?.btn || entry;
+      if (!btnEl?.style || idx >= anglesDeg.length) return;
+      const rad = (anglesDeg[idx] * Math.PI) / 180;
+      btnEl.style.right = `${Math.round(centerR - Math.cos(rad) * this.arcRadius - 23)}px`;
+      btnEl.style.bottom = `${Math.round(centerB - Math.sin(rad) * this.arcRadius - 23)}px`;
+    });
+  }
+
   mount(parentEl, { onPulseKey = null } = {}) {
     this.destroy();
     this._onPulseKey = onPulseKey;

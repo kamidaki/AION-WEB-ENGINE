@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UiDialogs schemaVersion="1.0" target="desktop">
+  <Dialogs>
+    <!-- Inventory / Cube [I] (AAion0024: 9-col grid, metallic padlock expansion bar, tradeable/locked badges) -->
+    <Dialog id="inventory_window" domId="cry-ui-inventory-window" component="pak_window"
+      anchor="center-right" offsetX="26" offsetY="0"
+      width="392" height="548" minWidth="344" maxWidth="460" minHeight="420" maxHeight="680"
+      slotColumns="9" slotComponent="inventory_slot" padlockBarComponent="padlock_expansion_bar"
+      dockDrawerId="premium_cube_drawer" />
+
+    <!-- Docked Daeva Pass: Premium Cube (AAion0024: 6x4 side drawer docked cleanly to Inventory) -->
+    <Dialog id="premium_cube_drawer" domId="cry-ui-premium-cube-drawer" component="pak_window"
+      anchor="center-right" anchorTo="inventory_window" anchorEdge="right" anchorAlign="top" gap="6"
+      width="268" height="278" minWidth="236" maxWidth="310" minHeight="240" maxHeight="340"
+      slotColumns="6" slotRows="4" slotComponent="inventory_slot" />
+
+    <!-- Profile [P] (AAion0024..AAion0028: Info, Stigma 3x4 rune circle, Title tree + amber card, Rank/AP) -->
+    <Dialog id="profile_window" domId="cry-ui-profile-window" component="pak_window"
+      anchor="center-left" offsetX="28" offsetY="0"
+      width="456" height="572" minWidth="390" maxWidth="540" minHeight="440" maxHeight="680"
+      tabComponent="tab_strip" stigmaSlotComponent="stigma_slot" />
+
+    <!-- Skills [K] + Docked Skill Information Chain Tree (AAion0029..AAion0031) -->
+    <Dialog id="skillbook_window" domId="cry-ui-skillbook-window" component="pak_window"
+      anchor="center-left" offsetX="28" offsetY="0"
+      width="430" height="552" minWidth="368" maxWidth="520" minHeight="420" maxHeight="660"
+      tabComponent="tab_strip" slotComponent="skill_slot" dockDrawerId="skill_chain_drawer" />
+
+    <Dialog id="skill_chain_drawer" domId="cry-ui-skill-chain-drawer" component="pak_window"
+      anchor="center-left" anchorTo="skillbook_window" anchorEdge="right" anchorAlign="top" gap="6"
+      width="344" height="552" minWidth="288" maxWidth="420" minHeight="420" maxHeight="660"
+      slotComponent="skill_slot" />
+
+    <!-- Quests [J] (AAion0039: 3 tabs, zone tree + warm illuminated parchment right pane) -->
+    <Dialog id="quest_window" domId="cry-ui-quest-window" component="pak_window"
+      anchor="center" offsetX="0" offsetY="0"
+      width="748" height="560" minWidth="610" maxWidth="880" minHeight="430" maxHeight="680"
+      tabComponent="tab_strip" detailPaneComponent="parchment_pane" />
+
+    <!-- World Map [M] (AAion0038: 3 tabs, collapsible filters, zone canvas, right Bind Points) -->
+    <Dialog id="worldmap_window" domId="cry-ui-worldmap-modal" component="pak_window"
+      anchor="center" offsetX="0" offsetY="0"
+      width="980" height="640" minWidth="760" maxWidth="1280" minHeight="500" maxHeight="820"
+      tabComponent="tab_strip" />
+
+    <!-- Game Menu [O] (AAion0040: 5 cyan-ruled sections, max-3 favourite stars synced to Start Bar) -->
+    <Dialog id="system_menu_window" domId="cry-ui-system-menu-window" component="pak_window"
+      anchor="bottom-right" offsetX="14" offsetY="64"
+      width="472" height="528" minWidth="396" maxWidth="540" minHeight="420" maxHeight="640"
+      tileComponent="menu_tile" maxFavourites="3" />
+
+    <!-- NPC Dialog, Vendor, Warehouse, Options -->
+    <Dialog id="npc_dialog_window" domId="cry-ui-npc-dialog-window" component="pak_window"
+      anchor="center-left" offsetX="44" offsetY="0"
+      width="464" height="512" minWidth="360" maxWidth="560" minHeight="380" maxHeight="640"
+      detailPaneComponent="parchment_pane" />
+
+    <Dialog id="vendor_window" domId="cry-ui-vendor-window" component="pak_window"
+      anchor="center-left" offsetX="36" offsetY="0"
+      width="448" height="528" minWidth="360" maxWidth="540" minHeight="400" maxHeight="640"
+      slotComponent="inventory_slot" />
+
+    <Dialog id="warehouse_window" domId="cry-ui-warehouse-window" component="pak_window"
+      anchor="center-left" offsetX="36" offsetY="0"
+      width="408" height="520" minWidth="344" maxWidth="480" minHeight="400" maxHeight="640"
+      slotColumns="8" slotComponent="inventory_slot" />
+
+    <Dialog id="options_window" domId="cry-ui-options-window" component="pak_window"
+      anchor="center" offsetX="0" offsetY="0"
+      width="612" height="520" minWidth="480" maxWidth="740" minHeight="400" maxHeight="640"
+      tabComponent="tab_strip" />
+
+    <!-- Global Tooltip & Context Menu Overlays -->
+    <Dialog id="tooltip_overlay" domId="cry-ui-xml-tooltip" component="tooltip_card"
+      anchor="cursor" offsetX="16" offsetY="16"
+      width="292" height="220" minWidth="220" maxWidth="356" minHeight="64" maxHeight="560" />
+
+    <Dialog id="context_menu_overlay" domId="cry-ui-xml-context-menu" component="context_menu"
+      anchor="cursor" offsetX="4" offsetY="4"
+      width="164" height="140" minWidth="144" maxWidth="220" minHeight="44" maxHeight="320" />
+  </Dialogs>
+</UiDialogs>
