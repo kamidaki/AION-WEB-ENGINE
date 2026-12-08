@@ -265,8 +265,9 @@ export const sceneInputMethods = {
       }
       e.preventDefault();
       this.wasmClient?.feedMouseWheel?.(e.deltaY);
-      const stepDist = Math.sign(e.deltaY) * Math.min(2.4, Math.max(0.6, Math.abs(e.deltaY) * 0.012));
-      this.distance = Math.max(2.5, Math.min(45.0, (Number(this.distance) || 7.5) + stepDist));
+      const stepDist = Math.sign(e.deltaY) * Math.min(2.2, Math.max(0.55, Math.abs(e.deltaY) * 0.011));
+      const baseDist = Number(this.distance) || Number(this.nativeThirdPersonRange) || 5.95;
+      this.distance = Math.max(1.8, Math.min(28.0, baseDist + stepDist));
       this._recordInputLatency(e);
     }, { passive: false });
 
@@ -349,10 +350,13 @@ export const sceneInputMethods = {
       // Camera orbit rotation (Right mouse drag, LMB+RMB chord steering, or sustained 3D scene drag)
       const isBothDown = this.activeButtons.has(0) && this.activeButtons.has(2);
       if (this.dragButton === 2 || isBothDown || this.dragMovedDistance > 5) {
-        const deltaAz = -dx * 0.4;
-        const deltaEl = dy * 0.3;
+        const rotRatio = Number.isFinite(Number(this.camRotRatio)) ? Number(this.camRotRatio) : 0.22;
+        const sensYaw = rotRatio * 1.42;
+        const sensPitch = rotRatio * 1.12;
+        const deltaAz = -dx * sensYaw;
+        const deltaEl = dy * sensPitch;
         this.azimuth = (this.azimuth + deltaAz) % 360.0;
-        this.elevation = Math.max(-10.0, Math.min(85.0, this.elevation + deltaEl));
+        this.elevation = Math.max(-10.0, Math.min(82.0, this.elevation + deltaEl));
 
         this._pendingOrbitDeltaAzimuth = (this._pendingOrbitDeltaAzimuth || 0) + deltaAz;
         this._pendingOrbitDeltaElevation = (this._pendingOrbitDeltaElevation || 0) + deltaEl;
