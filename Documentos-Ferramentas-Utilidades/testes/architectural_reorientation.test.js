@@ -3,7 +3,7 @@
 //  Test A: Zero Mock-Data & Strict GameServer/Multi-Shard Authority
 //  Test B: Complete Elimination of Legacy LIVE_GAME Frame/JPEG Streaming
 //  Test C: CryEngine XML as Single Source of Truth + Loose-File Hot-Reload Reflection
-//  Test D: Native Full-Map WASM Parsers against Real Client PAKs (D:\GameForge\aionclassic)
+//  Test D: Native Full-Map WASM Parsers against Real Client PAKs (AION_CLIENT_PATH)
 //  Test E: GPU Instancing (WebGPU + WebGL2), Frustum/LOD/Hi-Z Culling & 128m Chunk Streaming
 //  Test F: Unlimited World Coordinates, Accurate CM_MOVE & Decoupled Free Camera
 
@@ -223,7 +223,7 @@ test('AION Classic 5.0 Architectural Reorientation — Tests A to F', async (t) 
   });
 
   await t.test('Test C: CryEngine XML as single source of truth & hot-reload via isolated temp copy', async () => {
-    // Strictly never modify D:\GameForge\aionclassic — create an isolated temp loose XML client root
+    // Strictly never modify the real AION_CLIENT_PATH — create an isolated temp loose XML client root
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aion-xml-hotreload-'));
     const tmpUiDir = path.join(tmpRoot, 'Data', 'UI');
     fs.mkdirSync(tmpUiDir, { recursive: true });

@@ -141,16 +141,40 @@ export function httpFetch(urlStr, options = {}) {
   });
 }
 
-export function downloadFileWithRetry(urlStr, destPath, timeoutMs = 30000, maxRetries = 3, effectiveToken = null) {
+function isAllowedUpdateDownloadUrl(parsedUrl) {
+  const host = (parsedUrl.hostname || '').toLowerCase();
+  if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
+    return parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+  }
+  if (parsedUrl.protocol !== 'https:') return false;
+  return host === 'api.github.com'
+    || host === 'github.com'
+    || host === 'codeload.github.com'
+    || host.endsWith('.githubusercontent.com');
+}
+
+export function downloadFileWithRetry(urlStr, destPath, timeoutMs = 30000, maxRetries = 3, effectiveToken = null, redirectDepth = 0) {
   return new Promise((resolve, reject) => {
+    if (redirectDepth > 5) {
+      return reject(new Error('Too many redirects during update download'));
+    }
+    let parsed;
+    try {
+      parsed = new URL(urlStr);
+    } catch {
+      return reject(new Error('Invalid update download URL'));
+    }
+    if (!isAllowedUpdateDownloadUrl(parsed)) {
+      return reject(new Error(`Blocked untrusted or non-HTTPS update URL: ${parsed.origin}`));
+    }
+
     let attempts = 0;
 
     const attempt = () => {
       attempts++;
-      const parsed = new URL(urlStr);
       const client = parsed.protocol === 'https:' ? https : http;
       const headers = {
-        'User-Agent': 'AION-WEB-ENGINE-Updater/1.2.7',
+        'User-Agent': 'AION-WEB-ENGINE-Updater/1.2.9',
         'Accept': 'application/octet-stream'
       };
       if (effectiveToken && parsed.hostname === 'api.github.com') {
@@ -162,10 +186,13 @@ export function downloadFileWithRetry(urlStr, destPath, timeoutMs = 30000, maxRe
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           file.close();
           try { fs.unlinkSync(destPath); } catch {}
-          const nextUrl = res.headers.location;
-          const nextParsed = new URL(nextUrl, urlStr);
+          const nextUrl = new URL(res.headers.location, urlStr).toString();
+          const nextParsed = new URL(nextUrl);
+          if (!isAllowedUpdateDownloadUrl(nextParsed)) {
+            return reject(new Error(`Blocked untrusted redirect host: ${nextParsed.origin}`));
+          }
           const forwardToken = (nextParsed.hostname === 'api.github.com') ? effectiveToken : null;
-          return downloadFileWithRetry(nextUrl, destPath, timeoutMs, maxRetries, forwardToken).then(resolve).catch(reject);
+          return downloadFileWithRetry(nextUrl, destPath, timeoutMs, maxRetries, forwardToken, redirectDepth + 1).then(resolve).catch(reject);
         }
         if (res.statusCode !== 200) {
           file.close();

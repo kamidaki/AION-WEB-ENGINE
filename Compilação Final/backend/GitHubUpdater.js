@@ -4,7 +4,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import child_process from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { appDataManager } from './AppDataManager.js';
@@ -85,17 +84,6 @@ export class GitHubUpdater extends EventEmitter {
     let token = configManager.get('UPDATE_GITHUB_TOKEN', process.env.GITHUB_TOKEN || '');
     if (!token && process.env.UPDATE_GITHUB_TOKEN) token = process.env.UPDATE_GITHUB_TOKEN;
     if (!token && process.env.GH_TOKEN) token = process.env.GH_TOKEN;
-    if (!token) {
-      try {
-        const cred = child_process.execSync('git credential fill', {
-          input: 'protocol=https\nhost=github.com\n',
-          stdio: ['pipe', 'pipe', 'ignore'],
-          timeout: 1000
-        }).toString();
-        const m = cred.match(/password=(.*)/);
-        if (m && m[1]) token = m[1].trim();
-      } catch {}
-    }
 
     return {
       enabled: configManager.getBoolean('AUTO_UPDATE_ENABLED', false),

@@ -8,15 +8,24 @@ export async function handleUpdateRoutes(req, res, ctx) {
   const { pathname, isAuthorizedAdmin, gitHubUpdater, sessionManager } = ctx;
 
   if (pathname === '/api/update/status' && req.method === 'GET') {
+    if (!isAuthorizedAdmin) {
+      rejectUnauthorizedAdmin(res);
+      return true;
+    }
     const cfg = gitHubUpdater.getConfig();
+    const { token, publicKey, ...safeCfg } = cfg;
     sendJson(res, 200, {
       ok: true,
-      config: cfg,
+      config: {
+        ...safeCfg,
+        hasToken: Boolean(token),
+        hasPublicKey: Boolean(publicKey)
+      },
       currentVersion: gitHubUpdater.currentVersion,
       lastRelease: gitHubUpdater.lastReleaseInfo,
       isUpdating: gitHubUpdater.isUpdating,
       activeSessions: sessionManager.getActiveSessionsCount()
-    });
+    }, { allowCors: false });
     return true;
   }
 

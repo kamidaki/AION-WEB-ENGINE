@@ -16,6 +16,84 @@ import { getProcessCpuPercent, getNetworkTelemetry } from '../runtime/TelemetryC
 import { getLanIpAddress } from '../runtime/NetworkBootstrap.js';
 import ClientProfileDetector from '../ClientProfileDetector.js';
 
+const ALLOWED_MUTABLE_SETTINGS = new Set([
+  'PORT',
+  'AUTO_START_APPLICATION',
+  'AUTO_START_WEB_SERVER',
+  'MAX_PLAYERS',
+  'MAX_SESSIONS_PER_DEVICE',
+  'AION_SESSION_LEASE_MS',
+  'SESSION_LEASE_MS',
+  'AION_RECONNECT_GRACE_MS',
+  'GEOIP_ENABLED',
+  'GEOIP_ALLOWED_COUNTRIES',
+  'GEOIP_BLOCKED_COUNTRIES',
+  'GEOIP_ALLOW_UNKNOWN_COUNTRY',
+  'IP_ALLOWLIST',
+  'IP_BLACKLIST',
+  'IP_RANGE_ALLOWLIST',
+  'IP_RANGE_BLACKLIST',
+  'EXTERNAL_ACCESS_ENABLED',
+  'SECURITY_ENABLED',
+  'BRUTE_FORCE_ENABLED',
+  'RATE_LIMIT_ENABLED',
+  'FLOOD_PROTECTION_ENABLED',
+  'WEBSOCKET_RATE_LIMIT',
+  'MAX_CONNECTIONS_PER_IP',
+  'MAX_REQUESTS_PER_MINUTE',
+  'MAX_REQUEST_BODY_SIZE',
+  'REQUEST_TIMEOUT',
+  'CONNECTION_TIMEOUT',
+  'BLOCK_DURATION',
+  'TRUSTED_PROXY_CIDRS',
+  'ADMIN_ACCESS_LAN_ONLY',
+  'AION_CLIENT_PATH',
+  'HOST_VFS_AUTHORITATIVE',
+  'AION_CLIENT_PROFILE',
+  'AION_LOGIN_HOST',
+  'AION_LOGIN_PORT',
+  'AION_GAME_HOST',
+  'AION_GAME_PORT',
+  'AION_CHAT_HOST',
+  'AION_CHAT_PORT',
+  'AION_SERVER_IP',
+  'AION_FORCE_GAME_PORT',
+  'AION_LANG_PARAM',
+  'AION_CC_PARAM',
+  'AION_TARGET_FPS',
+  'TARGET_FPS',
+  'AION_DEFAULT_BACKEND',
+  'AION_DEFAULT_QUALITY',
+  'RENDER_SCALE',
+  'GRAPHICS_QUALITY_PRESET',
+  'SYSTEM_MEMORY_LIMIT_GB',
+  'SYSTEM_CPU_CAP_PERCENT',
+  'SYSTEM_CPU_AFFINITY_MASK',
+  'AUTO_UPDATE_ENABLED',
+  'UPDATE_GITHUB_OWNER',
+  'UPDATE_GITHUB_REPOSITORY',
+  'UPDATE_GITHUB_CHANNEL',
+  'UPDATE_CHECK_INTERVAL',
+  'UPDATE_REQUIRED',
+  'UPDATE_DOWNLOAD_RATE_LIMIT',
+  'UPDATE_MAX_DOWNLOAD_SIZE',
+  'UPDATE_TIMEOUT',
+  'UPDATE_RETRY_COUNT',
+  'UPDATE_INSTALL_ON_STARTUP',
+  'UPDATE_VERIFY_SIGNATURE',
+  'UPDATE_BACKUP_ENABLED',
+  'AFK_IDLE_ENABLED',
+  'AFK_DISCONNECT_ENABLED',
+  'AFK_IDLE_TIMEOUT',
+  'AFK_IDLE_OVERLAY_OPACITY',
+  'AFK_IDLE_RESUME_TRANSITION',
+  'LAN_CUSTOM_DOMAIN',
+  'CLOUDFLARE_CUSTOM_DOMAIN',
+  'ALLOWED_HOSTS'
+]);
+
+const NO_CORS = { allowCors: false };
+
 export async function handleAdminRoutes(req, res, ctx) {
   const {
     pathname,
@@ -109,7 +187,7 @@ export async function handleAdminRoutes(req, res, ctx) {
 
   // Admin Telemetry Metrics
   if (req.method === 'GET' && pathname === '/api/admin/metrics') {
-    if (!isAuthorizedAdmin && securityShield.adminAccessLanOnly) {
+    if (!isAuthorizedAdmin) {
       rejectUnauthorizedAdmin(res, 'Forbidden: Admin metrics restricted to LAN/localhost or authorized token.');
       return true;
     }
@@ -168,26 +246,26 @@ export async function handleAdminRoutes(req, res, ctx) {
           ramBytes: memUsage.rss
         },
         timestamp: Date.now()
-      });
+      }, NO_CORS);
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendJson(res, 500, { ok: false, error: err.message }, NO_CORS);
     }
     return true;
   }
 
   // Admin Logs
   if (req.method === 'GET' && pathname === '/api/admin/logs') {
-    if (!isAuthorizedAdmin && securityShield.adminAccessLanOnly) {
+    if (!isAuthorizedAdmin) {
       rejectUnauthorizedAdmin(res);
       return true;
     }
-    sendJson(res, 200, logger.getRecentLogs(100));
+    sendJson(res, 200, logger.getRecentLogs(100), NO_CORS);
     return true;
   }
 
   // Admin Settings Query & Hot Reload Mutation
   if (pathname === '/api/admin/settings') {
-    if (!isAuthorizedAdmin && securityShield.adminAccessLanOnly) {
+    if (!isAuthorizedAdmin) {
       rejectUnauthorizedAdmin(res);
       return true;
     }
@@ -223,7 +301,7 @@ export async function handleAdminRoutes(req, res, ctx) {
           LAN_CUSTOM_DOMAIN: configManager.get('LAN_CUSTOM_DOMAIN', 'lostacademygroup.com'),
           CLOUDFLARE_CUSTOM_DOMAIN: configManager.get('CLOUDFLARE_CUSTOM_DOMAIN', 'lostacademygroup-ext.com'),
           ALLOWED_HOSTS: configManager.get('ALLOWED_HOSTS', ''),
-          ADMIN_TOKEN: configManager.get('ADMIN_TOKEN', ''),
+          ADMIN_TOKEN_CONFIGURED: Boolean(configManager.get('AION_ADMIN_SECRET', '') || configManager.get('ADMIN_TOKEN', '')),
           AION_TARGET_FPS: configManager.get('AION_TARGET_FPS', '120'),
           AION_DEFAULT_BACKEND: configManager.get('AION_DEFAULT_BACKEND', 'AUTO'),
           AION_DEFAULT_QUALITY: configManager.get('AION_DEFAULT_QUALITY', 'HIGH'),
@@ -236,7 +314,7 @@ export async function handleAdminRoutes(req, res, ctx) {
           AFK_IDLE_TIMEOUT: configManager.get('AFK_IDLE_TIMEOUT', '30'),
           AFK_IDLE_OVERLAY_OPACITY: configManager.get('AFK_IDLE_OVERLAY_OPACITY', '0.80')
         }
-      });
+      }, NO_CORS);
       return true;
     }
 
@@ -247,9 +325,13 @@ export async function handleAdminRoutes(req, res, ctx) {
         if (fs.existsSync(envPath)) {
           envContent = fs.readFileSync(envPath, 'utf-8');
         }
+        const rejectedKeys = [];
         for (const [rawKey, rawVal] of Object.entries(body)) {
-          const k = String(rawKey || '').trim();
-          if (!/^[A-Z0-9_]+$/i.test(k)) continue;
+          const k = String(rawKey || '').trim().toUpperCase();
+          if (!ALLOWED_MUTABLE_SETTINGS.has(k)) {
+            rejectedKeys.push(rawKey);
+            continue;
+          }
           const v = String(rawVal ?? '').replace(/[\r\n]/g, '');
           const regex = new RegExp(`^${k}=.*$`, 'm');
           if (regex.test(envContent)) {
@@ -262,9 +344,13 @@ export async function handleAdminRoutes(req, res, ctx) {
         fs.writeFileSync(envPath, envContent.trim() + '\n', 'utf-8');
 
         reloadAllSubsystems({ envPath, configManager, geoIPService, securityShield, sessionManager });
-        sendJson(res, 200, { ok: true, message: 'Settings successfully saved and Hot Reload applied.' });
+        sendJson(res, 200, {
+          ok: true,
+          message: 'Settings successfully saved and Hot Reload applied.',
+          ignoredKeys: rejectedKeys
+        }, NO_CORS);
       } catch (err) {
-        sendJson(res, 500, { ok: false, error: err.message });
+        sendJson(res, 500, { ok: false, error: err.message }, NO_CORS);
       }
       return true;
     }
@@ -279,7 +365,7 @@ export async function handleAdminRoutes(req, res, ctx) {
     setServerState(ServerState.STARTING_WEB_SERVER, 'Admin Trigger');
     setServerState(ServerState.VALIDATING_NETWORK, 'Validating ports and firewall');
     setServerState(ServerState.READY, 'Web server & BYOC VFS gateway ready');
-    sendJson(res, 200, { ok: true, state: ServerState.READY });
+    sendJson(res, 200, { ok: true, state: ServerState.READY }, NO_CORS);
     return true;
   }
 
@@ -290,7 +376,7 @@ export async function handleAdminRoutes(req, res, ctx) {
     }
     setServerState(ServerState.STOPPING, 'Admin Trigger');
     setServerState(ServerState.STOPPED, 'Web gateway marked stopped');
-    sendJson(res, 200, { ok: true, state: ServerState.STOPPED });
+    sendJson(res, 200, { ok: true, state: ServerState.STOPPED }, NO_CORS);
     return true;
   }
 
@@ -303,10 +389,10 @@ export async function handleAdminRoutes(req, res, ctx) {
     try {
       reloadAllSubsystems({ envPath, configManager, geoIPService, securityShield, sessionManager });
       setServerState(ServerState.READY, 'Hot restart successful');
-      sendJson(res, 200, { ok: true, message: 'Zero-downtime hot restart completed successfully.' });
+      sendJson(res, 200, { ok: true, message: 'Zero-downtime hot restart completed successfully.' }, NO_CORS);
     } catch (err) {
       setServerState(ServerState.READY, `Rollback active: ${err.message}`);
-      sendJson(res, 500, { ok: false, error: err.message, rolledBack: true });
+      sendJson(res, 500, { ok: false, error: err.message, rolledBack: true }, NO_CORS);
     }
     return true;
   }

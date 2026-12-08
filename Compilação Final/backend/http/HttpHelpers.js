@@ -21,15 +21,19 @@ export const MIME_TYPES = {
   '.svg': 'image/svg+xml'
 };
 
-export function sendJson(res, statusCode, data) {
+export function sendJson(res, statusCode, data, { allowCors = true } = {}) {
   const jsonStr = JSON.stringify(data);
   const buf = Buffer.from(jsonStr, 'utf-8');
-  res.writeHead(statusCode, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': buf.length,
     'Cache-Control': 'no-store, no-cache, must-revalidate',
-    'Access-Control-Allow-Origin': '*'
-  });
+    'X-Content-Type-Options': 'nosniff'
+  };
+  if (allowCors) {
+    headers['Access-Control-Allow-Origin'] = '*';
+  }
+  res.writeHead(statusCode, headers);
   res.end(buf);
 }
 

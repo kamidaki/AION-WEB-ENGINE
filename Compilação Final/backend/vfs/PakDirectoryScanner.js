@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { computePakMountMeta } from './ClientConfigParsers.js';
 
-export const IGNORED_VFS_DIRS = new Set(['bin32', 'bin64', 'locales', 'cef', '$patch$', '__pycache__', '.git']);
+export const IGNORED_VFS_DIRS = new Set(['bin32', 'bin64', 'locales', 'cef', '$patch$', '__pycache__', '.git', 'screenshot', 'screenshots']);
 export const IGNORED_PAK_FILES = new Set([
   'resources.pak',
   'chrome_100_percent.pak',
@@ -18,7 +18,7 @@ export const IGNORED_PAK_FILES = new Set([
   'cef_extensions.pak',
   'devtools_resources.pak'
 ]);
-export const FORBIDDEN_LOOSE_EXTS = new Set(['.exe', '.dll', '.pdb', '.sys', '.bin', '.asi', '.flt', '.com', '.msi']);
+export const FORBIDDEN_LOOSE_EXTS = new Set(['.exe', '.dll', '.pdb', '.sys', '.bin', '.asi', '.flt', '.com', '.msi', '.env', '.key', '.pem', '.pfx', '.p12']);
 
 export function isAllowedPakRel(relPosixLower) {
   if (!relPosixLower || relPosixLower.includes('..') || relPosixLower.includes('\0') || /^[a-z]:/i.test(relPosixLower)) {
@@ -41,8 +41,10 @@ export function isAllowedLooseRel(relPosixLower) {
   const parts = relPosixLower.split('/');
   for (let i = 0; i < parts.length - 1; i++) {
     const seg = parts[i];
-    if (!seg || seg === '.git' || seg === '__pycache__') return false;
+    if (!seg || IGNORED_VFS_DIRS.has(seg) || (seg.startsWith('.') && seg !== '.aion_cache')) return false;
   }
+  const base = parts[parts.length - 1];
+  if (!base || base.startsWith('.env')) return false;
   const ext = path.posix.extname(relPosixLower);
   if (ext && FORBIDDEN_LOOSE_EXTS.has(ext)) return false;
   return true;

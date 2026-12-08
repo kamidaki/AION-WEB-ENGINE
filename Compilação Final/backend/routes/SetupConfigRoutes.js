@@ -6,35 +6,38 @@ import { sendJson, parseJsonBody } from '../http/HttpHelpers.js';
 import ClientProfileDetector from '../ClientProfileDetector.js';
 
 export async function handleSetupConfigRoutes(req, res, ctx) {
-  const { pathname, isLocalAdmin, configManager, appDataManager, securityShield } = ctx;
+  const { pathname, isLocalAdmin, isAuthorizedAdmin, configManager, appDataManager, securityShield } = ctx;
   const maxBodyBytes = securityShield.maxRequestBodySize || 1048576;
+  const noCors = { allowCors: false };
 
   // First Run Setup Assistant Endpoints
   if (pathname === '/api/setup/status' && req.method === 'GET') {
+    const rawClientPath = configManager.get('AION_CLIENT_PATH') || '';
+    const exposeHostPaths = Boolean(isAuthorizedAdmin);
     sendJson(res, 200, {
       ok: true,
       isConfigured: configManager.isConfigured,
-      missingVariables: configManager.getMissingRequiredVariables(),
-      currentClientPath: configManager.get('AION_CLIENT_PATH') || '',
-      appData: appDataManager.paths
-    });
+      missingVariables: exposeHostPaths ? configManager.getMissingRequiredVariables() : [],
+      currentClientPath: exposeHostPaths ? rawClientPath : (rawClientPath ? '[HOST_AUTHORITATIVE]' : ''),
+      appData: exposeHostPaths ? appDataManager.paths : {}
+    }, noCors);
     return true;
   }
 
   if (pathname === '/api/setup/validate-path' && req.method === 'POST') {
-    if (configManager.isHostVfsAuthoritative() && !isLocalAdmin) {
+    if (!isAuthorizedAdmin || (configManager.isHostVfsAuthoritative() && !isLocalAdmin)) {
       sendJson(res, 403, {
         ok: false,
         code: 'HOST_VFS_AUTHORITATIVE',
         error: 'Somente o Host autoritativo pode validar ou alterar o diretorio do cliente.'
-      });
+      }, noCors);
       return true;
     }
     try {
       const body = await parseJsonBody(req, maxBodyBytes);
       const candidatePath = body.clientPath;
       if (!candidatePath || !fs.existsSync(candidatePath)) {
-        sendJson(res, 200, { ok: false, valid: false, error: 'Diretorio nao encontrado no sistema.' });
+        sendJson(res, 200, { ok: false, valid: false, error: 'Diretorio nao encontrado no sistema.' }, noCors);
         return true;
       }
 
@@ -44,7 +47,7 @@ export async function handleSetupConfigRoutes(req, res, ctx) {
           ok: true,
           valid: false,
           error: 'Nenhum binario Aion suportado (bin64/Aion.bin ou LostAcademy/LostAcademy.bin) localizado na pasta selecionada.'
-        });
+        }, noCors);
         return true;
       }
 
@@ -60,20 +63,20 @@ export async function handleSetupConfigRoutes(req, res, ctx) {
         hasVersionDll: profile.hasVersionDll,
         hasDxvk: profile.hasDxvk,
         defaultStartCommand: profile.defaultStartCommand
-      });
+      }, noCors);
     } catch (err) {
-      sendJson(res, 400, { ok: false, error: err.message });
+      sendJson(res, 400, { ok: false, error: err.message }, noCors);
     }
     return true;
   }
 
   if (pathname === '/api/setup/save' && req.method === 'POST') {
-    if (configManager.isHostVfsAuthoritative() && !isLocalAdmin) {
+    if (!isAuthorizedAdmin || (configManager.isHostVfsAuthoritative() && !isLocalAdmin)) {
       sendJson(res, 403, {
         ok: false,
         code: 'HOST_VFS_AUTHORITATIVE',
         error: 'Configuracao de diretorio bloqueada no cliente remoto (Host VFS Autoritativo).'
-      });
+      }, noCors);
       return true;
     }
     try {
