@@ -1,6 +1,8 @@
 // frontend/js/ui/hud/InWorldHotkeyController.js
 // In-world keyboard shortcuts (I/P/K/J/M/N/G/V/O/Y/ESC/Tab/1-0), quickbar refresh, cooldown tick & target cycling.
 
+import { formatAionCooldownText } from './DesktopHudReflowHelper.js';
+
 export const inWorldHotkeyMethods = {
   _bindInWorldHotkeys() {
     if (this._combatHotkeysBound || typeof window === 'undefined') return;
@@ -235,8 +237,13 @@ export const inWorldHotkeyMethods = {
           const deg = Math.round((pct / 100) * 360);
           ui.cd.style.display = 'flex';
           ui.cd.style.background = `conic-gradient(rgba(4, 8, 16, 0.78) ${deg}deg, rgba(4, 8, 16, 0.08) ${deg}deg)`;
-          ui.cd.textContent = remMs >= 1000 ? String(Math.ceil(remMs / 1000)) : (remMs / 1000).toFixed(1);
+          ui.cd.textContent = formatAionCooldownText(remMs);
+          ui.btn.dataset.onCooldown = '1';
         } else {
+          if (ui.btn.dataset.onCooldown === '1') {
+            ui.btn.dataset.onCooldown = '';
+            this.xmlUi?.triggerUiEffect?.('cooldownReady', ui.btn);
+          }
           ui.cd.style.display = 'none';
         }
       }

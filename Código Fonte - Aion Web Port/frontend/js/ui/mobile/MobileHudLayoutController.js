@@ -399,6 +399,15 @@ export class MobileHudLayoutController {
 
     this.syncQuestTracker();
     this.syncQuickbar();
+    if (typeof window !== 'undefined') {
+      const vw = Math.round(window.visualViewport?.width || window.innerWidth || 844);
+      const vh = Math.round(window.visualViewport?.height || window.innerHeight || 390);
+      const isPort = vh >= vw;
+      root.classList.toggle('is-portrait', isPort);
+      root.classList.toggle('is-landscape', !isPort);
+      root.dataset.orientation = isPort ? 'portrait' : 'landscape';
+      requestAnimationFrame(() => this.cryUi?.xmlUi?.applyResponsiveReflow?.());
+    }
     return root;
   }
 

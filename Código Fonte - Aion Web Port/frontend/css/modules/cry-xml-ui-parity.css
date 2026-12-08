@@ -1,0 +1,448 @@
+/* frontend/css/modules/cry-xml-ui-parity.css */
+/* Centralized XML UI Tokens Consumer, Global UI Visual Effects, Native Tooltips (AAion0031),
+   Deep Inventory States & Drag-Drop (AAion0024), Target Telemetry (AAion0032..0040),
+   Quest Parchment (AAion0039), Game Menu Sections (AAion0040), and Mobile Portrait/Landscape Parity. */
+
+:root {
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+}
+
+/* ==================== GLOBAL UI VISUAL EFFECTS (VisualEffectsManager) ==================== */
+@keyframes aionVfxWindowOpen {
+  from { opacity: 0; transform: scale(0.975) translateY(4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes aionVfxSlotEquipPulse {
+  0% { box-shadow: 0 0 0 0 rgba(245, 217, 138, 0.95), inset 0 0 12px rgba(245, 217, 138, 0.85); }
+  100% { box-shadow: 0 0 0 8px rgba(245, 217, 138, 0), inset 0 0 0 rgba(245, 217, 138, 0); }
+}
+
+@keyframes aionVfxLockedShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+
+@keyframes aionVfxRarityGlint {
+  0% { filter: brightness(1.0); }
+  45% { filter: brightness(1.38) contrast(1.08); }
+  100% { filter: brightness(1.0); }
+}
+
+@keyframes aionVfxCooldownFlash {
+  0% { box-shadow: inset 0 0 18px rgba(255, 240, 150, 0.95), 0 0 12px rgba(90, 212, 255, 0.9); }
+  100% { box-shadow: inset 0 0 0 rgba(255, 240, 150, 0), 0 0 0 rgba(90, 212, 255, 0); }
+}
+
+@keyframes aionVfxChainPulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(255, 212, 92, 0.85), inset 0 0 6px rgba(255, 212, 92, 0.5); }
+  50% { box-shadow: 0 0 16px rgba(255, 236, 148, 1), inset 0 0 10px rgba(255, 230, 130, 0.85); }
+}
+
+@keyframes aionVfxTooltipEnter {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.aion-vfx-window-open { animation: aionVfxWindowOpen 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.aion-vfx-slot-equip { animation: aionVfxSlotEquipPulse 480ms ease-out; }
+.aion-vfx-slot-locked-shake { animation: aionVfxLockedShake 280ms ease-in-out; }
+.aion-vfx-rarity-glint { animation: aionVfxRarityGlint 620ms ease-in-out; }
+.aion-vfx-cooldown-ready { animation: aionVfxCooldownFlash 400ms ease-out; }
+.aion-vfx-chain-ready { animation: aionVfxChainPulse 1.15s ease-in-out infinite; }
+.aion-vfx-tooltip-enter { animation: aionVfxTooltipEnter 120ms ease-out forwards; }
+
+/* ==================== NATIVE TOOLTIP & COMPARISON CARD (AAion0031) ==================== */
+.cry-xml-tooltip-wrap {
+  position: fixed;
+  z-index: var(--aion-xml-z-layers-tooltip, 4450);
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+  font-family: var(--aion-xml-typography-font-body, "AIONAtreia", "Inter", sans-serif);
+}
+
+.cry-xml-tooltip-card {
+  min-width: 226px;
+  max-width: 318px;
+  padding: 8px 10px;
+  background: var(--aion-xml-palette-surface-tooltip, rgba(8, 12, 18, 0.96));
+  border: var(--aion-xml-borders-tooltip, 1px solid #4a6c91);
+  border-radius: var(--aion-xml-radii-panel, 3px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(120, 175, 228, 0.22);
+  color: var(--aion-xml-palette-text-primary, #eef3f8);
+  font-size: 11.5px;
+  line-height: 1.38;
+}
+
+.cry-xml-tooltip-compare {
+  border-color: rgba(200, 164, 92, 0.72);
+}
+
+.cry-tip-compare-banner {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: #f5d98a;
+  border-bottom: 1px solid rgba(200, 164, 92, 0.35);
+  padding-bottom: 3px;
+  margin-bottom: 5px;
+}
+
+.cry-tip-header {
+  border-bottom: 1px solid rgba(74, 108, 145, 0.42);
+  padding-bottom: 5px;
+  margin-bottom: 6px;
+}
+
+.cry-tip-title {
+  font-size: 13px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+
+.cry-tip-subtitle {
+  font-size: 10.5px;
+  color: var(--aion-xml-palette-text-muted, #7f93ab);
+  margin-top: 1px;
+}
+
+.cry-tip-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.cry-tip-badge {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid rgba(90, 126, 163, 0.5);
+  background: rgba(16, 26, 40, 0.85);
+  color: #cfe0f0;
+}
+
+.cry-tip-badge.tradeable { color: #7be895; border-color: rgba(92, 214, 120, 0.45); }
+.cry-tip-badge.bound { color: #e29d8b; border-color: rgba(224, 96, 82, 0.45); }
+.cry-tip-badge.level { color: #f5d98a; border-color: rgba(200, 164, 92, 0.5); }
+
+.cry-tip-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 6px;
+}
+
+.cry-tip-stat-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--aion-xml-palette-text-secondary, #b7c6d8);
+}
+
+.cry-tip-stat-row strong {
+  color: #f0f5fa;
+  font-weight: 600;
+}
+
+.cry-tip-delta.pos { color: #67e883; }
+.cry-tip-delta.neg { color: #ff6b62; }
+
+.cry-tip-footer {
+  border-top: 1px solid rgba(74, 108, 145, 0.35);
+  padding-top: 5px;
+  font-size: 10px;
+  color: #9bb4ce;
+}
+
+.cry-tip-footer-gold {
+  color: var(--aion-xml-palette-text-gold, #f5d98a);
+}
+
+/* ==================== DEEP INVENTORY STATES, RARITY, DRAG & CONTEXT MENU (AAion0024) ==================== */
+.cry-pak-cube-slot {
+  position: relative;
+  transition: border-color 110ms ease, box-shadow 110ms ease, background-color 110ms ease;
+}
+
+.cry-pak-cube-slot.cry-inv-slot-filled:hover {
+  box-shadow: inset 0 0 0 1px rgba(111, 168, 220, 0.9), 0 0 8px rgba(66, 184, 255, 0.35);
+}
+
+.cry-pak-cube-slot.cry-inv-slot-selected {
+  box-shadow: inset 0 0 0 1.5px #42b8ff, 0 0 10px rgba(66, 184, 255, 0.55) !important;
+}
+
+.cry-pak-cube-slot.cry-inv-slot-dragging {
+  opacity: 0.42;
+}
+
+.cry-pak-cube-slot.cry-inv-drop-valid,
+.cry-ui-qb-slot.cry-inv-drop-valid {
+  box-shadow: inset 0 0 0 2px #67e883, 0 0 10px rgba(103, 232, 131, 0.65) !important;
+}
+
+.cry-pak-cube-slot.cry-inv-drop-invalid {
+  box-shadow: inset 0 0 0 2px #ff5b52 !important;
+}
+
+.cry-rarity-common { border: 1px solid rgba(160, 178, 198, 0.45) !important; }
+.cry-rarity-rare   { border: 1px solid #5cd678 !important; box-shadow: inset 0 0 5px rgba(92, 214, 120, 0.25); }
+.cry-rarity-legend { border: 1px solid #4ca8ff !important; box-shadow: inset 0 0 6px rgba(76, 168, 255, 0.30); }
+.cry-rarity-unique { border: 1px solid #f5c044 !important; box-shadow: inset 0 0 7px rgba(245, 192, 68, 0.35); }
+.cry-rarity-epic   { border: 1px solid #ff8b3d !important; box-shadow: inset 0 0 8px rgba(255, 139, 61, 0.40); }
+.cry-rarity-mythic { border: 1px solid #c06eff !important; box-shadow: inset 0 0 9px rgba(192, 110, 255, 0.45); }
+
+.cry-inv-micro-badge {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 11px;
+  height: 11px;
+  line-height: 11px;
+  text-align: center;
+  font-size: 7.5px;
+  font-weight: 700;
+  border-radius: 1px;
+  z-index: 4;
+  pointer-events: none;
+  background: rgba(6, 10, 16, 0.86);
+}
+
+.cry-inv-micro-badge.tradeable { color: #67e883; border: 1px solid rgba(103, 232, 131, 0.55); }
+.cry-inv-micro-badge.bound { color: #e89a86; border: 1px solid rgba(232, 154, 134, 0.55); }
+
+.cry-inv-equipped-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 12px;
+  height: 12px;
+  line-height: 12px;
+  text-align: center;
+  font-size: 8px;
+  font-weight: 700;
+  color: #161004;
+  background: linear-gradient(180deg, #ffe28c, #c89a38);
+  border-radius: 1px;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.cry-inv-drag-ghost {
+  position: fixed;
+  width: 38px;
+  height: 38px;
+  z-index: var(--aion-xml-z-layers-drag-ghost, 4550);
+  pointer-events: none;
+  background-color: rgba(12, 20, 32, 0.92);
+  background-size: 100% 100%;
+  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: #f5d98a;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.85);
+}
+
+.cry-xml-context-menu {
+  position: fixed;
+  z-index: var(--aion-xml-z-layers-context-menu, 4320);
+  min-width: 158px;
+  padding: 4px;
+  background: var(--aion-xml-palette-surface-tooltip, rgba(8, 12, 18, 0.97));
+  border: var(--aion-xml-borders-tooltip, 1px solid #4a6c91);
+  border-radius: 3px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.84);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cry-xml-ctx-btn {
+  text-align: left;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  color: #e6eff8;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.cry-xml-ctx-btn:hover {
+  background: rgba(40, 74, 112, 0.85);
+  border-color: rgba(90, 166, 232, 0.55);
+  color: #ffffff;
+}
+
+/* Hide inline slot action strip until hovered so DDS item icons stay 100% crisp & unoccluded (AAion0024) */
+.cry-pak-cube-slot .cry-pak-slot-action {
+  opacity: 0;
+  pointer-events: none;
+  position: absolute !important;
+  left: 1px !important;
+  right: 1px !important;
+  bottom: 1px !important;
+  top: auto !important;
+  height: 14px !important;
+  font-size: 8.5px !important;
+  padding: 0 2px !important;
+  transition: opacity 110ms ease;
+}
+
+.cry-pak-cube-slot:hover .cry-pak-slot-action {
+  opacity: 0.92;
+  pointer-events: auto;
+}
+
+/* Ornamental metallic padlock expansion bars (AAion0024) */
+.cry-pak-cube-lock-bar {
+  background: linear-gradient(180deg, rgba(46, 56, 68, 0.94), rgba(20, 26, 34, 0.98)) !important;
+  border: 1px solid rgba(155, 123, 68, 0.72) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 224, 152, 0.22), 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+/* ==================== TARGET INFO TELEMETRY & QUICKBAR COOLDOWNS (AAion0032..0040) ==================== */
+.cry-target-telemetry-box {
+  position: absolute;
+  right: -116px;
+  top: 8px;
+  width: 108px;
+  padding: 3px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: rgba(7, 11, 18, 0.88);
+  border: 1px solid rgba(84, 118, 154, 0.68);
+  border-radius: 2px;
+  font-size: 10px;
+  line-height: 1.25;
+  color: #d6e4f2;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.cry-target-telemetry-box .cry-target-alt { color: #f5d98a; }
+.cry-target-telemetry-box .cry-target-dist { color: #7cd8ff; }
+
+.cry-ui-qb-cd-sweep {
+  color: var(--aion-xml-palette-text-cooldown, #ffe45e) !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  text-shadow: 0 1px 3px #000, 0 0 4px #000 !important;
+}
+
+/* ==================== QUEST PARCHMENT (AAion0039) & PROFILE ACTIVE TAB (AAion0024..28) ==================== */
+.cry-pak-tabbtn.active,
+.cry-pak-tabbtn[data-active="true"] {
+  border-bottom: 2px solid var(--aion-xml-palette-border-active-tab, #42b8ff) !important;
+  color: #ffffff !important;
+}
+
+.cry-quest-parchment-pane {
+  background: linear-gradient(180deg, #f3e8cb 0%, #e5d4ab 100%) !important;
+  border: 1px solid #b89a64 !important;
+  color: #2a1e12 !important;
+  box-shadow: inset 0 0 18px rgba(122, 86, 38, 0.24);
+  padding: 10px 12px;
+  border-radius: 2px;
+}
+
+.cry-quest-parchment-pane h4,
+.cry-quest-parchment-pane .cry-quest-detail-title {
+  color: #3b230c !important;
+  border-bottom: 1px solid rgba(112, 82, 42, 0.35);
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+/* ==================== EXCLUSIVE MOBILE PORTRAIT & LANDSCAPE RESPONSIVE PROFILES ==================== */
+#aion-mobile-hud-root.is-portrait .aion-mob-top-left {
+  top: calc(6px + var(--safe-area-top));
+  left: calc(8px + var(--safe-area-left));
+  max-width: 60vw;
+}
+
+#aion-mobile-hud-root.is-portrait .aion-mob-quest-card {
+  display: none;
+}
+
+#aion-mobile-hud-root.is-portrait .aion-mob-top-right {
+  top: calc(6px + var(--safe-area-top));
+  right: calc(8px + var(--safe-area-right));
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+#aion-mobile-hud-root.is-portrait .aion-mob-util-bar {
+  width: fit-content;
+  max-width: 102px;
+  padding: 5px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+#aion-mobile-hud-root.is-portrait .aion-mob-util-icons {
+  display: grid;
+  grid-template-columns: repeat(2, 36px);
+  gap: 5px;
+}
+
+#aion-mobile-hud-root.is-portrait .aion-mob-target-box {
+  top: calc(118px + var(--safe-area-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(84vw, 310px);
+}
+
+#aion-mobile-hud-root.is-portrait .aion-mob-joystick-wrap {
+  bottom: calc(14px + var(--safe-area-bottom));
+  left: calc(12px + var(--safe-area-left));
+  width: var(--aion-mob-joy-size, 104px);
+  height: var(--aion-mob-joy-size, 104px);
+}
+
+#aion-mobile-hud-root.is-portrait .aion-mob-chat-box,
+#aion-mobile-hud-root.is-portrait .aion-mob-bottom-center {
+  bottom: calc(156px + var(--safe-area-bottom)) !important;
+  left: calc(10px + var(--safe-area-left)) !important;
+  right: auto !important;
+  transform: none !important;
+  width: min(44vw, 158px) !important;
+  max-height: 62px !important;
+}
+
+#aion-mobile-hud-root.is-portrait .aion-mob-action-cluster,
+#aion-mobile-hud-root.is-portrait #aion-mob-bottom-right {
+  bottom: calc(14px + var(--safe-area-bottom));
+  right: calc(8px + var(--safe-area-right));
+  transform: scale(0.88);
+  transform-origin: bottom right;
+}
+
+#aion-mobile-hud-root.is-landscape .aion-mob-top-left {
+  top: calc(6px + var(--safe-area-top));
+  left: calc(10px + var(--safe-area-left));
+}
+
+#aion-mobile-hud-root.is-landscape .aion-mob-top-right {
+  top: calc(6px + var(--safe-area-top));
+  right: calc(10px + var(--safe-area-right));
+}
+
+#aion-mobile-hud-root.is-landscape .aion-mob-target-box {
+  top: calc(6px + var(--safe-area-top));
+  max-width: min(30vw, 256px);
+}

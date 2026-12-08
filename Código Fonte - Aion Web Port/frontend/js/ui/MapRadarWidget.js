@@ -77,11 +77,11 @@ export class MapRadarWidget {
   }
 
   _classifyRadarEntityMarker(ent, nearbyQuests = null, activeQuests = null) {
-    if (!ent) return { skin: 'v5_radar_npc_icon1', fallbackColor: '#5ef27c', size: 11 };
+    if (!ent) return { skin: 'v5_radar_npc_icon1', fallbackColor: '#5ef27c', size: 7 };
     if (!ent.isNpc) {
-      if (ent.isHostile || ent.isEnemy) return { skin: 'v5_radar_pc_enemy_icon1', fallbackColor: '#ff5252', size: 12 };
-      if (ent.isPartyMember) return { skin: 'v5_radar_party_icon1', fallbackColor: '#48d6ff', size: 13 };
-      return { skin: 'v5_radar_party_icon1', fallbackColor: '#53b8ff', size: 11 };
+      if (ent.isHostile || ent.isEnemy) return { skin: 'v5_radar_pc_enemy_icon1', fallbackColor: '#ff4642', size: 8 };
+      if (ent.isPartyMember) return { skin: 'v5_radar_party_icon1', fallbackColor: '#48d6ff', size: 9 };
+      return { skin: 'v5_radar_party_icon1', fallbackColor: '#4ad4ff', size: 7 };
     }
     // Check specific per-NPC quest indicator from SM_NEARBY_QUESTS (never smear globally across all NPCs!)
     const objId = Number(ent.objectId || 0);
@@ -91,20 +91,20 @@ export class MapRadarWidget {
       : null;
     if (qInfo) {
       const st = Number(qInfo.state ?? qInfo.status ?? 0);
-      if (qInfo.isMission || st === 1) return { skin: 'v5_radar_mission_icon', fallbackColor: '#ffd54f', size: 16 };
-      if (st === 4 || st === 5) return { skin: 'v5_radar_important_quest_give_icon', fallbackColor: '#ffda47', size: 15 };
-      return { skin: 'v5_radar_quest_give_icon', fallbackColor: '#56c8ff', size: 15 };
+      if (qInfo.isMission || st === 1) return { skin: 'v5_radar_mission_icon', fallbackColor: '#ffd54f', size: 13 };
+      if (st === 4 || st === 5) return { skin: 'v5_radar_important_quest_give_icon', fallbackColor: '#ffda47', size: 12 };
+      return { skin: 'v5_radar_quest_give_icon', fallbackColor: '#56c8ff', size: 12 };
     }
     const hintText = `${ent.title || ''} ${ent.npcType || ''} ${ent.uiType || ''} ${ent.name || ''}`.toLowerCase();
-    if (ent.isHostile) return { skin: 'v5_radar_pc_enemy_icon1', fallbackColor: '#ff5c48', size: 11 };
-    if (/teleporter|flight|voo|teleporte|airship/i.test(hintText)) return { skin: 'v5_radar_icon_teleport', fallbackColor: '#7be3ff', size: 14 };
-    if (/warehouse|armaz|deposito|vault|legion.*bank/i.test(hintText)) return { skin: 'v5_radar_icon_warehouse', fallbackColor: '#f6d170', size: 14 };
-    if (/stigma|estigma/i.test(hintText)) return { skin: 'v5_radar_icon_stigma_master', fallbackColor: '#c699ff', size: 14 };
-    if (/mail|postbox|correio|caixa de correio/i.test(hintText)) return { skin: 'v5_radar_postbox_icon', fallbackColor: '#8ad4ff', size: 14 };
-    if (/bind|obelisk|obelisco|kisk/i.test(hintText)) return { skin: 'v5_radar_bindstone_icon', fallbackColor: '#8cf0ff', size: 14 };
-    if (/merchant|vendor|trader|shop|comerciante|mercador|vendedor|broker/i.test(hintText)) return { skin: 'v5_radar_icon_merchant', fallbackColor: '#ffd670', size: 14 };
-    if (/gather|herb|ore|aether|coleta/i.test(hintText)) return { skin: 'v5_radar_gather_icon', fallbackColor: '#98f57b', size: 12 };
-    return { skin: 'v5_radar_npc_icon1', fallbackColor: '#5ef27c', size: 10 };
+    if (ent.isHostile) return { skin: 'v5_radar_pc_enemy_icon1', fallbackColor: '#ff4642', size: 7 };
+    if (/teleporter|flight|voo|teleporte|airship/i.test(hintText)) return { skin: 'v5_radar_icon_teleport', fallbackColor: '#7be3ff', size: 11 };
+    if (/warehouse|armaz|deposito|vault|legion.*bank/i.test(hintText)) return { skin: 'v5_radar_icon_warehouse', fallbackColor: '#f6d170', size: 11 };
+    if (/stigma|estigma/i.test(hintText)) return { skin: 'v5_radar_icon_stigma_master', fallbackColor: '#c699ff', size: 11 };
+    if (/mail|postbox|correio|caixa de correio/i.test(hintText)) return { skin: 'v5_radar_postbox_icon', fallbackColor: '#8ad4ff', size: 11 };
+    if (/bind|obelisk|obelisco|kisk/i.test(hintText)) return { skin: 'v5_radar_bindstone_icon', fallbackColor: '#8cf0ff', size: 11 };
+    if (/merchant|vendor|trader|shop|comerciante|mercador|vendedor|broker/i.test(hintText)) return { skin: 'v5_radar_icon_merchant', fallbackColor: '#ffd670', size: 11 };
+    if (/gather|herb|ore|aether|coleta/i.test(hintText)) return { skin: 'v5_radar_gather_icon', fallbackColor: '#98f57b', size: 9 };
+    return { skin: 'v5_radar_npc_icon1', fallbackColor: '#62ee80', size: 6 };
   }
 
   _putZoneCache(key, entry) {

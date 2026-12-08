@@ -2,6 +2,7 @@
 // Authentic PAK XML windows for World Map, Transparent AlphaMap, System Menu, Options & Cutscene overlay.
 
 import { wireGraphicsColorAndBrightness, DEFAULT_COLOR_GRADING } from './OptionsColorPanel.js';
+import { loadGameMenuFavourites, toggleGameMenuFavourite } from '../hud/DesktopHudReflowHelper.js';
 
 export const worldSystemDialogMethods = {
   toggleWorldMapWindow(open = null) {
@@ -358,7 +359,33 @@ export const worldSystemDialogMethods = {
       heads.forEach((hEl, idx) => {
         const inner = hEl.querySelector?.('.cry-ui-widget-text') || hEl;
         if (catNames[idx]) inner.textContent = catNames[idx];
+        hEl.style.borderBottom = '1px solid rgba(72, 184, 240, 0.55)';
       });
+      const favSet = new Set(loadGameMenuFavourites());
+      for (const [wName, el] of rec.widgets.entries()) {
+        if (/^(?:cha_|menu_)/.test(wName) && !wName.endsWith('_txt') && !wName.endsWith('_hotkey') && !wName.endsWith('_icon') && !wName.endsWith('_fav')) {
+          const favBtn = rec.widgets.get(`${wName}_fav`);
+          if (favBtn) {
+            const syncStar = (active) => {
+              favBtn.classList?.toggle?.('selected', active);
+              favBtn.style.filter = active ? 'drop-shadow(0 0 4px rgba(245, 200, 72, 0.9))' : 'grayscale(1) opacity(0.55)';
+            };
+            syncStar(favSet.has(wName));
+            favBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const nextFavs = new Set(toggleGameMenuFavourite(wName));
+              for (const [k2, fEl] of rec.widgets.entries()) {
+                if (k2.endsWith('_fav')) {
+                  const base = k2.slice(0, -4);
+                  fEl.classList?.toggle?.('selected', nextFavs.has(base));
+                  fEl.style.filter = nextFavs.has(base) ? 'drop-shadow(0 0 4px rgba(245, 200, 72, 0.9))' : 'grayscale(1) opacity(0.55)';
+                }
+              }
+              this.refreshStartBarConditions?.();
+            });
+          }
+        }
+      }
       for (const [wName, el] of rec.widgets.entries()) {
         if (wName.endsWith('_hotkey')) {
           const inner = el.querySelector?.('.cry-ui-widget-text') || el;
