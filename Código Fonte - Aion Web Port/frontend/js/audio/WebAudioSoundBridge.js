@@ -163,7 +163,13 @@ export class WebAudioSoundBridge {
       try {
         const ctx = this.ensureContext();
         if (!ctx) return null;
-        const rawBytes = await this.wasmClient.readEntryBytesAsync(pakEntryPath);
+        let rawBytes = await this.wasmClient.readEntryBytesAsync(pakEntryPath);
+        if ((!rawBytes || rawBytes.byteLength < 64) && typeof this.wasmClient.locateAndMountMissingPaks === 'function') {
+          try {
+            await this.wasmClient.locateAndMountMissingPaks([pakEntryPath]);
+            rawBytes = await this.wasmClient.readEntryBytesAsync(pakEntryPath);
+          } catch {}
+        }
         if (!rawBytes || rawBytes.byteLength < 64) return null;
 
         const info = this.wasmClient.inspectOggFromPak(pakEntryPath);

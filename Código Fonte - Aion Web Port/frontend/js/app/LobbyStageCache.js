@@ -255,9 +255,26 @@ export function buildClassPartnerWorldProps(oppSkinned, partnerMat) {
   return props;
 }
 
+const PRESENTATION_CLASS_VFX = {
+  1: { prt: 'nselect_lobby.{g}.warrior_01', color: [1.0, 0.62, 0.26], bucket: 'gold', fxGroup: 'warrior' },
+  2: { prt: 'nselect_lobby.{g}.warrior_02', color: [1.0, 0.84, 0.36], bucket: 'gold', fxGroup: 'warrior' },
+  4: { prt: 'nselect_lobby.{g}.scout_01', color: [0.68, 0.36, 1.0], bucket: 'magic', fxGroup: 'scout' },
+  5: { prt: 'nselect_lobby.{g}.scout_02', color: [0.46, 0.94, 0.56], bucket: 'magic', fxGroup: 'scout' },
+  7: { prt: 'nselect_lobby.{g}.mage_01', color: [0.38, 0.78, 1.0], bucket: 'magic', fxGroup: 'mage' },
+  8: { prt: 'nselect_lobby.{g}.mage_02', color: [0.44, 0.96, 0.86], bucket: 'magic', fxGroup: 'mage' },
+  10: { prt: 'nselect_lobby.{g}.priest_01', color: [1.0, 0.92, 0.62], bucket: 'gold', fxGroup: 'cleric' },
+  11: { prt: 'nselect_lobby.{g}.priest_02', color: [0.96, 0.82, 0.44], bucket: 'gold', fxGroup: 'cleric' },
+  13: { prt: 'nselect_lobby.{g}.warrior_01', color: [0.52, 0.86, 1.0], bucket: 'magic', fxGroup: 'warrior' },
+  16: { prt: 'striker_lobby.{g}.striker_01', color: [1.0, 0.48, 0.22], bucket: 'gold', fxGroup: 'striker' },
+  19: { prt: 'lumies_lobby.{g}.lumies_01', color: [0.76, 0.68, 1.0], bucket: 'magic', fxGroup: 'mage' },
+  20: { prt: 'sys_lobby.bard.bard_01', color: [0.88, 0.56, 1.0], bucket: 'magic', fxGroup: 'cleric' },
+  22: { prt: 'sys_lobby.gunner.gunner_01', color: [0.44, 0.82, 1.0], bucket: 'magic', fxGroup: 'scout' },
+  25: { prt: 'nselect_lobby.{g}.warrior_01', color: [0.64, 0.42, 1.0], bucket: 'magic', fxGroup: 'warrior' }
+};
+
 /**
- * Triggers the authentic Character Selection class presentation animation (one-shot Nselect -> LOBBY_IDLE)
- * and class presentation audio SFX / voice line (QA-06).
+ * Triggers the authentic Character Selection class presentation animation (one-shot Nselect -> LOBBY_IDLE),
+ * synchronized CryEngine class VFX (.prt + aura burst + rim light), and class effect/UI/voice audio (QA-06).
  */
 export async function playCharSelectPresentation(scene, wasmClient, selChar) {
   if (!scene || !selChar || selChar._defaultEmpty) return false;
@@ -266,6 +283,8 @@ export async function playCharSelectPresentation(scene, wasmClient, selChar) {
   const classId = Number(selChar.classId) || 1;
   const voiceIdx = Math.max(0, Math.min(3, Number(selChar.appearance?.voice) || 0));
   const voiceChar = ['a', 'b', 'c', 'd'][voiceIdx] || 'a';
+  const gCh = gender === 0 ? 'm' : 'f';
+  const rCh = race === 1 ? 'd' : 'l';
 
   // 1. Visual presentation one-shot CAF ({c}_nselect_<group>_lobby_001.caf -> returns to LOBBY_IDLE)
   const ac = scene.animationController;
@@ -279,13 +298,33 @@ export async function playCharSelectPresentation(scene, wasmClient, selChar) {
     }
   }
 
-  // 2. Authentic presentation audio SFX + class voice (never blocks UI/rendering)
+  // 2. Synchronized native class VFX burst + .prt library hydration + class rim light
+  const vfxSpec = PRESENTATION_CLASS_VFX[classId] || PRESENTATION_CLASS_VFX[1];
+  if (scene.vfxSystem && typeof scene.vfxSystem.triggerClassPresentationVfx === 'function' && Array.isArray(scene.charPos)) {
+    scene.vfxSystem.triggerClassPresentationVfx(scene.charPos, {
+      prtEffectName: vfxSpec.prt.replace('{g}', gender === 0 ? 'm' : 'f'),
+      color: vfxSpec.color,
+      bucket: vfxSpec.bucket,
+      durationSec: 2.8,
+      radius: 1.15
+    });
+  }
+
+  // 3. Synchronized authentic presentation audio: class FX (Sounds/effect/effect.pak) + UI chime + voice line
   const sb = scene.soundBridge;
   if (sb && wasmClient) {
     const uiSfx = PRESENTATION_UI_SFX[classId] || 'sounds/ui/login_class_warrior_a.ogg';
     const vCls = PRESENTATION_VOICE_CLASS[classId] || 'warrior';
-    const gCh = gender === 0 ? 'm' : 'f';
-    const rCh = race === 1 ? 'd' : 'l';
+    const fxGrp = vfxSpec.fxGroup || 'warrior';
+    const classFxCandidates = fxGrp === 'scout'
+      ? [`sounds/effect/class_scout_lobby_fx_${gender === 0 ? 'male' : 'female'}_01.ogg`, 'sounds/effect/class_scout_lobby_fx_leaves_01.ogg']
+      : (fxGrp === 'striker'
+        ? ['sounds/effect/class_striker_lobby_fx_cast_01.ogg', 'sounds/effect/class_striker_lobby_fx_fire_01.ogg']
+        : [`sounds/effect/class_${fxGrp}_lobby_fx_${rCh}${gCh}_01.ogg`, `sounds/effect/class_${fxGrp}_lobby_fx_l${gCh}_01.ogg`]);
+
+    const voiceDir = `sounds/motion/voice/voice_${gender === 0 ? 'male' : 'female'}`;
+    const isMagicClass = classId === 7 || classId === 8 || classId === 10 || classId === 11 || classId === 19 || classId === 20;
+    const motionVoiceFolder = isMagicClass ? 'loginmagic' : 'loginphysic';
     const voiceCandidates = [];
     if (vCls === 'lumines') {
       voiceCandidates.push(`sounds/voice/login/vlogin1_lumines_${gender === 0 ? 'm_1' : '01'}.ogg`, 'sounds/voice/login/vlogin1_lumines_1.ogg');
@@ -298,13 +337,22 @@ export async function playCharSelectPresentation(scene, wasmClient, selChar) {
         `sounds/voice/login/vlogin2_${vCls}_${gCh}${rCh}a.ogg`
       );
     }
+    voiceCandidates.push(`${voiceDir}/${motionVoiceFolder}/login_select_01.ogg`);
+
     try {
-      await wasmClient.locateAndMountMissingPaks?.([uiSfx, ...voiceCandidates]);
+      await wasmClient.locateAndMountMissingPaks?.([uiSfx, ...classFxCandidates, ...voiceCandidates]);
       const oggs = wasmClient.listEntries?.('.ogg') || [];
       const oggsLow = new Map(oggs.map((e) => [e.toLowerCase(), e]));
       const pick = (cand) => oggsLow.get(cand.toLowerCase()) || oggs.find((e) => e.toLowerCase().endsWith('/' + cand.split('/').pop().toLowerCase()));
       const sfxHit = pick(uiSfx);
-      if (sfxHit) sb._executePlay2D?.({ path: sfxHit, volume: 0.72, loop: false });
+      if (sfxHit) sb._executePlay2D?.({ path: sfxHit, volume: 0.68, loop: false });
+      for (const fc of classFxCandidates) {
+        const fxHit = pick(fc);
+        if (fxHit) {
+          sb._executePlay2D?.({ path: fxHit, volume: 0.78, loop: false });
+          break;
+        }
+      }
       for (const vc of voiceCandidates) {
         const vHit = pick(vc);
         if (vHit) {

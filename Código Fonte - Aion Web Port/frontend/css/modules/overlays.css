@@ -47,6 +47,15 @@
   flex-direction: column;
   align-items: center;
   margin-bottom: 60px;
+  transition: opacity 0.25s ease;
+}
+
+/* Single authentic Aion Classic loading experience: hide custom web-port logo whenever native Splash01.bmp or loading_*.dds is active */
+.loading-screen-overlay.has-client-artwork .splash-logo-container,
+.loading-screen-overlay.has-dds-artwork .splash-logo-container {
+  display: none !important;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .splash-logo {
