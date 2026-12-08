@@ -377,15 +377,83 @@ fn sampleShadowCascadePCF3x3(worldPos: vec3<f32>, biasN: vec3<f32>, sunDir: vec3
   return acc / 9.0;
 }
 
+fn sampleTerrainDetailLayer(
+  layerIdx: i32,
+  worldPos: vec3<f32>,
+  surfN: vec3<f32>,
+  dPdx: vec3<f32>,
+  dPdy: vec3<f32>,
+  maxLayers: i32,
+  hasLut: bool,
+  fallbackScale: vec2<f32>
+) -> vec3<f32> {
+  let clampedIdx = clamp(layerIdx, 0, maxLayers - 1);
+  var sx = max(0.01, fallbackScale.x);
+  var sy = max(0.01, fallbackScale.y);
+  var axis = 0;
+  if (hasLut) {
+    let lut = textureLoad(t_specular, vec2<i32>(clampedIdx, 0), 0);
+    sx = max(0.008, lut.r * 0.5);
+    sy = max(0.008, lut.g * 0.5);
+    axis = i32(round(lut.b * 255.0));
+  }
+  if (axis == 1) {
+    let uvX = vec2<f32>(-worldPos.z * sx, -worldPos.y * sy);
+    let dxX = vec2<f32>(-dPdx.z * sx, -dPdx.y * sy);
+    let dyX = vec2<f32>(-dPdy.z * sx, -dPdy.y * sy);
+    return textureSampleGrad(t_detail_array, s_sampler, uvX, clampedIdx, dxX, dyX).rgb;
+  }
+  if (axis == 2) {
+    let uvY = vec2<f32>(worldPos.x * sx, -worldPos.y * sy);
+    let dxY = vec2<f32>(dPdx.x * sx, -dPdx.y * sy);
+    let dyY = vec2<f32>(dPdy.x * sx, -dPdy.y * sy);
+    return textureSampleGrad(t_detail_array, s_sampler, uvY, clampedIdx, dxY, dyY).rgb;
+  }
+  let uvZ = vec2<f32>(worldPos.x * sx, -worldPos.z * sy);
+  let dxZ = vec2<f32>(dPdx.x * sx, -dPdx.z * sy);
+  let dyZ = vec2<f32>(dPdy.x * sx, -dPdy.z * sy);
+  let topCol = textureSampleGrad(t_detail_array, s_sampler, uvZ, clampedIdx, dxZ, dyZ).rgb;
+  let slope = 1.0 - abs(surfN.y);
+  if (slope > 0.28) {
+    let cliffS = max(sx * 0.55, 0.045);
+    let useX = abs(surfN.x) > abs(surfN.z);
+    let suv = select(
+      vec2<f32>(worldPos.x * cliffS, -worldPos.y * cliffS),
+      vec2<f32>(-worldPos.z * cliffS, -worldPos.y * cliffS),
+      useX
+    );
+    let sdx = select(
+      vec2<f32>(dPdx.x * cliffS, -dPdx.y * cliffS),
+      vec2<f32>(-dPdx.z * cliffS, -dPdx.y * cliffS),
+      useX
+    );
+    let sdy = select(
+      vec2<f32>(dPdy.x * cliffS, -dPdy.y * cliffS),
+      vec2<f32>(-dPdy.z * cliffS, -dPdy.y * cliffS),
+      useX
+    );
+    let sideCol = textureSampleGrad(t_detail_array, s_sampler, suv, clampedIdx, sdx, sdy).rgb;
+    return mix(topCol, sideCol, smoothstep(0.28, 0.62, slope));
+  }
+  return topCol;
+}
+
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @location(0) vec4<f32> {
   let timeSec = u.fxParams.x;
   let shaderMode = u.fxParams.y;
   let ptLightCount = i32(clamp(u.fxParams.z, 0.0, 4.0));
   let hasVtxTangents = u.fxParams.w > 0.5;
+  let isWorldWater = shaderMode > 0.5 && shaderMode < 1.5;
+  let isLoginWater = shaderMode > 7.5;
+  let isTerrainSplat = shaderMode > 6.5 && shaderMode < 7.5;
   var sampleUv = in.uv;
-  if (shaderMode > 0.5 && shaderMode < 1.5) {
-    sampleUv = in.uv + vec2<f32>(sin(timeSec * 1.15 + in.worldPos.z * 0.22) * 0.014, timeSec * 0.032);
+  if (isWorldWater || isLoginWater) {
+    sampleUv = in.uv + vec2<f32>(sin(timeSec * 0.75 + in.worldPos.z * 0.14) * 0.012, timeSec * 0.026);
+  } else if (isTerrainSplat && u.extraFlags.z > 0.5) {
+    let covDims = vec2<f32>(textureDimensions(t_diffuse, 0));
+    let halfTex = vec2<f32>(0.5) / max(covDims, vec2<f32>(1.0));
+    sampleUv = clamp(in.uv, halfTex, vec2<f32>(1.0) - halfTex);
   }
 
   let dPdx = dpdx(in.worldPos);
@@ -421,26 +489,44 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
   let detSampleLegacy = textureSample(t_emissive, s_sampler, detUVLegacy).rgb;
 
   let maxLayers = max(1, i32(round(u.terrainArrayScales.z)));
-  let layerA = clamp(i32(round(in.vcolor.r * 255.0)), 0, maxLayers - 1);
-  let layerB = clamp(i32(round(in.vcolor.g * 255.0)), 0, maxLayers - 1);
-  let weightB = clamp(in.vcolor.b, 0.0, 1.0);
-  let arrScaleA = max(0.02, u.terrainArrayScales.x);
-  let arrScaleB = max(0.02, u.terrainArrayScales.y);
-  let arrUvA = vec2<f32>(in.worldPos.x * arrScaleA, -in.worldPos.z * arrScaleA);
-  let arrUvB = vec2<f32>(in.worldPos.x * arrScaleB, -in.worldPos.z * arrScaleB);
-  let dArrAdx = dpdx(arrUvA);
-  let dArrAdy = dpdy(arrUvA);
-  let dArrBdx = dpdx(arrUvB);
-  let dArrBdy = dpdy(arrUvB);
-  let detArrA = textureSampleGrad(t_detail_array, s_sampler, arrUvA, layerA, dArrAdx, dArrAdy).rgb;
-  let detArrB = textureSampleGrad(t_detail_array, s_sampler, arrUvB, layerB, dArrBdx, dArrBdy).rgb;
-
   let dist = length(in.worldPos - u.cameraPos.xyz);
-  let detFade = 1.0 - smoothstep(35.0, 140.0, dist);
+  let detFade = 1.0 - smoothstep(42.0, 185.0, dist);
 
   var detColor = rawColor;
-  if (u.extraFlags.z > 0.5 && shaderMode > 6.5) {
-    let blendedDet = mix(detArrA, detArrB, weightB);
+  if (u.extraFlags.z > 0.5 && isTerrainSplat) {
+    let idDims = textureDimensions(t_tintmask, 0);
+    let hasIdGrid = idDims.x > 2u && idDims.y > 2u;
+    let lutDims = textureDimensions(t_specular, 0);
+    let hasLut = lutDims.x >= 64u && lutDims.y == 1u;
+    let fallbackScale = vec2<f32>(max(0.02, u.terrainArrayScales.x), max(0.02, u.terrainArrayScales.y));
+    var blendedDet = vec3<f32>(0.5);
+    if (hasIdGrid) {
+      let maxIdx = vec2<i32>(i32(idDims.x) - 1, i32(idDims.y) - 1);
+      let gc = clamp(in.vcolor.rg, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(f32(maxIdx.x), f32(maxIdx.y));
+      let i0 = vec2<i32>(floor(gc));
+      let i1 = min(i0 + vec2<i32>(1, 1), maxIdx);
+      let f = fract(gc);
+      let l00 = i32(round(textureLoad(t_tintmask, i0, 0).r * 255.0));
+      let l10 = i32(round(textureLoad(t_tintmask, vec2<i32>(i1.x, i0.y), 0).r * 255.0));
+      let l01 = i32(round(textureLoad(t_tintmask, vec2<i32>(i0.x, i1.y), 0).r * 255.0));
+      let l11 = i32(round(textureLoad(t_tintmask, i1, 0).r * 255.0));
+      if (l00 == l10 && l00 == l01 && l00 == l11) {
+        blendedDet = sampleTerrainDetailLayer(l00, in.worldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+      } else {
+        let c00 = sampleTerrainDetailLayer(l00, in.worldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+        let c10 = select(sampleTerrainDetailLayer(l10, in.worldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale), c00, l10 == l00);
+        let c01 = select(sampleTerrainDetailLayer(l01, in.worldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale), c00, l01 == l00);
+        let c11 = select(sampleTerrainDetailLayer(l11, in.worldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale), c00, l11 == l00);
+        blendedDet = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+      }
+    } else {
+      let layerA = clamp(i32(round(in.vcolor.r * 255.0)), 0, maxLayers - 1);
+      let layerB = clamp(i32(round(in.vcolor.g * 255.0)), 0, maxLayers - 1);
+      let weightB = clamp(in.vcolor.b, 0.0, 1.0);
+      let detArrA = sampleTerrainDetailLayer(layerA, in.worldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+      let detArrB = select(sampleTerrainDetailLayer(layerB, in.worldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale), detArrA, layerA == layerB);
+      blendedDet = mix(detArrA, detArrB, weightB);
+    }
     let detMod = mix(vec3<f32>(1.0), blendedDet * 2.0, detFade);
     detColor = vec4<f32>(rawColor.rgb * detMod, rawColor.a);
   } else if (terrainEnc > 0.0) {
@@ -449,11 +535,13 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
   }
 
   // AION character tint (<diffuse>_mask.dds: R skin, G hair, B dye).
-  // Calibrated gain preserves natural CryEngine skin/hair tones without clipping diffuse (~0.58) to white.
+  // Skip on terrain splat (t_tintmask holds surface IDs) and world water (tintDye carries water color).
   var tinted = detColor.rgb;
-  tinted = mix(tinted, tinted * u.tintSkin.rgb * 1.32, tintMaskS.r * u.tintSkin.w);
-  tinted = mix(tinted, tinted * u.tintHair.rgb * 1.50, tintMaskS.g * u.tintHair.w);
-  tinted = mix(tinted, tinted * u.tintDye.rgb * 1.55, tintMaskS.b * u.tintDye.w);
+  if (!isTerrainSplat && !isWorldWater) {
+    tinted = mix(tinted, tinted * u.tintSkin.rgb * 1.32, tintMaskS.r * u.tintSkin.w);
+    tinted = mix(tinted, tinted * u.tintHair.rgb * 1.50, tintMaskS.g * u.tintHair.w);
+    tinted = mix(tinted, tinted * u.tintDye.rgb * 1.55, tintMaskS.b * u.tintDye.w);
+  }
   let texColor = vec4<f32>(tinted, detColor.a);
 
   let outAlpha = clamp(texColor.a * u.sunColor.w, 0.0, 1.0);
@@ -462,7 +550,9 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
   }
 
   let fogMixWeight = clamp(1.0 - u.sunDir.w, 0.0, 1.0);
-  let fogFactor = mix(1.0, clamp(exp(-dist * u.params.x), 0.0, 1.0), fogMixWeight);
+  let fogStart = max(0.0, u.colorGradeB.z);
+  let fogEffDist = max(0.0, dist - fogStart);
+  let fogFactor = mix(1.0, clamp(exp(-fogEffDist * u.params.x), 0.0, 1.0), fogMixWeight);
   let fogLinear = safePow3(u.fogColor.rgb, vec3<f32>(2.2));
 
   if (u.materialParams.w > 0.5) {
@@ -508,8 +598,31 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
   let L = safeNormalize(u.sunDir.xyz, vec3<f32>(0.577, 0.707, 0.408));
   let V = safeNormalize(u.cameraPos.xyz - in.worldPos, vec3<f32>(0.0, 0.0, 1.0));
   var wN = N;
-  if (shaderMode > 0.5 && shaderMode < 1.5) {
-    // Aion_System_WaterVolume / AION_Bg_Water: organic swirling liquid-mirror wave normals
+  if (isWorldWater) {
+    // Authentic CryEngine AION World Water (Aion_System_WaterVolume / AION_Bg_Water):
+    // dual-layer scrolling native bump/ripple maps + gentle long-wave undulation
+    let wp = in.worldPos.xz;
+    let tScale = max(0.04, u.terrainArrayScales.x);
+    let wUv1 = wp * (tScale * 0.32) + vec2<f32>(timeSec * 0.028, timeSec * 0.019);
+    let wUv2 = wp * (tScale * 0.54) + vec2<f32>(-timeSec * 0.022, timeSec * 0.031);
+    let dwpX = dPdx.xz;
+    let dwpY = dPdy.xz;
+    var bumpPerturb = vec2<f32>(0.0, 0.0);
+    if (u.materialFlags.x > 0.5) {
+      let b1 = textureSampleGrad(t_normal, s_sampler, wUv1, dwpX * (tScale * 0.32), dwpY * (tScale * 0.32)).xy * 2.0 - vec2<f32>(1.0);
+      let b2 = textureSampleGrad(t_normal, s_sampler, wUv2, dwpX * (tScale * 0.54), dwpY * (tScale * 0.54)).xy * 2.0 - vec2<f32>(1.0);
+      bumpPerturb = (b1 * 0.62 + b2 * 0.48) * 0.28;
+    }
+    if (u.params.y > 0.5) {
+      let rUv = wp * (tScale * 0.78) + vec2<f32>(timeSec * 0.015, -timeSec * 0.024);
+      let rip = textureSampleGrad(t_diffuse, s_sampler, rUv, dwpX * (tScale * 0.78), dwpY * (tScale * 0.78)).rg * 2.0 - vec2<f32>(1.0);
+      bumpPerturb = bumpPerturb + rip * 0.14;
+    }
+    let swellX = sin(wp.x * 0.22 + wp.y * 0.14 + timeSec * 0.85) * 0.055 + cos(wp.x * 0.48 - wp.y * 0.36 + timeSec * 1.15) * 0.035;
+    let swellZ = cos(wp.x * 0.18 - wp.y * 0.26 + timeSec * 0.75) * 0.055 + sin(wp.x * 0.42 + wp.y * 0.52 - timeSec * 1.05) * 0.035;
+    wN = safeNormalize(vec3<f32>(bumpPerturb.x + swellX, 1.0, bumpPerturb.y + swellZ), vec3<f32>(0.0, 1.0, 0.0));
+  } else if (isLoginWater) {
+    // Login / Class-Select obsidian mirror floor (Aion0000-0003 parity)
     let p = in.worldPos.xz;
     let warp = sin(p.x * 0.24 + p.y * 0.19 + timeSec * 0.65) * 1.45;
     let w1 = sin(p.x * 0.42 + warp + timeSec * 1.15) * cos(p.y * 0.34 - timeSec * 0.85);
@@ -519,11 +632,11 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
   }
   let H = safeNormalize(L + V, L);
 
-  // Vertex color multiplier for CGF meshes (terrain splat stores layer ids in vcolor)
+  // Vertex color multiplier for CGF meshes (terrain splat uses vcolor for grid UV; water uses vcolor.a for depth)
   let vtxColLinear = select(
     safePow3(clamp(in.vcolor.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)),
     vec3<f32>(1.0),
-    shaderMode > 6.5
+    isTerrainSplat || isWorldWater || isLoginWater
   );
   let baseLinear = safePow3(texColor.rgb, vec3<f32>(2.2)) * max(u.materialFlags.w, 1.0) * vtxColLinear;
 
@@ -618,22 +731,50 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
     }
   }
 
-  // Cubemap environment reflection (armor metal & water/glass Fresnel)
+  // Cubemap environment reflection (armor metal, marble sheen & water/glass Fresnel)
   let reflDir = reflect(-V, wN);
   let envSample = safePow3(textureSampleLevel(t_envcube, s_sampler, reflDir, 1.0).rgb, vec3<f32>(2.2));
-  let skyEnvFallback = mix(vec3<f32>(0.18, 0.24, 0.34), vec3<f32>(0.55, 0.72, 0.96), clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0));
+  let skyZenith = mix(fogLinear * 0.85 + vec3<f32>(0.10, 0.22, 0.42), vec3<f32>(0.34, 0.56, 0.88), 0.45);
+  let skyHorizon = mix(fogLinear * 1.15, vec3<f32>(0.68, 0.82, 0.96), 0.35);
+  let skyEnvFallback = mix(skyHorizon, skyZenith, clamp(reflDir.y, 0.0, 1.0));
   let envColor = select(skyEnvFallback, envSample, u.extraFlags.y > 0.5);
   let fresnel = 0.04 + 0.96 * pow(max(1.0 - clamp(dot(wN, V), 0.0, 1.0), 1e-5), 4.0);
 
   var envReflect = vec3<f32>(0.0);
-  if (u.extraFlags.y > 0.5 && u.materialFlags.y > 0.5) {
-    envReflect = envColor * (specLuma * fresnel * 0.85);
+  if (!isTerrainSplat && !isWorldWater && !isLoginWater) {
+    if (u.materialFlags.y > 0.5) {
+      envReflect = envColor * (specLuma * fresnel * select(0.42, 0.95, u.extraFlags.y > 0.5));
+    } else if (specStrength > 0.30) {
+      envReflect = envColor * (fresnel * clamp((specStrength - 0.25) * 0.45, 0.0, 0.26));
+    }
   }
 
   var finalAlpha = outAlpha;
   var waterColor = vec3<f32>(0.0);
-  if (shaderMode > 0.5 && shaderMode < 1.5) {
-    // Aion_System_WaterVolume: deep obsidian-navy body + high-contrast swirling mirror-ribbon ripples (Aion0000-0003 parity)
+  if (isWorldWater) {
+    // CryEngine AION World Water: Beer-Lambert depth tint + Fresnel sky/cubemap reflection + dual specular + shore foam
+    let depthNorm = select(0.68, clamp(in.vcolor.a, 0.0, 1.0), hasVtxTangents);
+    let rawTint = select(vec3<f32>(0.09, 0.35, 0.37), u.tintDye.rgb, u.tintDye.w > 0.5);
+    let tintLin = safePow3(clamp(rawTint, vec3<f32>(0.02), vec3<f32>(1.0)), vec3<f32>(2.2));
+    let shallowCol = tintLin * 1.55 + vec3<f32>(0.03, 0.11, 0.12);
+    let deepCol = tintLin * 0.36 + vec3<f32>(0.008, 0.038, 0.072);
+    let waterBody = mix(shallowCol, deepCol, smoothstep(0.04, 0.88, depthNorm));
+    let waterFresnel = 0.03 + 0.97 * pow(max(1.0 - clamp(dot(wN, V), 0.0, 1.0), 1e-5), 5.0);
+    let reflStrength = clamp(u.materialParams.y * 0.42, 0.35, 0.95);
+    let waterEnv = mix(skyEnvFallback, envColor, select(0.0, 0.72, u.extraFlags.y > 0.5)) * (0.95 + 0.25 * clamp(dot(L, vec3<f32>(0.0, 1.0, 0.0)), 0.0, 1.0));
+    let crispGlint = pow(max(dot(wN, H), 1e-5), 220.0) * 1.85;
+    let broadSheen = pow(max(dot(wN, H), 1e-5), 36.0) * 0.22;
+    let waterSunSpec = u.sunColor.rgb * (crispGlint + broadSheen) * mix(0.25, 1.0, csmShadow);
+    let foamWave = 0.5 + 0.5 * sin(in.worldPos.x * 1.7 + in.worldPos.z * 1.3 + timeSec * 2.2 + wN.x * 6.0);
+    let shoreMask = (1.0 - smoothstep(0.02, 0.17, depthNorm)) * smoothstep(0.0, 0.04, depthNorm);
+    let foamCol = vec3<f32>(0.78, 0.88, 0.92) * (shoreMask * (0.35 + 0.45 * foamWave)) * (ambient + diffuse * 0.5);
+    let bodyLit = waterBody * (ambient * 0.95 + diffuse * 0.78);
+    waterColor = mix(bodyLit, waterEnv, clamp(waterFresnel * reflStrength, 0.08, 0.88)) + waterSunSpec + foamCol;
+    let shoreAlpha = smoothstep(0.005, 0.11, depthNorm);
+    let baseOp = clamp(u.sunColor.w, 0.25, 0.98);
+    finalAlpha = clamp(shoreAlpha * mix(0.30, 0.90, clamp(waterFresnel * 0.72 + depthNorm * 0.58, 0.0, 1.0)) * baseOp + shoreMask * 0.25, 0.0, 0.96);
+  } else if (isLoginWater) {
+    // Login / Class-Select obsidian mirror floor (Aion0000-0003 parity)
     let deepWater = mix(vec3<f32>(0.007, 0.015, 0.038), fogLinear * 0.55, 0.45);
     let shallowWater = mix(vec3<f32>(0.028, 0.068, 0.125), fogLinear * 1.15, 0.35);
     let viewSlope = clamp(max(dot(wN, V), 0.0), 0.0, 1.0);
@@ -650,13 +791,13 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
     waterColor = (waterBody * (ambient + diffuse * 0.70) + waterEnv * (0.24 + 0.68 * fresnel) + waterSunGlint);
     finalAlpha = clamp(0.88 + 0.10 * fresnel, 0.88, 0.98);
   } else if (shaderMode > 3.5 && shaderMode < 4.5) {
-    envReflect = envReflect + (envColor * 0.4 + u.sunColor.rgb * 0.28) * fresnel;
+    envReflect = envReflect + (envColor * 0.45 + u.sunColor.rgb * 0.30) * fresnel;
   }
 
   var litLinear = select(
-    (ambient + diffuse + pointDiffuse) * baseLinear + sssScatter + (specular + pointSpec) * 0.38 + emissive + envReflect,
+    (ambient + diffuse + pointDiffuse) * baseLinear + sssScatter + specular * 0.82 + pointSpec * 0.72 + emissive + envReflect,
     waterColor,
-    shaderMode > 0.5 && shaderMode < 1.5
+    isWorldWater || isLoginWater
   );
   litLinear = mix(fogLinear, litLinear, fogFactor);
   return finishOutput(litLinear, finalAlpha);

@@ -60,7 +60,7 @@ export const webgl2ResourceMethods = {
       'uGamma', 'uSampler', 'uNormalMap', 'uSpecularMap', 'uEmissiveMap', 'uTintMask',
       'uEnvCube', 'uDetailArray', 'uShadowMap',
       'uHasTexture', 'uHasNormalMap', 'uHasSpecularMap', 'uHasEmissiveMap',
-      'uNormalStrength', 'uEmissiveStrength', 'uUnlitMode', 'uAlphaTest', 'uOpacity', 'uIgnoreFog',
+      'uNormalStrength', 'uSpecularGain', 'uDiffuseGain', 'uEmissiveStrength', 'uUnlitMode', 'uAlphaTest', 'uOpacity', 'uIgnoreFog',
       'uTime', 'uShaderMode', 'uHasVertexTangents', 'uNormalIsBc5', 'uHasEnvCube', 'uHasDetailArray',
       'uDetailArrayScales', 'uPointLightCount',
       'uPointLightPos[0]', 'uPointLightPos[1]', 'uPointLightPos[2]', 'uPointLightPos[3]',
@@ -358,7 +358,11 @@ export const webgl2ResourceMethods = {
     this._lastGamma = cg?.gamma ?? lighting.gamma ?? 2.2;
     if (uLocs.uGamma) gl.uniform1f(uLocs.uGamma, this._lastGamma);
     if (uLocs.uColorGradeA) gl.uniform4f(uLocs.uColorGradeA, cg?.brightness ?? 1.0, cg?.contrast ?? 1.0, cg?.saturation ?? 1.0, cg?.colorProfile ?? 0.0);
-    if (uLocs.uColorGradeB) gl.uniform4f(uLocs.uColorGradeB, cg?.colorTemp ?? 0.0, cg?.sharpness ?? 0.0, 0.0, 0.0);
+    if (uLocs.uColorGradeB) {
+      const fStart = Number.isFinite(Number(lighting.fogStart)) ? Math.max(0.0, Number(lighting.fogStart)) : 0.0;
+      const fEnd = Number.isFinite(Number(lighting.fogEnd)) ? Math.max(0.0, Number(lighting.fogEnd)) : 0.0;
+      gl.uniform4f(uLocs.uColorGradeB, cg?.colorTemp ?? 0.0, cg?.sharpness ?? 0.0, fStart, fEnd);
+    }
 
     const isMatBundle = Boolean(
       texture &&
@@ -401,6 +405,12 @@ export const webgl2ResourceMethods = {
       gl.uniform1i(uLocs.uSpecularMap, 2);
       gl.uniform1i(uLocs.uHasSpecularMap, specularTex ? 1 : 0);
     }
+    if (uLocs.uSpecularGain) {
+      gl.uniform1f(uLocs.uSpecularGain, (isMatBundle && Number.isFinite(texture.specularGain)) ? texture.specularGain : 1.8);
+    }
+    if (uLocs.uDiffuseGain) {
+      gl.uniform1f(uLocs.uDiffuseGain, Number.isFinite(lighting.diffuseGain) ? lighting.diffuseGain : 1.0);
+    }
     if (uLocs.uEmissiveMap) {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, emissiveTex || this.dummyBlackTexture || this.dummyTexture);
@@ -409,18 +419,33 @@ export const webgl2ResourceMethods = {
       gl.uniform1f(uLocs.uEmissiveStrength, (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.85);
     }
     const tintMaskTex = isMatBundle ? (texture.tintMask || null) : null;
+    const variant = this.shaderVariantManager.getOrCreateVariant({
+      shaderName: lighting.shaderName || texture?.shaderName || 'Illum',
+      hasNormalMap: Boolean(normalTex),
+      hasSpecularMap: Boolean(specularTex),
+      hasEmissiveMap: Boolean(emissiveTex && !detailTex),
+      unlitMode: Number(lighting.unlitMode || 0.0),
+      alphaTest: Number(lighting.alphaTest || 0.0),
+      transparent: lighting.depthWrite === false || Boolean(lighting.additive),
+      hasSkinTint: Boolean(tintMaskTex && Array.isArray(texture?.tintSkin)),
+      hasHairTint: Boolean(tintMaskTex && Array.isArray(texture?.tintHair)),
+      isTerrainArray: Boolean(detailArrayTex)
+    });
     if (uLocs.uTintMask) {
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, tintMaskTex || this.dummyBlackTexture || this.dummyTexture);
       gl.uniform1i(uLocs.uTintMask, 4);
-      const setTint = (loc, rgb) => {
+      const setTint = (loc, rgb, requireMask = true) => {
         if (!loc) return;
-        const on = Boolean(tintMaskTex && Array.isArray(rgb));
+        const on = Boolean((!requireMask || tintMaskTex) && Array.isArray(rgb));
         gl.uniform4f(loc, on ? rgb[0] : 0.5, on ? rgb[1] : 0.5, on ? rgb[2] : 0.5, on ? 1 : 0);
       };
-      setTint(uLocs.uTintSkin, isMatBundle ? texture.tintSkin : null);
-      setTint(uLocs.uTintHair, isMatBundle ? texture.tintHair : null);
-      setTint(uLocs.uTintDye, isMatBundle ? texture.tintDye : null);
+      setTint(uLocs.uTintSkin, isMatBundle ? texture.tintSkin : null, true);
+      setTint(uLocs.uTintHair, isMatBundle ? texture.tintHair : null, true);
+      const waterTintRgb = (variant.shaderMode === 1)
+        ? ((isMatBundle && Array.isArray(texture.waterTint)) ? texture.waterTint : (Array.isArray(lighting.waterTint) ? lighting.waterTint : null))
+        : null;
+      setTint(uLocs.uTintDye, waterTintRgb || (isMatBundle ? texture.tintDye : null), !waterTintRgb);
     }
     if (uLocs.uEnvCube && gl.TEXTURE_CUBE_MAP) {
       gl.activeTexture(gl.TEXTURE5);
@@ -457,18 +482,6 @@ export const webgl2ResourceMethods = {
       );
     }
 
-    const variant = this.shaderVariantManager.getOrCreateVariant({
-      shaderName: lighting.shaderName || texture?.shaderName || 'Illum',
-      hasNormalMap: Boolean(normalTex),
-      hasSpecularMap: Boolean(specularTex),
-      hasEmissiveMap: Boolean(emissiveTex && !detailTex),
-      unlitMode: Number(lighting.unlitMode || 0.0),
-      alphaTest: Number(lighting.alphaTest || 0.0),
-      transparent: lighting.depthWrite === false || Boolean(lighting.additive),
-      hasSkinTint: Boolean(tintMaskTex && Array.isArray(texture?.tintSkin)),
-      hasHairTint: Boolean(tintMaskTex && Array.isArray(texture?.tintHair)),
-      isTerrainArray: Boolean(detailArrayTex)
-    });
     if (uLocs.uTime) gl.uniform1f(uLocs.uTime, Number(lighting.timeSec || 0.0));
     if (uLocs.uShaderMode) gl.uniform1f(uLocs.uShaderMode, variant.shaderMode);
     if (uLocs.uHasVertexTangents) gl.uniform1f(uLocs.uHasVertexTangents, (mesh?.vertexStride === 48 || mesh?.vertexStride === 64) ? 1.0 : 0.0);

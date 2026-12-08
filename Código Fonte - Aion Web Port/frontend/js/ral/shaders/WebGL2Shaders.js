@@ -179,6 +179,8 @@ uniform int uHasNormalMap;
 uniform int uHasSpecularMap;
 uniform int uHasEmissiveMap;
 uniform float uNormalStrength;
+uniform float uSpecularGain;
+uniform float uDiffuseGain;
 uniform float uEmissiveStrength;
 uniform float uUnlitMode;
 uniform float uAlphaTest;
@@ -316,10 +318,48 @@ float sampleShadowCascadePCF3x3(vec3 worldPos, vec3 biasN, vec3 sunDir, int cIdx
   return acc / 9.0;
 }
 
+vec3 sampleTerrainDetailLayerGl(int layerIdx, vec3 worldPos, vec3 surfN, vec3 dPdx, vec3 dPdy, int maxLayers, bool hasLut, vec2 fallbackScale) {
+  int clampedIdx = clamp(layerIdx, 0, maxLayers - 1);
+  float sx = max(0.01, fallbackScale.x);
+  float sy = max(0.01, fallbackScale.y);
+  int axis = 0;
+  if (hasLut) {
+    vec4 lut = texelFetch(uSpecularMap, ivec2(clampedIdx, 0), 0);
+    sx = max(0.008, lut.r * 0.5);
+    sy = max(0.008, lut.g * 0.5);
+    axis = int(floor(lut.b * 255.0 + 0.5));
+  }
+  float fIdx = float(clampedIdx);
+  if (axis == 1) {
+    vec2 uvX = vec2(-worldPos.z * sx, -worldPos.y * sy);
+    return textureGrad(uDetailArray, vec3(uvX, fIdx), vec2(-dPdx.z * sx, -dPdx.y * sy), vec2(-dPdy.z * sx, -dPdy.y * sy)).rgb;
+  }
+  if (axis == 2) {
+    vec2 uvY = vec2(worldPos.x * sx, -worldPos.y * sy);
+    return textureGrad(uDetailArray, vec3(uvY, fIdx), vec2(dPdx.x * sx, -dPdx.y * sy), vec2(dPdy.x * sx, -dPdy.y * sy)).rgb;
+  }
+  vec2 uvZ = vec2(worldPos.x * sx, -worldPos.z * sy);
+  vec3 topCol = textureGrad(uDetailArray, vec3(uvZ, fIdx), vec2(dPdx.x * sx, -dPdx.z * sy), vec2(dPdy.x * sx, -dPdy.z * sy)).rgb;
+  float slope = 1.0 - abs(surfN.y);
+  if (slope > 0.28) {
+    float cliffS = max(sx * 0.55, 0.045);
+    bool useX = abs(surfN.x) > abs(surfN.z);
+    vec2 suv = useX ? vec2(-worldPos.z * cliffS, -worldPos.y * cliffS) : vec2(worldPos.x * cliffS, -worldPos.y * cliffS);
+    vec2 sdx = useX ? vec2(-dPdx.z * cliffS, -dPdx.y * cliffS) : vec2(dPdx.x * cliffS, -dPdx.y * cliffS);
+    vec2 sdy = useX ? vec2(-dPdy.z * cliffS, -dPdy.y * cliffS) : vec2(dPdy.x * cliffS, -dPdy.y * cliffS);
+    vec3 sideCol = textureGrad(uDetailArray, vec3(suv, fIdx), sdx, sdy).rgb;
+    return mix(topCol, sideCol, smoothstep(0.28, 0.62, slope));
+  }
+  return topCol;
+}
+
 void main() {
+  bool isWorldWater = (uShaderMode > 0.5 && uShaderMode < 1.5);
+  bool isLoginWater = (uShaderMode > 7.5);
+  bool isTerrainSplat = (uShaderMode > 6.5 && uShaderMode < 7.5);
   vec2 sampleUv = vUV;
-  if (uShaderMode > 0.5 && uShaderMode < 1.5) {
-    sampleUv = vUV + vec2(sin(uTime * 1.15 + vWorldPos.z * 0.22) * 0.014, uTime * 0.032);
+  if (isWorldWater || isLoginWater) {
+    sampleUv = vUV + vec2(sin(uTime * 0.75 + vWorldPos.z * 0.14) * 0.012, uTime * 0.026);
   }
   vec3 dPdx = dFdx(vWorldPos);
   vec3 dPdy = dFdy(vWorldPos);
@@ -335,18 +375,44 @@ void main() {
   }
 
   float dist = length(vWorldPos - uCameraPos);
-  float detFade = 1.0 - smoothstep(35.0, 140.0, dist);
+  float detFade = 1.0 - smoothstep(42.0, 185.0, dist);
 
-  if (uHasDetailArray > 0.5 && uShaderMode > 6.5) {
-    float maxL = max(1.0, uDetailArrayScales.z) - 1.0;
-    float la = clamp(floor(vVColor.r * 255.0 + 0.5), 0.0, maxL);
-    float lb = clamp(floor(vVColor.g * 255.0 + 0.5), 0.0, maxL);
-    float wb = clamp(vVColor.b, 0.0, 1.0);
-    vec2 uva = vec2(vWorldPos.x * max(0.02, uDetailArrayScales.x), -vWorldPos.z * max(0.02, uDetailArrayScales.x));
-    vec2 uvb = vec2(vWorldPos.x * max(0.02, uDetailArrayScales.y), -vWorldPos.z * max(0.02, uDetailArrayScales.y));
-    vec3 da = texture(uDetailArray, vec3(uva, la)).rgb;
-    vec3 db = texture(uDetailArray, vec3(uvb, lb)).rgb;
-    texColor.rgb *= mix(vec3(1.0), mix(da, db, wb) * 2.0, detFade);
+  if (uHasDetailArray > 0.5 && isTerrainSplat) {
+    int maxLayers = max(1, int(floor(uDetailArrayScales.z + 0.5)));
+    ivec2 idDims = textureSize(uTintMask, 0);
+    bool hasIdGrid = (idDims.x > 2 && idDims.y > 2);
+    ivec2 lutDims = textureSize(uSpecularMap, 0);
+    bool hasLut = (lutDims.x >= 64 && lutDims.y == 1);
+    vec2 fallbackScale = vec2(max(0.02, uDetailArrayScales.x), max(0.02, uDetailArrayScales.y));
+    vec3 blendedDet = vec3(0.5);
+    if (hasIdGrid) {
+      ivec2 maxIdx = idDims - ivec2(1);
+      vec2 gc = clamp(vVColor.rg, 0.0, 1.0) * vec2(maxIdx);
+      ivec2 i0 = ivec2(floor(gc));
+      ivec2 i1 = min(i0 + ivec2(1), maxIdx);
+      vec2 f = fract(gc);
+      int l00 = int(floor(texelFetch(uTintMask, i0, 0).r * 255.0 + 0.5));
+      int l10 = int(floor(texelFetch(uTintMask, ivec2(i1.x, i0.y), 0).r * 255.0 + 0.5));
+      int l01 = int(floor(texelFetch(uTintMask, ivec2(i0.x, i1.y), 0).r * 255.0 + 0.5));
+      int l11 = int(floor(texelFetch(uTintMask, i1, 0).r * 255.0 + 0.5));
+      if (l00 == l10 && l00 == l01 && l00 == l11) {
+        blendedDet = sampleTerrainDetailLayerGl(l00, vWorldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+      } else {
+        vec3 c00 = sampleTerrainDetailLayerGl(l00, vWorldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+        vec3 c10 = (l10 == l00) ? c00 : sampleTerrainDetailLayerGl(l10, vWorldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+        vec3 c01 = (l01 == l00) ? c00 : sampleTerrainDetailLayerGl(l01, vWorldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+        vec3 c11 = (l11 == l00) ? c00 : sampleTerrainDetailLayerGl(l11, vWorldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+        blendedDet = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+      }
+    } else {
+      int la = clamp(int(floor(vVColor.r * 255.0 + 0.5)), 0, maxLayers - 1);
+      int lb = clamp(int(floor(vVColor.g * 255.0 + 0.5)), 0, maxLayers - 1);
+      float wb = clamp(vVColor.b, 0.0, 1.0);
+      vec3 da = sampleTerrainDetailLayerGl(la, vWorldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+      vec3 db = (la == lb) ? da : sampleTerrainDetailLayerGl(lb, vWorldPos, baseN, dPdx, dPdy, maxLayers, hasLut, fallbackScale);
+      blendedDet = mix(da, db, wb);
+    }
+    texColor.rgb *= mix(vec3(1.0), blendedDet * 2.0, detFade);
   } else if (uTerrainDetail.w > 0.5) {
     vec2 detUV = vec2(vWorldPos.x * uTerrainDetail.x, -vWorldPos.z * uTerrainDetail.y);
     if (uTerrainDetail.z > 1.5) {
@@ -358,7 +424,7 @@ void main() {
     texColor.rgb *= mix(vec3(1.0), det * 2.0, detFade);
   }
 
-  if (uTintSkin.w + uTintHair.w + uTintDye.w > 0.5) {
+  if (!isTerrainSplat && !isWorldWater && (uTintSkin.w + uTintHair.w + uTintDye.w > 0.5)) {
     vec3 tm = texture(uTintMask, sampleUv).rgb;
     texColor.rgb = mix(texColor.rgb, texColor.rgb * uTintSkin.rgb * 1.32, tm.r * uTintSkin.w);
     texColor.rgb = mix(texColor.rgb, texColor.rgb * uTintHair.rgb * 1.50, tm.g * uTintHair.w);
@@ -371,7 +437,9 @@ void main() {
   }
 
   float fogMixWeight = clamp(1.0 - uIgnoreFog, 0.0, 1.0);
-  float fogFactor = mix(1.0, clamp(exp(-dist * uFogDensity), 0.0, 1.0), fogMixWeight);
+  float fogStart = max(0.0, uColorGradeB.z);
+  float fogEffDist = max(0.0, dist - fogStart);
+  float fogFactor = mix(1.0, clamp(exp(-fogEffDist * uFogDensity), 0.0, 1.0), fogMixWeight);
   vec3 fogLinear = safePow3(uFogColor, vec3(2.2));
 
   if (uUnlitMode > 0.5) {
@@ -415,7 +483,26 @@ void main() {
   vec3 L = safeNormalize(uSunDir, vec3(0.577, 0.707, 0.408));
   vec3 V = safeNormalize(uCameraPos - vWorldPos, vec3(0.0, 0.0, 1.0));
   vec3 wN = N;
-  if (uShaderMode > 0.5 && uShaderMode < 1.5) {
+  if (isWorldWater) {
+    vec2 wp = vWorldPos.xz;
+    float tScale = max(0.04, uDetailArrayScales.x);
+    vec2 wUv1 = wp * (tScale * 0.32) + vec2(uTime * 0.028, uTime * 0.019);
+    vec2 wUv2 = wp * (tScale * 0.54) + vec2(-uTime * 0.022, uTime * 0.031);
+    vec2 bumpPerturb = vec2(0.0);
+    if (uHasNormalMap > 0) {
+      vec2 b1 = textureGrad(uNormalMap, wUv1, dPdx.xz * (tScale * 0.32), dPdy.xz * (tScale * 0.32)).xy * 2.0 - vec2(1.0);
+      vec2 b2 = textureGrad(uNormalMap, wUv2, dPdx.xz * (tScale * 0.54), dPdy.xz * (tScale * 0.54)).xy * 2.0 - vec2(1.0);
+      bumpPerturb = (b1 * 0.62 + b2 * 0.48) * 0.28;
+    }
+    if (uHasTexture > 0) {
+      vec2 rUv = wp * (tScale * 0.78) + vec2(uTime * 0.015, -uTime * 0.024);
+      vec2 rip = textureGrad(uSampler, rUv, dPdx.xz * (tScale * 0.78), dPdy.xz * (tScale * 0.78)).rg * 2.0 - vec2(1.0);
+      bumpPerturb += rip * 0.14;
+    }
+    float swellX = sin(wp.x * 0.22 + wp.y * 0.14 + uTime * 0.85) * 0.055 + cos(wp.x * 0.48 - wp.y * 0.36 + uTime * 1.15) * 0.035;
+    float swellZ = cos(wp.x * 0.18 - wp.y * 0.26 + uTime * 0.75) * 0.055 + sin(wp.x * 0.42 + wp.y * 0.52 - uTime * 1.05) * 0.035;
+    wN = safeNormalize(vec3(bumpPerturb.x + swellX, 1.0, bumpPerturb.y + swellZ), vec3(0.0, 1.0, 0.0));
+  } else if (isLoginWater) {
     vec2 p = vWorldPos.xz;
     float warp = sin(p.x * 0.24 + p.y * 0.19 + uTime * 0.65) * 1.45;
     float w1 = sin(p.x * 0.42 + warp + uTime * 1.15) * cos(p.y * 0.34 - uTime * 0.85);
@@ -425,8 +512,8 @@ void main() {
   }
   vec3 H = safeNormalize(L + V, L);
 
-  vec3 vtxColLinear = (uShaderMode > 6.5) ? vec3(1.0) : safePow3(clamp(vVColor.rgb, 0.0, 1.0), vec3(2.2));
-  vec3 baseLinear = safePow3(texColor.rgb, vec3(2.2)) * vtxColLinear;
+  vec3 vtxColLinear = (isTerrainSplat || isWorldWater || isLoginWater) ? vec3(1.0) : safePow3(clamp(vVColor.rgb, 0.0, 1.0), vec3(2.2));
+  vec3 baseLinear = safePow3(texColor.rgb, vec3(2.2)) * max(uDiffuseGain, 1.0) * vtxColLinear;
 
   float csmShadow = 1.0;
   if (uCascadeParams.z > 0.5 && dist < uCascadeParams.y) {
@@ -464,7 +551,7 @@ void main() {
   float spLuma = dot(texture(uSpecularMap, sampleUv).rgb, vec3(0.299, 0.587, 0.114));
   float specStrength = max(uSpecularStrength, 0.22);
   if (uHasSpecularMap > 0) {
-    specStrength *= (0.25 + spLuma * 1.8);
+    specStrength *= (0.25 + spLuma * max(uSpecularGain, 1.8));
   }
   float shininess = max(uShininess, 24.0);
   float specTerm = pow(max(dot(wN, H), 1e-5), shininess) * specStrength * sunVis;
@@ -512,18 +599,45 @@ void main() {
 
   vec3 reflDir = reflect(-V, wN);
   vec3 envSample = safePow3(textureLod(uEnvCube, reflDir, 1.0).rgb, vec3(2.2));
-  vec3 skyEnvFallback = mix(vec3(0.18, 0.24, 0.34), vec3(0.55, 0.72, 0.96), clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0));
+  vec3 skyZenith = mix(fogLinear * 0.85 + vec3(0.10, 0.22, 0.42), vec3(0.34, 0.56, 0.88), 0.45);
+  vec3 skyHorizon = mix(fogLinear * 1.15, vec3(0.68, 0.82, 0.96), 0.35);
+  vec3 skyEnvFallback = mix(skyHorizon, skyZenith, clamp(reflDir.y, 0.0, 1.0));
   vec3 envColor = uHasEnvCube > 0.5 ? envSample : skyEnvFallback;
   float fresnel = 0.04 + 0.96 * pow(max(1.0 - clamp(dot(wN, V), 0.0, 1.0), 1e-5), 4.0);
 
   vec3 envReflect = vec3(0.0);
-  if (uHasEnvCube > 0.5 && uHasSpecularMap > 0) {
-    envReflect = envColor * (spLuma * fresnel * 0.85);
+  if (!isTerrainSplat && !isWorldWater && !isLoginWater) {
+    if (uHasSpecularMap > 0) {
+      envReflect = envColor * (spLuma * fresnel * (uHasEnvCube > 0.5 ? 0.95 : 0.42));
+    } else if (specStrength > 0.30) {
+      envReflect = envColor * (fresnel * clamp((specStrength - 0.25) * 0.45, 0.0, 0.26));
+    }
   }
 
   float finalAlpha = outAlpha;
   vec3 litLinear = vec3(0.0);
-  if (uShaderMode > 0.5 && uShaderMode < 1.5) {
+  if (isWorldWater) {
+    float depthNorm = uHasVertexTangents > 0.5 ? clamp(vVColor.a, 0.0, 1.0) : 0.68;
+    vec3 rawTint = (uTintDye.w > 0.5) ? uTintDye.rgb : vec3(0.09, 0.35, 0.37);
+    vec3 tintLin = safePow3(clamp(rawTint, vec3(0.02), vec3(1.0)), vec3(2.2));
+    vec3 shallowCol = tintLin * 1.55 + vec3(0.03, 0.11, 0.12);
+    vec3 deepCol = tintLin * 0.36 + vec3(0.008, 0.038, 0.072);
+    vec3 waterBody = mix(shallowCol, deepCol, smoothstep(0.04, 0.88, depthNorm));
+    float waterFresnel = 0.03 + 0.97 * pow(max(1.0 - clamp(dot(wN, V), 0.0, 1.0), 1e-5), 5.0);
+    float reflStrength = clamp(max(uSpecularGain, 1.0) * 0.42, 0.35, 0.95);
+    vec3 waterEnv = mix(skyEnvFallback, envColor, uHasEnvCube > 0.5 ? 0.72 : 0.0) * (0.95 + 0.25 * clamp(dot(L, vec3(0.0, 1.0, 0.0)), 0.0, 1.0));
+    float crispGlint = pow(max(dot(wN, H), 1e-5), 220.0) * 1.85;
+    float broadSheen = pow(max(dot(wN, H), 1e-5), 36.0) * 0.22;
+    vec3 waterSunSpec = uSunColor * (crispGlint + broadSheen) * mix(0.25, 1.0, csmShadow);
+    float foamWave = 0.5 + 0.5 * sin(vWorldPos.x * 1.7 + vWorldPos.z * 1.3 + uTime * 2.2 + wN.x * 6.0);
+    float shoreMask = (1.0 - smoothstep(0.02, 0.17, depthNorm)) * smoothstep(0.0, 0.04, depthNorm);
+    vec3 foamCol = vec3(0.78, 0.88, 0.92) * (shoreMask * (0.35 + 0.45 * foamWave)) * (ambient + diffuse * 0.5);
+    vec3 bodyLit = waterBody * (ambient * 0.95 + diffuse * 0.78);
+    litLinear = mix(bodyLit, waterEnv, clamp(waterFresnel * reflStrength, 0.08, 0.88)) + waterSunSpec + foamCol;
+    float shoreAlpha = smoothstep(0.005, 0.11, depthNorm);
+    float baseOp = clamp(uOpacity, 0.25, 0.98);
+    finalAlpha = clamp(shoreAlpha * mix(0.30, 0.90, clamp(waterFresnel * 0.72 + depthNorm * 0.58, 0.0, 1.0)) * baseOp + shoreMask * 0.25, 0.0, 0.96);
+  } else if (isLoginWater) {
     vec3 deepWater = mix(vec3(0.007, 0.015, 0.038), fogLinear * 0.55, 0.45);
     vec3 shallowWater = mix(vec3(0.028, 0.068, 0.125), fogLinear * 1.15, 0.35);
     vec3 waterBody = mix(shallowWater, deepWater, clamp(max(dot(wN, V), 0.0), 0.0, 1.0));
@@ -540,9 +654,9 @@ void main() {
     finalAlpha = clamp(0.88 + 0.10 * fresnel, 0.88, 0.98);
   } else {
     if (uShaderMode > 3.5 && uShaderMode < 4.5) {
-      envReflect += (envColor * 0.4 + uSunColor * 0.28) * fresnel;
+      envReflect += (envColor * 0.45 + uSunColor * 0.30) * fresnel;
     }
-    litLinear = (ambient + diffuse + pointDiffuse) * baseLinear + sssScatter + (specular + pointSpec) * 0.38 + emissive + envReflect;
+    litLinear = (ambient + diffuse + pointDiffuse) * baseLinear + sssScatter + specular * 0.82 + pointSpec * 0.72 + emissive + envReflect;
   }
 
   litLinear = mix(fogLinear, litLinear, fogFactor);

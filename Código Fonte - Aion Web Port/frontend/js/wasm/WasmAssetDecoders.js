@@ -534,12 +534,20 @@ export const wasmAssetDecoderMethods = {
     };
     const mtlRaw = cgfMesh?.material || {};
     if (!skipLocate) {
-      const locateMissing = [];
+      const locateSet = new Set();
       for (const ref of [diffuseOverride, mtlRaw.diffuseTex, mtlRaw.normalTex, mtlRaw.specularTex, mtlRaw.emissiveTex]) {
-        for (const cand of expandTexCandidates(ref)) locateMissing.push(cand);
+        for (const cand of expandTexCandidates(ref)) locateSet.add(cand);
       }
-      if (locateMissing.length > 0) {
-        await this.locateAndMountMissingPaks?.(locateMissing);
+      // Also request companion _ddn / _sp / _illum / _mask maps when diffuse is known
+      const primaryRef = diffuseOverride || mtlRaw.diffuseTex;
+      if (primaryRef && /\.dds$/i.test(String(primaryRef))) {
+        const stem = String(primaryRef).trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase().replace(/\.dds$/i, '');
+        for (const suf of ['_ddn.dds', '_sp.dds', '_illum.dds', '_mask.dds']) {
+          for (const cand of expandTexCandidates(stem + suf)) locateSet.add(cand);
+        }
+      }
+      if (locateSet.size > 0) {
+        await this.locateAndMountMissingPaks?.([...locateSet]);
       }
     }
     const vfsIdx = (!ddsEntries && typeof this._ensureEntryIndex === 'function') ? this._ensureEntryIndex() : null;

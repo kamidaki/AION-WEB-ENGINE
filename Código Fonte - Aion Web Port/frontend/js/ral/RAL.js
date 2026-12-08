@@ -148,7 +148,9 @@ export class IRenderBackend {
     faceCount = 1,
     levels = null,
     clamp = false,
-    generateMips = false
+    generateMips = true,
+    noMips = false,
+    filterNearest = false
   }) {
     if (!width || !height) {
       throw new Error('createRawTexture() requires non-zero width and height');
@@ -240,10 +242,11 @@ export class IRenderBackend {
       if (!rgbaData || rgbaData.byteLength < width * height * 4) {
         throw new Error('createRawTexture() missing RGBA8 fallback data');
       }
-      const hasNativeRgbaMips = Boolean(Array.isArray(levels) && validMipCount > 1 && rgbaAllData);
+      const hasNativeRgbaMips = Boolean(!noMips && Array.isArray(levels) && validMipCount > 1 && rgbaAllData);
+      const wantGenMips = !noMips && generateMips !== false && faces === 1 && width > 4 && height > 4 && !filterNearest;
       const mipLevels = hasNativeRgbaMips
         ? null
-        : (generateMips && faces === 1 ? buildRgbaMipChain(rgbaData, width, height) : [{ data: rgbaData, w: width, h: height }]);
+        : (wantGenMips ? buildRgbaMipChain(rgbaData, width, height) : [{ data: rgbaData, w: width, h: height }]);
       const mipLevelCount = hasNativeRgbaMips ? Math.max(1, validMipCount) : mipLevels.length;
       const tex = this.device.createTexture({
         size: [width, height, faces],
@@ -276,6 +279,7 @@ export class IRenderBackend {
         });
       }
       tex._clampUv = Boolean(clamp);
+      tex._filterNearest = Boolean(filterNearest);
       tex._isCubemap = faces === 6;
       tex._isBc5 = false;
       tex._mipLevelCount = mipLevelCount;
@@ -294,7 +298,7 @@ export class IRenderBackend {
       gl.texParameteri(target, gl.TEXTURE_WRAP_S, wrapMode);
       gl.texParameteri(target, gl.TEXTURE_WRAP_T, wrapMode);
       if (faces === 6 && gl.TEXTURE_WRAP_R) gl.texParameteri(target, gl.TEXTURE_WRAP_R, wrapMode);
-      gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, filterNearest ? gl.NEAREST : gl.LINEAR);
 
       const s3tc = this.extS3tc || (typeof gl.getExtension === 'function'
         ? (gl.getExtension('WEBGL_compressed_texture_s3tc') || gl.getExtension('WEBKIT_WEBGL_compressed_texture_s3tc'))
@@ -362,18 +366,19 @@ export class IRenderBackend {
         } else {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgbaData);
           uploadedBytes = width * height * 4;
-          if (typeof gl.generateMipmap === 'function') {
+          if (!noMips && !filterNearest && generateMips !== false && width > 4 && height > 4 && typeof gl.generateMipmap === 'function') {
             gl.generateMipmap(gl.TEXTURE_2D);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
           } else {
-            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filterNearest ? gl.NEAREST : gl.LINEAR);
           }
         }
         tex._isBc5 = false;
       }
 
       tex._isCubemap = faces === 6;
-      if (this.extAnisotropic && this.maxAnisotropy > 1 && target === gl.TEXTURE_2D) {
+      tex._filterNearest = Boolean(filterNearest);
+      if (this.extAnisotropic && this.maxAnisotropy > 1 && target === gl.TEXTURE_2D && !filterNearest) {
         gl.texParameterf(gl.TEXTURE_2D, this.extAnisotropic.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAnisotropy);
       }
       if (this.allocatedTextures) this.allocatedTextures.add(tex);

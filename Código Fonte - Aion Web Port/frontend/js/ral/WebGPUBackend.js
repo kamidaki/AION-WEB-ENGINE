@@ -87,6 +87,13 @@ export class WebGPUBackend extends IRenderBackend {
     this._colorGrade = { brightness: 1.0, contrast: 1.0, saturation: 1.0, colorProfile: 0, colorTemp: 0.0, sharpness: 0.0, gamma: 2.2 };
     this.validationErrors = [];
     this.deviceLostInfo = null;
+    this.frameTriangles = 0;
+    this.lastGpuFrameTimeMs = null;
+    this._tsQuerySet = null;
+    this._tsResolveBuffer = null;
+    this._tsReadBuffer = null;
+    this._tsReadPending = false;
+    this._tsRecordedThisFrame = false;
   }
 
   async initialize() {
@@ -104,10 +111,25 @@ export class WebGPUBackend extends IRenderBackend {
     if (adapter.features && adapter.features.has('texture-compression-bc')) {
       requiredFeatures.push('texture-compression-bc');
     }
+    const wantTimestamp = Boolean(adapter.features && adapter.features.has('timestamp-query'));
+    if (wantTimestamp) {
+      requiredFeatures.push('timestamp-query');
+    }
 
-    this.device = await adapter.requestDevice(
-      requiredFeatures.length > 0 ? { requiredFeatures } : undefined
-    );
+    try {
+      this.device = await adapter.requestDevice(
+        requiredFeatures.length > 0 ? { requiredFeatures } : undefined
+      );
+    } catch (devErr) {
+      if (wantTimestamp) {
+        const fallbackFeatures = requiredFeatures.filter((f) => f !== 'timestamp-query');
+        this.device = await adapter.requestDevice(
+          fallbackFeatures.length > 0 ? { requiredFeatures: fallbackFeatures } : undefined
+        );
+      } else {
+        throw devErr;
+      }
+    }
     if (typeof this.device.addEventListener === 'function') {
       this.device.addEventListener('uncapturederror', (ev) => {
         const msg = ev?.error?.message || String(ev?.error || 'Unknown WebGPU error');
@@ -208,6 +230,27 @@ export class WebGPUBackend extends IRenderBackend {
     this._allocateUniformRingBuffer(this.maxDrawsCapacity);
     this._allocateBonePaletteBuffer(this.bonePaletteCapacity);
     this._allocateInstanceBuffer(this.instanceCapacityMatrices);
+    this._initTimestampQueries();
+  }
+
+  _initTimestampQueries() {
+    if (!this.device?.features?.has?.('timestamp-query') || typeof this.device.createQuerySet !== 'function') return;
+    try {
+      this._tsQuerySet = this.device.createQuerySet({ type: 'timestamp', count: 2 });
+      this._tsResolveBuffer = this.device.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC
+      });
+      this._tsReadBuffer = this.device.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ
+      });
+      this.capabilities.gpuTimestampQuery = true;
+    } catch {
+      this._tsQuerySet = null;
+      this._tsResolveBuffer = null;
+      this._tsReadBuffer = null;
+    }
   }
 
   resize(width, height) {
@@ -281,6 +324,8 @@ export class WebGPUBackend extends IRenderBackend {
     this._activePipeline = null;
     this._lastMaterialBindGroup = null;
     this._inShadowPass = false;
+    this.frameTriangles = 0;
+    this._tsRecordedThisFrame = false;
 
     const canvasW = Math.max(1, this.canvas.width);
     const canvasH = Math.max(1, this.canvas.height);
@@ -291,6 +336,11 @@ export class WebGPUBackend extends IRenderBackend {
 
     const wantHdr = frameOptions?.postProcess !== false && Boolean(this.hdrMsaaView && this.hdrResolveView);
     this._hdrActiveThisFrame = wantHdr;
+
+    const tsWrites = (this._tsQuerySet && !this._tsReadPending)
+      ? { querySet: this._tsQuerySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 }
+      : undefined;
+    if (tsWrites) this._tsRecordedThisFrame = true;
 
     try {
       if (wantHdr) {
@@ -307,7 +357,8 @@ export class WebGPUBackend extends IRenderBackend {
             depthClearValue: 1.0,
             depthLoadOp: 'clear',
             depthStoreOp: 'discard'
-          }
+          },
+          ...(tsWrites ? { timestampWrites: tsWrites } : {})
         });
       } else {
         const currentTexture = this.context.getCurrentTexture();
@@ -324,7 +375,8 @@ export class WebGPUBackend extends IRenderBackend {
             depthClearValue: 1.0,
             depthLoadOp: 'clear',
             depthStoreOp: 'store'
-          }
+          },
+          ...(tsWrites ? { timestampWrites: tsWrites } : {})
         });
       }
 
@@ -376,6 +428,7 @@ export class WebGPUBackend extends IRenderBackend {
     const count = submeshRange ? (submeshRange.indexCount >>> 0) : (mesh.indexCount >>> 0);
     if (count > 0) {
       this.currentPass.drawIndexed(count, 1, firstIndex, 0, 0);
+      this.frameTriangles += (count / 3) | 0;
     }
   }
 
@@ -442,6 +495,7 @@ export class WebGPUBackend extends IRenderBackend {
     const indexCount = submeshRange ? (submeshRange.indexCount >>> 0) : (mesh.indexCount >>> 0);
     if (indexCount > 0) {
       this.currentPass.drawIndexed(indexCount, count, firstIndex, 0, 0);
+      this.frameTriangles += ((indexCount / 3) | 0) * count;
     }
   }
 
@@ -527,7 +581,29 @@ export class WebGPUBackend extends IRenderBackend {
       if (this._hdrActiveThisFrame) {
         this._runBloomAndComposite();
       }
+      const doTsResolve = Boolean(this._tsRecordedThisFrame && this._tsQuerySet && this._tsResolveBuffer && this._tsReadBuffer && !this._tsReadPending);
+      if (doTsResolve) {
+        this.commandEncoder.resolveQuerySet(this._tsQuerySet, 0, 2, this._tsResolveBuffer, 0);
+        this.commandEncoder.copyBufferToBuffer(this._tsResolveBuffer, 0, this._tsReadBuffer, 0, 16);
+      }
       this.device.queue.submit([this.commandEncoder.finish()]);
+      if (doTsResolve) {
+        this._tsReadPending = true;
+        const rb = this._tsReadBuffer;
+        rb.mapAsync(GPUMapMode.READ).then(() => {
+          if (!this.disposed && rb === this._tsReadBuffer) {
+            const times = new BigInt64Array(rb.getMappedRange());
+            const deltaNs = Number(times[1] - times[0]);
+            if (Number.isFinite(deltaNs) && deltaNs >= 0 && deltaNs < 5e8) {
+              this.lastGpuFrameTimeMs = Number((deltaNs * 1e-6).toFixed(2));
+            }
+          }
+          try { rb.unmap(); } catch { }
+          this._tsReadPending = false;
+        }).catch(() => {
+          this._tsReadPending = false;
+        });
+      }
     } catch (e) {
       console.warn('[WebGPUBackend] endFrame notice:', e.message);
     } finally {
@@ -548,7 +624,7 @@ export class WebGPUBackend extends IRenderBackend {
     for (const key of [
       'shadowDepthTex', 'postUniformBuffer', 'uniformBuffer', 'bonePaletteBuffer',
       'instanceBuffer', 'dummyTexture', 'dummyNormalTexture', 'dummyBlackTexture',
-      'dummyCubeTexture', 'dummyArrayTexture', 'device'
+      'dummyCubeTexture', 'dummyArrayTexture', '_tsQuerySet', '_tsResolveBuffer', '_tsReadBuffer', 'device'
     ]) {
       if (this[key]) {
         try { this[key].destroy(); } catch { }
