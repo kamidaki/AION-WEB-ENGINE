@@ -63,6 +63,7 @@ const char* SoundGetActiveMusicPath();
 // Etapa 6: MS-ADPCM (0x0002) & IMA-ADPCM (0x0011) WAV decoder ported from CrySoundSystem CADPCMDecoder
 bool SoundDecodeWavAdpcmBytes(const uint8_t* data, size_t len);
 bool SoundDecodeWavAdpcmFromPak(const char* virtualPath);
+bool SoundDecodeFsbSubsoundBytes(const uint8_t* data, size_t len, int32_t subsoundIndex);
 const uint8_t* SoundGetDecodedWavPtr();
 uint32_t SoundGetDecodedWavSize();
 

@@ -1,7 +1,13 @@
 // frontend/js/ui/assets/CryUiLayoutEngine.js
 // Responsive CryEngine XML screen/dialog layout solver, skinned backgrounds, gauges, tabpages & generic widgets.
 
-import { parseRect, parseColorRgba } from '../pak/PakStylePrimitives.js';
+import {
+  parseRect,
+  parseColorRgba,
+  collectWidgetStateSkins,
+  shouldPreferPresetOverChildSkin,
+  resolveFontShaderStyle
+} from '../pak/PakStylePrimitives.js';
 
 export const cryUiLayoutEngineMethods = {
   resolveScreenLayout(screenTree, viewportW = 1280, viewportH = 720) {
@@ -165,21 +171,33 @@ export const cryUiLayoutEngineMethods = {
     if (!el || !item) return false;
     const w = Math.max(1, Math.round(item.refW || item.w || 64));
     const h = Math.max(1, Math.round(item.refH || item.h || 32));
-    if (item.skin) {
-      const url = this.renderSkinDataUrl(item.skin, w, h);
-      if (url) {
-        el.style.backgroundImage = `url("${url}")`;
-        el.style.backgroundSize = '100% 100%';
-        el.style.border = 'none';
-        el.style.backgroundColor = 'transparent';
-        return true;
-      }
-    }
-    if (item.preset) {
+    el._cryStateSkins = item.stateSkins || null;
+    el._cryPreset = item.preset || null;
+    el._cryRefW = w;
+    el._cryRefH = h;
+
+    const applyDirectSkin = (skinName) => {
+      if (!skinName) return false;
+      const url = this.renderSkinDataUrl(skinName, w, h);
+      if (!url) return false;
+      el.style.backgroundImage = `url("${url}")`;
+      el.style.backgroundSize = '100% 100%';
+      el.style.border = 'none';
+      el.style.backgroundColor = 'transparent';
+      if (el.dataset) el.dataset.crySkinKey = skinName;
+      return true;
+    };
+
+    const applyPresetSkin = () => {
+      if (!item.preset) return false;
       const preferredState = item.name === 'fly_btn'
         ? 'normal'
-        : ((item.kind === 'gauge' || item.kind === 'flygauge') ? 'gauge' : 'up');
-      const skUp = this._resolvePresetSkin(item.preset, preferredState) || this._resolvePresetSkin(item.preset, 'bg');
+        : (item.kind === 'flygauge'
+          ? 'fly_time'
+          : (item.kind === 'gauge' ? 'gauge' : 'up'));
+      const skUp = this._resolvePresetSkin(item.preset, preferredState)
+        || this._resolvePresetSkin(item.preset, 'bg')
+        || this._resolvePresetSkin(item.preset, 'up');
       const skOver = this._resolvePresetSkin(item.preset, 'over') || skUp;
       const skDown = this._resolvePresetSkin(item.preset, 'down') || skOver;
       const skSel = this._resolvePresetSkin(item.preset, 'selected') || skOver;
@@ -187,33 +205,70 @@ export const cryUiLayoutEngineMethods = {
       const overUrl = skOver ? this.renderSkinDataUrl(skOver, w, h) : upUrl;
       const downUrl = skDown ? this.renderSkinDataUrl(skDown, w, h) : overUrl;
       const selUrl = skSel ? this.renderSkinDataUrl(skSel, w, h) : overUrl;
-      if (upUrl) {
-        el.style.backgroundImage = `url("${upUrl}")`;
-        el.style.backgroundSize = '100% 100%';
-        el.style.border = 'none';
-        el.style.backgroundColor = 'transparent';
-        el._crySkins = { upUrl, overUrl, downUrl, selUrl };
-        if (item.kind === 'button' || item.kind === 'tabbutton') {
-          const restUrl = () => ((el.classList?.contains?.('selected') || el.classList?.contains?.('active')) && selUrl) ? selUrl : upUrl;
-          el.addEventListener('mouseenter', () => {
-            const u = (el.classList?.contains?.('selected') || el.classList?.contains?.('active')) ? (selUrl || overUrl) : overUrl;
-            if (u) el.style.backgroundImage = `url("${u}")`;
-            this._playUiHoverSound?.();
-          });
-          el.addEventListener('mouseleave', () => {
-            const u = restUrl();
-            if (u) el.style.backgroundImage = `url("${u}")`;
-          });
-          el.addEventListener('mousedown', () => { if (downUrl) el.style.backgroundImage = `url("${downUrl}")`; });
-          el.addEventListener('mouseup', () => {
-            const u = (el.classList?.contains?.('selected') || el.classList?.contains?.('active')) ? (selUrl || overUrl) : (overUrl || upUrl);
-            if (u) el.style.backgroundImage = `url("${u}")`;
-          });
-        }
-        return true;
+      if (!upUrl) return false;
+      el.style.backgroundImage = `url("${upUrl}")`;
+      el.style.backgroundSize = '100% 100%';
+      el.style.border = 'none';
+      el.style.backgroundColor = 'transparent';
+      if (el.dataset && skUp) el.dataset.crySkinKey = skUp;
+      el._crySkins = { upUrl, overUrl, downUrl, selUrl };
+      if (item.kind === 'button' || item.kind === 'tabbutton') {
+        const restUrl = () => ((el.classList?.contains?.('selected') || el.classList?.contains?.('active')) && selUrl) ? selUrl : upUrl;
+        el.addEventListener('mouseenter', () => {
+          const u = (el.classList?.contains?.('selected') || el.classList?.contains?.('active')) ? (selUrl || overUrl) : overUrl;
+          if (u) el.style.backgroundImage = `url("${u}")`;
+          this._playUiHoverSound?.();
+        });
+        el.addEventListener('mouseleave', () => {
+          const u = restUrl();
+          if (u) el.style.backgroundImage = `url("${u}")`;
+        });
+        el.addEventListener('mousedown', () => { if (downUrl) el.style.backgroundImage = `url("${downUrl}")`; });
+        el.addEventListener('mouseup', () => {
+          const u = (el.classList?.contains?.('selected') || el.classList?.contains?.('active')) ? (selUrl || overUrl) : (overUrl || upUrl);
+          if (u) el.style.backgroundImage = `url("${u}")`;
+        });
       }
+      return true;
+    };
+
+    const preferPreset = shouldPreferPresetOverChildSkin(this, item.preset, item.skin, w, h, item.kind);
+    if (preferPreset) {
+      if (applyPresetSkin()) return true;
+      return applyDirectSkin(item.skin);
     }
-    return false;
+    if (applyDirectSkin(item.skin)) return true;
+    return applyPresetSkin();
+  },
+
+  setWidgetSkinState(el, stateKey, { mainState = null, tintCss = null, fallbackSkin = null } = {}) {
+    if (!el) return false;
+    const target = el.querySelector?.('.cry-ui-xml-gauge-fill') || el;
+    const st = String(stateKey ?? '0').toLowerCase();
+    const stateSkins = el._cryStateSkins || target._cryStateSkins || null;
+    const preset = el._cryPreset || target._cryPreset || null;
+    let skinName = (stateSkins instanceof Map ? stateSkins.get(st) : stateSkins?.[st]) || null;
+    if (!skinName && preset) {
+      skinName = this._resolvePresetSkin(preset, st, mainState !== null ? String(mainState) : st);
+    }
+    if (!skinName && fallbackSkin && (!this.skins || this.skins.size === 0 || this.skins.has(fallbackSkin))) {
+      skinName = fallbackSkin;
+    }
+    if (!skinName) return false;
+    const cacheTag = `${skinName}|${tintCss || ''}`;
+    if (target.dataset?.crySkinKey === cacheTag) return true;
+    const w = Math.max(1, Math.round(el._cryRefW || target._cryRefW || parseFloat(el.style?.width) || 32));
+    const h = Math.max(1, Math.round(el._cryRefH || target._cryRefH || parseFloat(el.style?.height) || 32));
+    const url = (tintCss && typeof this.renderTintedSkinDataUrl === 'function')
+      ? this.renderTintedSkinDataUrl(skinName, w, h, tintCss)
+      : this.renderSkinDataUrl(skinName, w, h);
+    if (!url) return false;
+    target.style.backgroundImage = `url("${url}")`;
+    target.style.backgroundSize = '100% 100%';
+    target.style.border = 'none';
+    target.style.backgroundColor = 'transparent';
+    if (target.dataset) target.dataset.crySkinKey = cacheTag;
+    return true;
   },
 
   setButtonSelectedSkin(btn, isSelected) {
@@ -229,13 +284,34 @@ export const cryUiLayoutEngineMethods = {
     if (!gaugeEl) return;
     const clamped = Math.max(0, Math.min(1, Number.isFinite(Number(ratio)) ? Number(ratio) : 0));
     const fill = gaugeEl.querySelector?.('.cry-ui-xml-gauge-fill') || gaugeEl;
-    fill.style.clipPath = `inset(0 ${((1 - clamped) * 100).toFixed(2)}% 0 0)`;
+    const isCircular = gaugeEl.dataset?.gaugeAlign === 'circle'
+      || (gaugeEl.dataset?.xmlKind === 'flygauge' && gaugeEl.dataset?.xmlWidget !== 'fly_btn');
+    if (isCircular) {
+      fill.style.clipPath = 'none';
+      if (clamped <= 0.002) {
+        fill.style.opacity = '0';
+        fill.style.webkitMaskImage = 'none';
+        fill.style.maskImage = 'none';
+      } else if (clamped >= 0.998) {
+        fill.style.opacity = '1';
+        fill.style.webkitMaskImage = 'none';
+        fill.style.maskImage = 'none';
+      } else {
+        const deg = (clamped * 360).toFixed(1);
+        const mask = `conic-gradient(from 0deg, #000 0deg ${deg}deg, transparent ${deg}deg 360deg)`;
+        fill.style.opacity = '1';
+        fill.style.webkitMaskImage = mask;
+        fill.style.maskImage = mask;
+      }
+    } else {
+      fill.style.clipPath = `inset(0 ${((1 - clamped) * 100).toFixed(2)}% 0 0)`;
+    }
     if (labelText !== null && labelText !== undefined) {
       let lbl = gaugeEl.querySelector?.('.cry-ui-widget-text');
       if (!lbl && typeof document !== 'undefined') {
         lbl = document.createElement('div');
         lbl.className = 'cry-ui-widget-text';
-        lbl.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+        lbl.style.fontFamily = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "Segoe UI", sans-serif`;
         lbl.style.justifyContent = 'center';
         lbl.style.fontSize = '11px';
         lbl.style.color = '#f4f6ee';
@@ -245,23 +321,40 @@ export const cryUiLayoutEngineMethods = {
     }
   },
 
-  resolveDialogLayout(dialogNode, viewportW = 1280, viewportH = 720, { refScreenW = 1920, refScreenH = 1080, skipNames = null, hudDock = false, forceHAlign = null, forceVAlign = null, leftOffset = 0, topOffset = 0, bottomOffset = 0, rightOffset = 0 } = {}) {
-    if (!dialogNode) return { dialogRect: { x: 0, y: 0, w: viewportW, h: viewportH, scale: 1 }, items: [] };
+  resolveDialogLayout(dialogNode, viewportW = 1280, viewportH = 720, { refScreenW = 1920, refScreenH = 1080, skipNames = null, hudDock = false, localCoords = false, forceHAlign = null, forceVAlign = null, leftOffset = 0, topOffset = 0, bottomOffset = 0, rightOffset = 0 } = {}) {
+    if (!dialogNode) return { dialogRect: { x: 0, y: 0, w: viewportW, h: viewportH, refW: viewportW, refH: viewportH, scale: 1, localCoords }, items: [] };
     const [dfx, dfy, dfw, dfh] = parseRect(dialogNode.attrs?.frame, [0, 0, refScreenW, refScreenH]);
     const flagsDlg = String(dialogNode.attrs?.flag || '').toLowerCase();
-    const isFullScreen = !hudDock && (flagsDlg.includes('alwaysfittoscreen') || (dfw >= refScreenW * 0.9 && dfh >= refScreenH * 0.9));
+    const isFullScreen = !hudDock && !localCoords && (flagsDlg.includes('alwaysfittoscreen') || (dfw >= refScreenW * 0.9 && dfh >= refScreenH * 0.9));
     let scale = 1.0;
     let dlgX = 0, dlgY = 0, dlgW = viewportW, dlgH = viewportH;
+    let anchorX = 0, anchorY = 0;
 
-    if (isFullScreen) {
+    if (localCoords) {
+      // Pure 1:1 native XML dialog-local coordinates: children sit inside the dialog root (0,0..dfw,dfh);
+      // DesktopHudReflowHelper positions & scales only the dialog root box (zero per-child remounting!).
+      scale = 1.0;
+      dlgX = 0;
+      dlgY = 0;
+      dlgW = Math.max(1, dfw);
+      dlgH = Math.max(1, dfh);
+      const ha = forceHAlign || dialogNode.attrs?.h_pos_align || 'left';
+      const va = forceVAlign || dialogNode.attrs?.v_pos_align || 'top';
+      if (ha === 'right') anchorX = Math.max(0, viewportW - dlgW - (rightOffset || 8));
+      else if (ha === 'center') anchorX = Math.max(0, Math.round((viewportW - dlgW) * 0.5));
+      else anchorX = Math.max(4, leftOffset || dfx);
+      if (va === 'bottom') anchorY = Math.max(0, viewportH - dlgH - (bottomOffset || 8));
+      else if (va === 'middle') anchorY = Math.max(0, Math.round((viewportH - dlgH) * 0.5));
+      else anchorY = Math.max(4, topOffset || dfy);
+    } else if (isFullScreen) {
       scale = Math.min(viewportW / Math.max(1, dfw), viewportH / Math.max(1, dfh));
       dlgW = dfw * scale;
       dlgH = dfh * scale;
       dlgX = (viewportW - dlgW) * 0.5;
       dlgY = (viewportH - dlgH) * 0.5;
+      anchorX = dlgX;
+      anchorY = dlgY;
     } else if (hudDock) {
-      // Native Windows Aion Classic renders docked HUD dialogs at 1:1 native pixel fidelity on >=1180x680
-      // desktop viewports (respecting user hudUiScale), scaling proportionally only on compact viewports.
       const userUiScale = Number.isFinite(Number(this.hudUiScale))
         ? Math.max(0.75, Math.min(1.25, Number(this.hudUiScale)))
         : 1.0;
@@ -278,6 +371,8 @@ export const cryUiLayoutEngineMethods = {
       if (va === 'bottom') dlgY = Math.max(0, viewportH - dlgH - (bottomOffset || 4));
       else if (va === 'middle') dlgY = Math.max(0, (viewportH - dlgH) * 0.5);
       else dlgY = Math.max(4, Math.min(viewportH - dlgH, topOffset || (dfy * scale)));
+      anchorX = dlgX;
+      anchorY = dlgY;
     } else {
       scale = Math.max(0.65, Math.min(viewportW / Math.max(1, refScreenW), viewportH / Math.max(1, refScreenH), 1.15));
       dlgW = Math.max(1, dfw * scale);
@@ -294,23 +389,29 @@ export const cryUiLayoutEngineMethods = {
         : va === 'middle'
           ? (viewportH - refScreenH * scale) * 0.5 + dfy * scale
           : dfy * scale;
+      anchorX = dlgX;
+      anchorY = dlgY;
     }
 
     const items = [];
-    const dlgSkinChild = (dialogNode.children || []).find((gc) => gc.tag === 'Skin');
-    if (!flagsDlg.includes('transparent') && (dialogNode.attrs?.preset || dlgSkinChild?.attrs?.name)) {
+    const { defaultSkin: dlgDefaultSkin, stateSkins: dlgStateSkins } = collectWidgetStateSkins(dialogNode);
+    if (!flagsDlg.includes('transparent') && (dialogNode.attrs?.preset || dlgDefaultSkin)) {
       items.push({
         kind: 'dialog_bg',
         name: dialogNode.attrs?.name || 'dialog',
         parentName: '',
         preset: dialogNode.attrs?.preset || null,
-        skin: dlgSkinChild?.attrs?.name || null,
+        skin: dlgDefaultSkin,
+        stateSkins: dlgStateSkins,
         flags: flagsDlg,
         text: '',
         textColor: 'rgba(240,245,236,1)',
         textOverColor: 'rgba(255,255,255,1)',
         halign: 'left',
+        valign: 'middle',
         fontSize: 13,
+        fontStack: this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", sans-serif`,
+        textShadow: '',
         x: dlgX,
         y: dlgY,
         w: dlgW,
@@ -366,11 +467,15 @@ export const cryUiLayoutEngineMethods = {
           absY = (sy - dlgY) / scale;
         }
         const rawColor = ch.attrs?.text_color;
-        const keepAuthenticBlack = ch.attrs?.text === 'STR_LOBBY_SELECT__TITLE';
-        const parsedColor = (rawColor === '0.0,0.0,0.0,1.0' && isFullScreen && !keepAuthenticBlack)
-          ? '#f0edd4'
-          : (keepAuthenticBlack ? '#11151c' : parseColorRgba(rawColor, undefined, this.colorTable));
-        const skinChild = (ch.children || []).find((gc) => gc.tag === 'Skin');
+        const isCharSelectTitle = ch.attrs?.text === 'STR_LOBBY_SELECT__TITLE';
+        const fallbackColor = (rawColor === '0.0,0.0,0.0,1.0' && isFullScreen)
+          ? (isCharSelectTitle ? '#eef4fc' : '#f0edd4')
+          : parseColorRgba(rawColor, undefined, this.colorTable);
+        const fStyle = resolveFontShaderStyle(this, ch.attrs, scale, fallbackColor);
+        const textColor = isCharSelectTitle
+          ? '#eef4fc'
+          : ((rawColor === '0.0,0.0,0.0,1.0' && isFullScreen) ? '#f0edd4' : fStyle.color);
+        const { defaultSkin, stateSkins } = collectWidgetStateSkins(ch);
         items.push({
           kind,
           name,
@@ -381,14 +486,20 @@ export const cryUiLayoutEngineMethods = {
           action: ch.attrs?.action || '',
           flags,
           preset: ch.attrs?.preset || null,
-          skin: skinChild?.attrs?.name || null,
+          skin: defaultSkin,
+          stateSkins,
           text: this.tr(ch.attrs?.text || ''),
           textKey: ch.attrs?.text || '',
-          textColor: parsedColor,
-          textOverColor: parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color, undefined, this.colorTable),
+          tooltip: ch.attrs?.tooltip || '',
+          textColor,
+          textOverColor: fStyle.overColor || parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color, textColor, this.colorTable),
           halign: ch.attrs?.halign || 'center',
-          valign: ch.attrs?.valign || 'middle',
-          fontSize: Math.max(10, Math.round(Math.abs(Number(ch.attrs?.font_size) || 13) * scale)),
+          valign: ch.attrs?.valign || fStyle.valign || 'middle',
+          fontSize: fStyle.fontSize,
+          fontName: fStyle.fontName,
+          fontStack: fStyle.fontStack,
+          textShadow: fStyle.textShadow,
+          gaugeAlign: String(ch.attrs?.align || '').toLowerCase(),
           x: sx,
           y: sy,
           w: Math.max(0, fw * scale),
@@ -403,7 +514,10 @@ export const cryUiLayoutEngineMethods = {
       }
     };
     walk(dialogNode, 0, 0, '', null);
-    return { dialogRect: { x: dlgX, y: dlgY, w: dlgW, h: dlgH, scale }, items };
+    return {
+      dialogRect: { x: anchorX, y: anchorY, w: dlgW, h: dlgH, refW: dfw, refH: dfh, scale, localCoords },
+      items
+    };
   },
 
   async _ensureDialogTree(screenKey, fallbackPath) {
@@ -436,11 +550,35 @@ export const cryUiLayoutEngineMethods = {
     }
   },
 
-  _mountResolvedDialogItems(container, items, { onButtonClick = null, onWidgetCreated = null } = {}) {
-    const fontStack = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+  _mountResolvedDialogItems(container, items, { onButtonClick = null, onWidgetCreated = null, dialogName = '', usedIds = null } = {}) {
+    const defaultUiFont = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "Segoe UI", sans-serif`;
     const createdByName = new Map();
     const listByName = new Map();
+    const seenIds = usedIds instanceof Set ? usedIds : new Set();
+    const assignUniqueId = (el, name) => {
+      if (!name) return;
+      const baseId = `cry-ui-${name}`;
+      const existsInDoc = typeof document !== 'undefined' && typeof document.getElementById === 'function' && Boolean(document.getElementById(baseId));
+      if (!seenIds.has(baseId) && !existsInDoc) {
+        el.id = baseId;
+        seenIds.add(baseId);
+        return;
+      }
+      if (dialogName) {
+        let scoped = `cry-ui-${dialogName}__${name}`;
+        let suffix = 2;
+        while (seenIds.has(scoped) || (typeof document !== 'undefined' && typeof document.getElementById === 'function' && Boolean(document.getElementById(scoped)))) {
+          scoped = `cry-ui-${dialogName}__${name}_${suffix++}`;
+        }
+        el.id = scoped;
+        seenIds.add(scoped);
+      }
+    };
     const register = (item, el) => {
+      if (item.tooltip) {
+        const tipText = this._cleanDisplayText(this.tr(item.tooltip));
+        if (tipText && !/^STR_/i.test(tipText) && !el.title) el.title = tipText;
+      }
       if (item.tabsheetName) el.dataset.tabSheet = item.tabsheetName;
       if (Number.isInteger(item.tabPageIndex)) {
         el.dataset.tabPageIndex = String(item.tabPageIndex);
@@ -462,14 +600,17 @@ export const cryUiLayoutEngineMethods = {
     for (const item of items) {
       if (item.w <= 0 || item.h <= 0) continue;
       if (item.kind === 'container' && !item.skin && !item.preset
+        && item.name !== 'radarcontainer' && item.name !== 'dist_info'
         && item.name !== 'htmlview_class_detail' && item.name !== 'class_desc'
         && item.name !== 'main_grid' && item.name !== 'server_grid' && item.name !== 'char_list') continue;
+
+      const itemFont = item.fontStack || defaultUiFont;
 
       if (item.kind === 'button' || item.kind === 'tabbutton') {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = item.kind === 'tabbutton' ? 'cry-ui-button cry-ui-xml-tabbtn' : 'cry-ui-button cry-ui-xml-btn';
-        if (item.name) btn.id = `cry-ui-${item.name}`;
+        assignUniqueId(btn, item.name);
         btn.dataset.xmlWidget = item.name || '';
         btn.dataset.xmlKind = item.kind;
         if (item.parentName) btn.dataset.xmlParent = item.parentName;
@@ -480,7 +621,8 @@ export const cryUiLayoutEngineMethods = {
         btn.style.height = `${Math.round(item.h)}px`;
         btn.style.color = item.textColor;
         btn.style.fontSize = `${item.fontSize}px`;
-        btn.style.fontFamily = fontStack;
+        btn.style.fontFamily = itemFont;
+        if (item.textShadow) btn.style.textShadow = item.textShadow;
         if (item.valign === 'bottom') btn.style.alignItems = 'flex-end';
         else if (item.valign === 'top') btn.style.alignItems = 'flex-start';
         this._applyWidgetBackground(btn, item);
@@ -503,7 +645,7 @@ export const cryUiLayoutEngineMethods = {
         const input = document.createElement('input');
         input.type = item.flags.includes('password') ? 'password' : 'text';
         input.className = 'cry-ui-editbox';
-        if (item.name) input.id = `cry-ui-${item.name}`;
+        assignUniqueId(input, item.name);
         input.dataset.xmlWidget = item.name || '';
         input.dataset.xmlKind = item.kind;
         const maxLen = Number(item.rawNode?.attrs?.max_length);
@@ -515,7 +657,7 @@ export const cryUiLayoutEngineMethods = {
         input.style.zIndex = '2';
         input.style.color = item.textColor || '#f4f0dc';
         input.style.fontSize = `${item.fontSize}px`;
-        input.style.fontFamily = fontStack;
+        input.style.fontFamily = itemFont;
         this._applyWidgetBackground(input, item);
         container.appendChild(input);
         register(item, input);
@@ -526,7 +668,7 @@ export const cryUiLayoutEngineMethods = {
         const slider = document.createElement('input');
         slider.type = 'range';
         slider.className = 'cry-ui-xml-slider';
-        if (item.name) slider.id = `cry-ui-${item.name}`;
+        assignUniqueId(slider, item.name);
         slider.dataset.xmlWidget = item.name || '';
         slider.dataset.xmlKind = 'slide';
         if (item.name === 'height_ruler') {
@@ -553,9 +695,10 @@ export const cryUiLayoutEngineMethods = {
       if (item.kind === 'gauge' || item.kind === 'flygauge') {
         const wrap = document.createElement('div');
         wrap.className = 'cry-ui-skin cry-ui-xml-gauge';
-        if (item.name) wrap.id = `cry-ui-${item.name}`;
+        assignUniqueId(wrap, item.name);
         wrap.dataset.xmlWidget = item.name || '';
         wrap.dataset.xmlKind = item.kind;
+        if (item.gaugeAlign) wrap.dataset.gaugeAlign = item.gaugeAlign;
         if (item.parentName) wrap.dataset.xmlParent = item.parentName;
         wrap.style.left = `${Math.round(item.x)}px`;
         wrap.style.top = `${Math.round(item.y)}px`;
@@ -565,6 +708,10 @@ export const cryUiLayoutEngineMethods = {
         const fill = document.createElement('div');
         fill.className = 'cry-ui-xml-gauge-fill';
         this._applyWidgetBackground(fill, item);
+        wrap._cryStateSkins = fill._cryStateSkins;
+        wrap._cryPreset = fill._cryPreset;
+        wrap._cryRefW = fill._cryRefW;
+        wrap._cryRefH = fill._cryRefH;
         wrap.appendChild(fill);
         if (item.text) {
           this.setGaugeValue(wrap, 1, item.text);
@@ -578,7 +725,7 @@ export const cryUiLayoutEngineMethods = {
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.className = 'cry-ui-xml-checkbox';
-        if (item.name) cb.id = `cry-ui-${item.name}`;
+        assignUniqueId(cb, item.name);
         cb.dataset.xmlWidget = item.name || '';
         cb.dataset.xmlKind = item.kind;
         cb.style.left = `${Math.round(item.x)}px`;
@@ -592,7 +739,7 @@ export const cryUiLayoutEngineMethods = {
 
       const div = document.createElement('div');
       div.className = item.kind === 'dialog_bg' ? 'cry-ui-skin cry-ui-dialog-bg' : `cry-ui-skin cry-ui-kind-${item.kind}`;
-      if (item.name) div.id = `cry-ui-${item.name}`;
+      assignUniqueId(div, item.name);
       div.dataset.xmlWidget = item.name || '';
       div.dataset.xmlKind = item.kind;
       if (item.parentName) div.dataset.xmlParent = item.parentName;
@@ -614,9 +761,11 @@ export const cryUiLayoutEngineMethods = {
           lbl.style.textShadow = '0 0 8px rgba(215, 238, 255, 0.55)';
           lbl.style.fontWeight = '600';
           lbl.style.letterSpacing = '0.02em';
+        } else if (item.textShadow) {
+          lbl.style.textShadow = item.textShadow;
         }
         lbl.style.fontSize = `${item.fontSize}px`;
-        lbl.style.fontFamily = fontStack;
+        lbl.style.fontFamily = itemFont;
         lbl.style.justifyContent = item.halign === 'right' ? 'flex-end' : item.halign === 'left' ? 'flex-start' : 'center';
         lbl.style.alignItems = item.valign === 'top' ? 'flex-start' : item.valign === 'bottom' ? 'flex-end' : 'center';
         if (item.valign === 'top') {
@@ -645,7 +794,7 @@ export const cryUiLayoutEngineMethods = {
     if (id) btn.id = id;
     btn.className = 'cry-ui-panel-btn';
     btn.textContent = text;
-    btn.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    btn.style.fontFamily = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "Segoe UI", sans-serif`;
     const upSkin = this._resolvePresetSkin('v4_button', 'up') || 'lobby_button_default_up';
     const overSkin = this._resolvePresetSkin('v4_button', 'over') || 'lobby_button_default_over';
     const downSkin = this._resolvePresetSkin('v4_button', 'down') || 'lobby_button_default_down';

@@ -49,8 +49,9 @@ const ARMOR_SETS = {
     leg:      [113500467, 113500468, 113500469, 113500470],
     foot:     [114500474, 114500475, 114500476, 114500477]
   },
-  // Revenant / Thunderer (LT_Thunder01a)
+  // Revenant / Thunderer (LT_Thunder01a + official headgear)
   LT_THUNDER_02: {
+    helmet:   [125003043, 125003044, 125003043, 125003044],
     torso:    [110301331, 110301332, 110301333, 110301334],
     glove:    [111301276, 111301277, 111301278, 111301279],
     shoulder: [112301220, 112301221, 112301222, 112301223],
@@ -73,16 +74,18 @@ const ARMOR_SETS = {
     leg:      [113101435, 113101435, 113101435, 113101435],
     foot:     [114101465, 114101465, 114101465, 114101465]
   },
-  // Phoenix / Gunner (LT_Gunner01a)
+  // Phoenix / Gunner (LT_Gunner01a + official headgear)
   LT_GUNNER_05: {
+    helmet:   [125003442, 125003442, 125003442, 125003442],
     torso:    [110301462, 110301462, 110301462, 110301462],
     glove:    [111301392, 111301392, 111301392, 111301392],
     shoulder: [112301340, 112301340, 112301340, 112301340],
     leg:      [113301413, 113301413, 113301413, 113301413],
     foot:     [114301452, 114301452, 114301452, 114301452]
   },
-  // Soul Reaper / Runeblade (PL_RuneBlade01a)
+  // Soul Reaper / Runeblade (PL_RuneBlade01a + spiked crown helm AAion0014)
   PL_RUNEBLADE_02: {
+    helmet:   [125300045, 125300045, 125300045, 125300045],
     torso:    [110601376, 110601376, 110601376, 110601376],
     glove:    [111601346, 111601346, 111601346, 111601346],
     shoulder: [112601325, 112601325, 112601325, 112601325],
@@ -134,10 +137,9 @@ export function buildClassShowcaseVisibleItems(race, gender, classId) {
       armorKey = 'RB_LOGIN_01';
       mainWeapon = isDark ? 100600011 : 100600010; // BO_IDarenaPVP03
       break;
-    case 10: // Cleric (Mace + Shield + Chain)
+    case 10: // Cleric (Fiery Mace + Chain — official AAion0015 has NO shield!)
       armorKey = 'CH_LOGIN_01';
       mainWeapon = isDark ? 100100006 : 100100005; // MA_IDarenaPVP03
-      subWeapon = SHIELD_LOGIN[idx];               // SH_IDarenaPVP03
       break;
     case 11: // Chanter (Staff + Chain)
       armorKey = 'CH_LOGIN_01';
@@ -175,6 +177,7 @@ export function buildClassShowcaseVisibleItems(race, gender, classId) {
   const items = [];
   if (mainWeapon > 0) items.push({ slot: 1, itemId: mainWeapon, color: 0 });
   if (subWeapon > 0) items.push({ slot: 2, itemId: subWeapon, color: 0 });
+  if (set.helmet && set.helmet[idx]) items.push({ slot: 4, itemId: set.helmet[idx], color: 0 });
   items.push(
     { slot: 8, itemId: set.torso[idx], color: 0 },
     { slot: 16, itemId: set.glove[idx], color: 0 },

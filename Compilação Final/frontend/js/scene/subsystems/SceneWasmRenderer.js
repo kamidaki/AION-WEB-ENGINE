@@ -3,6 +3,8 @@
 
 import { Mat4 } from '../Math3D.js';
 import { computeCsmCascades } from '../../ral/ShadowCascadeHelper.js';
+import { computeTimeOfDayAndWeatherLighting, applyEntityVfxStateToLighting } from '../EnvironmentWeatherController.js';
+import { emitEquippedItemVfxStep } from '../EquipmentVfxHelper.js';
 
 export const sceneWasmRendererMethods = {
   _frameLoop() {
@@ -192,6 +194,7 @@ export const sceneWasmRendererMethods = {
         this.wasmClient.setAudioListener(eye, [fx / fLen, fy / fLen, fz / fLen], [0, 1, 0]);
         this.soundBridge.drainWasmCommands();
         this.soundBridge.updateMusicSystem?.(animDt);
+        this.soundBridge.updateAmbientSpots?.(this.charPos || eye)?.catch?.(() => {});
       }
       if (this.decalManager) {
         if (this.selectedTargetObjectId) {
@@ -220,6 +223,7 @@ export const sceneWasmRendererMethods = {
         const eye = this.lighting?.cameraPos || [0, 6, 12];
         this.combatTextManager.update(animDt, eye);
       }
+      this.visualEffects?.update?.(animDt * 1000);
       const wasmLighting = this.lighting || {
         sunDir: [0.45, 0.78, 0.42],
         sunColor: [1.18, 1.12, 1.02],
@@ -231,7 +235,41 @@ export const sceneWasmRendererMethods = {
         shininess: 48.0,
         gamma: 2.2
       };
+      // Continuous TimeEnvOption time-of-day interpolation + SM_WEATHER atmosphere modulation on world maps
+      if (!this.wasmCameraPreset && this._baseEnvironmentLighting) {
+        const tod = computeTimeOfDayAndWeatherLighting(
+          this._baseEnvironmentLighting,
+          Number.isFinite(Number(this.gameTimeMinutes)) ? Number(this.gameTimeMinutes) : 720,
+          Number(this.weatherCode) || 0,
+          { weatherEnabled: this.weatherEffectsEnabled !== false }
+        );
+        wasmLighting.sunDir = tod.sunDir;
+        wasmLighting.sunColor = tod.sunColor;
+        wasmLighting.ambientColor = tod.ambientColor;
+        wasmLighting.fogColor = tod.fogColor;
+        if (this.fogEnabled !== false) wasmLighting.fogDensity = tod.fogDensity;
+        this.vfxSystem?.setWeather?.(tod.weather.precipKind, tod.weather.precipIntensity, this.charPos || wasmLighting.cameraPos);
+      }
+      if (!this.wasmCameraPreset) {
+        this.vfxSystem?.updateSpatialFocus?.(this.charPos || wasmLighting.cameraPos);
+        const eyeY = Number(wasmLighting.cameraPos?.[1]);
+        const waterY = Number(this.activeWaterSurfaceY);
+        const isUnderwater = Number.isFinite(waterY) && Number.isFinite(eyeY) && eyeY < (waterY - 0.05);
+        this._isCameraUnderwater = isUnderwater;
+        if (isUnderwater) {
+          wasmLighting.fogColor = [0.05, 0.23, 0.33];
+          wasmLighting.fogDensity = Math.max(Number(wasmLighting.fogDensity) || 0, 0.036);
+          wasmLighting.ambientColor = [0.14, 0.42, 0.54];
+          wasmLighting.sunColor = [0.36, 0.78, 0.88];
+        }
+      } else {
+        this._isCameraUnderwater = false;
+      }
       wasmLighting.shadows = this.shadowsEnabled !== false;
+      wasmLighting.normalMapping = this.normalMappingEnabled !== false;
+      wasmLighting.specularMapping = this.specularMappingEnabled !== false;
+      wasmLighting.ambientOcclusion = this.ambientOcclusionEnabled !== false;
+      wasmLighting.waterQuality = this.waterQuality || 'HIGH';
       wasmLighting.envCubemap = this.envCubemapTex || null;
       if (this.colorGrading) {
         wasmLighting.colorGrading = this.colorGrading;
@@ -263,6 +301,8 @@ export const sceneWasmRendererMethods = {
 
       // Evaluate animated .cga props & remote skeletons using CharacterLODManager distance cadence
       if (this.wasmClient && this.wasmAnimEnabled && this.charLodManager) {
+        const steppedCgaHandles = this._cgaHandlesScratch || (this._cgaHandlesScratch = new Set());
+        steppedCgaHandles.clear();
         for (let i = 0; i < (this.wasmSceneItems?.length || 0); i++) {
           const item = this.wasmSceneItems[i];
           if (!item.isCga || !item.animHandle) continue;
@@ -282,8 +322,11 @@ export const sceneWasmRendererMethods = {
                 item._poseFrozenEvaluated = true;
               }
             } else {
-              const dtEval = item.lastAnimEvalSec > 0 ? Math.min(0.25, animNowSec - item.lastAnimEvalSec) : animDt;
-              this.wasmClient.updateAnimation(dtEval, { instanceHandle: item.animHandle, advance: true, cpuSkin: false });
+              if (!steppedCgaHandles.has(item.animHandle)) {
+                steppedCgaHandles.add(item.animHandle);
+                const dtEval = item.lastAnimEvalSec > 0 ? Math.min(0.25, animNowSec - item.lastAnimEvalSec) : animDt;
+                this.wasmClient.updateAnimation(dtEval, { instanceHandle: item.animHandle, advance: true, cpuSkin: false });
+              }
               item.bonePalette = this.wasmClient.getInstanceBonePalette?.(item.animHandle, true) || item.bonePalette;
             }
             item.lastAnimEvalSec = animNowSec;
@@ -499,9 +542,9 @@ export const sceneWasmRendererMethods = {
               if (item.unlit || item.isBillboard || item.isLocalPlayerNameplate) continue;
               if (item.isCga && item._lodCastShadow === false) continue;
               if (item.entityObjectId != null) {
-                if (ci > 0 || item.isAttachment) continue;
+                if (ci > 0) continue;
                 const rAnim = this._remoteAnimInstances?.get(item.entityObjectId) || null;
-                if (rAnim?.lod && (!rAnim.lod.castShadow || rAnim.lod.lodTier > 0)) continue;
+                if (rAnim?.lod && !rAnim.lod.castShadow) continue;
               }
               const shadowLighting = item.bonePalette
                 ? { ...wasmLighting, bonePalette: item.bonePalette }
@@ -615,11 +658,20 @@ export const sceneWasmRendererMethods = {
       for (const bucket of [opaqueItems, transparentItems]) {
         for (let i = 0; i < bucket.length; i++) {
           const item = bucket[i];
-          const baseLighting = {
+          if (item.isLocalSkinnedCharacter && this.hideLocalHelmet && (item.slotIndex === 1 || /helmet|hat|headgear/i.test(item.name || ''))) {
+            continue;
+          }
+          if (item.isLocalAttachment && this.hideLocalHelmet && /helmet|hat|headgear|crown|circlet/i.test(`${item.attachKind || ''} ${item.name || ''}`)) {
+            continue;
+          }
+          if (item.isLocalAttachment && this.hideLocalManteau && /wing|cloak|manteau|cape/i.test(`${item.attachKind || ''} ${item.name || ''}`)) {
+            continue;
+          }
+          const rawBaseLighting = {
             ...wasmLighting,
-            specularStrength: item.specLevel ?? wasmLighting.specularStrength ?? 0.32,
+            specularStrength: this.specularMappingEnabled === false ? 0.0 : (item.specLevel ?? wasmLighting.specularStrength ?? 0.32),
             shininess: item.specShininess ?? wasmLighting.shininess ?? 36.0,
-            emissiveStrength: item.selfIllum ?? 0.75,
+            emissiveStrength: item.selfIllum ?? 0.0,
             ambientColor: item.ambientColor || wasmLighting.ambientColor,
             ignoreFog: Number.isFinite(item.ignoreFog) ? item.ignoreFog : (item.unlit ? 1.0 : 0.0),
             unlitMode: Number.isFinite(item.unlitMode) ? item.unlitMode : (item.unlit ? 2.0 : 0.0),
@@ -627,6 +679,8 @@ export const sceneWasmRendererMethods = {
             additive: Boolean(item.additive),
             alphaTest: Number(item.alphaTest || 0.0),
             opacity: Number.isFinite(item.opacity) ? item.opacity : 1.0,
+            tint: item.tint || null,
+            dyeColor: item.dyeColor || null,
             // only skinned character parts carry a reliable flag; everything else stays double-sided
             twoSided: item.isSkinned ? item.twoSided !== false : true,
             shaderName: item.materialDescs?.shaderName || item.shaderName || 'Illum',
@@ -634,6 +688,10 @@ export const sceneWasmRendererMethods = {
             hasTexture: item.gpuTexture ? 1.0 : 0.0,
             bonePalette: item.bonePalette || null
           };
+          const entVfxState = item.vfxState
+            || (item.isLocalSkinnedCharacter || item.isLocalAttachment ? this.localEntityVfxState : null)
+            || (item.serverObjId ? this._remoteSnapshotState?.get(Number(item.serverObjId))?.vfxState : null);
+          const baseLighting = entVfxState ? applyEntityVfxStateToLighting(rawBaseLighting, entVfxState, now) : rawBaseLighting;
           if (Array.isArray(item.gpuSubmeshes) && item.gpuSubmeshes.length > 0) {
             for (const sm of item.gpuSubmeshes) {
               this.backend.drawIndexed(
@@ -670,11 +728,21 @@ export const sceneWasmRendererMethods = {
         }
       }
       if (this.vfxSystem) {
+        const vfxNowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        emitEquippedItemVfxStep(this.vfxSystem, this.wasmSceneItems, null, vfxNowMs, this);
+        if (Array.isArray(this.wasmRemoteItems) && this.wasmRemoteItems.length > 0) {
+          emitEquippedItemVfxStep(this.vfxSystem, this.wasmRemoteItems, null, vfxNowMs, this._remoteEquipVfxState || (this._remoteEquipVfxState = {}));
+        }
         totalDrawCalls += this.vfxSystem.render(this.backend, this.viewProjMatrix, wasmLighting, eyeCam);
       }
       this._lastFrameDrawCalls = totalDrawCalls;
       this.metrics.drawCalls = totalDrawCalls;
       this.backend.endFrame();
+      if (typeof this._pendingScreenshotCb === 'function') {
+        const cb = this._pendingScreenshotCb;
+        this._pendingScreenshotCb = null;
+        try { cb(); } catch { }
+      }
       if (!this._frontPortraitCaptured && this.wasmCameraPreset && /camera_select|camera_custom/i.test(this.wasmCameraPreset.name || '')) {
         const hasLocalChar = this.wasmSceneItems?.some((it) => it.isLocalSkinnedCharacter);
         if (hasLocalChar) {

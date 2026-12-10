@@ -345,7 +345,7 @@ test('AION Classic 5.0 Architectural Reorientation — Tests A to F', async (t) 
     assert.equal(brush.geoms.length, 1117);
     assert.equal(brush.instances.length, 8359);
     const collCount = brush.instances.filter((i) => i.isCollisionOnly).length;
-    assert.equal(collCount, 194);
+    assert.equal(collCount, 294); // 194 legacy + 100 recovered col_* / _col_ / nowalk_* wall colliders in lc1
 
     // 2. lf1/objects.lst + BuildTerrainTileFromH32 seam continuity + surfaceIds
     const lf1Pak = path.join(AION_CLIENT_DIR, 'Levels', 'lf1', 'Level.pak');

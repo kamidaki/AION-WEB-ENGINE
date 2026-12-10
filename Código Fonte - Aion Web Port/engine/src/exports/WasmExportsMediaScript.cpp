@@ -171,6 +171,9 @@ AION_EXPORT int aion_sound_decode_wav_adpcm(const uint8_t* ptr, uint32_t len) {
 AION_EXPORT int aion_sound_decode_wav_adpcm_from_pak(const char* virtualPath) {
   return aion_wasm::SoundDecodeWavAdpcmFromPak(virtualPath) ? 1 : 0;
 }
+AION_EXPORT int aion_sound_decode_fsb(const uint8_t* ptr, uint32_t len, int32_t subsoundIndex) {
+  return aion_wasm::SoundDecodeFsbSubsoundBytes(ptr, len, subsoundIndex) ? 1 : 0;
+}
 AION_EXPORT const uint8_t* aion_sound_get_decoded_wav_ptr() { return aion_wasm::SoundGetDecodedWavPtr(); }
 AION_EXPORT uint32_t aion_sound_get_decoded_wav_size() { return aion_wasm::SoundGetDecodedWavSize(); }
 

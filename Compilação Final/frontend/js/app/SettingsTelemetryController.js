@@ -144,6 +144,7 @@ export const settingsTelemetryMethods = {
       }
       const customFields = [
         'renderScale', 'fogEnabled', 'shadows', 'postProcess', 'particleDensity', 'viewDistance', 'anisotropy',
+        'normalMapping', 'specularMapping', 'waterQuality', 'lodBias', 'weatherEffects', 'ambientOcclusion', 'vsync',
         'brightness', 'contrast', 'saturation', 'gamma', 'colorProfile', 'colorTemp', 'sharpness'
       ];
       let appliedOverride = false;
@@ -420,32 +421,35 @@ export const settingsTelemetryMethods = {
       const el = document.getElementById(id);
       if (el) el.textContent = String(val);
     };
-    setEl('telemetry-fps', metrics.fps ?? 0);
-    setEl('telemetry-low1', metrics.low1PercentFps ?? metrics.low1Percent ?? 0);
-    setEl('telemetry-frametime', `${metrics.avgFrameTimeMs ?? metrics.frameTimeMs ?? 0} ms`);
+    const legacyPanel = typeof document !== 'undefined' ? document.getElementById('sheikah-telemetry-panel') : null;
     const p95Text = Number.isFinite(Number(metrics.p95FrameTimeMs)) ? Number(metrics.p95FrameTimeMs).toFixed(2) : '-';
     const p99Text = Number.isFinite(Number(metrics.p99FrameTimeMs)) ? Number(metrics.p99FrameTimeMs).toFixed(2) : '-';
-    setEl('telemetry-p95-p99', `${p95Text} / ${p99Text} ms`);
     const cpuMsText = Number.isFinite(Number(metrics.cpuFrameTimeMs)) ? `${Number(metrics.cpuFrameTimeMs).toFixed(2)} ms` : '-';
     const gpuMsText = (metrics.gpuFrameTimeMs !== null && metrics.gpuFrameTimeMs !== undefined && Number.isFinite(Number(metrics.gpuFrameTimeMs)))
       ? `${Number(metrics.gpuFrameTimeMs).toFixed(2)} ms`
       : 'N/A';
-    setEl('telemetry-cpu-gpu', `${cpuMsText} / ${gpuMsText}`);
     const triCount = Number(metrics.triangles || 0);
     const triLabel = triCount >= 1000000 ? `${(triCount / 1000000).toFixed(2)}M` : (triCount >= 1000 ? `${(triCount / 1000).toFixed(1)}k` : String(triCount));
-    setEl('telemetry-draws-tris', `${metrics.drawCalls ?? 0} / ${triLabel}`);
-    const inLat = metrics.inputLatency?.inputToActionLatencyMs ?? 0;
-    const inQueue = metrics.inputLatency?.inputQueueDepth ?? 0;
-    setEl('telemetry-input-latency', `${inLat} ms`);
-    setEl('telemetry-input-queue', inQueue);
-    setEl('telemetry-memory', `${metrics.memoryUsageMb ?? 0} / ${metrics.vramMb ?? 0} MB`);
     const resTex = Number(metrics.residentTextures ?? metrics.gpuStats?.activeTextures ?? 0);
     const preStats = metrics.preloadStats || this.preloadManager?.getStats?.() || null;
     const pendCount = Number(metrics.pendingAssets || 0) + Number(preStats?.queued || 0) + Number(preStats?.inFlight || 0);
-    setEl('telemetry-assets', `${resTex} tex / ${pendCount} pend`);
     const zoneMs = Number.isFinite(Number(metrics.zoneLoadTimeMs)) ? `${Math.round(Number(metrics.zoneLoadTimeMs))} ms` : '-';
-    setEl('telemetry-zone-load', zoneMs);
-    setEl('telemetry-dropped', metrics.droppedFrames ?? 0);
+    if (legacyPanel && legacyPanel.style.display !== 'none' && !legacyPanel.classList.contains('hidden')) {
+      setEl('telemetry-fps', metrics.fps ?? 0);
+      setEl('telemetry-low1', metrics.low1PercentFps ?? metrics.low1Percent ?? 0);
+      setEl('telemetry-frametime', `${metrics.avgFrameTimeMs ?? metrics.frameTimeMs ?? 0} ms`);
+      setEl('telemetry-p95-p99', `${p95Text} / ${p99Text} ms`);
+      setEl('telemetry-cpu-gpu', `${cpuMsText} / ${gpuMsText}`);
+      setEl('telemetry-draws-tris', `${metrics.drawCalls ?? 0} / ${triLabel}`);
+      const inLat = metrics.inputLatency?.inputToActionLatencyMs ?? 0;
+      const inQueue = metrics.inputLatency?.inputQueueDepth ?? 0;
+      setEl('telemetry-input-latency', `${inLat} ms`);
+      setEl('telemetry-input-queue', inQueue);
+      setEl('telemetry-memory', `${metrics.memoryUsageMb ?? 0} / ${metrics.vramMb ?? 0} MB`);
+      setEl('telemetry-assets', `${resTex} tex / ${pendCount} pend`);
+      setEl('telemetry-zone-load', zoneMs);
+      setEl('telemetry-dropped', metrics.droppedFrames ?? 0);
+    }
 
     const wpOverlay = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
     if (wpOverlay && wpOverlay.style.display !== 'none') {

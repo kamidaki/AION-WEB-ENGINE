@@ -3,12 +3,10 @@
 
 import { Mat4 } from '../Math3D.js';
 import { AnimState, resolvePcCafCandidates } from '../AnimationController.js';
-import { renderAionNameplateRgba } from '../NameplateCanvasRenderer.js';
-import {
-  clearRemoteModelQueue,
-  drainRemoteModelQueue,
-  enqueueRemoteEntityModel
-} from './RemoteEntityModelQueue.js';
+import { renderAionNameplateRgba, resolveNpcNameplateMeta } from '../NameplateCanvasRenderer.js';
+import { resolveNpcQuestMarker } from '../QuestMarkerResolver.js';
+import { clearRemoteModelQueue, drainRemoteModelQueue, enqueueRemoteEntityModel } from './RemoteEntityModelQueue.js';
+import { triggerRemoteCombatActionOnState, resolveRemoteActionState, isOneShotRemoteMode, resolveRemoteActionCafCandidates, resolveRemoteLocomotionCafCandidates, pickRemoteIdleVariantCandidate } from './RemoteCombatAnimHelper.js';
 
 export const sceneRemoteEntityMethods = {
   async refreshLocalCharacterEquipmentAsync(charInfo = {}) {
@@ -31,50 +29,39 @@ export const sceneRemoteEntityMethods = {
     }
 
     const oldHandle = Number(this.wasmLocalAnimHandle) || 0;
-    this.wasmSceneItems = this.wasmSceneItems.filter(
-      (it) => it && !it.isLocalSkinnedCharacter && !it.isLocalAttachment
-    );
-    if (oldHandle > 0 && oldHandle !== skinned.instanceHandle) {
-      this.wasmClient.destroyAnimInstance?.(oldHandle);
+    const removedLocal = [];
+    const keptItems = [];
+    for (const it of this.wasmSceneItems) {
+      if (it) (it.isLocalSkinnedCharacter || it.isLocalAttachment ? removedLocal : keptItems).push(it);
     }
+    this.wasmSceneItems = keptItems;
+    if (removedLocal.length > 0) this._disposeSceneItemsGpu?.([removedLocal]);
+    if (oldHandle > 0 && oldHandle !== skinned.instanceHandle) this.wasmClient.destroyAnimInstance?.(oldHandle);
 
     this.wasmLocalAnimHandle = Number(skinned.instanceHandle) || 0;
     this.wasmLocalBonePalette = skinned.bonePalette || null;
     this.wasmAnimDuration = skinned.duration || this.wasmAnimDuration || 5.0;
     const baseH = Number(skinned.heightScale);
-    if (Number.isFinite(baseH) && baseH >= 0.7 && baseH <= 1.3) {
-      this._wasmBaseCharHeight = baseH;
-    }
+    if (Number.isFinite(baseH) && baseH >= 0.7 && baseH <= 1.3) this._wasmBaseCharHeight = baseH;
 
+    const newLocalStart = this.wasmSceneItems.length;
     for (const sl of skinned.slots) {
       if (!sl?.indices || (!sl?.vertices && !sl?.skinned64)) continue;
       const identityM = new Float32Array(16);
       Mat4.identity(identityM);
       const use64 = Boolean(sl.skinned64 && sl.skinned64.byteLength > 0);
+      const mb = sl.materialBundle || null;
       this.wasmSceneItems.push({
-        id: `wasm_anim_slot_${sl.slot}`,
-        slotIndex: sl.slot,
-        physEntityId: 100,
+        id: `wasm_anim_slot_${sl.slot}`, slotIndex: sl.slot, physEntityId: 100,
         name: sl.label || sl.name || `slot_${sl.slot}`,
-        vertices: sl.vertices || new Float32Array(0),
-        vertices64: use64 ? sl.skinned64 : null,
-        indices: sl.indices,
-        materialDescs: sl.materialBundle || null,
-        submeshes: sl.submeshes || null,
-        alphaTest: sl.materialBundle?.alphaTest ?? 0.0,
-        twoSided: sl.materialBundle?.twoSided !== false,
-        additive: Boolean(sl.materialBundle?.additive),
-        opacity: Number.isFinite(sl.materialBundle?.opacity) ? sl.materialBundle.opacity : 1.0,
-        specLevel: sl.materialBundle?.specLevel ?? 0.38,
-        specShininess: sl.materialBundle?.specShininess ?? 42.0,
-        selfIllum: sl.materialBundle?.selfIllum ?? 0.0,
-        modelMatrix: identityM,
-        bufferUsage: use64 ? 'static' : 'dynamic',
-        isSkinned: true,
-        isLocalSkinnedCharacter: true,
-        animHandle: this.wasmLocalAnimHandle,
-        bonePalette: this.wasmLocalBonePalette,
-        isTerrain: false
+        vertices: sl.vertices || new Float32Array(0), vertices64: use64 ? sl.skinned64 : null,
+        indices: sl.indices, materialDescs: mb, submeshes: sl.submeshes || null,
+        alphaTest: mb?.alphaTest ?? 0.0, twoSided: mb?.twoSided !== false, additive: Boolean(mb?.additive),
+        opacity: Number.isFinite(mb?.opacity) ? mb.opacity : 1.0,
+        specLevel: mb?.specLevel ?? 0.38, specShininess: mb?.specShininess ?? 42.0, selfIllum: mb?.selfIllum ?? 0.0,
+        modelMatrix: identityM, bufferUsage: use64 ? 'static' : 'dynamic',
+        isSkinned: true, isLocalSkinnedCharacter: true,
+        animHandle: this.wasmLocalAnimHandle, bonePalette: this.wasmLocalBonePalette, isTerrain: false
       });
     }
 
@@ -84,43 +71,32 @@ export const sceneRemoteEntityMethods = {
         if (!att?.mesh?.indices || (!att?.mesh?.vertices && !att?.mesh?.vertices48)) continue;
         const attM = new Float32Array(16);
         Mat4.identity(attM);
+        const m = att.materialBundle, op = m?.opacity ?? 1.0, at = m?.alphaTest ?? 0.0;
         this.wasmSceneItems.push({
-          id: `wasm_local_att_${ai}_${att.itemId || ai}`,
-          name: att.meshPath || att.kind || 'attachment',
-          vertices: att.mesh.vertices,
-          vertices48: att.mesh.vertices48 || null,
-          indices: att.mesh.indices,
-          materialDescs: att.materialBundle || null,
-          submeshes: att.submeshes || att.mesh?.submeshes || null,
-          twoSided: att.materialBundle?.twoSided !== false,
-          alphaTest: att.materialBundle?.alphaTest ?? 0.0,
-          specLevel: att.materialBundle?.specLevel ?? 0.35,
-          specShininess: att.materialBundle?.specShininess ?? 42.0,
-          selfIllum: att.materialBundle?.selfIllum ?? 0.0,
-          modelMatrix: attM,
-          isAttachment: true,
-          isLocalAttachment: true,
-          attachKind: att.kind,
-          attachBone: att.boneName,
-          activeBone: att.activeBone,
-          sheathedBone: att.sheathedBone,
-          animHandle: this.wasmLocalAnimHandle,
-          isTerrain: false
+          id: `wasm_local_att_${ai}_${att.itemId || ai}`, name: att.meshPath || att.kind || 'attachment',
+          vertices: att.mesh.vertices, vertices48: att.mesh.vertices48 || null, indices: att.mesh.indices,
+          materialDescs: m || null, submeshes: att.submeshes || att.mesh?.submeshes || null,
+          twoSided: m?.twoSided !== false, additive: Boolean(m?.additive),
+          isTransparent: Boolean(m?.isTransparent || m?.additive || (op < 0.999 && !(at > 0))), opacity: op, alphaTest: at,
+          shaderName: m?.shaderName || '', specLevel: m?.specLevel ?? 0.35, specShininess: m?.specShininess ?? 42.0,
+          selfIllum: m?.selfIllum ?? 0.0, fxName: att.fxName || '', bladeFx: att.bladeFx || '',
+          enchantLevel: Number(att.enchantLevel) || 0, modelMatrix: attM, isAttachment: true, isLocalAttachment: true,
+          attachKind: att.kind, attachBone: att.boneName, activeBone: att.activeBone, sheathedBone: att.sheathedBone,
+          animHandle: this.wasmLocalAnimHandle, isTerrain: false
         });
       }
     }
 
     this.animationController?.configure?.({
-      race: charInfo.race ?? 0,
-      gender: charInfo.gender ?? 1,
-      classId: charInfo.classId ?? 1,
-      state: this.animationController?.state || AnimState.IDLE,
-      activeCafPath: skinned.activeCaf || '',
-      durationSec: skinned.duration || 5.0,
-      instanceHandle: this.wasmLocalAnimHandle
+      race: charInfo.race ?? 0, gender: charInfo.gender ?? 1, classId: charInfo.classId ?? 1,
+      weaponType: (skinned.attachments || []).find((a) => a?.kind === 'weapon' && a?.weaponType)?.weaponType || '',
+      state: this.animationController?.state || AnimState.IDLE, activeCafPath: skinned.activeCaf || '',
+      durationSec: skinned.duration || 5.0, instanceHandle: this.wasmLocalAnimHandle
     });
 
-    this._uploadWasmGpuResources();
+    const newLocalItems = this.wasmSceneItems.slice(newLocalStart);
+    if (typeof this._uploadWasmItemListGpu === 'function') this._uploadWasmItemListGpu(newLocalItems);
+    else this._uploadWasmGpuResources();
     return true;
   },
 
@@ -255,7 +231,7 @@ export const sceneRemoteEntityMethods = {
       // do not register solid PE_STATIC boxes so players can walk past NPCs naturally without getting blocked.
 
       const equipSig = (!ent.isNpc && Array.isArray(ent.visibleItems))
-        ? ent.visibleItems.map((x) => `${Number(x?.slot) || 0}:${Number(x?.itemId) || 0}:${Number(x?.color) || 0}`).filter((s) => !s.includes(':0:')).sort().join(',')
+        ? ent.visibleItems.filter((x) => (Number(x?.itemId) || 0) > 0).map((x) => `${Number(x?.slot) || 0}:${Number(x?.itemId) || 0}:${Number(x?.color) || 0}:${Number(x?.enchantLevel) || 0}`).sort().join(',')
         : '';
       const appSig = (!ent.isNpc && ent.appearance)
         ? `${ent.appearance.skinRGB || 0}_${ent.appearance.hairRGB || 0}_${ent.appearance.face || 0}_${ent.appearance.hair || 0}`
@@ -346,28 +322,16 @@ export const sceneRemoteEntityMethods = {
           const att = remoteAtts[ai];
           if (!att?.gpuMesh || !rAnim) continue;
           nextItems.push({
-            id: `remote_att_${ent.objectId}_${ai}`,
-            name: att.name || 'remote_attachment',
-            gpuMesh: att.gpuMesh,
-            gpuTexture: att.gpuTexture,
-            gpuMaterial: att.gpuMaterial,
-            gpuSubmeshes: att.gpuSubmeshes || null,
-            shaderName: att.shaderName || 'Illum',
-            specLevel: att.specLevel ?? 0.35,
-            specShininess: att.specShininess ?? 42.0,
-            selfIllum: att.selfIllum ?? 0.0,
-            alphaTest: att.alphaTest ?? 0.0,
-            twoSided: att.twoSided !== false,
-            modelMatrix: new Float32Array(modelMatrix),
-            parentModelMatrix: modelMatrix,
-            isAttachment: true,
-            attachKind: att.kind || 'weapon',
-            attachBone: att.boneName,
-            activeBone: att.activeBone,
-            sheathedBone: att.sheathedBone,
-            entityObjectId: ent.objectId,
-            animHandle: rAnim.handle,
-            isTerrain: false
+            id: `remote_att_${ent.objectId}_${ai}`, name: att.name || 'remote_attachment',
+            gpuMesh: att.gpuMesh, gpuTexture: att.gpuTexture, gpuMaterial: att.gpuMaterial, gpuSubmeshes: att.gpuSubmeshes || null,
+            shaderName: att.shaderName || 'Illum', specLevel: att.specLevel ?? 0.35, specShininess: att.specShininess ?? 42.0,
+            selfIllum: att.selfIllum ?? 0.0, alphaTest: att.alphaTest ?? 0.0, twoSided: att.twoSided !== false,
+            additive: Boolean(att.additive), isTransparent: Boolean(att.isTransparent || att.additive || (att.opacity < 0.999 && !(att.alphaTest > 0))), opacity: att.opacity ?? 1.0,
+            fxName: att.fxName || '', bladeFx: att.bladeFx || '', enchantLevel: Number(att.enchantLevel) || 0,
+            modelMatrix: new Float32Array(modelMatrix), parentModelMatrix: modelMatrix,
+            isAttachment: true, attachKind: att.kind || 'weapon', attachBone: att.boneName,
+            activeBone: att.activeBone, sheathedBone: att.sheathedBone, entityObjectId: ent.objectId,
+            animHandle: rAnim.handle, isTerrain: false
           });
         }
       } else if (this.wasmClient?.resolveEntityMeshAsync && !this._remoteModelGpuCache.has(modelKey) && !this._remoteModelPending.has(modelKey)) {
@@ -384,35 +348,36 @@ export const sceneRemoteEntityMethods = {
       const rawLabelText = cleanNpcName || rawFallbackName;
       const isInternalTriggerNpc = Boolean(
         ent.isNpc && (
-          /^(?:ab\d+_|lf\d+_|df\d+_|id[a-z0-9]+_|fx_|eff_|light_|mist|system_|dummy_light)/i.test(rawLabelText) ||
+          /^(?:ab\d+_|lf\d+_|df\d+_|id[a-z0-9]+_|fx_|eff_|light_|mist|system_|dummy_light|npc_[a-z0-9_]+_\d+$)/i.test(rawLabelText) ||
           /_(?:set_li|mistoff|ambient|trigger|sound|camera|light|collider)$/i.test(rawLabelText)
         )
       );
-      if (isInternalTriggerNpc) {
-        continue;
-      }
-      // Preserve full Unicode/Portuguese accents (never strip diacritics!) and resolve NPC <Title> + quest emblem
+      if (isInternalTriggerNpc || (ent.isNpc && Number(ent.creatureType) === 34)) continue;
       const labelText = String(rawLabelText || '').trim();
-      const rawTitle = String(ent.title || '').trim();
-      const npcTitleText = rawTitle && !/^#\d+$/.test(rawTitle) ? rawTitle : '';
-      const isHostile = Boolean(ent.isHostile);
-      const isTeleporter = Boolean(ent.isNpc && /teleporter|flight|voo|teleporte|airship/i.test(`${npcTitleText} ${labelText}`));
-      const qState = this._nearbyQuestsMap instanceof Map ? this._nearbyQuestsMap.get(Number(ent.objectId || 0)) : null;
-      const questMarker = qState
-        ? (qState.isMission ? 'mission' : ((Number(qState.state ?? qState.status) === 4 || Number(qState.state ?? qState.status) === 5) ? 'reward' : 'quest'))
-        : '';
-      const category = ent.isNpc
-        ? (isHostile ? 'hostileNpc' : 'friendlyNpc')
-        : (isHostile ? 'enemyPc' : 'friendlyPc');
-      const cacheKey = `${category}:${labelText}|${npcTitleText}|${questMarker}`;
+      const playerLv = Number(this.localPlayerLevel || 1);
+      const npMeta = resolveNpcNameplateMeta({ ...ent, resolvedName: labelText }, playerLv, this.wasmClient);
+      if (ent.isNpc && /^quest\s*area$/i.test(String(npMeta.titleText || '').trim())) continue;
+      const questMarker = resolveNpcQuestMarker(ent, {
+        nearbyQuests: this._nearbyQuestsMap,
+        activeQuests: this._activeQuestsMap,
+        wasmClient: this.wasmClient
+      });
+      const isTarget = Number(ent.objectId) > 0 && Number(ent.objectId) === Number(this.selectedTargetObjectId || 0);
+      const hpPct = isTarget ? Math.max(0, Math.min(100, Math.round(Number(ent.hpPct ?? 100)))) : 100;
+      const cacheKey = `${npMeta.category}:${npMeta.nameColor}:${npMeta.rank}:${npMeta.serviceIcon}:${labelText}|${npMeta.titleText}|${questMarker}|${isTarget ? hpPct : '-'}`;
       let plateEntry = this._remotePlateCache.get(cacheKey);
       if (!plateEntry && typeof this.backend.createRawTexture === 'function') {
         let cleanTexDesc = renderAionNameplateRgba({
           name: labelText,
-          title: npcTitleText,
-          category,
+          title: npMeta.titleText,
+          category: npMeta.category,
+          nameColorOverride: npMeta.nameColor,
+          rank: npMeta.rank,
           questMarker,
-          isTeleporter
+          serviceIcon: npMeta.serviceIcon,
+          isTarget,
+          hpPercent: hpPct,
+          attitude: npMeta.attitude
         });
         if (!cleanTexDesc && this.wasmClient?.renderTextRgba) {
           const fallbackTxt = labelText.normalize ? labelText.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : labelText;
@@ -428,7 +393,7 @@ export const sceneRemoteEntityMethods = {
           }
         }
         if (cleanTexDesc && cleanTexDesc.rgbaData) {
-          const h = (cleanTexDesc.hasTitle ? 0.38 : 0.25) + (cleanTexDesc.hasQuest ? 0.16 : 0.0);
+          const h = (cleanTexDesc.hasTitle ? 0.38 : 0.25) + (cleanTexDesc.hasQuest ? 0.16 : 0.0) + (cleanTexDesc.isTarget ? 0.10 : 0.0);
           const hw = h * (cleanTexDesc.width / Math.max(1, cleanTexDesc.height)) * 0.5;
           const hh = h * 0.5;
           const pv = new Float32Array([
@@ -720,19 +685,44 @@ export const sceneRemoteEntityMethods = {
     const spec = rAnim.cachedModelRef?.animSpec;
     if (!spec) return;
     const curMode = rAnim.activeAnimMode || 'idle';
+    const st = this._remoteSnapshotState?.get(objectId);
+    const actionOverride = resolveRemoteActionState(st, rAnim, nowPerfMs, '');
+    const actionSeq = st?._combatActionSeq || rAnim._combatActionSeq || 0;
     let desiredMode = curMode;
-    if (movingNow) {
+    if (actionOverride) {
+      rAnim._stopPendingAtMs = 0;
+      desiredMode = actionOverride;
+    } else if (movingNow) {
       rAnim._stopPendingAtMs = 0;
       desiredMode = speedMag > 3.8 ? 'run' : 'walk';
     } else if (curMode !== 'idle') {
-      if (!rAnim._stopPendingAtMs) {
-        rAnim._stopPendingAtMs = nowPerfMs;
-        return;
-      }
+      if (!rAnim._stopPendingAtMs) { rAnim._stopPendingAtMs = nowPerfMs; return; }
       if ((nowPerfMs - rAnim._stopPendingAtMs) < 260) return;
       desiredMode = 'idle';
     }
-    if (desiredMode === curMode || rAnim._animSwitchInFlight) return;
+    const replayOneShot = Boolean(actionOverride && isOneShotRemoteMode(desiredMode) && actionSeq !== rAnim._lastPlayedActionSeq);
+    if (rAnim._animSwitchInFlight) return;
+    if (desiredMode === curMode && !replayOneShot) {
+      if (desiredMode === 'idle' && !actionOverride && !movingNow) {
+        const variantCaf = pickRemoteIdleVariantCandidate(spec, rAnim, objectId, nowPerfMs);
+        if (variantCaf) {
+          rAnim._animSwitchInFlight = true;
+          const targetHandle = rAnim.handle;
+          this.wasmClient.switchAnimationClipAsync([variantCaf], { instanceHandle: targetHandle, layer: 0, blendSec: 0.35, loop: true }).then((res) => {
+            const cur = this._remoteAnimInstances?.get(objectId);
+            if (cur && cur.handle === targetHandle) {
+              cur._animSwitchInFlight = false;
+              if (res?.ok && res.duration) cur.duration = res.duration;
+            }
+          }).catch(() => {
+            const cur = this._remoteAnimInstances?.get(objectId);
+            if (cur) cur._animSwitchInFlight = false;
+          });
+        }
+      }
+      return;
+    }
+    rAnim._lastPlayedActionSeq = actionSeq;
 
     if (!this._remoteAnimClipCache) this._remoteAnimClipCache = new Map();
     const clipKey = `${spec.skeletonPath || spec.code || ''}|${desiredMode}`;
@@ -741,33 +731,10 @@ export const sceneRemoteEntityMethods = {
       return;
     }
 
-    let candidates = null;
     const cachedClip = this._remoteAnimClipCache.get(clipKey);
-    if (cachedClip) {
-      candidates = [cachedClip];
-    } else if (spec.code) {
-      const targetSt = desiredMode === 'run' ? AnimState.RUN : (desiredMode === 'walk' ? AnimState.WALK : AnimState.IDLE);
-      candidates = resolvePcCafCandidates(spec.code, targetSt, spec.classId || 1);
-    } else if (spec.baseDir && spec.meshLower) {
-      const b = spec.baseDir;
-      const m = spec.meshLower;
-      if (desiredMode === 'walk') {
-        candidates = [
-          `${b}/${m}_nwalk_001_loop.caf`, `${b}/${m}_nwalk_001.caf`, `${b}/${m}_nwalk.caf`,
-          `${b}/${m}_walk_001_loop.caf`, `${b}/${m}_cwalk_001_loop.caf`,
-          `${b}/${m}_nrun_001_loop.caf`, `${b}/${m}_nrun.caf`, `${b}/${m}_crun_001_loop.caf`
-        ];
-      } else if (desiredMode === 'run') {
-        candidates = [
-          `${b}/${m}_nrun_001_loop.caf`, `${b}/${m}_crun_001_loop.caf`, `${b}/${m}_nrun.caf`,
-          `${b}/${m}_nwalk_001_loop.caf`, `${b}/${m}_nwalk.caf`
-        ];
-      } else {
-        candidates = Array.isArray(spec.cafCandidates) && spec.cafCandidates.length > 0
-          ? spec.cafCandidates
-          : (spec.cafPath ? [spec.cafPath] : []);
-      }
-    }
+    const candidates = cachedClip
+      ? [cachedClip]
+      : (resolveRemoteActionCafCandidates(spec, desiredMode) || resolveRemoteLocomotionCafCandidates(spec, desiredMode));
     if (!candidates || candidates.length === 0) return;
 
     rAnim._animSwitchInFlight = true;
@@ -775,8 +742,8 @@ export const sceneRemoteEntityMethods = {
     this.wasmClient.switchAnimationClipAsync(candidates, {
       instanceHandle: targetHandle,
       layer: 0,
-      blendSec: 0.16,
-      loop: true
+      blendSec: isOneShotRemoteMode(desiredMode) ? 0.08 : 0.16,
+      loop: !isOneShotRemoteMode(desiredMode)
     }).then((res) => {
       const cur = this._remoteAnimInstances?.get(objectId);
       if (cur && cur.handle === targetHandle) {
@@ -961,6 +928,10 @@ export const sceneRemoteEntityMethods = {
   },
 
 
+  triggerRemoteCombatAction(objectId, action, durationSec = 0.85, nowMs = null) {
+    return triggerRemoteCombatActionOnState(this, objectId, action, durationSec, nowMs);
+  },
+
   updateLocalCharacterAppearance(appearance = {}) {
     if (!appearance || typeof appearance !== 'object') return false;
     const hVal = Number(appearance.height);
@@ -971,6 +942,8 @@ export const sceneRemoteEntityMethods = {
     const toRgb = this.wasmClient?.constructor?.aionColorToRgb;
     const skin = typeof toRgb === 'function' ? toRgb(appearance.skinRGB) : null;
     const hair = typeof toRgb === 'function' ? toRgb(appearance.hairRGB) : null;
+    const eye = typeof toRgb === 'function' ? toRgb(appearance.eyeRGB) : null;
+    const lip = typeof toRgb === 'function' ? toRgb(appearance.lipRGB) : null;
     let updated = false;
     for (const item of (this.wasmSceneItems || [])) {
       if (!item?.isLocalSkinnedCharacter) continue;
@@ -979,10 +952,30 @@ export const sceneRemoteEntityMethods = {
         if (!gm || !gm.tintMask) continue;
         if (skin) gm.tintSkin = skin;
         if (hair) gm.tintHair = hair;
+        if (eye) gm.tintEye = eye;
+        if (lip) gm.tintLip = lip;
         updated = true;
       }
     }
+    if (this.applyCharacterBoneCustomSliders?.(appearance)) {
+      updated = true;
+    }
     return updated;
+  },
+
+  refreshRemoteNameplates() {
+    if (!Array.isArray(this._lastRemoteEntities) || this._lastRemoteEntities.length === 0) return false;
+    if (this._plateRefreshQueued) return true;
+    this._plateRefreshQueued = true;
+    const run = () => {
+      this._plateRefreshQueued = false;
+      if (Array.isArray(this._lastRemoteEntities) && this._lastRemoteEntities.length > 0) {
+        this.setWasmRemoteEntities(this._lastRemoteEntities);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else run();
+    return true;
   }
 
 };

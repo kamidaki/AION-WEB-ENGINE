@@ -106,6 +106,27 @@ export const worldChunkRendererMethods = {
     this._lastVisibleVisAreas = visibleVisAreas;
 
     let renderedInstances = 0;
+    const frameTok = (this._hizFrameToken = ((this._hizFrameToken || 0) + 1) | 0);
+    const lodScale = Math.max(0.4, Math.min(2.5, Number(this.lodBias) || 1.0));
+    const visibleChunks = this._visibleChunksScratch || (this._visibleChunksScratch = []);
+    visibleChunks.length = 0;
+    const occList = this._occluderScratch || (this._occluderScratch = []);
+    occList.length = 0;
+    const isAxisAligned3D = (mm, scaleApprox) => {
+      if (!mm || mm.length < 11) return true;
+      const sc = Math.max(0.001, Math.abs(scaleApprox || 1));
+      const tol = 0.14 * sc;
+      // Each basis column must align tightly with a single principal world axis (guards yaw, pitch, and roll)
+      for (let col = 0; col < 3; col++) {
+        const ax = Math.abs(mm[col * 4]);
+        const ay = Math.abs(mm[col * 4 + 1]);
+        const az = Math.abs(mm[col * 4 + 2]);
+        const maxC = Math.max(ax, ay, az);
+        if ((ax + ay + az - maxC) > tol) return false;
+      }
+      return true;
+    };
+
     for (const chunkKey of this._activeChunkKeys) {
       const chunk = this.chunks.get(chunkKey);
       if (!chunk) continue;
@@ -116,20 +137,82 @@ export const worldChunkRendererMethods = {
       if (culler && !culler.testAabbFrustum(cMinX, -200, cMinZ, cMaxX, 2000, cMaxZ)) {
         continue;
       }
-
+      visibleChunks.push(chunk);
+      if (!culler) continue;
       const list = chunk.instances;
       for (let i = 0; i < list.length; i++) {
         const inst = list[i];
-        if (inst.isCollisionOnly) continue;
+        if (inst.isCollisionOnly || inst.isVegetation) continue;
+        const geom = this.geomCache.get(inst.geomPath);
+        if (!geom || geom.status !== 'ready') continue;
+        if (!inst.isOccluderOnly && !geom.gpuMesh) continue;
+        if (!inst._boundsResolved && geom.localBounds) this._updateInstanceBoundsFromGeom(inst, geom.localBounds);
+        if (!inst._boundsResolved) continue;
+        if (inst._visAreaName && !visibleVisAreas.has(inst._visAreaName)) continue;
+        const a = inst.aabb;
+        const ex = a[3] - a[0], ey = a[4] - a[1], ez = a[5] - a[2];
+        if (!isAxisAligned3D(inst.modelMatrix, inst.scaleApprox)) continue;
+        if (!inst.isOccluderOnly) {
+          const largeAxes = (ex >= 6.0 ? 1 : 0) + (ey >= 6.0 ? 1 : 0) + (ez >= 6.0 ? 1 : 0);
+          if (largeAxes < 2 || Math.min(ex, ey, ez) < 2.2) continue;
+          if (geom._canBeSolidOccluder === undefined) {
+            const nonSolid = /arch|gate|bridge|fence|rail|window|door|stair|pillar|statue|fountain|canopy|gazebo|ruin|balustrade|tree|leaf/i.test(inst.geomPath || '');
+            const mats = geom.gpuSubMaterials || [];
+            let allOpaque = !nonSolid && mats.length > 0;
+            for (let mi = 0; allOpaque && mi < mats.length; mi++) {
+              const mt = mats[mi];
+              if (mt && (mt.opacity < 0.995 || mt.additive || mt.isOpacityShift || mt.alphaTest > 0 || mt.unlit)) allOpaque = false;
+            }
+            geom._canBeSolidOccluder = allOpaque;
+          }
+          if (!geom._canBeSolidOccluder) continue;
+        }
+        const dx = (a[0] + a[3]) * 0.5 - camPos[0];
+        const dy = (a[1] + a[4]) * 0.5 - camPos[1];
+        const dz = (a[2] + a[5]) * 0.5 - camPos[2];
+        const dSq = Math.max(1.0, dx * dx + dy * dy + dz * dz);
+        const maxEffD = Math.min(culler.maxDrawDistance || 1400, (inst.maxDist || 1200) / lodScale);
+        if (dSq > maxEffD * maxEffD) continue;
+        if (!culler.testAabbFrustum(a[0], a[1], a[2], a[3], a[4], a[5])) continue;
+        const surfArea = ex * ey + ey * ez + ex * ez;
+        inst._occScore = (inst.isOccluderOnly ? surfArea * 2.0 : surfArea) / dSq;
+        occList.push(inst);
+      }
+    }
+    if (culler && occList.length > 0) {
+      occList.sort((a, b) => b._occScore - a._occScore);
+      const maxOcc = Math.min(64, occList.length);
+      for (let i = 0; i < maxOcc; i++) {
+        const inst = occList[i];
+        const a = inst.aabb;
+        const minExt = Math.min(a[3] - a[0], a[4] - a[1], a[5] - a[2]);
+        const inset = inst.isOccluderOnly ? Math.min(0.25, minExt * 0.1) : Math.min(2.0, Math.max(0.5, minExt * 0.30));
+        if (a[3] - a[0] > inset * 2.2 && a[4] - a[1] > inset * 2.2 && a[5] - a[2] > inset * 2.2) {
+          if (culler.rasterizeOccluderAabb(a[0] + inset, a[1] + inset, a[2] + inset, a[3] - inset, a[4] - inset, a[5] - inset)) {
+            inst._occRasterFrame = frameTok;
+          }
+        }
+      }
+    }
+
+    for (let ci = 0; ci < visibleChunks.length; ci++) {
+      const chunk = visibleChunks[ci];
+      const list = chunk.instances;
+      for (let i = 0; i < list.length; i++) {
+        const inst = list[i];
+        if (inst.isCollisionOnly || inst.isOccluderOnly) continue;
         const geom = this.geomCache.get(inst.geomPath);
         if (!geom || geom.status !== 'ready' || !geom.gpuMesh) continue;
         geom.lastUsedAt = ++this._lruTick;
         if (!inst._boundsResolved) this._updateInstanceBoundsFromGeom(inst, geom.localBounds);
         if (inst._visAreaName && !visibleVisAreas.has(inst._visAreaName)) continue;
 
-        if (culler) {
-          const res = culler.testInstance(inst.aabb, inst.radius, inst.maxDist);
+        if (culler && inst._occRasterFrame !== frameTok) {
+          const res = culler.testInstance(inst.aabb, inst.radius, (inst.maxDist || 1200) / lodScale);
           if (!res.visible) continue;
+        } else if (culler) {
+          culler.stats.totalTested++;
+          culler.stats.visibleCount++;
         }
 
         let pool = this._batchPools.get(inst.geomPath);
@@ -155,6 +238,10 @@ export const worldChunkRendererMethods = {
     const transparentBatches = this._transparentBatchesScratch || (this._transparentBatchesScratch = []);
     transparentBatches.length = 0;
 
+    const batchLight = this._batchLightingScratch || (this._batchLightingScratch = {});
+    Object.assign(batchLight, lighting);
+    batchLight.envCubemap = this.envCubemapTex || lighting.envCubemap;
+
     for (const [geomPath, pool] of this._batchPools.entries()) {
       if (pool.count === 0) continue;
       const geom = this.geomCache.get(geomPath);
@@ -168,25 +255,22 @@ export const worldChunkRendererMethods = {
           transparentBatches.push({ gpuMesh: geom.gpuMesh, pool, sm, mat });
           continue;
         }
+        batchLight.shaderName = mat.shaderName || 'Illum';
+        batchLight.specularStrength = mat.specLevel ?? 0.3;
+        batchLight.shininess = mat.specShininess ?? 36.0;
+        batchLight.emissiveStrength = mat.selfIllum ?? 0.0;
+        batchLight.unlitMode = mat.unlit ? 2.0 : 0.0;
+        batchLight.depthWrite = true;
+        batchLight.additive = false;
+        batchLight.alphaTest = mat.alphaTest || 0.0;
+        batchLight.opacity = mat.opacity ?? 1.0;
+        batchLight.twoSided = mat.twoSided !== false;
         backend.drawMeshInstanced(
           geom.gpuMesh,
           pool.matrices,
           pool.count,
           viewProjMatrix,
-          {
-            ...lighting,
-            shaderName: mat.shaderName || 'Illum',
-            envCubemap: this.envCubemapTex || lighting.envCubemap,
-            specularStrength: mat.specLevel ?? 0.3,
-            shininess: mat.specShininess ?? 36.0,
-            emissiveStrength: mat.selfIllum ?? 0.75,
-            unlitMode: mat.unlit ? 2.0 : 0.0,
-            depthWrite: true,
-            additive: false,
-            alphaTest: mat.alphaTest || 0.0,
-            opacity: mat.opacity ?? 1.0,
-            twoSided: mat.twoSided !== false
-          },
+          batchLight,
           mat.gpuMaterial || mat.gpuTexture || null,
           sm
         );
@@ -196,25 +280,22 @@ export const worldChunkRendererMethods = {
     }
 
     for (const tb of transparentBatches) {
+      batchLight.shaderName = tb.mat.shaderName || 'Illum';
+      batchLight.specularStrength = tb.mat.specLevel ?? 0.3;
+      batchLight.shininess = tb.mat.specShininess ?? 36.0;
+      batchLight.emissiveStrength = tb.mat.selfIllum ?? 0.0;
+      batchLight.unlitMode = tb.mat.unlit ? 2.0 : 0.0;
+      batchLight.depthWrite = false;
+      batchLight.additive = Boolean(tb.mat.additive);
+      batchLight.alphaTest = tb.mat.alphaTest || 0.0;
+      batchLight.opacity = tb.mat.opacity ?? 0.85;
+      batchLight.twoSided = tb.mat.twoSided !== false;
       backend.drawMeshInstanced(
         tb.gpuMesh,
         tb.pool.matrices,
         tb.pool.count,
         viewProjMatrix,
-        {
-          ...lighting,
-          shaderName: tb.mat.shaderName || 'Illum',
-          envCubemap: this.envCubemapTex || lighting.envCubemap,
-          specularStrength: tb.mat.specLevel ?? 0.3,
-          shininess: tb.mat.specShininess ?? 36.0,
-          emissiveStrength: tb.mat.selfIllum ?? 0.75,
-          unlitMode: tb.mat.unlit ? 2.0 : 0.0,
-          depthWrite: false,
-          additive: Boolean(tb.mat.additive),
-          alphaTest: tb.mat.alphaTest || 0.0,
-          opacity: tb.mat.opacity ?? 0.85,
-          twoSided: tb.mat.twoSided !== false
-        },
+        batchLight,
         tb.mat.gpuMaterial || tb.mat.gpuTexture || null,
         tb.sm
       );
@@ -288,14 +369,16 @@ export const worldChunkRendererMethods = {
 
       for (let i = 0; i < chunk.instances.length; i++) {
         const inst = chunk.instances[i];
-        if (inst.isCollisionOnly) continue;
+        if (inst.isCollisionOnly || inst.isOccluderOnly) continue;
         if (inst._visAreaName && !this._lastVisibleVisAreas?.has(inst._visAreaName)) continue;
         const rad = Number(inst.radius) || 6.0;
-        if (isFarCascade && rad < 1.8) continue;
+        if (isFarCascade && rad < 2.2) continue;
         const idx = inst.wx - camPos[0];
         const idz = inst.wz - camPos[2];
+        const distSq = idx * idx + idz * idz;
+        if (!isFarCascade && rad < 0.75 && distSq > 324.0) continue;
         const reach = maxDistMeters + rad + 12.0;
-        if (idx * idx + idz * idz > reach * reach) continue;
+        if (distSq > reach * reach) continue;
         const geom = this.geomCache.get(inst.geomPath);
         if (!geom || geom.status !== 'ready' || !geom.gpuMesh) continue;
         const firstMat = geom.gpuSubMaterials?.[0];
@@ -423,18 +506,19 @@ export const worldChunkRendererMethods = {
     const wy = Number(worldPos[1]) || 0;
     const wz = Number(worldPos[2]) || 0;
     const force = Boolean(options.force);
-    const budgetMs = Number.isFinite(Number(options.budgetMs)) ? Math.max(0.5, Number(options.budgetMs)) : 2.5;
-    const regRadius = Number.isFinite(Number(options.radius)) ? Math.max(16, Number(options.radius)) : 44.0;
-    const unregRadius = regRadius + 18.0;
+    const budgetMs = Number.isFinite(Number(options.budgetMs)) ? Math.max(0.5, Number(options.budgetMs)) : 6.0;
+    const regRadius = Number.isFinite(Number(options.radius)) ? Math.max(16, Number(options.radius)) : 64.0;
+    const unregRadius = regRadius + 20.0;
     const regRadiusSq = regRadius * regRadius;
     const unregRadiusSq = unregRadius * unregRadius;
 
     const loadedGeoms = this.stats?.loadedGeoms || 0;
     if (!force && !this._physHasPendingInRadius && this._lastPhysScanPos && this._lastPhysGeomCount === loadedGeoms) {
       const scanDist = Math.hypot(wx - this._lastPhysScanPos[0], wz - this._lastPhysScanPos[2]);
-      if (scanDist < 2.5) return { registered: 0, unregistered: 0 };
+      if (scanDist < 1.0) return { registered: 0, unregistered: 0 };
     }
     this._lastPhysScanPos = [wx, wy, wz];
+    this.lastPlayerPos = [wx, wy, wz];
     this._lastPhysGeomCount = loadedGeoms;
     this._physHasPendingInRadius = false;
 
@@ -452,13 +536,28 @@ export const worldChunkRendererMethods = {
     const s = this.chunkSize;
     const pcx = Math.floor(wx / s);
     const pcz = Math.floor(wz / s);
+    const physRange = Math.max(this.physicsRadiusChunks, 2);
     let unregistered = 0;
     let registered = 0;
+
+    const distToInst2dSq = (inst, px, pz) => {
+      const b = inst?.aabb;
+      if (b && b.length >= 6) {
+        const dx = px < b[0] ? (b[0] - px) : (px > b[3] ? (px - b[3]) : 0);
+        const dz = pz < b[2] ? (b[2] - pz) : (pz > b[5] ? (pz - b[5]) : 0);
+        return dx * dx + dz * dz;
+      }
+      const m = inst?.modelMatrix;
+      if (!m) return 0;
+      const r = Math.max(0, Number(inst.radius) || 0);
+      const d = Math.max(0, Math.hypot(m[12] - px, m[14] - pz) - r);
+      return d * d;
+    };
 
     for (const [key, list] of this._physChunkEntities.entries()) {
       const [cxStr, czStr] = key.split(',');
       const distCheb = Math.max(Math.abs(Number(cxStr) - pcx), Math.abs(Number(czStr) - pcz));
-      if (distCheb > this.physicsRadiusChunks) {
+      if (distCheb > physRange + 1) {
         for (const rec of list) {
           this.wasm.unregisterPhysicsEntity?.(rec.entityId);
           if (rec.inst) rec.inst._physEntityId = -1;
@@ -470,10 +569,7 @@ export const worldChunkRendererMethods = {
         let writeIdx = 0;
         for (let i = 0; i < list.length; i++) {
           const rec = list[i];
-          const m = rec.inst?.modelMatrix;
-          const dx = m ? (m[12] - wx) : 0;
-          const dz = m ? (m[14] - wz) : 0;
-          if (m && (dx * dx + dz * dz) > unregRadiusSq) {
+          if (rec.inst && distToInst2dSq(rec.inst, wx, wz) > unregRadiusSq) {
             this.wasm.unregisterPhysicsEntity?.(rec.entityId);
             rec.inst._physEntityId = -1;
             unregistered++;
@@ -490,56 +586,95 @@ export const worldChunkRendererMethods = {
     }
 
     const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    let budgetExceeded = false;
-    for (let dz = -this.physicsRadiusChunks; dz <= this.physicsRadiusChunks && !budgetExceeded; dz++) {
-      for (let dx = -this.physicsRadiusChunks; dx <= this.physicsRadiusChunks && !budgetExceeded; dx++) {
+    const candidates = [];
+    for (let dz = -physRange; dz <= physRange; dz++) {
+      for (let dx = -physRange; dx <= physRange; dx++) {
         const key = `${pcx + dx},${pcz + dz}`;
         const chunk = this.chunks.get(key);
         if (!chunk) continue;
-        let list = this._physChunkEntities.get(key);
         for (let i = 0; i < chunk.instances.length; i++) {
           const inst = chunk.instances[i];
           if (!inst || inst.isVegetation || (Number.isFinite(inst._physEntityId) && inst._physEntityId >= 0)) continue;
-          const m = inst.modelMatrix;
-          if (m) {
-            const ix = m[12] - wx;
-            const iz = m[14] - wz;
-            if ((ix * ix + iz * iz) > regRadiusSq) continue;
-          }
+          if (/occluder/i.test(inst.geomPath)) continue;
+          const colRec = this.collisionGeomCache?.get?.(inst.geomPath) || null;
           const geom = this.geomCache.get(inst.geomPath);
-          if (!geom || geom.status !== 'ready' || !geom.mesh) continue;
-          let entId = -1;
-          if (geom.mesh.collisionVertices?.length >= 9 && geom.mesh.collisionIndices?.length >= 3) {
-            if (/occluder/i.test(inst.geomPath)) continue;
-            entId = this.wasm.registerPhysicsTriMesh?.(
-              inst.geomPath,
-              geom.mesh.collisionVertices,
-              geom.mesh.collisionIndices,
-              inst.modelMatrix,
-              -1
-            ) ?? -1;
+          if (!colRec && (!geom || geom.status !== 'ready' || !geom.mesh)) continue;
+          const lBounds = colRec?.localBounds || geom?.localBounds;
+          if (!inst._boundsResolved && lBounds) {
+            this._updateInstanceBoundsFromGeom(inst, lBounds);
           }
-          if (entId >= 0) {
-            inst._physEntityId = entId;
-            if (!list) {
-              list = [];
-              this._physChunkEntities.set(key, list);
+          const dSq = distToInst2dSq(inst, wx, wz);
+          if (dSq > regRadiusSq) continue;
+          const hasCol = Boolean(
+            (colRec?.collisionVertices?.length >= 9 && colRec?.collisionIndices?.length >= 3) ||
+            (geom?.mesh?.collisionVertices?.length >= 9 && geom?.mesh?.collisionIndices?.length >= 3) ||
+            (geom?._fallbackColPos?.length >= 9 && geom?._fallbackColIdxs?.length >= 3) ||
+            (geom?.mesh?.vertices?.length >= 24 && geom?.mesh?.indices?.length >= 3)
+          );
+          if (!hasCol) continue;
+          candidates.push({ key, inst, geom, colRec, dSq, prio: inst.isCollisionOnly ? 0 : 1 });
+        }
+      }
+    }
+    candidates.sort((a, b) => (a.prio - b.prio) || (a.dSq - b.dSq));
+
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const { key, inst, geom, colRec } = candidates[ci];
+      if (/vis_?occluder|portal_?plane|trigger_?box|cam_?col|cam_?block|nocollid|windbox|sound_?area/i.test(inst.geomPath || '')) continue;
+      let colVerts = colRec?.collisionVertices || geom?.mesh?.collisionVertices;
+      let colIdxs = colRec?.collisionIndices || geom?.mesh?.collisionIndices;
+      if (colRec) colRec.lastUsedAt = ++this._lruTick;
+      if (!colVerts?.length || !colIdxs?.length) {
+        if (geom._fallbackColPos?.length >= 9 && geom._fallbackColIdxs?.length >= 3) {
+          colVerts = geom._fallbackColPos;
+          colIdxs = geom._fallbackColIdxs;
+        } else if (geom.mesh.vertices?.length >= 24 && geom.mesh.indices?.length >= 3) {
+          const isSolidArch = /(?:structures\/|buildings|city\/|bu_|bridge|floor|road|stair|ground|rock|cliff|wall|gate|tower|pillar|arch|temple|sanctum|pandae|plaza|fence|railing|balustrade|fort|castle|house|ruin|statue|fountain|step)/i.test(inst.geomPath);
+          const isNonSolidProp = /tree|vege|canopy|event_object|pavilion|lamp|lantern|flag|banner|curtain|wreath|light|water|vine|leaf|grass|flower|bush|deco|giftbox|prop|portal|trigger|fx_|effect|cam_col|nocollid|shadow|glow|fog|cloud|carpet|rug|cloth|rope|sunbeam|godray|decal|windbox|mist/i.test(inst.geomPath);
+          if (isSolidArch && !isNonSolidProp) {
+            const vc = Math.floor(geom.mesh.vertices.length / 8);
+            const pos3 = new Float32Array(vc * 3);
+            for (let vi = 0; vi < vc; vi++) {
+              pos3[vi * 3] = geom.mesh.vertices[vi * 8];
+              pos3[vi * 3 + 1] = geom.mesh.vertices[vi * 8 + 1];
+              pos3[vi * 3 + 2] = geom.mesh.vertices[vi * 8 + 2];
             }
-            list.push({ inst, entityId: entId, geomPath: inst.geomPath });
-            registered++;
-          }
-          const elapsed = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0;
-          if (elapsed >= budgetMs) {
-            budgetExceeded = true;
-            this._physHasPendingInRadius = true;
-            break;
+            geom._fallbackColPos = pos3;
+            geom._fallbackColIdxs = geom.mesh.indices instanceof Uint32Array ? new Uint32Array(geom.mesh.indices) : Uint32Array.from(geom.mesh.indices);
+            colVerts = geom._fallbackColPos;
+            colIdxs = geom._fallbackColIdxs;
           }
         }
-        if (list?.length) this._physRegisteredChunks.add(key);
+      }
+      if (colVerts?.length >= 9 && colIdxs?.length >= 3) {
+        const entId = this.wasm.registerPhysicsTriMesh?.(
+          inst.geomPath,
+          colVerts,
+          colIdxs,
+          inst.modelMatrix,
+          -1
+        ) ?? -1;
+        if (entId >= 0) {
+          inst._physEntityId = entId;
+          let list = this._physChunkEntities.get(key);
+          if (!list) {
+            list = [];
+            this._physChunkEntities.set(key, list);
+          }
+          list.push({ inst, entityId: entId, geomPath: inst.geomPath });
+          this._physRegisteredChunks.add(key);
+          registered++;
+        }
+      }
+      const elapsed = ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - t0;
+      if (elapsed >= budgetMs) {
+        this._physHasPendingInRadius = true;
+        break;
       }
     }
 
-    this.stats.physicsEntities = this.wasm?.getPhysicsEntityCount?.() || this.stats.physicsEntities || 0;
+    const physCount = this.wasm?.getPhysicsEntityCount?.();
+    this.stats.physicsEntities = Number.isFinite(physCount) ? physCount : (this.stats.physicsEntities ?? 0);
     return { registered, unregistered };
   }
 

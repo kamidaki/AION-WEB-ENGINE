@@ -17,6 +17,7 @@ export const charCreateCustomizerMethods = {
     };
 
     const pushPreview = () => {
+      app._userCustomized = true;
       const previewPayload = {
         _isCreate: true,
         _createStep: 3,
@@ -26,7 +27,7 @@ export const charCreateCustomizerMethods = {
         classId: state.classId,
         name: state.charName || '',
         appearance: app,
-        _armorMode: state.armorMode || 'light'
+        _armorMode: state.armorMode || 'class'
       };
       if (typeof this.onUpdateCharPreview === 'function') {
         this.onUpdateCharPreview(previewPayload);
@@ -45,9 +46,12 @@ export const charCreateCustomizerMethods = {
       inner.style.color = '#e4ebf4';
     };
 
-    const isBraLang = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+    const cLangCfg = this.wasm?.clientConfig;
+    const cLangRaw = String(cLangCfg?.activeLanguage || '');
+    const cLangEff = /^mob$/i.test(cLangRaw) ? String(cLangCfg?.desktopBaseLanguage || 'bra') : cLangRaw;
+    const isBraLang = /^(bra|pt(-br)?)$/i.test(cLangEff);
     const customizerWords = isBraLang
-      ? { hair: 'Cabelo', face: 'Rosto', decor: 'Decor', tattoo: 'Tattoo', contour: 'Contorno', voice: 'Voz', none: 'Nenhuma', expr: 'Expressão' }
+      ? { hair: 'Cabelo', face: 'Rosto', decor: 'Decor', tattoo: 'Tatuagem', contour: 'Contorno', voice: 'Voz', none: 'Nenhuma', expr: 'Expressão' }
       : { hair: 'Hair', face: 'Face', decor: 'Decor', tattoo: 'Tattoo', contour: 'Contour', voice: 'Voice', none: 'None', expr: 'Expression' };
 
     const syncLabelsAndSliders = () => {
@@ -196,21 +200,28 @@ export const charCreateCustomizerMethods = {
               const sat = rangeCfg.sMax - yn * (rangeCfg.sMax - rangeCfg.sMin);
               for (let x = 0; x < w; x++) {
                 const xn = x / Math.max(1, w - 1);
-                let hue, sEff, vEff;
+                let rr, gg, bb;
                 if (spectrumKind === 'skin') {
-                  hue = xn < 0.78 ? (rangeCfg.h0 + (xn / 0.78) * (rangeCfg.h1 - rangeCfg.h0)) : (215 + ((xn - 0.78) / 0.22) * 30);
-                  sEff = xn < 0.78 ? sat : (0.14 + (1 - yn) * 0.22);
-                  vEff = 0.84 - yn * 0.26;
+                  const isAsmoSkin = Number(state.race) === 1;
+                  const warmHue = rangeCfg.h0 + xn * (rangeCfg.h1 - rangeCfg.h0);
+                  const [wr, wg, wb] = hsvToRgb(warmHue, sat, 0.86 - yn * 0.24);
+                  if (isAsmoSkin) {
+                    const coolT = Math.max(0, Math.min(1, (xn - 0.35) / 0.65));
+                    const smoothT = coolT * coolT * (3 - 2 * coolT);
+                    const [cr, cg, cb] = hsvToRgb(220 + xn * 22, 0.12 + (1 - yn) * 0.22, 0.80 - yn * 0.24);
+                    rr = Math.round(wr + (cr - wr) * smoothT);
+                    gg = Math.round(wg + (cg - wg) * smoothT);
+                    bb = Math.round(wb + (cb - wb) * smoothT);
+                  } else {
+                    rr = wr; gg = wg; bb = wb;
+                  }
                 } else if (spectrumKind === 'lip') {
-                  hue = (rangeCfg.h0 - xn * (360 - (rangeCfg.h1 - rangeCfg.h0)) + 360) % 360;
-                  sEff = sat;
-                  vEff = 0.94 - yn * 0.34;
+                  const hue = (rangeCfg.h0 - xn * (360 - (rangeCfg.h1 - rangeCfg.h0)) + 360) % 360;
+                  [rr, gg, bb] = hsvToRgb(hue, sat, 0.94 - yn * 0.34);
                 } else {
-                  hue = rangeCfg.h0 + xn * (rangeCfg.h1 - rangeCfg.h0);
-                  sEff = sat;
-                  vEff = 0.96 - yn * 0.34;
+                  const hue = rangeCfg.h0 + xn * (rangeCfg.h1 - rangeCfg.h0);
+                  [rr, gg, bb] = hsvToRgb(hue, sat, 0.96 - yn * 0.34);
                 }
-                const [rr, gg, bb] = hsvToRgb(hue, sEff, vEff);
                 const off = (y * w + x) * 4;
                 img.data[off] = rr; img.data[off + 1] = gg; img.data[off + 2] = bb; img.data[off + 3] = 255;
               }
@@ -252,8 +263,18 @@ export const charCreateCustomizerMethods = {
           const xn = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
           const yn = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
           if (spectrumKind === 'skin') {
-            curH = xn < 0.78 ? (rangeCfg.h0 + (xn / 0.78) * (rangeCfg.h1 - rangeCfg.h0)) : (215 + ((xn - 0.78) / 0.22) * 30);
-            curS = xn < 0.78 ? (rangeCfg.sMax - yn * (rangeCfg.sMax - rangeCfg.sMin)) : (0.14 + (1 - yn) * 0.22);
+            const isAsmoSkin = Number(state.race) === 1;
+            const satPick = rangeCfg.sMax - yn * (rangeCfg.sMax - rangeCfg.sMin);
+            const [wr, wg, wb] = hsvToRgb(rangeCfg.h0 + xn * (rangeCfg.h1 - rangeCfg.h0), satPick, 0.86 - yn * 0.24);
+            if (isAsmoSkin) {
+              const coolT = Math.max(0, Math.min(1, (xn - 0.35) / 0.65));
+              const smoothT = coolT * coolT * (3 - 2 * coolT);
+              const [cr, cg, cb] = hsvToRgb(220 + xn * 22, 0.12 + (1 - yn) * 0.22, 0.80 - yn * 0.24);
+              [curH, curS] = rgbToHsv(wr + (cr - wr) * smoothT, wg + (cg - wg) * smoothT, wb + (cb - wb) * smoothT);
+            } else {
+              curH = rangeCfg.h0 + xn * (rangeCfg.h1 - rangeCfg.h0);
+              curS = satPick;
+            }
           } else if (spectrumKind === 'lip') {
             curH = (rangeCfg.h0 - xn * (360 - (rangeCfg.h1 - rangeCfg.h0)) + 360) % 360;
             curS = rangeCfg.sMax - yn * (rangeCfg.sMax - rangeCfg.sMin);
@@ -329,6 +350,7 @@ export const charCreateCustomizerMethods = {
 
     const hSlider = widgets.get('height_ruler');
     if (hSlider) {
+      hSlider.addEventListener('pointerdown', () => hSlider.focus?.());
       hSlider.addEventListener('input', () => {
         const pct = Math.max(85, Math.min(115, Number(hSlider.value) || 100));
         app.heightPercent = pct;
@@ -342,9 +364,11 @@ export const charCreateCustomizerMethods = {
       if (!/^create_slide_/i.test(wName)) continue;
       const sl = widgets.get(wName);
       if (!sl) continue;
+      sl.addEventListener('pointerdown', () => sl.focus?.());
       sl.addEventListener('input', () => {
         const val = Math.max(-100, Math.min(100, Number(sl.value) || 0));
         app.sliders[byteIdx] = (val < 0 ? (256 + val) : val) & 0xFF;
+        pushPreview();
       });
     }
 
@@ -360,9 +384,15 @@ export const charCreateCustomizerMethods = {
       syncLabelsAndSliders();
       pushPreview();
     });
-    widgets.get('create_head_basic_reset')?.addEventListener('click', (e) => {
+    widgets.get('create_head_basic_reset')?.addEventListener('click', async (e) => {
       e.stopPropagation();
-      Object.assign(app, this._createDefaultAppearanceState());
+      const basePreset = state.presetSourceKey
+        ? await this.wasm?.loadCustomPresetAsync?.(state.presetSourceKey).catch(() => null)
+        : null;
+      Object.assign(app, this._createDefaultAppearanceState(), basePreset || {});
+      if (basePreset?.height != null && basePreset.heightPercent == null) {
+        app.heightPercent = Math.round((Number(basePreset.height) || 1.0) * 100);
+      }
       pickerSyncFns.forEach((fn) => fn());
       syncLabelsAndSliders();
       pushPreview();
@@ -534,7 +564,9 @@ export const charCreateCustomizerMethods = {
 
   _renderCreateFallbackModal() {
     if (typeof document === 'undefined') return;
-    const candidateIds = [1, 2, 4, 5, 7, 8, 10, 11, 13, 16, 19, 20, 22, 25];
+    const bardVisible = this.protocol?.compat?.sessionState?.isBardClassVisible?.() !== false
+      && this.protocol?.compat?.isBardClassVisible?.() !== false;
+    const candidateIds = [1, 2, 4, 5, 7, 8, 10, 11, 13, 16, 19, ...(bardVisible ? [20] : []), 22, 25];
     const classEntries = candidateIds
       .map((cid) => {
         const label = this.wasm?.resolveClassDisplayNameSync?.(cid);
@@ -551,7 +583,7 @@ export const charCreateCustomizerMethods = {
     const box = document.createElement('div');
     box.className = 'cry-ui-msgbox cry-ui-create-modal';
     box.style.width = '406px';
-    box.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    box.style.fontFamily = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`;
 
     const title = document.createElement('div');
     title.className = 'cry-ui-msgbox-title';
@@ -593,6 +625,13 @@ export const charCreateCustomizerMethods = {
       ['1', this.tr('STR_COMMON__FEMALE') || 'F'],
       ['0', this.tr('STR_COMMON__MALE') || 'M']
     ]);
+    const syncFallbackGenderLock = () => {
+      const isLum = Number(classSel.value) === 19;
+      if (isLum) genderSel.value = '1';
+      genderSel.disabled = isLum;
+    };
+    classSel.addEventListener('change', syncFallbackGenderLock);
+    syncFallbackGenderLock();
     form.appendChild(makeField(this.tr('STR_LOBBY_CREATE__CHAR_NAME') || 'Name', nameInput));
     form.appendChild(makeField(this.tr('STR_LOBBY_CREATE__RACE') || 'Race', raceSel));
     form.appendChild(makeField(this.tr('STR_LOBBY_CREATE__CLASS') || 'Class', classSel));
@@ -606,7 +645,7 @@ export const charCreateCustomizerMethods = {
       const charName = form.querySelector('#cry-create-name')?.value?.trim() || '';
       const race = Number(form.querySelector('#cry-create-race')?.value || 0);
       const classId = Number(form.querySelector('#cry-create-class')?.value || 1);
-      const gender = Number(form.querySelector('#cry-create-gender')?.value ?? 1);
+      const gender = Number(classId) === 19 ? 1 : Number(form.querySelector('#cry-create-gender')?.value ?? 1);
       if (charName.length < 2) return;
       confirmBtn.disabled = true;
       this.protocol?.createCharacter({ charName, race, classId, gender });

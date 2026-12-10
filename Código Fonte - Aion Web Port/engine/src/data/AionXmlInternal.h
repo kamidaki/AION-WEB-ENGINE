@@ -23,6 +23,10 @@ struct CompactItemEntry {
   std::string itemType;
   std::string quality;
   std::string iconName;
+  std::string defaultColorM;
+  std::string defaultColorF;
+  std::string fxName;
+  std::string bladeFx;
   uint32_t level = 1;
   uint64_t price = 0;
   uint32_t maxStackCount = 1;
@@ -43,6 +47,10 @@ struct CompactNpcEntry {
   std::string mesh;
   std::string uiType;
   std::string cursorType;
+  std::string npcFunctionType;
+  std::string rating;
+  std::string race;
+  std::string titleKey;
   std::string pcType;
   std::string faceColor;
   std::string hairColor;

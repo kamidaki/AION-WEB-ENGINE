@@ -1,0 +1,233 @@
+/* frontend/css/modules/mobile-aion-hud-extras.css
+ * Mobile HUD Edit Mode toolbar, extra draggable quickbars, Desktop-mode return chip,
+ * and mandatory landscape orientation pause overlay (zero border lines, translucent light glass). */
+
+/* MOBILE HUD EDIT MODE & EXTRA QUICKBARS */
+.aion-mob-edit-toolbar {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4200;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 20px;
+  border: none;
+  background: rgba(255, 252, 248, 0.86);
+  box-shadow: 0 6px 24px rgba(24, 18, 38, 0.28);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.aion-mob-edit-btn {
+  padding: 5px 10px;
+  border-radius: 12px;
+  border: none;
+  background: rgba(232, 222, 246, 0.72);
+  color: #261d36;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.aion-mob-edit-btn.is-primary {
+  background: rgba(240, 224, 192, 0.95);
+  color: #36250b;
+}
+
+.aion-mob-editable {
+  pointer-events: auto !important;
+  cursor: grab !important;
+  border-radius: 14px;
+  box-shadow: 0 0 0 2px rgba(255, 252, 248, 0.72), 0 0 14px rgba(218, 200, 248, 0.65) !important;
+  touch-action: none !important;
+}
+
+.aion-mob-editable.is-selected {
+  box-shadow: 0 0 0 3px rgba(248, 232, 188, 0.96), 0 0 20px rgba(248, 232, 188, 0.82) !important;
+}
+
+.aion-mob-hud.is-edit-mode #aion-mob-target-box:not([data-mob-moved="1"]) {
+  top: 58px !important;
+}
+
+.aion-mob-extra-bar {
+  position: fixed;
+  z-index: 13;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 26px;
+  border: none;
+  background: linear-gradient(135deg, rgba(255, 252, 248, 0.30), rgba(232, 220, 246, 0.26));
+  box-shadow: 0 4px 16px rgba(26, 20, 40, 0.20);
+  backdrop-filter: blur(7px);
+  pointer-events: auto;
+}
+
+.aion-mob-extra-bar.is-vertical {
+  flex-direction: column;
+}
+
+.aion-mob-extra-slot {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  padding: 3px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(246, 236, 222, 0.38);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aion-mob-extra-bar-ctrls {
+  display: none;
+  gap: 4px;
+}
+
+.aion-mob-hud.is-edit-mode .aion-mob-extra-bar-ctrls {
+  display: flex;
+}
+
+.aion-mob-extra-bar-ctrls button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 252, 248, 0.88);
+  color: #261d36;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* DESKTOP HUD MODE RETURN CHIP & MANDATORY LANDSCAPE PAUSE OVERLAY */
+.aion-mob-return-mobile-chip {
+  position: fixed;
+  top: max(6px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4300;
+  padding: 4px 12px;
+  border-radius: 14px;
+  border: none;
+  background: rgba(248, 240, 228, 0.56);
+  backdrop-filter: blur(6px);
+  color: #241b30;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(24, 18, 36, 0.24);
+}
+
+.aion-mob-rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(26, 22, 34, 0.78);
+  backdrop-filter: blur(12px);
+}
+
+.aion-mob-rotate-card {
+  max-width: 340px;
+  padding: 24px 22px;
+  border-radius: 20px;
+  border: none;
+  background: linear-gradient(145deg, rgba(255, 252, 248, 0.92), rgba(236, 226, 248, 0.90));
+  box-shadow: 0 14px 40px rgba(18, 12, 30, 0.36);
+  text-align: center;
+  color: #261d36;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aion-mob-rotate-title {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.aion-mob-rotate-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #463a5a;
+}
+
+.aion-mob-rotate-btn {
+  padding: 9px 16px;
+  border-radius: 14px;
+  border: none;
+  background: rgba(238, 222, 194, 0.95);
+  color: #35240a;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* NARROW PORTRAIT MOBILE LAYOUT (e.g. 390x844): prevent overlap while keeping 5-slot vertical consumable column */
+@media (max-width: 560px) and (orientation: portrait) {
+  .aion-mob-top-right:not([data-mob-moved="1"]) {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .aion-mob-top-right:not([data-mob-moved="1"]) .aion-mob-util-bar {
+    flex-direction: column;
+    padding: 4px;
+    gap: 5px;
+    border-radius: 20px;
+  }
+  .aion-mob-top-right:not([data-mob-moved="1"]) .aion-mob-util-toggle {
+    width: 30px;
+    height: 22px;
+    transform: rotate(90deg);
+  }
+  .aion-mob-top-right:not([data-mob-moved="1"]) .aion-mob-util-icons {
+    flex-direction: column;
+    gap: 5px;
+  }
+  .aion-mob-top-right:not([data-mob-moved="1"]) .aion-mob-util-btn {
+    width: 32px;
+    height: 32px;
+  }
+  .aion-mob-bottom-left:not([data-mob-moved="1"]) {
+    left: max(10px, env(safe-area-inset-left));
+    bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  .aion-mob-bottom-left:not([data-mob-moved="1"]) .aion-mob-joystick {
+    width: 106px;
+    height: 106px;
+  }
+  .aion-mob-consumable-rail:not([data-mob-moved="1"]) {
+    left: max(10px, env(safe-area-inset-left));
+    right: auto;
+    bottom: max(142px, calc(142px + env(safe-area-inset-bottom)));
+    gap: 6px;
+    padding: 5px;
+  }
+  .aion-mob-consumable-rail:not([data-mob-moved="1"]) .aion-mob-consumable-slot {
+    width: 34px;
+    height: 34px;
+  }
+  .aion-mob-bottom-center:not([data-mob-moved="1"]) {
+    left: max(64px, calc(64px + env(safe-area-inset-left)));
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(258px, calc(258px + env(safe-area-inset-bottom)));
+    transform: none;
+    width: auto;
+  }
+  .aion-mob-bottom-right:not([data-mob-moved="1"]) {
+    right: max(6px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}

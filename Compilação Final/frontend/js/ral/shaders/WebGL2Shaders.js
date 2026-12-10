@@ -123,6 +123,9 @@ layout(location = 7) in vec4 aTangent;
 layout(location = 8) in vec4 aVColor;
 
 uniform mat4 uViewProj;
+uniform float uTime;
+uniform float uShaderMode;
+uniform float uUnlitMode;
 
 out vec3 vWorldNormal;
 out vec3 vWorldPos;
@@ -133,6 +136,15 @@ out vec4 vVColor;
 void main() {
   mat4 uModelInst = mat4(aInstCol0, aInstCol1, aInstCol2, aInstCol3);
   vec4 worldPos = uModelInst * vec4(aPosition, 1.0);
+  if (uShaderMode > 1.5 && uShaderMode < 2.5) {
+    float tipWeight = clamp(1.0 - aUV.y, 0.0, 1.0);
+    float swayAmp = (uUnlitMode > 1.5 ? 0.48 : 0.055) * tipWeight * tipWeight;
+    float phase = worldPos.x * 0.045 + worldPos.z * 0.055 + worldPos.y * 0.035;
+    float dx = sin(uTime * 0.92 + phase) * swayAmp + sin(uTime * 1.85 + phase * 1.7) * (swayAmp * 0.32);
+    float dy = cos(uTime * 0.78 + phase * 1.3) * (swayAmp * 0.38);
+    float dz = sin(uTime * 0.85 + phase * 1.1) * (swayAmp * 0.65);
+    worldPos.xyz += vec3(dx * 0.35, dy, dz);
+  }
   vWorldPos = worldPos.xyz;
   vec3 wn = (uModelInst * vec4(aNormal, 0.0)).xyz;
   float wnLen = length(wn);
@@ -199,6 +211,8 @@ uniform vec4 uPointLightColor[4];
 uniform vec4 uTerrainDetail;
 uniform vec4 uTintSkin;
 uniform vec4 uTintHair;
+uniform vec4 uTintEye;
+uniform vec4 uTintLip;
 uniform vec4 uTintDye;
 uniform mat4 uShadowMat0;
 uniform mat4 uShadowMat1;
@@ -295,8 +309,8 @@ vec4 finishOut(vec3 hdrLinear, float alpha) {
 
 float sampleShadowCascadePCF3x3(vec3 worldPos, vec3 biasN, vec3 sunDir, int cIdx) {
   float ndl = clamp(dot(biasN, sunDir), 0.0, 1.0);
-  float baseBias = (cIdx == 0 ? 0.055 : 0.11);
-  float slopeBias = (1.0 - ndl) * (cIdx == 0 ? 0.045 : 0.08);
+  float baseBias = (cIdx == 0 ? 0.022 : 0.065);
+  float slopeBias = (1.0 - ndl) * (cIdx == 0 ? 0.020 : 0.055);
   vec3 bp = worldPos + biasN * (baseBias + slopeBias);
   vec4 clip = (cIdx == 0 ? uShadowMat0 : uShadowMat1) * vec4(bp, 1.0);
   vec3 ndc = clip.xyz / max(clip.w, 1e-5);
@@ -360,6 +374,10 @@ void main() {
   vec2 sampleUv = vUV;
   if (isWorldWater || isLoginWater) {
     sampleUv = vUV + vec2(sin(uTime * 0.75 + vWorldPos.z * 0.14) * 0.012, uTime * 0.026);
+  } else if (isTerrainSplat && uHasDetailArray > 0.5) {
+    vec2 covDims = vec2(textureSize(uSampler, 0));
+    vec2 halfTex = vec2(0.5) / max(covDims, vec2(1.0));
+    sampleUv = clamp(vUV, halfTex, vec2(1.0) - halfTex);
   }
   vec3 dPdx = dFdx(vWorldPos);
   vec3 dPdy = dFdy(vWorldPos);
@@ -424,7 +442,7 @@ void main() {
     texColor.rgb *= mix(vec3(1.0), det * 2.0, detFade);
   }
 
-  if (!isTerrainSplat && !isWorldWater && (uTintSkin.w + uTintHair.w + uTintDye.w > 0.5)) {
+  if (!isTerrainSplat && !isWorldWater && (uTintSkin.w + uTintHair.w + uTintDye.w + uTintEye.w + uTintLip.w > 0.5)) {
     vec3 tm = texture(uTintMask, sampleUv).rgb;
     float wR = tm.r * uTintSkin.w;
     float wG = tm.g * uTintHair.w;
@@ -436,7 +454,18 @@ void main() {
         + (uTintSkin.rgb * 1.32) * (wR * invSum)
         + (uTintHair.rgb * 1.50) * (wG * invSum)
         + (uTintDye.rgb * 1.55) * (wB * invSum);
-      texColor.rgb *= maskTint;
+      texColor.rgb = clamp(texColor.rgb * maskTint, vec3(0.0), vec3(1.0));
+    }
+    float unmaskedFace = clamp(1.0 - max(tm.r, tm.g) * 2.2, 0.0, 1.0);
+    if (uTintEye.w > 0.5 && unmaskedFace > 0.1 && sampleUv.y < 0.56) {
+      float el = dot(texColor.rgb, vec3(0.299, 0.587, 0.114));
+      float irisW = unmaskedFace * smoothstep(0.08, 0.22, el) * (1.0 - smoothstep(0.50, 0.68, el)) * 0.62;
+      texColor.rgb = mix(texColor.rgb, clamp(vec3(el * 1.45) * uTintEye.rgb, vec3(0.0), vec3(1.0)), irisW);
+    }
+    if (uTintLip.w > 0.5 && sampleUv.y >= 0.44 && sampleUv.y <= 0.88) {
+      float redness = clamp((texColor.r - max(texColor.g, texColor.b)) * 4.5, 0.0, 1.0);
+      float lipW = redness * clamp(1.0 - tm.g * 3.0, 0.0, 1.0) * 0.52;
+      texColor.rgb = mix(texColor.rgb, clamp(texColor.rgb * 0.55 + uTintLip.rgb * 0.65, vec3(0.0), vec3(1.0)), lipW);
     }
   }
 
@@ -452,7 +481,7 @@ void main() {
   vec3 fogLinear = safePow3(uFogColor, vec3(2.2));
 
   if (uUnlitMode > 0.5) {
-    vec3 baseUnlitLinear = safePow3(texColor.rgb, vec3(2.2));
+    vec3 baseUnlitLinear = safePow3(texColor.rgb, vec3(2.2)) * max(uDiffuseGain, 1.0);
     float glowBoost = 1.0;
     if (uUnlitMode < 1.5) {
       baseUnlitLinear *= safePow3(clamp(uAmbientColor, 0.0, 2.0), vec3(2.2));
@@ -558,7 +587,7 @@ void main() {
   vec3 ambient = mix(groundBounce, skyAmbient, hemiFactor) * aoFactor;
 
   float spLuma = dot(texture(uSpecularMap, sampleUv).rgb, vec3(0.299, 0.587, 0.114));
-  float specStrength = max(uSpecularStrength, 0.22);
+  float specStrength = (uSpecularStrength > 0.001) ? max(uSpecularStrength, 0.22) : 0.0;
   if (uHasSpecularMap > 0) {
     specStrength *= (0.25 + spLuma * max(uSpecularGain, 1.8));
   }
@@ -581,8 +610,20 @@ void main() {
 
   vec3 emissive = vec3(0.0);
   if (uHasEmissiveMap > 0) {
-    float pulse = (uShaderMode > 2.5 && uShaderMode < 3.5) ? (0.85 + 0.15 * sin(uTime * 3.0)) : 1.0;
-    emissive = safePow3(texture(uEmissiveMap, sampleUv).rgb, vec3(2.2)) * max(uEmissiveStrength, 0.65) * pulse;
+    vec3 emRaw = texture(uEmissiveMap, sampleUv).rgb;
+    if (uEmissiveStrength < 0.0) {
+      bool isFlame = uEmissiveStrength > -10.0;
+      float fFlame = isFlame ? max(emRaw.r - 0.08, 0.0) : 0.0;
+      float fNoise = 0.72 + 0.28 * sin(sampleUv.y * 18.0 - uTime * 4.2 + sin(sampleUv.x * 11.0 + uTime * 2.1));
+      vec3 fCol = mix(vec3(0.96, 0.14, 0.02), vec3(1.0, 0.64, 0.14), clamp(fFlame * 2.2 * fNoise, 0.0, 1.0));
+      float amp = isFlame ? abs(uEmissiveStrength) : (abs(uEmissiveStrength) - 10.0);
+      float fPow = (fFlame > 0.0) ? pow(max(fFlame, 1e-5), 1.25) : 0.0;
+      emissive = baseLinear * (emRaw.b * (isFlame ? 0.75 : amp)) + fCol * (fPow * amp * fNoise);
+    } else {
+      float pulse = (uShaderMode > 2.5 && uShaderMode < 3.5) ? (0.78 + 0.22 * sin(uTime * 3.4 + vWorldPos.y * 4.0)) : (0.92 + 0.08 * sin(uTime * 2.6));
+      vec3 emClean = max(emRaw - vec3(0.045), vec3(0.0));
+      emissive = safePow3(emClean, vec3(1.45)) * uEmissiveStrength * pulse;
+    }
   }
 
   vec3 pointDiffuse = vec3(0.0);
@@ -805,6 +846,7 @@ precision highp float;
 in vec2 vUV;
 uniform sampler2D uSrc;
 uniform sampler2D uBloom;
+uniform sampler2D uDepthTex;
 uniform vec2 uTexelSize;
 uniform float uIntensity;
 uniform float uGamma;
@@ -818,6 +860,24 @@ vec3 sanitizePost(vec3 c) {
 }
 void main() {
   vec3 sceneCol = sanitizePost(texture(uSrc, vUV).rgb);
+  if (uColorGradeB.z > 0.01) {
+    float cd = texture(uDepthTex, vUV).r;
+    if (cd < 0.9992) {
+      float cz = 450.0 / max(1800.0 - cd * 1799.75, 1e-4);
+      float rot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+      float occ = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float fi = float(i) + 0.5;
+        float ang = fi * 2.3999632 + rot;
+        float rad = 2.5 + sqrt(fi / 8.0) * 8.5;
+        vec2 suv = clamp(vUV + vec2(cos(ang), sin(ang)) * rad * uTexelSize, vec2(0.001), vec2(0.999));
+        float nd = texture(uDepthTex, suv).r;
+        float dz = cz - (450.0 / max(1800.0 - nd * 1799.75, 1e-4));
+        occ += smoothstep(0.05, 0.30, dz) * (1.0 - smoothstep(1.2, 3.2, dz));
+      }
+      sceneCol *= (1.0 - clamp((occ * 0.125) * uColorGradeB.z * 1.35, 0.0, 0.48));
+    }
+  }
   if (uColorGradeB.y > 0.01) {
     vec2 o = uTexelSize;
     vec3 blur4 = (sanitizePost(texture(uSrc, vUV + vec2( o.x, 0.0)).rgb) +

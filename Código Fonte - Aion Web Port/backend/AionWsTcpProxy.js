@@ -134,6 +134,16 @@ export class AionWsTcpProxy {
     const ua = String(req?.headers?.['user-agent'] || 'browser').slice(0, 128);
     const key = `${host}:${telemetryPort}:${clientIp}`;
     const now = Date.now();
+    if (this._hwidReportThrottle.size >= 1024) {
+      for (const [k, ts] of this._hwidReportThrottle.entries()) {
+        if ((now - ts) >= 60000) this._hwidReportThrottle.delete(k);
+      }
+      while (this._hwidReportThrottle.size >= 1024) {
+        const oldestKey = this._hwidReportThrottle.keys().next().value;
+        if (oldestKey === undefined) break;
+        this._hwidReportThrottle.delete(oldestKey);
+      }
+    }
     if ((now - (this._hwidReportThrottle.get(key) || 0)) < 5000) return Promise.resolve(false);
     this._hwidReportThrottle.set(key, now);
 
@@ -237,33 +247,71 @@ export class AionWsTcpProxy {
       cleanup();
     });
 
-    // Frame AION's 2-byte LE packet stream into clean WebSocket binary messages
+    // Frame AION's 2-byte LE packet stream into clean WebSocket binary messages with backpressure
+    const WS_HIGH_WATER = 2 * 1024 * 1024;
+    let tcpPausedForWs = false;
+    const maybeResumeTcp = () => {
+      if (tcpPausedForWs && !conn.closed && ws.bufferedAmount < (WS_HIGH_WATER >> 1)) {
+        tcpPausedForWs = false;
+        tcp.resume();
+      }
+    };
+    const pendingTxQueue = [];
+    let tcpBackpressured = false;
+    const flushPendingTx = () => {
+      if (conn.closed || !tcp.writable || tcp.connecting) return;
+      while (pendingTxQueue.length > 0 && tcp.writable && !tcp.connecting && !conn.closed) {
+        const nextBuf = pendingTxQueue.shift();
+        this.stats.bytesUp += nextBuf.length;
+        this.stats.packetsUp++;
+        if (!tcp.write(nextBuf)) {
+          tcpBackpressured = true;
+          ws._socket?.pause?.();
+          return;
+        }
+      }
+      if (pendingTxQueue.length === 0 && !conn.closed && tcp.writable) {
+        tcpBackpressured = false;
+        ws._socket?.resume?.();
+      }
+    };
+    tcp.on('connect', flushPendingTx);
+    tcp.on('drain', flushPendingTx);
+
     tcp.on('data', (chunk) => {
       if (conn.closed) return;
       rxAcc = rxAcc.length === 0 ? Buffer.from(chunk) : Buffer.concat([rxAcc, chunk]);
-      if (rxAcc.length > MAX_RX_BUFFER_BYTES) {
-        this._sendJson(ws, { type: 'PROXY_ERROR', code: 'RX_OVERFLOW', message: 'TCP RX frame exceeded buffer limit' });
-        cleanup();
-        return;
-      }
 
-      while (rxAcc.length >= 2) {
-        const pktLen = rxAcc.readUInt16LE(0);
+      let offset = 0;
+      while ((rxAcc.length - offset) >= 2) {
+        const pktLen = rxAcc.readUInt16LE(offset);
         if (pktLen < 2 || pktLen > MAX_PACKET_BYTES) {
           this._sendJson(ws, { type: 'PROXY_ERROR', code: 'INVALID_FRAME_LEN', message: `Invalid packet length: ${pktLen}` });
           cleanup();
           return;
         }
-        if (rxAcc.length < pktLen) {
+        if ((rxAcc.length - offset) < pktLen) {
           break;
         }
-        const frame = Buffer.from(rxAcc.subarray(0, pktLen));
-        rxAcc = rxAcc.subarray(pktLen);
+        const frame = Buffer.from(rxAcc.subarray(offset, offset + pktLen));
+        offset += pktLen;
         this.stats.bytesDown += frame.length;
         this.stats.packetsDown++;
         if (ws.readyState === 1) {
-          ws.send(frame, { binary: true });
+          ws.send(frame, { binary: true }, maybeResumeTcp);
+          if (!tcpPausedForWs && ws.bufferedAmount > WS_HIGH_WATER) {
+            tcpPausedForWs = true;
+            tcp.pause();
+          }
         }
+      }
+      if (offset > 0) {
+        rxAcc = offset >= rxAcc.length ? Buffer.alloc(0) : Buffer.from(rxAcc.subarray(offset));
+      }
+      if (rxAcc.length > MAX_RX_BUFFER_BYTES) {
+        this._sendJson(ws, { type: 'PROXY_ERROR', code: 'RX_OVERFLOW', message: 'TCP RX frame exceeded buffer limit' });
+        cleanup();
+        return;
       }
     });
 
@@ -301,10 +349,20 @@ export class AionWsTcpProxy {
       if (buf.length < 2 || buf.length > MAX_PACKET_BYTES) {
         return;
       }
-      if (tcp.writable) {
+      if (tcp.connecting || tcpBackpressured || pendingTxQueue.length > 0) {
+        if (pendingTxQueue.length >= 256) {
+          this._sendJson(ws, { type: 'PROXY_ERROR', code: 'TX_OVERFLOW', message: 'Client TX queue exceeded limit' });
+          cleanup();
+          return;
+        }
+        pendingTxQueue.push(buf);
+      } else if (tcp.writable) {
         this.stats.bytesUp += buf.length;
         this.stats.packetsUp++;
-        tcp.write(buf);
+        if (!tcp.write(buf)) {
+          tcpBackpressured = true;
+          ws._socket?.pause?.();
+        }
       }
     });
 

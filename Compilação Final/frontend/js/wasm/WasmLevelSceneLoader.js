@@ -1,12 +1,8 @@
 // frontend/js/wasm/WasmLevelSceneLoader.js
 // Level scene XML/skybox/VisArea loader and mission asset assembly.
 
-import {
-  parseStaticDeferredLightsLst,
-  parseLevelWaterMaterialsXml,
-  buildWaterVolumePropsFromMissionXml,
-  parseVisAreasFromMissionXml
-} from './LevelEnvironmentHelpers.js';
+import { parseStaticDeferredLightsLst, parseLevelWaterMaterialsXml, buildWaterVolumePropsFromMissionXml, parseVisAreasFromMissionXml, hydrateAnimatedWorldPropsAsync } from './LevelEnvironmentHelpers.js';
+import { parseParticlesLst } from '../scene/EnvironmentWeatherController.js';
 
 export const wasmLevelSceneMethods = {
   _parseXmlAttrMap(attrText) {
@@ -501,6 +497,13 @@ export const wasmLevelSceneMethods = {
             if (mtl.normalTex) ddsToLocate.add(mtl.normalTex);
             if (mtl.specularTex) ddsToLocate.add(mtl.specularTex);
             if (mtl.emissiveTex) ddsToLocate.add(mtl.emissiveTex);
+            for (const sm of (mesh.submeshes || [])) {
+              const smM = sm?.material || {};
+              if (smM.diffuseTex) ddsToLocate.add(smM.diffuseTex);
+              if (smM.normalTex) ddsToLocate.add(smM.normalTex);
+              if (smM.specularTex) ddsToLocate.add(smM.specularTex);
+              if (smM.emissiveTex) ddsToLocate.add(smM.emissiveTex);
+            }
           }
         }
         if (ddsToLocate.size > 0) {
@@ -514,9 +517,18 @@ export const wasmLevelSceneMethods = {
             matBundles.set(gp, loginCache.matBundles.get(gp));
             continue;
           }
-          const mb = (mesh.isCga && mesh.materialBundle)
-            ? mesh.materialBundle
-            : await this.loadMaterialBundleForMesh(mesh, null, allDds);
+          let mb;
+          if (mesh.isCga && mesh.materialBundle) {
+            mb = mesh.materialBundle;
+          } else if (Array.isArray(mesh.submeshes) && mesh.submeshes.length > 1 && typeof this.loadSubmeshMaterialsForMesh === 'function') {
+            const subBundles = await this.loadSubmeshMaterialsForMesh(mesh, allDds);
+            for (let si = 0; si < mesh.submeshes.length; si++) {
+              mesh.submeshes[si].materialBundle = subBundles[si] || subBundles[0] || {};
+            }
+            mb = subBundles[0] || {};
+          } else {
+            mb = await this.loadMaterialBundleForMesh(mesh, null, allDds);
+          }
           matBundles.set(gp, mb);
           if (loginCache) loginCache.matBundles.set(gp, mb);
         }
@@ -553,6 +565,74 @@ export const wasmLevelSceneMethods = {
             depthWrite: !isTransparent,
             alphaTest: mesh.material?.alphaTest || 0.0,
             opacity
+          });
+        }
+
+        // Authentic Login.login_watervolume rippling mirror floor under Class Selection pedestals (AAion0014/0015/Aion0000..0003)
+        if (isLoginScene && isClassCam) {
+          const isDarkClass = /^camera_dark_/i.test(wantCamName || '');
+          const waterCenter = isDarkClass ? [656.0, 299.45, -1844.0] : [970.0, 299.45, -1534.0];
+          const halfSpan = 95.0;
+          const uvScale = 22.0;
+          const waterVerts = new Float32Array([
+            -halfSpan, 0, -halfSpan,  0, 1, 0,  0, 0,
+             halfSpan, 0, -halfSpan,  0, 1, 0,  uvScale, 0,
+             halfSpan, 0,  halfSpan,  0, 1, 0,  uvScale, uvScale,
+            -halfSpan, 0,  halfSpan,  0, 1, 0,  0, uvScale
+          ]);
+          const waterIndices = new Uint32Array([0, 2, 1, 0, 3, 2]);
+          const waterTexCands = [
+            'textures/water/water_ripples_01.dds',
+            'textures/water/waterbump.dds',
+            'textures/water/water_normal.dds',
+            'textures/water/oceanwaves_ddn.dds'
+          ];
+          await this.locateAndMountMissingPaks?.(waterTexCands);
+          const waterDdsList = this.listEntries('.dds') || [];
+          const findWaterTex = (re) => waterDdsList.find((e) => re.test(e)) || null;
+          const ripplePath = findWaterTex(/water_ripples_01\.dds$/i) || findWaterTex(/water.*ripple.*\.dds$/i);
+          const bumpPath = findWaterTex(/waterbump\.dds$/i) || findWaterTex(/oceanwaves_ddn\.dds$/i) || findWaterTex(/water.*(?:ddn|normal).*\.dds$/i);
+          const ddsOpts = { wantRgbaFallback: !this.preferBcNative };
+          const [rippleTex, bumpTex] = await Promise.all([
+            ripplePath ? this.loadDdsFromPakAsync(ripplePath, ddsOpts).catch(() => null) : Promise.resolve(null),
+            bumpPath ? this.loadDdsFromPakAsync(bumpPath, ddsOpts).catch(() => null) : Promise.resolve(null)
+          ]);
+          const waterMat = new Float32Array([
+            1, 0, 0, 0,
+            0, 1, 0, 0,
+            0, 0, 1, 0,
+            waterCenter[0], waterCenter[1], waterCenter[2], 1
+          ]);
+          worldProps.push({
+            id: isDarkClass ? 'login_class_water_dark' : 'login_class_water_light',
+            name: 'login_watervolume',
+            label: 'login_watervolume',
+            mesh: {
+              vertices: waterVerts,
+              indices: waterIndices,
+              material: { shaderName: 'login_water', opacity: 0.92, specLevel: 0.95, specShininess: 145.0 }
+            },
+            materialBundle: {
+              diffuse: rippleTex,
+              normal: bumpTex || rippleTex,
+              shaderName: 'login_water',
+              waterTint: isDarkClass ? [0.16, 0.08, 0.10] : [0.05, 0.13, 0.24],
+              specularGain: 2.2,
+              detailArrayScales: [0.42, 0.42],
+              specLevel: 0.95,
+              specShininess: 145.0,
+              selfIllum: 0.0,
+              twoSided: true,
+              opacity: 0.90
+            },
+            modelMatrix: waterMat,
+            unlit: false,
+            ignoreFog: 0.0,
+            isTransparent: true,
+            depthWrite: false,
+            twoSided: true,
+            alphaTest: 0.0,
+            opacity: 0.90
           });
         }
       }
@@ -715,7 +795,7 @@ export const wasmLevelSceneMethods = {
         if (p.length < 3 || !p.every(Number.isFinite)) continue;
         const webPos = [p[0], p[2], -p[1]];
         if (!layerMatchesContext(layer)) continue;
-        if (!withinFocus(webPos, focusMaxR)) continue;
+        if (isLoginScene && !withinFocus(webPos, focusMaxR)) continue;
 
         const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
         const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
@@ -740,7 +820,7 @@ export const wasmLevelSceneMethods = {
         const webPos = [p[0], p[2], -p[1]];
         const dlMaxR = isSelectMode ? 220 : focusMaxR;
         if (!layerMatchesContext(layer) && !(isSelectMode && withinFocus(webPos, dlMaxR))) continue;
-        if (!withinFocus(webPos, dlMaxR)) continue;
+        if (isLoginScene && !withinFocus(webPos, dlMaxR)) continue;
 
         const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
         const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
@@ -798,10 +878,7 @@ export const wasmLevelSceneMethods = {
         const p = (ea.Pos || '').split(',').map(Number);
         if (p.length < 3 || !p.every(Number.isFinite)) continue;
         const webPos = [p[0], p[2], -p[1]];
-        if (camPos) {
-          const dist = Math.hypot(webPos[0] - camPos[0], webPos[1] - camPos[1], webPos[2] - camPos[2]);
-          if (dist > 140) continue;
-        }
+        if (isLoginScene && camPos && Math.hypot(webPos[0] - camPos[0], webPos[1] - camPos[1], webPos[2] - camPos[2]) > 140) continue;
         const propMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
         const pa = propMatch ? this._parseXmlAttrMap(propMatch[1]) : {};
         if (pa.bPlay === '0' || pa.bEnabled === '0') continue;
@@ -842,9 +919,11 @@ export const wasmLevelSceneMethods = {
           }
         }
       } catch { }
+      try {
+        const plBytes = await this.readEntryBytesAsync(`${levelPrefix}/particles.lst`);
+        if (plBytes && plBytes.byteLength >= 8) particleEmitters.push(...parseParticlesLst(plBytes));
+      } catch { }
     }
-
-    // Load native levels/<lvl>/materials.xml water color/opacity/reflection definitions & water bump/ripple DDS
     let waterMaterials = { byKey: new Map(), defaultWaterTint: null };
     let worldWaterTexBundle = null;
     if (!isLoginScene) {
@@ -873,6 +952,10 @@ export const wasmLevelSceneMethods = {
     );
     if (waterVolumeProps.length > 0) {
       worldProps.push(...waterVolumeProps);
+    }
+    if (!isLoginScene && missionXmlText) {
+      const animatedProps = await hydrateAnimatedWorldPropsAsync(this, missionXmlText, Array.isArray(options?.focusPos) ? options.focusPos : null, 450).catch(() => []);
+      if (animatedProps.length > 0) worldProps.push(...animatedProps);
     }
 
     return {

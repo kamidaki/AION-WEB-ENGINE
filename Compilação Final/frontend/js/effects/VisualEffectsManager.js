@@ -232,9 +232,11 @@ export class VisualEffectsManager {
     if (p.kind === 'particles' && this.scene?.vfxSystem?.spawnBurst) {
       this.scene.vfxSystem.spawnBurst({
         position: pl.position || [0, 1, 0],
-        bucket: p.bucket || 'gold',
+        bucket: pl.bucket || p.bucket || 'gold',
         count: Number(pl.count ?? p.count ?? 12),
         radius: Number(pl.radius ?? p.radius ?? 1.2),
+        size: Number(pl.size ?? p.size ?? 0.45),
+        motion: pl.motion || p.motion || 'radial',
         durationSec: (inst.durationMs || 900) / 1000,
         color: pl.color || p.color || [1, 0.85, 0.45]
       });

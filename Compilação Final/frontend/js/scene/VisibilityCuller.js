@@ -17,6 +17,8 @@ export class VisibilityCuller {
     this.maxDrawDistance = Number(options.maxDrawDistance) || 1400.0;
     this.minScreenSizeFactor = Number(options.minScreenSizeFactor) || 0.0008;
     this.zeroToOneDepth = false;
+    this._projScratch = { x0: 0, x1: 0, y0: 0, y1: 0, nearZ: 0, farZ: 1 };
+    this._testResultScratch = { visible: true, lod: 0, reason: '' };
     this.stats = {
       totalTested: 0,
       frustumCulled: 0,
@@ -25,6 +27,11 @@ export class VisibilityCuller {
       visibleCount: 0,
       occludersRasterized: 0
     };
+  }
+
+  clearHiZ() {
+    this.hiZ.fill(1.0);
+    this.stats.occludersRasterized = 0;
   }
 
   beginFrame(viewProjMatrix, cameraPos = [0, 0, 0], zeroToOneDepth = false) {
@@ -138,11 +145,14 @@ export class VisibilityCuller {
     // NDC Y=+1 is top (row 0), Y=-1 is bottom (row h-1)
     const y0 = Math.max(0, Math.min(h - 1, Math.floor(((1.0 - ndcMaxY) * 0.5) * h)));
     const y1 = Math.max(0, Math.min(h - 1, Math.floor(((1.0 - ndcMinY) * 0.5) * h)));
-    return {
-      x0, x1, y0, y1,
-      nearZ: Math.max(0.0, Math.min(1.0, ndcMinZ)),
-      farZ: Math.max(0.0, Math.min(1.0, ndcMaxZ))
-    };
+    const ps = this._projScratch;
+    ps.x0 = x0;
+    ps.x1 = x1;
+    ps.y0 = y0;
+    ps.y1 = y1;
+    ps.nearZ = Math.max(0.0, Math.min(1.0, ndcMinZ));
+    ps.farZ = Math.max(0.0, Math.min(1.0, ndcMaxZ));
+    return ps;
   }
 
   /**
@@ -171,6 +181,7 @@ export class VisibilityCuller {
   }
 
   isAabbOccluded(minX, minY, minZ, maxX, maxY, maxZ) {
+    if (!this.stats.occludersRasterized) return false;
     const cx = this.cameraPos[0], cy = this.cameraPos[1], cz = this.cameraPos[2];
     if (cx >= minX - 1.0 && cx <= maxX + 1.0 &&
         cy >= minY - 1.0 && cy <= maxY + 1.0 &&
@@ -199,9 +210,11 @@ export class VisibilityCuller {
     const minX = aabb[0], minY = aabb[1], minZ = aabb[2];
     const maxX = aabb[3], maxY = aabb[4], maxZ = aabb[5];
 
+    const out = this._testResultScratch;
     if (!this.testAabbFrustum(minX, minY, minZ, maxX, maxY, maxZ)) {
       this.stats.frustumCulled++;
-      return { visible: false, lod: -1, reason: 'frustum' };
+      out.visible = false; out.lod = -1; out.reason = 'frustum';
+      return out;
     }
 
     const cx = (minX + maxX) * 0.5;
@@ -215,16 +228,19 @@ export class VisibilityCuller {
     const lod = this.selectLod(distSq, radius, maxDist);
     if (lod < 0) {
       this.stats.lodCulled++;
-      return { visible: false, lod: -1, reason: 'lod' };
+      out.visible = false; out.lod = -1; out.reason = 'lod';
+      return out;
     }
 
     if (this.isAabbOccluded(minX, minY, minZ, maxX, maxY, maxZ)) {
       this.stats.occlusionCulled++;
-      return { visible: false, lod: -1, reason: 'occlusion' };
+      out.visible = false; out.lod = -1; out.reason = 'occlusion';
+      return out;
     }
 
     this.stats.visibleCount++;
-    return { visible: true, lod };
+    out.visible = true; out.lod = lod; out.reason = '';
+    return out;
   }
 
   getStats() {

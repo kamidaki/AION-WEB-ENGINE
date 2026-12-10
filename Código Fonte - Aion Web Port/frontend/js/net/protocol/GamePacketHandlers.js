@@ -8,6 +8,16 @@ import {
   decodeBrTemplateSync,
   decodeDaevaPassSync
 } from '../VersionDllProtocolBridge.js';
+import {
+  EXT_SERVER_OPCODES,
+  decodeSmWeather,
+  decodeSmAbyssRank,
+  decodeSmBindPointInfo,
+  decodeSmTitleInfo,
+  decodeSmMotion,
+  decodeSmMacroList
+} from './ExtendedPacketCodecs.js';
+import { parseMacroXml } from '../../ui/dialogs/MacroEngineHelper.js';
 
 export const gamePacketHandlerMethods = {
   connectGame({ host = null, port = null } = {}) {
@@ -25,6 +35,7 @@ export const gamePacketHandlerMethods = {
     this.selectedChar = null;
     this.playerStats = null;
     this.selectedTarget = null;
+    this.resetCharacterSessionState?.();
     const effectivePort = port || this.gamePortOverride;
     const wsUrl = this._buildWsUrl('game', host || this.gameHost, effectivePort);
     this._setPhase('GAME_CONNECTING', `Conectando ao GameServer (:${effectivePort || '?'})...`);
@@ -120,8 +131,14 @@ export const gamePacketHandlerMethods = {
       }
     } else if (ev.type === 'SM_DELETE_CHARACTER') {
       if (ev.objectId) {
-        this.characters = (this.characters || []).filter((c) => c.objectId !== ev.objectId);
-        this.onCharacters(this.characters);
+        const delTime = Number(ev.deletionTime || 0);
+        if (delTime > 0) {
+          this.characters = (this.characters || []).map((c) => (
+            c.objectId === ev.objectId ? { ...c, deletionDate: delTime, deletionTime: delTime } : c
+          ));
+        } else {
+          this.characters = (this.characters || []).filter((c) => c.objectId !== ev.objectId);
+        }
       }
       this.onCharacterDeleted(ev);
     } else if (ev.type === 'SM_STATS_INFO') {
@@ -141,7 +158,10 @@ export const gamePacketHandlerMethods = {
       this.onPlayerStats(this.playerStats);
     } else if (ev.type === 'SM_TELEPORT_LOC') {
       this._setPhase('IN_WORLD', `Teletransportando (Mapa ${ev.worldId})...`);
-      this.onPlayerSpawn(ev);
+      this.onPlayerSpawn({ ...ev, isTeleportLoc: true });
+      if (typeof this.wasm?.gameBuildLevelReady === 'function') {
+        this._sendFrame(this.wasm.gameBuildLevelReady());
+      }
     } else if (ev.type === 'SM_POSITION' || ev.type === 'SM_FORCED_MOVE') {
       if (this.selectedChar && ev.objectId === this.selectedChar.objectId) {
         this.onServerPositionCorrection?.(ev);
@@ -190,7 +210,7 @@ export const gamePacketHandlerMethods = {
       this._setPhase('IN_WORLD', `Em jogo (Mapa ${ev.worldId})`);
       this._sendFrame(this.wasm.gameBuildLevelReady());
       this._startPingTimer();
-      this.onPlayerSpawn(ev);
+      this.onPlayerSpawn({ ...ev, isPlayerSpawn: true });
     } else if (
       ev.type === 'SM_PLAYER_INFO' ||
       ev.type === 'SM_UPDATE_PLAYER_APPEARANCE' ||
@@ -198,11 +218,17 @@ export const gamePacketHandlerMethods = {
       ev.type === 'SM_MOVE' ||
       ev.type === 'SM_DELETE'
     ) {
+      if (ev.type === 'SM_PLAYER_INFO' && this.phase === 'IN_WORLD' && this.selectedChar && Number(ev.objectId) === Number(this.selectedChar.objectId)) {
+        this.onSameMapRelocate?.(ev);
+      }
       if (ev.type === 'SM_UPDATE_PLAYER_APPEARANCE') {
         if (this.selectedChar && ev.objectId === this.selectedChar.objectId) {
           this.selectedChar.visibleItems = Array.isArray(ev.visibleItems) ? ev.visibleItems : [];
         }
         this.onPlayerAppearanceChanged(ev);
+      }
+      if (ev.type === 'SM_DELETE' && ev.objectId) {
+        this.lootableCorpses?.delete?.(Number(ev.objectId));
       }
       if (this.onWorldSnapshot) {
         this.onWorldSnapshot(ev);
@@ -348,10 +374,15 @@ export const gamePacketHandlerMethods = {
       }
       this.onNearbyQuests(this.nearbyQuests, ev);
     } else if (ev.type === 'SM_LOOT_STATUS') {
-      if (Number(ev.status) === 3 || Number(ev.status) === 1) {
+      const stCode = Number(ev.status);
+      const tid = Number(ev.targetObjectId || 0);
+      if (!this.lootableCorpses) this.lootableCorpses = new Set();
+      if (stCode === 0 && tid > 0) this.lootableCorpses.add(tid);
+      else if (stCode === 1 && tid > 0) this.lootableCorpses.delete(tid);
+      if (stCode === 3 || stCode === 1) {
         this.activeLoot = null;
       } else {
-        this.activeLoot = { ...(this.activeLoot || { items: [] }), targetObjectId: ev.targetObjectId, status: ev.status };
+        this.activeLoot = { ...(this.activeLoot || { items: [] }), targetObjectId: tid, status: stCode };
       }
       this.onLootUpdate(this.activeLoot, ev);
     } else if (ev.type === 'SM_LOOT_ITEMLIST') {
@@ -414,6 +445,8 @@ export const gamePacketHandlerMethods = {
       }
       if (this.onWorldSnapshot) this.onWorldSnapshot(ev);
       this.onAttack(ev);
+    } else if (ev.type === 'SM_ATTACK_RESPONSE') {
+      this.onAttackResponse?.(ev);
     } else if (ev.type === 'SM_ATTACK_STATUS') {
       const myId = this.selectedChar?.objectId;
       if (myId && ev.objectId === myId && this.playerStats) {
@@ -433,17 +466,17 @@ export const gamePacketHandlerMethods = {
       if (this.onWorldSnapshot) this.onWorldSnapshot(ev);
       this.onAttackStatus(ev);
     } else if (ev.type === 'SM_CASTSPELL') {
-      const myId = this.selectedChar?.objectId;
-      if (!myId || ev.effectorId === myId) {
+      const myId = Number(this.selectedChar?.objectId || 0);
+      if (myId > 0 && Number(ev.effectorId) === myId) {
         this.activeCast = { ...ev, startPerfMs: typeof performance !== 'undefined' ? performance.now() : Date.now() };
       }
       this.onCastSpell(ev);
     } else if (ev.type === 'SM_CASTSPELL_RESULT') {
-      const myId = this.selectedChar?.objectId;
+      const myId = Number(this.selectedChar?.objectId || 0);
       if (this.activeCast && this.activeCast.effectorId === ev.effectorId && this.activeCast.spellId === ev.spellId) {
         this.activeCast = null;
       }
-      if ((!myId || ev.effectorId === myId) && ev.cooldownMs > 0) {
+      if (myId > 0 && Number(ev.effectorId) === myId && ev.cooldownMs > 0) {
         const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
         this.skillCooldowns.set(ev.spellId, nowPerf + ev.cooldownMs);
       }
@@ -482,14 +515,20 @@ export const gamePacketHandlerMethods = {
       this.onAbnormalState(ev);
     } else if (ev.type === 'SM_ABNORMAL_EFFECT') {
       const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const map = new Map();
+      const oid = ev.objectId >>> 0;
+      const isSelf = Boolean(this.selectedChar?.objectId && ev.objectId === this.selectedChar.objectId);
+      const map = ev.isDelta === true
+        ? new Map((isSelf ? this.activeBuffs : this.targetBuffs.get(oid)) || [])
+        : new Map();
       for (const ef of (ev.effects || [])) {
-        map.set(ef.skillId, { ...ef, expirePerfMs: ef.remainingMs > 0 ? nowPerf + ef.remainingMs : 0 });
+        if (ev.isDelta === true && Number(ef.remainingMs) <= 0 && ef.removed) map.delete(ef.skillId);
+        else map.set(ef.skillId, { ...ef, expirePerfMs: ef.remainingMs > 0 ? nowPerf + ef.remainingMs : 0 });
       }
-      this.targetBuffs.set(ev.objectId >>> 0, map);
-      if (this.selectedChar?.objectId && ev.objectId === this.selectedChar.objectId) {
-        this.activeBuffs = map;
+      for (const [sid, entry] of map.entries()) {
+        if (entry.expirePerfMs > 0 && entry.expirePerfMs <= nowPerf) map.delete(sid);
       }
+      this.targetBuffs.set(oid, map);
+      if (isSelf) this.activeBuffs = map;
       this.onAbnormalEffect(ev);
     } else if (ev.type === 'SM_EMOTION') {
       if (this.onWorldSnapshot) this.onWorldSnapshot(ev);
@@ -512,7 +551,32 @@ export const gamePacketHandlerMethods = {
       this.onDie(ev);
     } else if (ev.type === 'SM_SYSTEM_MESSAGE') {
       const rawMsg = this.wasm.lookupStringById?.(ev.msgId) || '';
-      const formatted = rawMsg ? this.wasm.fixupText(rawMsg) : `[SysMsg #${ev.msgId}]`;
+      let msgBody = rawMsg || `[SysMsg #${ev.msgId}]`;
+      const rawParams = Array.isArray(ev.params) ? ev.params : [];
+      if (rawMsg) {
+        rawParams.forEach((p, idx) => {
+          let val = '';
+          if (p && typeof p === 'object' && p.descId) {
+            val = this.wasm.lookupStringById?.(p.descId) || '';
+          } else if (p !== null && p !== undefined) {
+            const s = String(p);
+            val = /^STR_/i.test(s) ? (this.wasm.lookupString?.(s) || s) : s;
+          }
+          if (val) {
+            msgBody = msgBody
+              .replace(new RegExp(`\\[%(?:num|dic)?${idx}\\]`, 'gi'), val)
+              .replace(new RegExp(`%(?:num|dic)?${idx}\\b`, 'gi'), val);
+          }
+        });
+        const needsResourceFallback = /insuficiente|insufficient|not enough|falta|n[aã]o tem\b.*\bsuficiente/i.test(msgBody);
+        msgBody = msgBody
+          .replace(/\[%(?:num|dic)?0\]|%(?:num|dic)?0\b/gi, needsResourceFallback ? 'MP' : '')
+          .replace(/\[%(?:num|dic)?\d+\]|%(?:num|dic)?\d+\b/gi, '')
+          .replace(/\s+(?:de|da|do|from)\s*([.!?])$/i, '$1')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+      }
+      const formatted = rawMsg ? this.wasm.fixupText(msgBody) : msgBody;
       this.onChatMessage({
         chatType: ev.chatType ?? 25,
         senderObjectId: ev.senderObjectId || 0,
@@ -658,7 +722,8 @@ export const gamePacketHandlerMethods = {
         const dec = decodeAionLookShopList(plain);
         if (dec.ok) {
           const summary = ss.applyAionLookPacket(dec);
-          this.onAionLookShop?.({ ...dec, items: ss.aionLookItems, summary });
+          this.aionLookItems = Array.isArray(ss.aionLookItems) ? ss.aionLookItems : [];
+          this.onAionLookShop?.({ ...dec, items: this.aionLookItems, summary });
           this.onVersionDllState?.(ss.getSnapshot());
           if (!this._brClientInfoSent && typeof this.sendBrClientInfo === 'function') {
             this._brClientInfoSent = true;
@@ -677,13 +742,75 @@ export const gamePacketHandlerMethods = {
         const dec = decodeBrLobbyHud(plain);
         if (dec.ok) {
           const hud = ss.applyBrLobbyHudPacket(dec);
+          this.brLobbyHud = hud;
           this.onBrLobbyHud?.(hud);
         }
       } else if (op === VDLL_OPCODES.SM_DAEVAPASS_SYNC_DEC && plain && ss) {
         const dec = decodeDaevaPassSync(plain);
         if (dec.ok) {
           const dp = ss.applyDaevaPassPacket(dec);
-          this.onDaevaPassSync?.({ ...dec, state: dp });
+          this.devaPassState = dp;
+          this.devaPassActive = Boolean(dp && Array.isArray(dp.seasons) && dp.seasons.length > 0);
+          this.onDaevaPassSync?.({ ...dec, state: dp, active: this.devaPassActive });
+        }
+      } else if (op === EXT_SERVER_OPCODES.SM_WEATHER && plain) {
+        const dec = decodeSmWeather(plain);
+        if (dec) {
+          this.weatherEntries = dec.entries;
+          this.weatherCode = dec.primaryCode;
+          this.onWeatherChange?.(dec);
+        }
+      } else if (op === EXT_SERVER_OPCODES.SM_ABYSS_RANK && plain) {
+        const dec = decodeSmAbyssRank(plain);
+        if (dec) {
+          this.abyssRank = dec;
+          this.onAbyssRankUpdate?.(dec);
+        }
+      } else if (op === EXT_SERVER_OPCODES.SM_BIND_POINT_INFO && plain) {
+        const dec = decodeSmBindPointInfo(plain);
+        if (dec) {
+          if (dec.isKisk) this.kiskBindPoint = dec.cleared ? null : dec;
+          else this.bindPoint = dec;
+          this.onBindPointUpdate?.(dec);
+        }
+      } else if (op === EXT_SERVER_OPCODES.SM_MACRO_LIST && plain) {
+        const dec = decodeSmMacroList(plain);
+        if (dec) {
+          if (!this.playerMacros) this.playerMacros = new Map();
+          if (dec.clearList) this.playerMacros.clear();
+          for (const mc of (dec.macros || [])) {
+            this.playerMacros.set(mc.slot, parseMacroXml(mc.xml, mc.slot));
+          }
+          this.onMacroListUpdate?.(this.playerMacros, dec);
+        }
+      } else if (op === EXT_SERVER_OPCODES.SM_TITLE_INFO && plain) {
+        const dec = decodeSmTitleInfo(plain);
+        if (dec) {
+          if (dec.action === 0) this.titles = dec.titles || [];
+          else if (dec.action === 1) {
+            this.activeTitleId = dec.titleId;
+            this.bonusTitleId = dec.bonusTitleId;
+            if (this.selectedChar) this.selectedChar.titleId = dec.titleId;
+          } else if (dec.action === 6 && dec.titleId > 0 && (!this.selectedChar?.objectId || Number(dec.playerObjId) === Number(this.selectedChar.objectId)) && !this.titles.some((t) => t.id === dec.titleId)) {
+            this.titles.push({ id: dec.titleId, remainingSec: 0 });
+          }
+          this.onTitlesUpdate?.({ ...dec, titles: this.titles, activeTitleId: this.activeTitleId, bonusTitleId: this.bonusTitleId });
+        }
+      } else if (op === EXT_SERVER_OPCODES.SM_MOTION && plain) {
+        const dec = decodeSmMotion(plain);
+        if (dec) {
+          if (dec.action === 1) this.motions = dec.motions || [];
+          else if (dec.action === 2 && dec.motionId > 0 && !this.motions.some((m) => m.id === dec.motionId)) {
+            this.motions.push({ id: dec.motionId, remainingSec: dec.remainingSec || 0, active: false });
+          } else if (dec.action === 5 && dec.slot >= 1 && dec.slot <= 7) {
+            if (dec.motionId > 0) this.activeMotionSlots[dec.slot] = dec.motionId;
+            else delete this.activeMotionSlots[dec.slot];
+          } else if (dec.action === 6) {
+            this.motions = this.motions.filter((m) => m.id !== dec.motionId);
+          } else if (dec.action === 7 && (!this.selectedChar?.objectId || Number(dec.playerId) === Number(this.selectedChar.objectId))) {
+            this.activeMotionSlots = { ...(dec.activeSlots || {}) };
+          }
+          this.onMotionsUpdate?.({ ...dec, motions: this.motions, activeSlots: this.activeMotionSlots });
         }
       } else if (op === VDLL_OPCODES.SM_SIEL_HAMMER_RESULT_DEC && ss) {
         const status = plain && plain.byteLength >= 6 ? plain[5] : 0;
@@ -695,7 +822,13 @@ export const gamePacketHandlerMethods = {
         const skillId = view.getUint16(5, true);
         const resetFlag = plain[7];
         if (skillId > 0) {
-          this.onSkillCooldown?.({ type: 'SM_RESET_SKILL_COOLTIME', skillId, resetFlag });
+          this.skillCooldowns?.delete?.(skillId);
+          this.onSkillCooldown?.({
+            type: 'SM_RESET_SKILL_COOLTIME',
+            skillId,
+            resetFlag,
+            cooldowns: [{ skillId, remainingMs: 0, cooldownSec: 0, reuseDelay: 0, reset: true }]
+          });
         }
       }
     }

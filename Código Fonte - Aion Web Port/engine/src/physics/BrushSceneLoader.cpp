@@ -40,20 +40,22 @@ bool ParseBrushLstFromPak(const char* virtualPath, float worldScale, ParsedBrush
   return ParseBrushLstBytes(bytes.data(), bytes.size(), worldScale, outScene);
 }
 
-static bool ContainsCaseInsensitive(const std::string& hay, const char* needle) {
-  if (!needle || !*needle) return false;
-  std::string low;
-  low.reserve(hay.size());
-  for (unsigned char c : hay) low.push_back(static_cast<char>(std::tolower(c)));
-  return low.find(needle) != std::string::npos;
-}
-
 static bool IsCollisionBrushGeomPath(const std::string& fn) {
-  return ContainsCaseInsensitive(fn, "collision_wall") ||
-         ContainsCaseInsensitive(fn, "walk_obstacle") ||
-         ContainsCaseInsensitive(fn, "occluder") ||
-         ContainsCaseInsensitive(fn, "nodraw") ||
-         ContainsCaseInsensitive(fn, "phys_proxy");
+  std::string low;
+  low.reserve(fn.size());
+  for (unsigned char c : fn) {
+    char ch = static_cast<char>(std::tolower(c));
+    low.push_back(ch == '\\' ? '/' : ch);
+  }
+  const size_t slash = low.rfind('/');
+  const std::string base = (slash == std::string::npos) ? low : low.substr(slash + 1);
+  if (base.rfind("col_", 0) == 0 || base.rfind("nowalk_", 0) == 0) return true;
+  if (base.find("_col_") != std::string::npos || base.find("_col.") != std::string::npos) return true;
+  return low.find("collision_wall") != std::string::npos ||
+         low.find("walk_obstacle") != std::string::npos ||
+         low.find("occluder") != std::string::npos ||
+         low.find("nodraw") != std::string::npos ||
+         low.find("phys_proxy") != std::string::npos;
 }
 
 bool ParseBrushLstBytes(const uint8_t* data, size_t len, float worldScale, ParsedBrushScene& outScene) {

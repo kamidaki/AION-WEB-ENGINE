@@ -196,6 +196,9 @@ struct WorldEntityState {
   bool isNpc = false;
   uint32_t templateId = 0;
   uint32_t l10nId = 0;
+  uint32_t titleId = 0;
+  uint8_t creatureType = 255;
+  uint16_t entityState = 0;
   std::string name;
   uint8_t race = 0;
   uint8_t playerClass = 0;

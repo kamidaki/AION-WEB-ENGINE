@@ -6,7 +6,7 @@ export const LOST_ACADEMY_TOP_CREDITS = Object.freeze([
   { role: 'Aion Classic Emulator Developer', name: 'Lost Academy Group' },
   { role: 'Revision & QA', name: 'Lost Academy Group' },
   { role: 'Client Customization', name: 'Lost Academy Group' },
-  { role: 'Translation for Brazillian Language', name: 'Lost Academy Group' },
+  { role: 'Translation for Brazilian Language', name: 'Lost Academy Group' },
   { role: 'Supervising Web Engine', name: 'Lost Academy Group' }
 ]);
 
@@ -100,7 +100,7 @@ export const creditsScreenMethods = {
       this._creditsHiddenRootChildren = hidden;
     }
 
-    const fontStack = `"${this.fontFamilyName || 'AionAtreia'}", "Cinzel", "Georgia", serif`;
+    const fontStack = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`;
     const screen = document.createElement('div');
     screen.id = 'cry-ui-credits-screen';
     screen.className = 'cry-credits-fullscreen';

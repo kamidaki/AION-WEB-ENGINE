@@ -63,8 +63,8 @@
   left: 3px;
   font-size: 9px;
   font-weight: 700;
-  color: #e6f0fa;
-  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+  color: #f4f8ff;
+  text-shadow: 0 0 3px #000, 0 1px 2px #000, 1px 0 2px #000, -1px 0 2px #000;
   z-index: 3;
   pointer-events: none;
 }
@@ -218,15 +218,47 @@
 }
 
 /* Official Classic 5.0 borderless transparent idle chat overlay (Aion0000/0006/0013/0035 parity) */
-.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] > *:not(.cry-ui-chat-host) {
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] > *:not(.cry-ui-chat-host):not(.cry-ui-chat-move-trigger) {
   opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] > .cry-ui-chat-move-trigger {
+  opacity: 0.68;
   transition: opacity 0.22s ease;
 }
 
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:hover > *:not(.cry-ui-chat-host),
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:focus-within > *:not(.cry-ui-chat-host),
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"].chat-typing > *:not(.cry-ui-chat-host) {
-  opacity: 0.94;
+  opacity: 0.96;
+}
+
+/* Native ui/game/chat_input_dialog.xml (v3_chat_write_frame): hidden when idle, slides in cleanly on Enter/typing */
+.cry-ui-chat-input-dialog {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+  z-index: 3165;
+}
+
+.cry-ui-chat-input-dialog.chat-typing,
+.cry-ui-chat-input-dialog:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cry-ui-chat-input-dialog .cry-ui-native-chat-input {
+  background: transparent !important;
+  border: none !important;
+  color: #f4f7f2 !important;
+  font-size: 11.5px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+body.aion-mobile-hud-active .cry-ui-chat-input-dialog:not(.chat-typing) {
+  display: none !important;
 }
 
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-host,
@@ -239,6 +271,8 @@
 /* Hide native scrollbar chrome when chat is idle so text floats borderlessly over the 3D scene (Aion0000/0006 parity) */
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-log {
   scrollbar-width: none;
+  padding-top: 4px;
+  box-sizing: border-box;
 }
 
 .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"] .cry-ui-chat-log::-webkit-scrollbar {

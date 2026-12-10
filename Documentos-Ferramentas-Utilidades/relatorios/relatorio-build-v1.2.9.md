@@ -1,6 +1,6 @@
 # Relatório Técnico de Build e Publicação — AION WEB ENGINE v1.2.9
 
-- **Data UTC:** 2026-12-08T13:59:45.785Z
+- **Data UTC:** 2026-12-10T16:24:47.328Z
 - **Versão Publicada:** `1.2.9` (`webport-v1.2.9` / `v1.2.9`)
 - **Destino Standalone:** `Compilação Final/`
 - **Pacote de Distribuição:** `Documentos-Ferramentas-Utilidades/pacotes/AION-WEB-ENGINE-v1.2.9-windows-x64.zip`
@@ -10,9 +10,9 @@
 | Artefato | Tamanho (bytes) | SHA-256 |
 | :--- | ---: | :--- |
 | `Compilação Final/Aion Web Engine.exe` | 12146176 | `d3202175e84f37939ed0d35eced14e24ed030193cd47329db502a84d6f5f1499` |
-| `Compilação Final/frontend/wasm/aion_cryengine.wasm` | 2453269 | `d23b2916a7dfbad041f4ec3af2ee9f6334fd457614a53987261303b4299d9f72` |
-| `Compilação Final/frontend/wasm/aion_cryengine.js` | 91581 | `5fa9a4c58609b118a16c808eb2d602ad9d789810f61caaaaf0a17bb60b903fb8` |
-| `AION-WEB-ENGINE-v1.2.9-windows-x64.zip` | 21337657 | `3c9d8b4d52a51c766c6594d40601a4eab5276c2b975c316a28f578b6273f4710` |
+| `Compilação Final/frontend/wasm/aion_cryengine.wasm` | 2471289 | `363e7bb830229e47c3e5587b51f7b2fe26305aa31e661b18d36014e78f3c8d3a` |
+| `Compilação Final/frontend/wasm/aion_cryengine.js` | 91755 | `92e6a29806e58a75521b5fbbd9da0be67fb7c72883957b3a6b389750e86aeb47` |
+| `AION-WEB-ENGINE-v1.2.9-windows-x64.zip` | 21524440 | `cb6b752b02f007e9f1301d9c873a5987700cec0b79cfe9bec5f66a415b1b2b91` |
 
 ## Validações Executadas Antes da Promoção
 - Sintaxe JavaScript validada via `node --check` em todo o `backend/` e `frontend/`.

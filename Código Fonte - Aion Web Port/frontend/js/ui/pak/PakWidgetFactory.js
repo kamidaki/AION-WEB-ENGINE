@@ -7,7 +7,8 @@ import {
   parseColorRgba,
   isCheckboxWidget,
   getWidgetBgSkin,
-  applySkinnedSurface
+  applySkinnedSurface,
+  resolveFontShaderStyle
 } from './PakStylePrimitives.js';
 
 export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
@@ -49,10 +50,13 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
     const sw = Math.max(1, Math.round(fw * scale));
     const sh = Math.max(1, Math.round(fh * scale));
     const cleanTxt = renderer?._cleanDisplayText?.(renderer?.tr?.(ch.attrs?.text || '')) || '';
-    const txtColor = parseColorRgba(ch.attrs?.text_color, '#e6edf4', renderer?.colorTable);
-    const txtOverColor = parseColorRgba(ch.attrs?.text_over_color || ch.attrs?.text_color, '#fff6d8', renderer?.colorTable);
-    const fontSize = Math.max(10, Math.round(Math.abs(Number(ch.attrs?.font_size) || 12) * scale));
+    const fStyle = resolveFontShaderStyle(renderer, ch.attrs, scale, '#e6edf4');
+    const txtColor = fStyle.color;
+    const txtOverColor = fStyle.overColor;
+    const fontSize = fStyle.fontSize;
+    const wFontStack = fStyle.fontStack || fontStack;
     const halign = String(ch.attrs?.halign || 'center').toLowerCase();
+    const valign = String(ch.attrs?.valign || 'middle').toLowerCase();
 
     // 1. Tabsheet
     if (kind === 'tabsheet') {
@@ -223,8 +227,13 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       boxIcon.style.width = `${boxSize}px`;
       boxIcon.style.height = `${boxSize}px`;
 
-      const uncheckSk = renderer?._resolvePresetSkin?.(ch.attrs?.preset || 'v4_check', 'up', '0');
-      const checkSk = renderer?._resolvePresetSkin?.(ch.attrs?.preset || 'v4_check', 'up', '1') || uncheckSk;
+      const presetName = ch.attrs?.preset || 'v4_check';
+      const uncheckSk = renderer?._resolvePresetSkin?.(presetName, 'up', '0')
+        || renderer?._resolvePresetSkin?.('v4_check', 'up', '0');
+      let checkSk = renderer?._resolvePresetSkin?.(presetName, 'up', '1');
+      if (!checkSk || checkSk === uncheckSk) {
+        checkSk = renderer?._resolvePresetSkin?.('v4_check', 'up', '1') || uncheckSk;
+      }
       const uncheckUrl = uncheckSk ? renderer.renderSkinDataUrl(uncheckSk, 19, 19) : null;
       const checkUrl = checkSk ? renderer.renderSkinDataUrl(checkSk, 19, 19) : null;
 
@@ -240,6 +249,7 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
         }
       };
       wrap._setChecked = syncCheckVisual;
+      wrap._isChecked = () => wrap.dataset.checked === 'true';
       syncCheckVisual(false);
 
       wrap.appendChild(boxIcon);
@@ -292,6 +302,26 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
           btn.dataset.expanded = expanded ? 'true' : 'false';
           btn.classList?.toggle?.('expanded', Boolean(expanded));
           iconSpan.textContent = expanded ? 'v' : '>';
+        };
+      } else if (String(ch.attrs?.preset || '').toLowerCase() === 'v3_extend') {
+        const openSk = renderer?._resolvePresetSkin?.('v3_extend', 'up', '1');
+        const closedSk = renderer?._resolvePresetSkin?.('v3_extend', 'up', '0');
+        const openUrl = openSk ? renderer.renderSkinDataUrl(openSk, fw, fh) : null;
+        const closedUrl = closedSk ? renderer.renderSkinDataUrl(closedSk, fw, fh) : null;
+        btn._setExpanded = (expanded) => {
+          btn.dataset.expanded = expanded ? 'true' : 'false';
+          const u = expanded ? (openUrl || closedUrl) : (closedUrl || openUrl);
+          if (u && openUrl !== closedUrl) {
+            btn.style.backgroundImage = `url("${u}")`;
+            btn.textContent = '';
+          } else {
+            btn.style.backgroundImage = 'none';
+            btn.textContent = expanded ? '−' : '+';
+            btn.style.color = '#d8e4f0';
+            btn.style.fontWeight = '700';
+            btn.style.fontSize = '13px';
+            btn.style.lineHeight = '1';
+          }
         };
       } else if (cleanTxt) {
         btn.textContent = cleanTxt;
@@ -352,7 +382,7 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       sel.style.left = `${sx}px`;
       sel.style.top = `${sy}px`;
       sel.style.width = `${sw}px`;
-      sel.style.height = `${Math.max(20, sh)}px`;
+      sel.style.height = `${Math.max(22, sh)}px`;
       sel.style.color = txtColor;
       sel.style.fontSize = `${fontSize}px`;
       sel.style.fontFamily = fontStack;
@@ -443,7 +473,7 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       continue;
     }
 
-    // 11. 3D View (Portrait canvas inside Profile / HUD)
+    // 11. 3D View (Portrait canvas inside Profile / HUD — opaque dark Atreian backdrop prevents world bleed-through)
     if (kind === '3dview') {
       const host = document.createElement('div');
       host.className = 'cry-pak-3dview';
@@ -453,6 +483,13 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       host.style.top = `${sy}px`;
       host.style.width = `${sw}px`;
       host.style.height = `${sh}px`;
+      host.style.background = 'radial-gradient(ellipse at 50% 38%, rgba(28, 42, 62, 0.96) 0%, rgba(12, 19, 30, 0.98) 68%, rgba(7, 11, 18, 0.99) 100%)';
+      const pdBgUrl = renderer?.renderSkinDataUrl?.('v5_paperdoll_bg', Math.min(282, fw), Math.min(384, fh));
+      if (pdBgUrl && sw >= 200 && sh >= 240) {
+        host.style.backgroundImage = `url("${pdBgUrl}"), radial-gradient(ellipse at 50% 38%, rgba(26, 39, 58, 0.96) 0%, rgba(10, 16, 26, 0.99) 100%)`;
+        host.style.backgroundSize = 'cover, 100% 100%';
+        host.style.backgroundPosition = 'center, center';
+      }
       const canvas = document.createElement('canvas');
       canvas.className = 'cry-pak-3dview-canvas';
       canvas.width = Math.max(64, sw);
@@ -504,8 +541,9 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       continue;
     }
 
-    // 14. Scrollable / ListView / ListViewEx / ListBox / Grid / Container / ContainerEx / Static / Image
-    const isScrollKind = kind === 'scrollable' || kind === 'listview' || kind === 'listviewex' || kind === 'listbox' || kind === 'grid';
+    // 14. Scrollable / ListView / ListViewEx / ListBox / TreeView / Grid / Container / ContainerEx / Static / Image
+    const isTreeKind = kind === 'treeview' || kind === 'tree';
+    const isScrollKind = isTreeKind || kind === 'scrollable' || kind === 'listview' || kind === 'listviewex' || kind === 'listbox' || kind === 'grid';
     const div = document.createElement('div');
     div.className = `cry-pak-widget cry-pak-kind-${kind}${isScrollKind ? ' cry-pak-scrollable' : ''}`;
     if (name) div.dataset.xmlWidget = name;
@@ -515,7 +553,8 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
     div.style.top = `${sy}px`;
     div.style.width = `${sw}px`;
     div.style.height = `${sh}px`;
-    const sk = getWidgetBgSkin(renderer, ch, 'bg', '0');
+    // Never stretch treeview expand-node ('+' icon) preset sprite as full container background
+    const sk = isTreeKind ? null : getWidgetBgSkin(renderer, ch, 'bg', '0');
     applySkinnedSurface(renderer, div, sk, fw, fh);
 
     if (cleanTxt && (kind === 'static' || kind === 'staticex' || kind === 'image')) {
@@ -525,8 +564,10 @@ export function mountPakWidgetTree(rootNode, rootParentEl, ctx) {
       lbl.textContent = cleanTxt;
       lbl.style.color = txtColor;
       lbl.style.fontSize = `${fontSize}px`;
-      lbl.style.fontFamily = fontStack;
+      lbl.style.fontFamily = wFontStack;
+      if (fStyle.textShadow) lbl.style.textShadow = fStyle.textShadow;
       lbl.style.justifyContent = halign === 'right' ? 'flex-end' : halign === 'left' ? 'flex-start' : 'center';
+      lbl.style.alignItems = valign === 'top' ? 'flex-start' : valign === 'bottom' ? 'flex-end' : 'center';
       if (isMulti) {
         lbl.style.whiteSpace = 'normal';
         lbl.style.alignItems = 'flex-start';

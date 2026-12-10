@@ -190,6 +190,81 @@ export class InventoryInteractionController {
     return null;
   }
 
+  startSkillDrag(downEvent, skillEntry, sourceEl) {
+    if (!downEvent || downEvent.button !== 0 || !skillEntry || !sourceEl) return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const startX = downEvent.clientX, startY = downEvent.clientY;
+    let dragging = false;
+    const onMove = (ev) => {
+      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 6) {
+        dragging = true;
+        this.cryUi?.tooltipManager?.hide?.();
+        this.dragState = { dragKind: 'skill', sourceSlotEl: sourceEl, skillEntry };
+        sourceEl.classList?.add?.('cry-inv-slot-dragging');
+        const ghost = document.createElement('div');
+        ghost.className = 'cry-inv-drag-ghost';
+        const iconEl = sourceEl.querySelector?.('.cry-pak-slot-icon');
+        if (iconEl?.style?.backgroundImage) ghost.style.backgroundImage = iconEl.style.backgroundImage;
+        else ghost.textContent = String(skillEntry.shortLabel || skillEntry.label || 'Skill').slice(0, 4);
+        ghost.style.left = `${ev.clientX + 10}px`;
+        ghost.style.top = `${ev.clientY + 10}px`;
+        document.body.appendChild(ghost);
+        this.ghostEl = ghost;
+      }
+      if (dragging && this.ghostEl) {
+        this.ghostEl.style.left = `${ev.clientX + 10}px`;
+        this.ghostEl.style.top = `${ev.clientY + 10}px`;
+        this._highlightDropTarget(ev.clientX, ev.clientY);
+      }
+    };
+    const onUp = (ev) => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      if (dragging) this._finishDrag(ev.clientX, ev.clientY);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
+
+  startQuickbarSlotDrag(downEvent, barIdx, slotIdx, sourceEl) {
+    if (!downEvent || downEvent.button !== 0 || !sourceEl || this.cryUi?._quickbarLocked) return;
+    const bankIdx = this.cryUi?._resolveQuickbarBankIndex ? this.cryUi._resolveQuickbarBankIndex(barIdx) : barIdx;
+    const entry = this.cryUi?._quickbars?.[bankIdx]?.[slotIdx];
+    if (!entry) return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const startX = downEvent.clientX, startY = downEvent.clientY;
+    let dragging = false;
+    const onMove = (ev) => {
+      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 8) {
+        dragging = true;
+        this.cryUi?.tooltipManager?.hide?.();
+        this.dragState = { dragKind: 'quickbar', sourceSlotEl: sourceEl, fromBankIdx: bankIdx, fromSlotIdx: slotIdx, entry };
+        sourceEl.classList?.add?.('cry-inv-slot-dragging');
+        const ghost = document.createElement('div');
+        ghost.className = 'cry-inv-drag-ghost';
+        const iconEl = sourceEl.querySelector?.('.cry-pak-slot-icon');
+        if (iconEl?.style?.backgroundImage) ghost.style.backgroundImage = iconEl.style.backgroundImage;
+        else ghost.textContent = String(entry.shortLabel || entry.label || '').slice(0, 4);
+        ghost.style.left = `${ev.clientX + 10}px`;
+        ghost.style.top = `${ev.clientY + 10}px`;
+        document.body.appendChild(ghost);
+        this.ghostEl = ghost;
+      }
+      if (dragging && this.ghostEl) {
+        this.ghostEl.style.left = `${ev.clientX + 10}px`;
+        this.ghostEl.style.top = `${ev.clientY + 10}px`;
+        this._highlightDropTarget(ev.clientX, ev.clientY);
+      }
+    };
+    const onUp = (ev) => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      if (dragging) this._finishDrag(ev.clientX, ev.clientY);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
+
   _finishDrag(x, y) {
     const state = this.dragState;
     const hit = this._highlightDropTarget(x, y);
@@ -198,7 +273,41 @@ export class InventoryInteractionController {
     if (this.ghostEl?.parentNode) this.ghostEl.parentNode.removeChild(this.ghostEl);
     this.ghostEl = null;
     this.dragState = null;
-    if (!state || !hit) return false;
+    if (!state) return false;
+
+    if (state.dragKind === 'quickbar') {
+      if (this.cryUi?._quickbarLocked) return false;
+      const bars = this.cryUi?._quickbars;
+      if (!bars) return false;
+      if (hit?.kind === 'quickbar') {
+        const toBank = this.cryUi?._resolveQuickbarBankIndex ? this.cryUi._resolveQuickbarBankIndex(hit.barIdx) : hit.barIdx;
+        if (toBank === state.fromBankIdx && hit.slotIdx === state.fromSlotIdx) return false;
+        const prev = bars[toBank][hit.slotIdx] || null;
+        bars[toBank][hit.slotIdx] = state.entry;
+        bars[state.fromBankIdx][state.fromSlotIdx] = prev;
+      } else {
+        // Dragged off quickbar while unlocked -> clear slot
+        bars[state.fromBankIdx][state.fromSlotIdx] = null;
+      }
+      this.cryUi._refreshQuickbarSlots?.();
+      this.cryUi.saveQuickbarsToServer?.();
+      return true;
+    }
+
+    if (state.dragKind === 'skill') {
+      if (hit?.kind !== 'quickbar' || this.cryUi?._quickbarLocked) return false;
+      const bankIdx = this.cryUi?._resolveQuickbarBankIndex ? this.cryUi._resolveQuickbarBankIndex(hit.barIdx) : hit.barIdx;
+      if (this.cryUi?._quickbars?.[bankIdx]) {
+        this.cryUi._quickbars[bankIdx][hit.slotIdx] = { ...state.skillEntry };
+        this.cryUi._refreshQuickbarSlots?.();
+        this.cryUi.saveQuickbarsToServer?.();
+        this.cryUi?.xmlUi?.triggerUiEffect?.('slotEquip', hit.el);
+        return true;
+      }
+      return false;
+    }
+
+    if (!hit) return false;
 
     if (hit.kind === 'locked') {
       this.cryUi?.xmlUi?.triggerUiEffect?.('slotLocked', hit.el);
@@ -210,9 +319,11 @@ export class InventoryInteractionController {
     }
 
     if (hit.kind === 'quickbar') {
+      if (this.cryUi?._quickbarLocked) return false;
+      const bankIdx = this.cryUi?._resolveQuickbarBankIndex ? this.cryUi._resolveQuickbarBankIndex(hit.barIdx) : hit.barIdx;
       const dispName = this.cryUi?._resolveItemDisplayName?.(state.item.templateId) || 'Item';
-      if (this.cryUi?._quickbars?.[hit.barIdx]) {
-        this.cryUi._quickbars[hit.barIdx][hit.slotIdx] = {
+      if (this.cryUi?._quickbars?.[bankIdx]) {
+        this.cryUi._quickbars[bankIdx][hit.slotIdx] = {
           type: 'item',
           itemObjectId: state.item.objectId,
           templateId: state.item.templateId,
@@ -221,6 +332,7 @@ export class InventoryInteractionController {
           iconName: state.tpl?.iconName || ''
         };
         this.cryUi._refreshQuickbarSlots?.();
+        this.cryUi.saveQuickbarsToServer?.();
         this.cryUi?.xmlUi?.triggerUiEffect?.('slotEquip', hit.el);
         return true;
       }
@@ -240,7 +352,7 @@ export class InventoryInteractionController {
     }
     draggedItem.slot = toIdx;
     if (occupant) occupant.slot = fromIdx;
-    this.cryUi?.protocol?.sendMoveItem?.(draggedItem.objectId, 0, toIdx);
+    this.cryUi?.protocol?.sendMoveItem?.(draggedItem.objectId, 0, 0, toIdx);
     this.cryUi?.renderInventoryWindow?.(this.cryUi._inventoryTab || 'all');
     return true;
   }
@@ -278,6 +390,7 @@ export class InventoryInteractionController {
             iconName: tpl?.iconName || ''
           };
           this.cryUi._refreshQuickbarSlots?.();
+          this.cryUi.saveQuickbarsToServer?.();
         }
       },
       {
@@ -307,10 +420,17 @@ export class InventoryInteractionController {
     this.contextMenuEl = menu;
 
     this._boundDocClick = () => this.closeContextMenu();
-    setTimeout(() => document.addEventListener('click', this._boundDocClick, { once: true }), 0);
+    this._ctxMenuTimer = setTimeout(() => {
+      this._ctxMenuTimer = null;
+      if (this._boundDocClick) document.addEventListener('click', this._boundDocClick, { once: true });
+    }, 0);
   }
 
   closeContextMenu() {
+    if (this._ctxMenuTimer) {
+      clearTimeout(this._ctxMenuTimer);
+      this._ctxMenuTimer = null;
+    }
     if (this._boundDocClick && typeof document !== 'undefined') {
       document.removeEventListener('click', this._boundDocClick);
       this._boundDocClick = null;
@@ -323,6 +443,11 @@ export class InventoryInteractionController {
 
   dispose() {
     this.closeContextMenu();
+    if (typeof window !== 'undefined') {
+      if (this._onDragMove) window.removeEventListener('pointermove', this._onDragMove);
+      if (this._onDragUp) window.removeEventListener('pointerup', this._onDragUp);
+      if (this._onDragUp) window.removeEventListener('pointercancel', this._onDragUp);
+    }
     if (this.ghostEl?.parentNode) this.ghostEl.parentNode.removeChild(this.ghostEl);
     this.ghostEl = null;
     this.dragState = null;

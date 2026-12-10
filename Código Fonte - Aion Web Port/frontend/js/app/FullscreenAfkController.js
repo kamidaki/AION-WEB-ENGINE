@@ -180,8 +180,13 @@ export const fullscreenAfkMethods = {
       this._syncTouchscreenSectionVisibility();
       const isPrimaryMobile = MobileControls.isPrimaryTouchDevice();
       const isPortrait = window.innerHeight > window.innerWidth;
+      const inDesktopPortraitLock = typeof document !== 'undefined' && document.body?.dataset?.aionDesktopPortraitLock === '1';
 
-      if (isPrimaryMobile && isPortrait) {
+      if (inDesktopPortraitLock) {
+        if (this.orientationOverlay) this.orientationOverlay.style.display = 'none';
+        return;
+      }
+      if (isPrimaryMobile && isPortrait && !document.body?.classList?.contains?.('aion-mobile-hud-active')) {
         if (this.orientationOverlay) this.orientationOverlay.style.display = 'flex';
         if (this.scene) {
           this.scene.streamActive = false;

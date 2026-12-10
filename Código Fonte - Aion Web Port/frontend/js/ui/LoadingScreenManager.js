@@ -63,11 +63,66 @@ export class LoadingScreenManager {
     this._isVisible = false;
     this._currentProgress = 0;
     this._hideTimer = null;
+    this._stageCurtainToken = 0;
+    this._stageCurtainSafetyTimer = null;
+    this._hasEmbeddedBarFrame = false;
+    this._boundIntroResize = () => this._syncEmbeddedBarGeometry();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this._boundIntroResize, { passive: true });
+    }
+  }
+
+  _syncEmbeddedBarGeometry() {
+    if (!this.loadingScreenEl || typeof window === 'undefined') return;
+    const footer = this.loadingScreenEl.querySelector?.('.minimal-footer-loader');
+    const track = this.progressBarEl?.parentElement;
+    if (!footer || !track) return;
+    if (!this._hasEmbeddedBarFrame) {
+      this.loadingScreenEl.classList.remove('has-embedded-bar');
+      footer.style.cssText = '';
+      track.style.cssText = '';
+      if (this.statusEl) this.statusEl.style.cssText = '';
+      return;
+    }
+    this.loadingScreenEl.classList.add('has-embedded-bar');
+    // Match exact cover-scaled 1820x1024 active artwork rect (painted bar interior: x=24.7%..74.7%, y=89.45%..90.85%)
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const imgW = 1820;
+    const imgH = 1024;
+    const scale = Math.max(vw / imgW, vh / imgH);
+    const drawW = imgW * scale;
+    const drawH = imgH * scale;
+    const offX = (vw - drawW) * 0.5;
+    const offY = (vh - drawH) * 0.5;
+    const barLeft = Math.round(offX + drawW * 0.247);
+    const barWidth = Math.round(drawW * 0.500);
+    const barTop = Math.round(offY + drawH * 0.8955);
+    const barHeight = Math.max(6, Math.round(drawH * 0.0130));
+    footer.style.position = 'fixed';
+    footer.style.left = `${barLeft}px`;
+    footer.style.top = `${barTop}px`;
+    footer.style.bottom = 'auto';
+    footer.style.width = `${barWidth}px`;
+    footer.style.maxWidth = 'none';
+    footer.style.gap = '0';
+    track.style.width = '100%';
+    track.style.height = `${barHeight}px`;
+    track.style.background = 'transparent';
+    track.style.border = 'none';
+    track.style.boxShadow = 'none';
+    track.style.padding = '0';
+    if (this.statusEl) {
+      this.statusEl.style.position = 'absolute';
+      this.statusEl.style.bottom = `${barHeight + 16}px`;
+      this.statusEl.style.left = '0';
+      this.statusEl.style.right = '0';
+    }
   }
 
   showInitialSplash() {
     if (!this.loadingScreenEl || typeof document === 'undefined' || typeof Image === 'undefined') return;
-    if (this.loadingScreenEl.classList.contains('has-client-artwork')) return;
+    if (this.loadingScreenEl.classList.contains('has-client-artwork') || document.getElementById('splash-client-artwork')) return;
     const splashUrl = '/api/vfs/file?path=Textures/loading/Splash01.bmp';
     const img = new Image();
     img.onload = () => {
@@ -174,8 +229,8 @@ export class LoadingScreenManager {
 
     if (this._urlCache.has(cacheKey)) {
       const cached = this._urlCache.get(cacheKey);
-      this._applyBackgroundUrl(cached.url);
       this.activeArtworkPath = cached.path;
+      this._applyBackgroundUrl(cached.url, cached.path);
       this._showRandomTip();
       return { ok: true, path: cached.path, cached: true };
     }
@@ -194,7 +249,7 @@ export class LoadingScreenManager {
           const url = this._rgbaToDataUrl(decoded);
           if (url) {
             this._urlCache.set(cacheKey, { path: candidate, url });
-            this._applyBackgroundUrl(url);
+            this._applyBackgroundUrl(url, candidate);
             this._showRandomTip();
           }
           return { ok: true, path: candidate, width: decoded.width, height: decoded.height };
@@ -205,15 +260,19 @@ export class LoadingScreenManager {
     return { ok: false, path: '' };
   }
 
-  _applyBackgroundUrl(dataUrl) {
+  _applyBackgroundUrl(dataUrl, artworkPath = '') {
     if (!this.loadingScreenEl || !dataUrl) return;
     this.loadingScreenEl.classList.remove('is-splash-bmp');
-    this.loadingScreenEl.style.backgroundImage =
-      `linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.08) 28%, rgba(0,0,0,0.18) 100%), url("${dataUrl}")`;
+    this._hasEmbeddedBarFrame = /loading_intro\d*\.dds$/i.test(String(artworkPath || this.activeArtworkPath || ''));
+    const grad = this._hasEmbeddedBarFrame
+      ? ''
+      : 'linear-gradient(to top, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.06) 24%, rgba(0,0,0,0.14) 100%), ';
+    this.loadingScreenEl.style.backgroundImage = `${grad}url("${dataUrl}")`;
     this.loadingScreenEl.style.backgroundSize = 'cover';
     this.loadingScreenEl.style.backgroundPosition = 'center center';
     this.loadingScreenEl.style.backgroundRepeat = 'no-repeat';
     this.loadingScreenEl.classList.add('has-client-artwork', 'has-dds-artwork');
+    this._syncEmbeddedBarGeometry();
   }
 
   showForLevel(wasmClient, levelName = 'ci', statusText = '') {
@@ -252,29 +311,68 @@ export class LoadingScreenManager {
     }
   }
 
-  playStageTransition(durationMs = 360) {
+  beginStageTransition() {
     const el = this.curtainEl || (typeof document !== 'undefined' ? document.getElementById('stage-transition-curtain') : null);
-    if (!el) return;
+    const token = ++this._stageCurtainToken;
+    if (!el) return token;
     this.curtainEl = el;
     if (this._stageCurtainTimer) {
       clearTimeout(this._stageCurtainTimer);
       this._stageCurtainTimer = null;
     }
+    if (this._stageCurtainSafetyTimer) {
+      clearTimeout(this._stageCurtainSafetyTimer);
+      this._stageCurtainSafetyTimer = null;
+    }
     el.classList.remove('fading-out');
+    el.style.transition = 'none';
     el.style.display = 'block';
-    el.style.opacity = '0.88';
-    const hideAfterMs = Math.max(200, Number(durationMs) || 360);
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        el.classList.add('fading-out');
-        el.style.opacity = '0';
-        this._stageCurtainTimer = setTimeout(() => {
-          this._stageCurtainTimer = null;
+    el.style.opacity = '1';
+    this._stageCurtainSafetyTimer = setTimeout(() => {
+      if (this._stageCurtainToken === token) this.endStageTransition(token, 240);
+    }, 15000);
+    if (this._stageCurtainSafetyTimer?.unref) this._stageCurtainSafetyTimer.unref();
+    return token;
+  }
+
+  endStageTransition(token = null, fadeMs = 240) {
+    const expectedToken = token != null ? token : this._stageCurtainToken;
+    if (expectedToken !== this._stageCurtainToken) return;
+    const el = this.curtainEl || (typeof document !== 'undefined' ? document.getElementById('stage-transition-curtain') : null);
+    if (!el) return;
+    this.curtainEl = el;
+    if (this._stageCurtainSafetyTimer) {
+      clearTimeout(this._stageCurtainSafetyTimer);
+      this._stageCurtainSafetyTimer = null;
+    }
+    if (this._stageCurtainTimer) {
+      clearTimeout(this._stageCurtainTimer);
+      this._stageCurtainTimer = null;
+    }
+    const ms = Math.max(140, Number(fadeMs) || 240);
+    const doFade = () => {
+      if (expectedToken !== this._stageCurtainToken) return;
+      el.style.transition = `opacity ${ms}ms cubic-bezier(0.25, 0.8, 0.25, 1)`;
+      el.classList.add('fading-out');
+      el.style.opacity = '0';
+      this._stageCurtainTimer = setTimeout(() => {
+        this._stageCurtainTimer = null;
+        if (expectedToken === this._stageCurtainToken) {
           el.style.display = 'none';
           el.style.opacity = '0';
-        }, hideAfterMs);
-      });
-    });
+        }
+      }, ms + 20);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(doFade));
+    } else {
+      doFade();
+    }
+  }
+
+  playStageTransition(durationMs = 360) {
+    const token = this.beginStageTransition();
+    this.endStageTransition(token, durationMs);
   }
 
   setProgress(pct, statusText = '', { allowRegress = false } = {}) {

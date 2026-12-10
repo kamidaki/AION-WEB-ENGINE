@@ -3,20 +3,13 @@
 // and Right Slide-Over Touch Menu Drawer (0:17 reference), driven by L10N/MOB mobile_dialog_rules.xml.
 
 import { findXmlTagNode } from './MobileSkillArcController.js';
+import { hydrateMobileGameIcon } from './MobileHudEditController.js';
 
-const MENU_SVGS = {
-  inventory: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 8h12l1.2 12H4.8L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
-  profile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-4 5-6 8-6s6.4 2 8 6"/></svg>',
-  skills: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3 7h7l-5.5 4.2L18.5 21 12 16.5 5.5 21l2-7.8L2 9h7z"/></svg>',
-  quests: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h12v18l-6-3-6 3V3z"/><path d="M9 8h6M9 12h4"/></svg>',
-  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>',
-  party: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c1.2-3 3.4-4.5 6-4.5s4.8 1.5 6 4.5"/><path d="M14.5 14.5c2 0 4 1.2 5 3.5"/></svg>',
-  legion: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.6-3 8.2-7 10-4-1.8-7-5.4-7-10V6l7-3z"/></svg>',
-  friends: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8.5" cy="8" r="3"/><path d="M3 19c1-3 3-4.5 5.5-4.5S13 16 14 19"/><path d="M17 8v6M14 11h6"/></svg>',
-  mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
-  broker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 7v10M9.5 9.5c0-1 1.1-1.5 2.5-1.5s2.5.5 2.5 1.5-1 1.5-2.5 1.8-2.5.8-2.5 1.9 1.1 1.8 2.5 1.8 2.5-.6 2.5-1.6"/></svg>',
-  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1z"/></svg>',
-  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h3l2-2h6l2 2h3v12H4V7z"/><circle cx="12" cy="13" r="3.5"/></svg>'
+const DRAWER_ICON_KEY = {
+  inventory: 'bag', profile: 'profile', skills: 'skills', quests: 'quests',
+  map: 'map', party: 'profile', legion: 'legion', friends: 'friends',
+  mail: 'mail', broker: 'broker', devapass: 'quests', aionlook: 'skills',
+  editHud: 'editHud', hudMode: 'hudMode', settings: 'settings', camera: 'camera'
 };
 
 export function isMobileRuntimeActive() {
@@ -41,6 +34,39 @@ export function readMobileDialogRules(wasmClient) {
   };
 }
 
+const _mobSheetBoundWins = new WeakSet();
+
+export function fitMobilePakDialog(el) {
+  if (!el || typeof window === 'undefined') return 1.0;
+  const vw = Math.max(320, window.visualViewport?.width || window.innerWidth || 844);
+  const vh = Math.max(240, window.visualViewport?.height || window.innerHeight || 390);
+  const rawW = Math.max(parseFloat(el.style?.width) || 0, el.offsetWidth || 0, 1);
+  const rawH = Math.max(parseFloat(el.style?.height) || 0, el.offsetHeight || 0, 1);
+  const fitScale = Math.max(0.32, Math.min(1.0, (vw - 20) / rawW, (vh - 12) / rawH));
+  el.classList?.remove?.('aion-vfx-window-open');
+  el.style.position = 'fixed';
+  el.style.left = '50%';
+  el.style.top = '50%';
+  el.style.animation = 'none';
+  el.style.transformOrigin = 'center center';
+  el.style.transform = `translate(-50%, -50%) scale(${fitScale.toFixed(3)})`;
+  return fitScale;
+}
+
+function _ensureMobileSheetResizeListener() {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || _mobSheetBoundWins.has(window)) return;
+  _mobSheetBoundWins.add(window);
+  const refitAll = () => {
+    if (!isMobileRuntimeActive()) return;
+    document.querySelectorAll?.('.cry-pak-dialog.aion-mob-sheet[data-pak-xml="true"]')?.forEach?.((node) => {
+      fitMobilePakDialog(node);
+    });
+  };
+  window.addEventListener?.('resize', refitAll);
+  window.addEventListener?.('orientationchange', refitAll);
+  window.visualViewport?.addEventListener?.('resize', refitAll);
+}
+
 /**
  * Adapts any opened CryEngine PAK window into a responsive touch-first sheet on Mobile.
  */
@@ -48,6 +74,11 @@ export function adaptOpenedDialogForMobile(cryUi, rec, screenKey = '') {
   if (!rec?.el || !isMobileRuntimeActive()) return false;
   const rules = readMobileDialogRules(cryUi?.wasm);
   const el = rec.el;
+
+  // Dismiss any slide-over menu drawer backdrop so sheets open cleanly with zero background clutter
+  if (typeof document !== 'undefined') {
+    document.querySelectorAll?.('.aion-mob-drawer-backdrop')?.forEach?.((n) => n.remove?.());
+  }
 
   // Enforce single-window focus on compact touch viewports so panels never stack messily
   if (rules.singleWindowFocus && cryUi?._gameplayWindows) {
@@ -66,17 +97,13 @@ export function adaptOpenedDialogForMobile(cryUi, rec, screenKey = '') {
   el.style.zIndex = String(cryUi._zIndexCounter);
 
   // Preserve exact PAK XML pixel height/width (children are position:absolute) and scale cleanly into mobile viewport!
-  if (typeof window !== 'undefined' && el.dataset?.pakXml === 'true') {
-    const vw = Math.max(320, window.innerWidth || 844);
-    const vh = Math.max(240, window.innerHeight || 390);
-    const rawW = parseFloat(el.style.width) || 440;
-    const rawH = parseFloat(el.style.height) || 460;
-    const fitScale = Math.max(0.55, Math.min(1.0, (vw - 24) / Math.max(1, rawW), (vh - 20) / Math.max(1, rawH)));
-    el.style.position = 'fixed';
-    el.style.left = '50%';
-    el.style.top = '50%';
-    el.style.transformOrigin = 'center center';
-    el.style.transform = `translate(-50%, -50%) scale(${fitScale.toFixed(3)})`;
+  if (typeof window !== 'undefined' && (el.dataset?.pakXml === 'true' || rec.isPakXml)) {
+    if (el.dataset && el.dataset.pakXml !== 'true') el.dataset.pakXml = 'true';
+    _ensureMobileSheetResizeListener();
+    fitMobilePakDialog(el);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => { if (el.isConnected) fitMobilePakDialog(el); });
+    }
   }
   return true;
 }
@@ -203,27 +230,48 @@ export function toggleMobileMenuDrawer(cryUi, forceState = null) {
   grid.className = 'aion-mob-drawer-grid';
   grid.style.gridTemplateColumns = `repeat(${rules.menuColumns}, minmax(0, 1fr))`;
 
-  const items = [
-    ['inventory', 'Inventário', () => cryUi?.toggleInventoryWindow?.()],
-    ['profile', 'Perfil', () => cryUi?.toggleProfileWindow?.()],
-    ['skills', 'Habilidades', () => cryUi?.toggleSkillbookWindow?.()],
-    ['quests', 'Missões', () => cryUi?.toggleQuestWindow?.()],
-    ['map', 'Mapa-Múndi', () => cryUi?.toggleWorldMapWindow?.()],
-    ['party', 'Grupo', () => cryUi?.togglePartyWindow?.()],
-    ['legion', 'Legião', () => cryUi?.toggleLegionWindow?.()],
-    ['friends', 'Amigos', () => cryUi?.toggleFriendsWindow?.()],
-    ['mail', 'Correio', () => cryUi?.toggleMailWindow?.()],
-    ['broker', 'Broker', () => cryUi?.toggleBrokerWindow?.()],
-    ['settings', 'Opções', () => cryUi?.toggleOptionsWindow?.()],
-    ['camera', 'Câmera Livre', () => cryUi?.scene?.toggleFreeCamera?.()]
+  const rawItems = [
+    ['inventory', 'Inventário', () => cryUi?.toggleInventoryWindow?.(), 'default_inventory'],
+    ['profile', 'Perfil', () => cryUi?.toggleProfileWindow?.(), 'cha_info'],
+    ['skills', 'Habilidades', () => cryUi?.toggleSkillbookWindow?.(), 'cha_skill'],
+    ['quests', 'Missões', () => cryUi?.toggleQuestWindow?.(), 'menu_mission'],
+    ['map', 'Mapa-Múndi', () => cryUi?.toggleWorldMapWindow?.(), 'menu_map'],
+    ['party', 'Grupo', () => cryUi?.togglePartyWindow?.(), 'menu_party'],
+    ['legion', 'Legião', () => cryUi?.toggleLegionWindow?.(), 'menu_region'],
+    ['friends', 'Amigos', () => cryUi?.toggleFriendsWindow?.(), 'menu_friend'],
+    ['mail', 'Correio', () => cryUi?.toggleMailWindow?.(), 'etc_mail'],
+    ['broker', 'Broker', () => cryUi?.toggleBrokerWindow?.(), 'default_exchange'],
+    ['devapass', 'Passe Daeva', () => cryUi?.toggleDaevaPassWindow?.(), 'default_devapass'],
+    ['aionlook', 'Aion Look', () => cryUi?.toggleAionLookShopWindow?.(), 'default_aionlook'],
+    ['editHud', 'Editar HUD', () => cryUi?._mobileHud?.enterEditMode?.(), null],
+    ['hudMode', 'HUD Desktop', () => cryUi?._mobileHudMode?.setMode?.('desktop'), null],
+    ['settings', 'Opções', () => cryUi?.toggleOptionsWindow?.(), 'menu_setting'],
+    ['camera', 'Câmera Livre', () => cryUi?.scene?.toggleFreeCamera?.(), null]
   ];
+  const isBr = Boolean(cryUi?.protocol?.compat?.sessionState?.isBattleRoyale?.() || cryUi?.protocol?.compat?.sessionState?.gsid === 3);
+  const brHiddenKeys = new Set(['legion', 'friends', 'mail', 'broker', 'aionlook']);
+  const items = rawItems.filter(([iconKey, , , condKey]) => {
+    if (isBr && brHiddenKeys.has(iconKey)) return false;
+    if (condKey && typeof cryUi?.hudConditions?.evaluateStartButton === 'function') {
+      const st = cryUi.hudConditions.evaluateStartButton(condKey);
+      if (st?.state === 'HIDDEN') return false;
+    }
+    return true;
+  });
 
   for (const [iconKey, label, action] of items) {
     const tile = document.createElement('button');
     tile.type = 'button';
     tile.className = 'aion-mob-drawer-tile';
     tile.dataset.mobMenu = iconKey;
-    tile.innerHTML = `<span class="aion-mob-drawer-ico">${MENU_SVGS[iconKey] || ''}</span><span class="aion-mob-drawer-lbl">${label}</span>`;
+    const icoSpan = document.createElement('span');
+    icoSpan.className = 'aion-mob-drawer-ico';
+    hydrateMobileGameIcon(cryUi, icoSpan, DRAWER_ICON_KEY[iconKey] || iconKey);
+    const lblSpan = document.createElement('span');
+    lblSpan.className = 'aion-mob-drawer-lbl';
+    lblSpan.textContent = label;
+    tile.appendChild(icoSpan);
+    tile.appendChild(lblSpan);
     tile.addEventListener('click', (e) => {
       e.stopPropagation?.();
       globalThis.window?.aionApp?.androidBridge?.vibrate?.(12);

@@ -266,8 +266,9 @@ export const sceneInputMethods = {
       e.preventDefault();
       this.wasmClient?.feedMouseWheel?.(e.deltaY);
       const stepDist = Math.sign(e.deltaY) * Math.min(2.2, Math.max(0.55, Math.abs(e.deltaY) * 0.011));
-      const baseDist = Number(this.distance) || Number(this.nativeThirdPersonRange) || 5.95;
-      this.distance = Math.max(1.8, Math.min(28.0, baseDist + stepDist));
+      const baseDist = Number(this._targetDistance ?? this.distance) || Number(this.nativeThirdPersonRange) || 5.95;
+      this._targetDistance = Math.max(1.8, Math.min(28.0, baseDist + stepDist));
+      if (!Number.isFinite(this.distance)) this.distance = this._targetDistance;
       this._recordInputLatency(e);
     }, { passive: false });
 
@@ -275,6 +276,12 @@ export const sceneInputMethods = {
     this.canvas.addEventListener('mousedown', (e) => {
       if (!this.hasInputFocus() || this._isWasmCameraLocked()) return;
       if (this.isEventOverUIElement(e)) return;
+      if (e.button === 1) {
+        e.preventDefault();
+        this.autoRun = !this.autoRun;
+        this.moveDestination = null;
+        return;
+      }
 
       this.isDragging = true;
       this.dragButton = e.button;
@@ -347,16 +354,24 @@ export const sceneInputMethods = {
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
 
-      // Camera orbit rotation (Right mouse drag, LMB+RMB chord steering, or sustained 3D scene drag)
+      // Native Aion camera orbit: RMB steers camera & character; LMB (>5px) free-orbits camera without spinning character
       const isBothDown = this.activeButtons.has(0) && this.activeButtons.has(2);
-      if (this.dragButton === 2 || isBothDown || this.dragMovedDistance > 5) {
+      const isRightSteer = this.activeButtons.has(2) || this.dragButton === 2;
+      if (isRightSteer || isBothDown || this.dragMovedDistance > 5) {
         const rotRatio = Number.isFinite(Number(this.camRotRatio)) ? Number(this.camRotRatio) : 0.22;
-        const sensYaw = rotRatio * 1.42;
-        const sensPitch = rotRatio * 1.12;
+        const sensYaw = rotRatio * 1.48;
+        const sensPitch = rotRatio * 1.15;
         const deltaAz = -dx * sensYaw;
         const deltaEl = dy * sensPitch;
-        this.azimuth = (this.azimuth + deltaAz) % 360.0;
-        this.elevation = Math.max(-10.0, Math.min(82.0, this.elevation + deltaEl));
+        this.azimuth = (((this.azimuth + deltaAz) % 360.0) + 360.0) % 360.0;
+        this.elevation = Math.max(-12.0, Math.min(82.0, this.elevation + deltaEl));
+        this._isLmbFreeLooking = !isRightSteer && !isBothDown && this.activeButtons.has(0);
+        if (this._isLmbFreeLooking) this._hadLmbFreeLook = true;
+        if ((isRightSteer || isBothDown) && !this._wasmLockedStatePose) {
+          this._hadLmbFreeLook = false;
+          this.charRotY = (this.azimuth * (Math.PI / 180.0)) + Math.PI;
+        }
+        this.wasmClient?.feedMouseMove?.(dx, dy, e.clientX, e.clientY);
 
         this._pendingOrbitDeltaAzimuth = (this._pendingOrbitDeltaAzimuth || 0) + deltaAz;
         this._pendingOrbitDeltaElevation = (this._pendingOrbitDeltaElevation || 0) + deltaEl;
@@ -382,6 +397,7 @@ export const sceneInputMethods = {
         this.dragButton = this.activeButtons.has(2) ? 2 : 0;
       } else {
         this._bothMouseChordActive = false;
+        this._isLmbFreeLooking = false;
       }
 
       // Flush any pending orbit deltas immediately on release
@@ -464,12 +480,6 @@ export const sceneInputMethods = {
       const tgtTag = String(e.target?.tagName || '').toUpperCase();
       if (tgtTag === 'INPUT' || tgtTag === 'TEXTAREA') return;
 
-      if (e.code === 'PageUp' || e.code === 'PageDown') {
-        e.preventDefault();
-        this.toggleFlightMode?.();
-        return;
-      }
-
       if (e.altKey || (e.ctrlKey && ['KeyR', 'KeyW', 'KeyT', 'KeyN'].includes(e.code))) {
         return;
       }
@@ -492,9 +502,11 @@ export const sceneInputMethods = {
       if (!isGameKeyboardTarget()) return;
 
       this.activeKeys.add(e.code || e.key);
-      // Keyboard WASD movement overrides click-to-move destination
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      // Keyboard WASD/QE movement overrides click-to-move destination and cancels autoRun on W/S
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         this.moveDestination = null;
+        if (['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown'].includes(e.code)) this.autoRun = false;
+        this.onManualMovementCancelCombat?.();
       }
 
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10'].includes(e.code)) {
@@ -672,10 +684,6 @@ export const sceneInputMethods = {
 
     this.canvas.addEventListener('mousedown', (e) => {
       if (this.engineMode !== 'WASM_CRYENGINE' || this._isWasmCameraLocked()) return;
-      dragging = true;
-      lastX = downX = e.clientX;
-      lastY = downY = e.clientY;
-      movedPx = 0;
       this.wasmAutoRotate = false;
       this.wasmClient?.feedMouseButton?.(e.button, true, (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 16 : 0));
     }, sigOpt);
@@ -701,27 +709,12 @@ export const sceneInputMethods = {
         const dx = e.movementX || 0;
         const dy = e.movementY || 0;
         this.wasmClient?.feedMouseMove?.(dx, dy, e.clientX, e.clientY);
-        this.azimuth = (this.azimuth - dx * 0.35) % 360.0;
+        this.azimuth = (((this.azimuth - dx * 0.35) % 360.0) + 360.0) % 360.0;
         this.elevation = Math.max(-25.0, Math.min(82.0, this.elevation + dy * 0.25));
-        return;
       }
-      if (!dragging) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      movedPx = Math.max(movedPx, Math.hypot(e.clientX - downX, e.clientY - downY));
-      lastX = e.clientX;
-      lastY = e.clientY;
-      this.wasmClient?.feedMouseMove?.(dx, dy, e.clientX, e.clientY);
-      this.azimuth = (this.azimuth - dx * 0.45) % 360.0;
-      this.elevation = Math.max(-25.0, Math.min(82.0, this.elevation + dy * 0.35));
     }, sigOpt);
     window.addEventListener('mouseup', (e) => {
-      const wasDragging = dragging;
-      dragging = false;
       this.wasmClient?.feedMouseButton?.(e.button, false, 0);
-      if (wasDragging && this.engineMode === 'WASM_CRYENGINE' && !this._isWasmCameraLocked() && movedPx < 6 && !this.isEventOverUIElement(e)) {
-        this.pickWasmWorldAtClientXY(e.clientX, e.clientY);
-      }
     }, sigOpt);
   }
 

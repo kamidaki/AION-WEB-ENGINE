@@ -191,6 +191,17 @@ class OpfsCache {
       return false;
     }
   }
+
+  async delete(key) {
+    const dir = await this.open();
+    if (!dir) return false;
+    try {
+      await dir.removeEntry(OpfsCache._safeKey(key));
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 export class AssetCache {
@@ -248,6 +259,7 @@ export class AssetCache {
         if (item.pinned) continue;
 
         await this.idb.delete(item.key);
+        await this.opfs?.delete?.(item.key);
         if (cache) {
           try { await cache.delete(item.key); } catch {}
         }

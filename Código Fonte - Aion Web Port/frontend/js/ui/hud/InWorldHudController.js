@@ -2,12 +2,22 @@
 // In-world CryEngine HUD mounting (player/target frames, XP/DP/Flight gauges, quickbars, radar & chat).
 
 import { MobileHudLayoutController } from '../mobile/MobileHudLayoutController.js';
+import { resolveEffectivePtLang } from '../dialogs/DefaultOptionsHelper.js';
+import {
+  wireNativeBasicStatusCluster,
+  wireNativeRadarCluster,
+  wireNativeTargetCluster,
+  wireNativeChatCluster
+} from './InWorldHudClusterWiring.js';
 
 export const inWorldHudMethods = {
   async _preloadGameplayDialogsAsync() {
     const specs = [
       ['inventoryDialog', 'ui/game/inventory_dialog.xml'],
+      ['inventoryDevapassDialog', 'ui/game/inventory_devapass_dialog.xml'],
       ['playerInfoDialog', 'ui/game/v3_player_info_dialog.xml'],
+      ['attrInfoDialog', 'ui/game/attr_info_dialog.xml'],
+      ['equipmentChangeDialog', 'ui/game/equipment_change_dialog.xml'],
       ['skillDialog', 'ui/game/skill_dialog.xml'],
       ['skillDicDialog', 'ui/game/skill_dic_dialog.xml'],
       ['questDialog', 'ui/game/v3_quest_dialog.xml'],
@@ -53,6 +63,12 @@ export const inWorldHudMethods = {
     if (!this.rootEl || typeof document === 'undefined') return;
     this.closeAllGameplayWindows();
     this._currentScreenMode = 'in_world';
+    const hudRenderGen = (this._inWorldHudRenderGen = (this._inWorldHudRenderGen || 0) + 1);
+    const activeCharId = Number(this.protocol?.selectedChar?.objectId || 0);
+    if (this._lastHudCharObjectId && activeCharId && this._lastHudCharObjectId !== activeCharId) {
+      this._resetInWorldHudState();
+    }
+    this._lastHudCharObjectId = activeCharId || this._lastHudCharObjectId || 0;
     this._lastScreenArgs = { spawnEv, stats };
 
     await this.wasm?.ensureClientCatalogsAsync?.();
@@ -75,6 +91,7 @@ export const inWorldHudMethods = {
       pickDlg('quickbarDialog', 'quickbar_dialog'),
       pickDlg('startDialog', 'start_dialog'),
       this._ensureDialogTree('chatDialog', 'ui/game/chat_dialog.xml'),
+      this._ensureDialogTree('chatInputDialog', 'ui/game/chat_input_dialog.xml'),
       this._ensureDialogTree('targetDialog', 'ui/game/target_dialog.xml'),
       this._ensureDialogTree('quickbarAlt', 'ui/game/quickbar_dialog_alt.xml'),
       this._ensureDialogTree('quickbarCtrl', 'ui/game/quickbar_dialog_ctrl.xml'),
@@ -85,18 +102,19 @@ export const inWorldHudMethods = {
     ];
 
     const [
-      basicTree, expTree, radarTree, quickbarTree, startTree, chatTree, targetTree,
+      basicTree, expTree, radarTree, quickbarTree, startTree, chatTree, chatInputTree, targetTree,
       qbAltTree, qbCtrlTree, skillDelayTree, buffStatusTree, targetBuffTree, questIndTree
     ] = await Promise.all(hudSpecs);
 
     // One batched texture mount + decode across all HUD XMLs
     const hudTrees = [
-      basicTree, expTree, radarTree, quickbarTree, startTree, chatTree, targetTree,
+      basicTree, expTree, radarTree, quickbarTree, startTree, chatTree, chatInputTree, targetTree,
       qbAltTree, qbCtrlTree, skillDelayTree, buffStatusTree, targetBuffTree, questIndTree
     ].filter(Boolean);
     if (hudTrees.length > 0) {
       await this.prepareUiAssets(hudTrees);
     }
+    if (hudRenderGen !== this._inWorldHudRenderGen || this._currentScreenMode !== 'in_world') return;
 
     const hud = document.createElement('div');
     hud.id = 'cry-ui-inworld-hud';
@@ -105,17 +123,20 @@ export const inWorldHudMethods = {
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
 
-    const mountTree = (tree, { skipNames = null, onButtonClick = null, forceHAlign = null, forceVAlign = null, leftOffset = 0, topOffset = 0, bottomOffset = 0, rightOffset = 0, targetParent = hud } = {}) => {
+    const hudUsedIds = new Set();
+    const mountTree = (tree, { skipNames = null, onButtonClick = null, forceHAlign = null, forceVAlign = null, leftOffset = 0, topOffset = 0, bottomOffset = 0, rightOffset = 0, targetParent = hud, localCoords = true } = {}) => {
       const dlg = tree?.tag === 'Dialog' ? tree : tree?.children?.find((c) => c.tag === 'Dialog');
-      if (!dlg) return { wrap: null, widgets: new Map(), dialogRect: { x: 0, y: 0, w: 0, h: 0, scale: 1 } };
+      if (!dlg) return { wrap: null, widgets: new Map(), dialogRect: { x: 0, y: 0, w: 0, h: 0, refW: 0, refH: 0, scale: 1 } };
+      const dlgName = dlg.attrs?.name || '';
       const layer = document.createElement('div');
       layer.className = 'cry-ui-hud-dialog';
-      layer.dataset.xmlDialog = dlg.attrs?.name || '';
+      layer.dataset.xmlDialog = dlgName;
       const { dialogRect, items } = this.resolveDialogLayout(dlg, vw, vh, {
         refScreenW: 1920,
         refScreenH: 1080,
         skipNames,
-        hudDock: true,
+        hudDock: !localCoords,
+        localCoords,
         forceHAlign,
         forceVAlign,
         leftOffset,
@@ -123,62 +144,36 @@ export const inWorldHudMethods = {
         bottomOffset,
         rightOffset
       });
-      const widgets = this._mountResolvedDialogItems(layer, items, { onButtonClick });
+      if (localCoords) {
+        const natW = Math.max(1, Math.round(dialogRect.refW || dialogRect.w || 1));
+        const natH = Math.max(1, Math.round(dialogRect.refH || dialogRect.h || 1));
+        layer.dataset.localDialog = '1';
+        layer.dataset.nativeW = String(natW);
+        layer.dataset.nativeH = String(natH);
+        layer.style.left = `${Math.round(dialogRect.x || 0)}px`;
+        layer.style.top = `${Math.round(dialogRect.y || 0)}px`;
+        layer.style.width = `${natW}px`;
+        layer.style.height = `${natH}px`;
+      }
+      const widgets = this._mountResolvedDialogItems(layer, items, { onButtonClick, dialogName: dlgName, usedIds: hudUsedIds });
       targetParent.appendChild(layer);
       return { wrap: layer, widgets, dialogRect };
     };
 
     // 1. Basic Status Dialog (Classic 5.0 bottom-left Character Unit Frame next to quickbar: Portrait, Level, HP, MP, DP)
-    const hudUiScale = Number.isFinite(Number(this.hudUiScale)) ? Math.max(0.75, Math.min(1.25, Number(this.hudUiScale))) : 1.0;
-    const effHudScale = Math.max(0.72, Math.min(1.15, Math.min(vw / 1180, vh / 680, 1.0) * hudUiScale));
-    const qbEstW = Math.round(541 * effHudScale);
-    const bsEstW = Math.round(384 * effHudScale);
-    const basicLeftOffset = Math.max(8, Math.round((vw - qbEstW) * 0.5 - bsEstW - 10));
     const basicRes = mountTree(basicTree, {
       skipNames: new Set(['sp_gauge_bg', 'sp_gauge', 'ep_gauge_bg', 'ep_gauge', 'dp_level']),
       forceHAlign: 'left',
       forceVAlign: 'bottom',
-      leftOffset: basicLeftOffset,
       bottomOffset: 8
     });
     const basicW = basicRes.widgets;
-    const hudPortraitHost = basicW.get('portrait') || null;
-    let hudPortraitCanvas = null;
-    if (hudPortraitHost) {
-      hudPortraitCanvas = document.createElement('canvas');
-      hudPortraitCanvas.className = 'cry-pak-3dview-canvas';
-      hudPortraitCanvas.style.borderRadius = '50%';
-      hudPortraitCanvas.width = 64;
-      hudPortraitCanvas.height = 64;
-      hudPortraitHost.appendChild(hudPortraitCanvas);
-      this.scene?.captureCharacterPortraitTo2D?.(hudPortraitCanvas);
-    }
-    for (const dpKey of ['dp_gauge_1', 'dp_gauge_2', 'dp_gauge_3']) {
-      const dpEl = basicW.get(dpKey);
-      if (dpEl) this.setGaugeValue(dpEl, 0, null);
-    }
-    const lvlEl = basicW.get('level');
-    if (lvlEl) {
-      const txtNode = lvlEl.querySelector?.('.cry-ui-widget-text');
-      const lvStr = String(stats?.level || ch.level || 1);
-      if (txtNode) {
-        txtNode.textContent = lvStr;
-        txtNode.style.justifyContent = 'center';
-        txtNode.style.color = '#f6e7b8';
-        txtNode.style.fontWeight = '700';
-      } else {
-        lvlEl.textContent = lvStr;
-        lvlEl.style.display = 'flex';
-        lvlEl.style.alignItems = 'center';
-        lvlEl.style.justifyContent = 'center';
-        lvlEl.style.color = '#f6e7b8';
-        lvlEl.style.fontWeight = '700';
-      }
-    }
+    const { lvlEl, hudPortraitCanvas, boostMarkerEl } = wireNativeBasicStatusCluster(this, basicRes, { ch, stats });
 
     // 2. Exp Bar Dialog (bottom full-width XML gauge — Aion0006.jpg parity)
     const expRes = mountTree(expTree, {
       skipNames: new Set(['reward_prototype']),
+      localCoords: false,
       forceHAlign: 'left',
       forceVAlign: 'bottom',
       leftOffset: 0,
@@ -235,49 +230,21 @@ export const inWorldHudMethods = {
       questIndTree
     });
 
-    // 4. Radar Dialog (Top-right compass + subzone_text + fly_gauge + time_text)
+    // 4. Radar Dialog (Top-right compass + v3_hud_radar brass bezel + radarcontainer + circular fly_gauge01 + time_notice Sun/Moon)
     const radarRes = mountTree(radarTree, {
       onButtonClick: (item) => {
-        if (item.name === 'btn_zoom' || item.name === 'btn_scale') {
+        if (item.name === 'btn_zoom') {
+          this._getMapRadar()?.cycleRadarZoom?.();
+        } else if (item.name === 'btn_scale') {
           this.toggleWorldMapWindow();
         }
       }
     });
-    const radarCircleEl = radarRes.widgets.get('radar_wnd')
-      || radarRes.widgets.get('radar_bg')
-      || radarRes.widgets.get('radar')
-      || null;
-    let radarHostEl = radarCircleEl || radarRes.wrap || null;
-    if (!radarHostEl && typeof document !== 'undefined') {
-      const fallbackRadar = document.createElement('div');
-      fallbackRadar.className = 'cry-ui-radar-host';
-      fallbackRadar.style.position = 'fixed';
-      fallbackRadar.style.top = '14px';
-      fallbackRadar.style.right = '14px';
-      fallbackRadar.style.width = '132px';
-      fallbackRadar.style.height = '132px';
-      hud.appendChild(fallbackRadar);
-      radarHostEl = fallbackRadar;
-    }
-    if (radarHostEl && typeof document !== 'undefined') {
-      const radar = this._getMapRadar();
-      radar.setSkinRenderer?.(this);
-      radar.currentWorldId = Number(worldId) || 0;
-      radar.currentZoneName = zoneName || '';
-      radar.attachToRadarContainer(radarRes.wrap || radarHostEl, radarCircleEl || radarHostEl);
-      if (worldId > 0) {
-        Promise.resolve(this.wasm?.resolveWorldLevelName?.(worldId))
-          .then((lvl) => radar.ensureZoneMapLoadedAsync(worldId, lvl || ''))
-          .catch(() => { });
-      }
-    }
-    const timeSlotEl = radarRes.widgets.get('time_slot') || null;
-    const radarArrowEl = radarRes.widgets.get('radar_arrow') || null;
-    const flyGauge2El = radarRes.widgets.get('fly_gauge02') || null;
-    if (flyGauge2El) this.setGaugeValue(flyGauge2El, 0, null);
+    const {
+      timeNoticeEl, timeSlotEl, radarArrowEl, flyGaugeEl, flyBtnEl, subzoneEl, timeTextEl
+    } = wireNativeRadarCluster(this, hud, radarRes, { worldId, zoneName });
 
     // Authentic Native CryUI Fly Button (v3_fly_btn DDS states from radar_dialog.xml / hud_s2.xml — QA-03, zero invented SVG/CSS)
-    const flyBtnEl = radarRes.widgets.get('fly_btn') || null;
     const flyTimeBadgeEl = this.hudConditions?.attachNativeFlyButton?.(flyBtnEl, this, () => {
       const evalFly = this.hudConditions?.evaluateFlyGauge({
         protocol: this.protocol,
@@ -289,66 +256,31 @@ export const inWorldHudMethods = {
         this.scene?.toggleFlightMode?.();
         this.refreshFlyGaugeHud?.();
       } else {
-        const isPtNow = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+        const isPtNow = resolveEffectivePtLang(this);
         const msg = evalFly?.reason === 'REQUIRES_DAEVA_LV10'
           ? (isPtNow ? 'Voo disponível após Ascensão Daeva (Nível 10).' : 'Flight requires Daeva Ascension (Level 10).')
           : (isPtNow ? 'Não é possível voar nesta área.' : 'You cannot fly in this area.');
         this.appendChatMessage?.({ message: msg });
       }
+      flyBtnEl?.blur?.();
+      this.scene?.canvas?.focus?.();
     }) || null;
-    const subzoneEl = radarRes.widgets.get('subzone_text') || null;
-    if (subzoneEl) {
-      subzoneEl.style.overflow = 'hidden';
-      subzoneEl.style.paddingRight = '32px';
-      subzoneEl.style.boxSizing = 'border-box';
-      const curW = parseFloat(subzoneEl.style.width);
-      if (Number.isFinite(curW) && curW > 0 && curW < 156) subzoneEl.style.width = '156px';
-      const tEl = subzoneEl.querySelector?.('.cry-ui-widget-text');
-      if (tEl) {
-        tEl.textContent = zoneName;
-        tEl.style.display = 'block';
-        tEl.style.textAlign = 'left';
-        tEl.style.whiteSpace = 'nowrap';
-        tEl.style.overflow = 'hidden';
-        tEl.style.textOverflow = 'ellipsis';
-        tEl.style.width = '100%';
-        tEl.style.fontSize = '11px';
-      } else {
-        subzoneEl.textContent = zoneName;
-        subzoneEl.style.display = 'block';
-        subzoneEl.style.whiteSpace = 'nowrap';
-        subzoneEl.style.textOverflow = 'ellipsis';
-        subzoneEl.style.color = '#f3eedc';
-        subzoneEl.style.fontSize = '11px';
-        subzoneEl.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
-      }
-    }
-    const timeTextEl = radarRes.widgets.get('time_text') || null;
-    if (timeTextEl) {
-      timeTextEl.style.display = 'flex';
-      timeTextEl.style.alignItems = 'center';
-      timeTextEl.style.justifyContent = 'flex-end';
-      timeTextEl.style.paddingRight = '4px';
-      timeTextEl.style.whiteSpace = 'nowrap';
-      timeTextEl.style.fontSize = '10.5px';
-      timeTextEl.style.zIndex = '4';
-    }
 
     // 5. Start Dialog (Authentic bottom-right XML Game Menu & Quick Shortcuts governed by HudConditionManager + Version.dll)
     const startRes = mountTree(startTree, {
       skipNames: new Set(['default_quna', 'etc_full_mail', 'etc_shugo_mail', 'etc_express_mail', 'etc_indun_reg', 'etc_indun_wait', 'etc_gatha', 'etc_dailyquest']),
       onButtonClick: (item) => {
         const nm = item.name || '';
-        if (nm === 'default_game_menu' || nm === 'start_button') {
+        if (nm === 'default_game_menu' || nm === 'start_button' || nm === 'default_menu' || nm === 'menu_game') {
           this.toggleSystemMenuWindow();
         } else if (nm === 'default_highcraft') {
-          this.toggleBrokerWindow?.();
+          this.toggleHighcraftWindow?.();
         } else if (nm === 'default_exchange') {
           this.toggleBrokerWindow();
         } else if (nm === 'default_devapass') {
-          this.toggleQuestWindow();
+          this.toggleDaevaPassWindow?.();
         } else if (nm === 'default_aionlook') {
-          this.toggleProfileWindow();
+          this.toggleAionLookShopWindow?.();
         } else if (nm === 'user_01') {
           this.toggleInventoryWindow();
         } else if (nm === 'user_02') {
@@ -365,19 +297,65 @@ export const inWorldHudMethods = {
       }
     });
     this._startBarWidgets = startRes.widgets;
-    this._startBarScale = startRes.dialogRect?.scale || Math.min(vw / 1920, vh / 1080);
+    this._startBarScale = 1.0;
     this.refreshStartBarConditions?.();
 
-    // 6. Target Dialog (mounted hidden initially; activates ONLY container1)
+    // 6. Target Dialog (mounted hidden initially; normal container1 in base layer, elite/hero/legend isolated sub-layers aligned at y=0)
     const targetRes = mountTree(targetTree, {
       skipNames: new Set(['container2', 'container3', 'container4', 'container5', 'container6'])
     });
-    if (targetRes.wrap) {
-      targetRes.wrap.id = 'cry-ui-target-dialog';
-      targetRes.wrap.style.display = 'none';
+    const targetCluster = wireNativeTargetCluster(this, targetRes);
+    if (targetRes?.wrap && targetTree) {
+      const normalEls = [...(targetRes.wrap.children || [])].filter((el) => !['dist_info', 'target_height', 'target_dist', 'dist', 'distance', 'height_title', 'dist_title'].includes(el.dataset?.xmlWidget || ''));
+      const normalBox = document.createElement('div');
+      normalBox.dataset.targetGradeLayer = 'normal';
+      normalBox.style.cssText = 'position:absolute;left:0;top:0;width:277px;height:84px;pointer-events:none;';
+      for (const el of normalEls) normalBox.appendChild(el);
+      if (typeof targetRes.wrap.insertBefore === 'function') targetRes.wrap.insertBefore(normalBox, targetRes.wrap.firstChild || null);
+      else targetRes.wrap.appendChild(normalBox);
+      const pickQ = (box, nm) => box.querySelector?.(`[data-xml-widget="${nm}"]`) || null;
+      const ensureEmblem = (box) => {
+        let em = pickQ(box, 'emblem');
+        if (!em && typeof document !== 'undefined') {
+          em = document.createElement('div');
+          em.dataset.xmlWidget = 'emblem';
+          em.style.cssText = 'position:absolute;left:32px;top:22px;width:42px;height:42px;z-index:6;pointer-events:none;';
+          box.appendChild(em);
+        }
+        return em;
+      };
+      const gradeMap = {
+        normal: { root: normalBox, emblemEl: ensureEmblem(normalBox), nameEl: pickQ(normalBox, 'name'), levelEl: pickQ(normalBox, 'level'), hpGaugeEl: pickQ(normalBox, 'hp_gauge'), boostMarkerEl: pickQ(normalBox, 'boost_marker'), execMarkEl: pickQ(normalBox, 'execution_mark') }
+      };
+      const allGradeNames = ['container1', 'container2', 'container3', 'container4', 'container5', 'container6', 'dist_info'];
+      for (const [gKey, cName, yShift] of [['elite', 'container2', 85], ['hero', 'container3', 170], ['legend', 'container4', 255]]) {
+        const subSkip = new Set(allGradeNames.filter((n) => n !== cName));
+        const subRes = mountTree(targetTree, { skipNames: subSkip, targetParent: targetRes.wrap, localCoords: true });
+        if (subRes?.wrap) {
+          subRes.wrap.className = 'cry-ui-target-grade-layer';
+          delete subRes.wrap.dataset.xmlDialog;
+          delete subRes.wrap.dataset.localDialog;
+          subRes.wrap.dataset.targetGradeLayer = gKey;
+          subRes.wrap.style.left = '0px';
+          subRes.wrap.style.top = `${-yShift}px`;
+          subRes.wrap.style.pointerEvents = 'none';
+          subRes.wrap.style.display = 'none';
+          for (const ch of ['execution_mark', 'boost_marker', 'timer']) {
+            const ce = pickQ(subRes.wrap, ch);
+            if (ce) ce.style.display = 'none';
+          }
+          gradeMap[gKey] = { root: subRes.wrap, emblemEl: ensureEmblem(subRes.wrap), nameEl: pickQ(subRes.wrap, 'name'), levelEl: pickQ(subRes.wrap, 'level'), hpGaugeEl: pickQ(subRes.wrap, 'hp_gauge'), boostMarkerEl: pickQ(subRes.wrap, 'boost_marker'), execMarkEl: pickQ(subRes.wrap, 'execution_mark') };
+        }
+      }
+      targetCluster.containers = gradeMap;
     }
+    const {
+      targetWrap, targetNameEl, targetLvlEl, targetHpGaugeEl, targetDistEl,
+      targetHeightEl, targetBoostMarkerEl, targetExecMarkEl
+    } = targetCluster;
+    this._targetContainers = targetCluster.containers || null;
 
-    // 7. Chat Dialog (XML tabsheet + tabbuttons + server chat stream + chat input)
+    // 7. Chat Dialog + Native Chat Input Dialog (chat_dialog.xml + chat_input_dialog.xml)
     let activeChannel = 0;
     const chatRes = mountTree(chatTree, {
       skipNames: new Set(['ch_tab_2', 'ch_tab_3', 'ch_tab_4', 'ch_tab_5', 'ch_tab_6', 'ch_tabpage_2', 'ch_tabpage_3', 'ch_tabpage_4', 'ch_tabpage_5', 'ch_tabpage_6', 'chat_scroll_0', 'chat_scroll_1']),
@@ -396,115 +374,16 @@ export const inWorldHudMethods = {
         }
       }
     });
-    const isPtLang = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
-    const chatTab0 = chatRes.widgets.get('ch_tab_0');
-    const chatTab1 = chatRes.widgets.get('ch_tab_1');
-    if (chatTab0) {
-      const allStr = this._cleanDisplayText(this.tr('STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_0'));
-      chatTab0.textContent = (allStr && !/^STR_/i.test(allStr)) ? allStr : (isPtLang ? 'Todos' : 'All');
-      chatTab0.style.width = '52px';
-    }
-    if (chatTab1) {
-      const combatRaw = this._cleanDisplayText(this.tr('STR_CHAT_GROUP_COMBAT'));
-      const combatLbl = (combatRaw && !/^STR_/i.test(combatRaw)) ? combatRaw : (isPtLang ? 'Combate' : 'Combat');
-      chatTab1.textContent = combatLbl;
-      const tab0Left = parseFloat(chatTab0?.style?.left || '42') || 42;
-      chatTab1.style.left = `${Math.round(tab0Left + 56)}px`;
-      chatTab1.style.width = '68px';
-    }
-    let chatLog = null;
-    if (chatRes.wrap) {
-      const tabPageEl = chatRes.widgets.get('ch_tabpage_0') || chatRes.wrap;
-      const chatHost = document.createElement('div');
-      chatHost.className = 'cry-ui-chat-host';
-      chatHost.style.position = 'absolute';
-      const origTop = parseFloat(tabPageEl.style.top) || 18;
-      const origH = parseFloat(tabPageEl.style.height) || 84;
-      const desiredH = Math.max(origH, 146);
-      const growH = Math.max(0, desiredH - origH);
-      if (growH > 0) {
-        const curTop = parseFloat(chatRes.wrap.style.top);
-        if (Number.isFinite(curTop)) chatRes.wrap.style.top = `${Math.max(12, curTop - growH)}px`;
-        const curWrapH = parseFloat(chatRes.wrap.style.height);
-        if (Number.isFinite(curWrapH)) chatRes.wrap.style.height = `${Math.round(curWrapH + growH)}px`;
-        if (tabPageEl !== chatRes.wrap) tabPageEl.style.height = `${Math.round(desiredH)}px`;
-      }
-      chatHost.style.left = tabPageEl.style.left || '0px';
-      chatHost.style.top = `${Math.round(origTop)}px`;
-      chatHost.style.width = `${Math.max(parseFloat(tabPageEl.style.width) || 260, 290)}px`;
-      chatHost.style.height = `${Math.round(desiredH)}px`;
-      chatHost.style.pointerEvents = 'auto';
-
-      const logHost = document.createElement('div');
-      logHost.id = 'cry-ui-chat-log';
-      logHost.className = 'cry-ui-chat-log cry-ui-xml-chat-log';
-      chatHost.appendChild(logHost);
-      chatLog = logHost;
-
-      let chatInputRef = null;
-      const chatInput = document.createElement('input');
-      chatInput.id = 'cry-ui-chat-input';
-      chatInput.type = 'text';
-      chatInput.className = 'cry-ui-chat-input';
-      chatInput.placeholder = this.tr('STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_0') || 'Chat';
-      chatInput.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
-      chatInput.addEventListener('focus', () => {
-        chatRes.wrap?.classList?.add?.('chat-typing');
-      });
-      chatInput.addEventListener('blur', () => {
-        chatRes.wrap?.classList?.remove?.('chat-typing');
-      });
-      chatInput.addEventListener('keydown', (e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          chatInput.blur();
-          this.scene?.canvas?.focus?.();
-          return;
-        }
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          const msg = chatInput.value.trim();
-          if (msg) {
-            if (/^\/(invite|convidar)\s+(.+)$/i.test(msg)) {
-              const nm = msg.replace(/^\/(invite|convidar)\s+/i, '').trim();
-              this.protocol?.sendInviteToGroup?.(nm, 0);
-            } else if (/^\/(alliance|alianca)\s+(.+)$/i.test(msg)) {
-              const nm = msg.replace(/^\/(alliance|alianca)\s+/i, '').trim();
-              this.protocol?.sendInviteToGroup?.(nm, 12);
-            } else if (/^\/(friend|amigo)\s+(.+)$/i.test(msg)) {
-              const nm = msg.replace(/^\/(friend|amigo)\s+/i, '').trim();
-              this.protocol?.sendFriendAdd?.(nm, '');
-            } else if (/^\/(channel|trade|lfg)\s+(.+)$/i.test(msg) && this.protocol?.chatChannels?.size > 0) {
-              const body = msg.replace(/^\/(channel|trade|lfg)\s+/i, '').trim();
-              const firstChan = this.protocol.chatChannels.keys().next().value;
-              this.protocol.sendChannelChatMessage?.(firstChan, body);
-            } else {
-              this.protocol?.sendChat(msg, activeChannel);
-              const myName = this.protocol?.selectedChar?.name || 'Daeva';
-              if (this._pendingLocalChatEcho?.timer) clearTimeout(this._pendingLocalChatEcho.timer);
-              this._pendingLocalChatEcho = {
-                msg,
-                timer: setTimeout(() => {
-                  if (this._pendingLocalChatEcho?.msg === msg) {
-                    this._pendingLocalChatEcho = null;
-                    this.appendChatMessage?.({ senderName: myName, message: msg, kind: 'say' });
-                  }
-                }, 380)
-              };
-            }
-            chatInput.value = '';
-          }
-          chatInput.blur();
-          this.scene?.canvas?.focus?.();
-        }
-      });
-      chatHost.appendChild(chatInput);
-      chatInputRef = chatInput;
-      chatRes.wrap.appendChild(chatHost);
-      this._chatInputEl = chatInputRef;
-      this._chatWrapEl = chatRes.wrap;
-    }
+    const chatInputRes = chatInputTree ? mountTree(chatInputTree, {
+      forceHAlign: 'left',
+      forceVAlign: 'bottom',
+      bottomOffset: 126,
+      leftOffset: 8
+    }) : null;
+    const { chatLog, chatWrap, chatInput, chatInputDialogEl } = wireNativeChatCluster(this, chatRes, chatInputRes, {
+      getActiveChannel: () => activeChannel,
+      setActiveChannel: (next) => { activeChannel = next; this._activeChatTab = next; }
+    });
 
     this.rootEl.innerHTML = '';
     this.rootEl.style.display = 'block';
@@ -515,6 +394,7 @@ export const inWorldHudMethods = {
       zoneName,
       lvlEl,
       hudPortraitCanvas,
+      boostMarkerEl,
       hpGaugeEl: basicW.get('hp_gauge') || null,
       mpGaugeEl: basicW.get('mp_gauge') || null,
       dpGauge1El: basicW.get('dp_gauge_1') || null,
@@ -524,20 +404,28 @@ export const inWorldHudMethods = {
       expGaugeEl,
       subzoneEl,
       timeTextEl,
+      timeNoticeEl,
       timeSlotEl,
       radarArrowEl,
-      flyGaugeEl: radarRes.widgets.get('fly_gauge01') || null,
+      flyGaugeEl,
       flyBtnEl,
       flyTimeBadgeEl,
-      targetWrap: targetRes.wrap,
-      targetNameEl: targetRes.widgets.get('name') || null,
-      targetLvlEl: targetRes.widgets.get('level') || null,
-      targetHpGaugeEl: targetRes.widgets.get('hp_gauge') || null,
-      targetDistEl: targetRes.widgets.get('target_dist') || null,
+      targetWrap,
+      targetNameEl,
+      targetLvlEl,
+      targetHpGaugeEl,
+      targetDistEl,
+      targetHeightEl,
+      targetBoostMarkerEl,
+      targetExecMarkEl,
       chatLog,
-      chatWrap: this._chatWrapEl || null,
-      chatInput: this._chatInputEl || null
+      chatWrap,
+      chatInput,
+      chatInputDialogEl
     };
+
+    // Immediate deterministic Desktop HUD dialog positioning (zero 1-frame flash before xmlUi manifest resolves)
+    this.reflowDesktopHudClusters?.({ viewport: { width: vw, height: vh } });
 
     // Pre-decode all gameplay dialogs asynchronously so M, G, K, L, I, P, J, N, O, U, V, Options open synchronously!
     this._preloadGameplayDialogsAsync().catch(() => { });
@@ -552,12 +440,15 @@ export const inWorldHudMethods = {
         this._mobileHud._els.miniCanvas.width = 168;
         this._mobileHud._els.miniCanvas.height = 168;
         this._mapRadar.radarCanvas = this._mobileHud._els.miniCanvas;
+        this._mapRadar._hasXmlFrame = false;
       }
     }
 
     if (spawnEv) this.updateWorldCoords(spawnEv.x || 0, spawnEv.y || 0, spawnEv.z || 0);
+    else this.updateWorldCoords(0, 0, 0);
     const latestStats = this.protocol?.playerStats || this._lastStats || stats;
     if (latestStats) this.updatePlayerStats(latestStats);
+    this.tooltipManager?.suppressUntilPointerMove?.();
     this.refreshFlyGaugeHud?.();
     this._refreshQuickbarSlots();
     this.prewarmInventoryIcons?.().catch?.(() => {});
@@ -565,11 +456,20 @@ export const inWorldHudMethods = {
   },
 
   refreshStartBarConditions() {
-    return this.hudConditions?.applyStartBarLayout?.(this._startBarWidgets, this._startBarScale, {
+    const plan = this.hudConditions?.applyStartBarLayout?.(this._startBarWidgets, this._startBarScale, {
       protocol: this.protocol,
       scene: this.scene,
       wasm: this.wasm
     }) || null;
+    if (typeof window !== 'undefined' && this._currentScreenMode === 'in_world') {
+      this.reflowDesktopHudClusters?.({
+        viewport: {
+          width: window.innerWidth || 1280,
+          height: window.innerHeight || 720
+        }
+      });
+    }
+    return plan;
   },
 
   refreshFlyGaugeHud(precomputed = null) {
@@ -580,24 +480,88 @@ export const inWorldHudMethods = {
       wasm: this.wasm,
       worldId: this._currentZoneInfo?.worldId || this.protocol?.selectedChar?.mapId || 0
     });
-    if (this._hudWidgets.flyGaugeEl) this.setGaugeValue(this._hudWidgets.flyGaugeEl, evalFly.ratio, null);
-    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    if (this._hudWidgets.flyGaugeEl) {
+      if (evalFly.severity === 'critical') {
+        this.setWidgetSkinState?.(this._hudWidgets.flyGaugeEl, 'warn', {
+          fallbackSkin: 'v3_fly_gauge_fly_time_warn'
+        });
+      } else if (evalFly.severity === 'warning') {
+        this.setWidgetSkinState?.(this._hudWidgets.flyGaugeEl, 'fly_time', {
+          tintCss: '#f5b83d',
+          fallbackSkin: 'v3_fly_gauge_fly_time01'
+        });
+      } else {
+        const normalTint = (evalFly.isFlying || evalFly.isGliding) ? '#63f098' : '#56d136';
+        this.setWidgetSkinState?.(this._hudWidgets.flyGaugeEl, 'fly_time', {
+          tintCss: normalTint,
+          fallbackSkin: 'v3_fly_gauge_fly_time01'
+        });
+      }
+      this.setGaugeValue(this._hudWidgets.flyGaugeEl, evalFly.ratio, null);
+    }
+    const isPt = resolveEffectivePtLang(this);
     this.hudConditions.applyFlyButtonVisual(this._hudWidgets, evalFly, isPt);
     return evalFly;
   },
 
-  _initQuickbarsState() {
-    if (this._quickbars) return;
-    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
-    const makeRow = () => new Array(12).fill(null);
-    this._quickbars = [makeRow(), makeRow(), makeRow(), makeRow()];
-    this._quickbars[0][0] = { type: 'attack', label: isPt ? 'Atq' : 'Atk', skillId: 0, range: 4 };
+  _resetInWorldHudState() {
+    if (this._combatTickTimer) {
+      clearInterval(this._combatTickTimer);
+      this._combatTickTimer = null;
+    }
+    this._quickbars = null;
+    this._quickbarPage = 1;
     this._skillCooldowns = new Map();
     this._activeChainProcs = [];
     this._chainProcExpiresAt = 0;
     this._activeCastState = null;
     this._playerBuffs = [];
     this._targetBuffs = [];
+    this._lastStats = null;
+    this._lastRadarTimePhase = null;
+    this._lastHudCharObjectId = 0;
+    this._combatStanceActive = false;
+    this._restingStanceActive = false;
+    this._serverUiOptionPrefs = null;
+    this._hasServerShortcuts = false;
+  },
+
+  _resolveQuickbarBankIndex(barIdx = 0) {
+    const raw = Math.floor(Number(barIdx) || 0);
+    if (raw >= 3) return Math.min(11, raw);
+    const page = Math.max(1, Math.min(4, Number(this._quickbarPage) || 1));
+    const row = Math.max(0, Math.min(2, raw));
+    return (page - 1) * 3 + row; // Switches ALL 3 standard rows per page (Aion0004.jpg parity)
+  },
+
+  setQuickbarPage(pageNum = 1) {
+    this._quickbarPage = Math.max(1, Math.min(4, Number(pageNum) || 1));
+    this._syncQuickbarPageLabel?.();
+    this._refreshQuickbarSlots?.();
+  },
+
+  _initQuickbarsState() {
+    if (this._quickbars && this._quickbars.length >= 12) return;
+    const isPt = resolveEffectivePtLang(this);
+    const makeRow = () => new Array(12).fill(null);
+    this._quickbars = Array.from({ length: 12 }, (_, idx) => this._quickbars?.[idx] || makeRow());
+    if (!this._quickbars[0][0]) {
+      this._quickbars[0][0] = { type: 'attack', label: isPt ? 'Atacar / Conversar' : 'Attack / Chat', shortLabel: isPt ? 'Atq' : 'Atk', iconName: 'icon_action_combatmode', skillId: 0, range: 4 };
+    }
+    if (!this._hasServerShortcuts) {
+      if (!this._quickbars[2][8]) {
+        this._quickbars[2][8] = { type: 'loot', label: isPt ? 'Coletar / Saquear' : 'Pick Up / Loot', shortLabel: isPt ? 'Loot' : 'Loot', iconName: 'icon_action_get_item', skillId: 0 };
+      }
+      if (!this._quickbars[2][9]) {
+        this._quickbars[2][9] = { type: 'rest', label: isPt ? 'Descansar' : 'Toggle Rest', shortLabel: isPt ? 'Desc' : 'Rest', iconName: 'icon_action_restmode', skillId: 0 };
+      }
+    }
+    this._skillCooldowns = this._skillCooldowns || new Map();
+    this._activeChainProcs = this._activeChainProcs || [];
+    this._chainProcExpiresAt = this._chainProcExpiresAt || 0;
+    this._activeCastState = this._activeCastState || null;
+    this._playerBuffs = this._playerBuffs || [];
+    this._targetBuffs = this._targetBuffs || [];
   },
 
   _mountEtapa6CombatHud(hud = this.rootEl) {
@@ -647,13 +611,24 @@ export const inWorldHudMethods = {
       slotEl.appendChild(lbl);
       slotEl.appendChild(lvBadge);
       slotEl.appendChild(cd);
+      slotEl.addEventListener('mousedown', (e) => {
+        if (e.button === 0) this.inventoryController?.startQuickbarSlotDrag?.(e, barIdx, slotIdx, slotEl);
+      });
       slotEl.addEventListener('click', (e) => {
         e.stopPropagation();
         this.triggerQuickbarSlot(barIdx, slotIdx);
       });
       slotEl.addEventListener('mouseenter', (e) => {
-        const entry = this._quickbars?.[barIdx]?.[slotIdx];
-        if (entry) this.tooltipManager?.showSkillTooltip?.(entry, e.clientX, e.clientY);
+        const bankIdx = this._resolveQuickbarBankIndex(barIdx);
+        const entry = this._quickbars?.[bankIdx]?.[slotIdx];
+        if (!entry) return;
+        if (entry.type === 'item') {
+          const liveItem = this.protocol?.inventoryItems?.get?.(entry.itemObjectId)
+            || { objectId: entry.itemObjectId, templateId: entry.templateId };
+          this.tooltipManager?.showItemTooltip?.(liveItem, e.clientX, e.clientY);
+        } else {
+          this.tooltipManager?.showSkillTooltip?.(entry, e.clientX, e.clientY);
+        }
       });
       slotEl.addEventListener('mouseleave', () => this.tooltipManager?.hide?.());
       slotEls[barIdx][slotIdx] = { btn: slotEl, lbl, cd, iconEl, lvBadge };
@@ -722,27 +697,60 @@ export const inWorldHudMethods = {
       const lockBtn = mainRes.widgets.get('lock');
       const syncPageLabel = () => {
         if (!pageEl) return;
+        const ul = parseFloat(upBtn?.style?.left);
+        const uw = parseFloat(upBtn?.style?.width);
+        const ut = parseFloat(upBtn?.style?.top);
+        const uh = parseFloat(upBtn?.style?.height);
+        const dt = parseFloat(dnBtn?.style?.top);
+        if (Number.isFinite(ul) && Number.isFinite(ut) && Number.isFinite(dt)) {
+          const topY = Math.min(ut, dt), botY = Math.max(ut, dt), dh = parseFloat(dnBtn?.style?.height);
+          const midTop = Math.round(topY + ((ut <= dt ? uh : dh) || 14));
+          pageEl.style.position = 'absolute';
+          pageEl.style.left = `${Math.round(ul)}px`;
+          pageEl.style.width = `${Math.max(14, Math.round(uw || 16))}px`;
+          pageEl.style.top = `${midTop}px`;
+          pageEl.style.height = `${Math.max(12, Math.round(botY - midTop))}px`;
+          pageEl.style.right = 'auto';
+          pageEl.style.bottom = 'auto';
+          pageEl.style.zIndex = '12';
+          pageEl.style.pointerEvents = 'none';
+        }
+        pageEl.style.display = 'flex';
+        pageEl.style.alignItems = 'center';
+        pageEl.style.justifyContent = 'center';
+        pageEl.style.padding = '0';
+        pageEl.style.lineHeight = '1';
         const inner = pageEl.querySelector?.('.cry-ui-widget-text') || pageEl;
         inner.textContent = String(this._quickbarPage);
-        inner.style.color = '#f5e6ba';
+        inner.style.color = '#e8dcc0';
+        inner.style.fontSize = '11px';
+        inner.style.lineHeight = '1';
         inner.style.fontWeight = '700';
+        inner.style.display = 'flex';
+        inner.style.alignItems = 'center';
         inner.style.justifyContent = 'center';
+        if (inner !== pageEl) {
+          inner.style.width = '100%';
+          inner.style.height = '100%';
+        }
+        inner.style.padding = '0';
+        inner.style.margin = '0';
+        inner.style.textShadow = '0 1px 2px rgba(0,0,0,0.95)';
       };
+      this._syncQuickbarPageLabel = syncPageLabel;
       syncPageLabel();
       if (upBtn) {
         upBtn.style.pointerEvents = 'auto';
         upBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          this._quickbarPage = this._quickbarPage >= 4 ? 1 : this._quickbarPage + 1;
-          syncPageLabel();
+          this.setQuickbarPage(this._quickbarPage >= 4 ? 1 : this._quickbarPage + 1);
         });
       }
       if (dnBtn) {
         dnBtn.style.pointerEvents = 'auto';
         dnBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          this._quickbarPage = this._quickbarPage <= 1 ? 4 : this._quickbarPage - 1;
-          syncPageLabel();
+          this.setQuickbarPage(this._quickbarPage <= 1 ? 4 : this._quickbarPage - 1);
         });
       }
       if (lockBtn) {
@@ -754,11 +762,12 @@ export const inWorldHudMethods = {
         });
       }
     }
-    if (mainRes?.widgets?.get('shortcut1')) {
+    if (mainRes?.widgets?.get('shortcut1') && mainRes?.wrap?.dataset?.localDialog !== '1') {
       const m1 = mainRes.widgets.get('shortcut1');
       const mLeft = parseFloat(m1.style?.left);
       const mTop = parseFloat(m1.style?.top);
       const alignRowAbove = (rowRes, rowIndex) => {
+        if (rowRes?.wrap?.dataset?.localDialog === '1') return;
         const s1 = rowRes?.widgets?.get('shortcut1');
         if (!s1 || !Number.isFinite(mLeft) || !Number.isFinite(mTop)) return;
         const sLeft = parseFloat(s1.style?.left);
@@ -944,7 +953,7 @@ export const inWorldHudMethods = {
     if (typeof document === 'undefined' || !this.rootEl) return;
     document.getElementById('cry-ui-zone-banner')?.remove?.();
     if (this._zoneBannerTimer) clearTimeout(this._zoneBannerTimer);
-    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const isPt = resolveEffectivePtLang(this);
     const rawTitle = this._cleanDisplayText(this.tr('STR_ENTER_NEUTRAL_ZONE'));
     const rawSub = this._cleanDisplayText(this.tr('STR_CANT_ATTACK_ENEMY_IN_NEUTRAL_ZONE'));
     const title = (rawTitle && !/^STR_/i.test(rawTitle))
@@ -956,7 +965,7 @@ export const inWorldHudMethods = {
     const banner = document.createElement('div');
     banner.id = 'cry-ui-zone-banner';
     banner.className = 'cry-ui-zone-banner';
-    banner.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", Georgia, serif`;
+    banner.style.fontFamily = '"Cinzel", "Georgia", "AionUiSans", serif';
     const h = document.createElement('div');
     h.className = 'cry-ui-zone-banner-title';
     h.textContent = title;

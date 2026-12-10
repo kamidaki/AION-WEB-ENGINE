@@ -39,6 +39,7 @@ export {
 export class ClientVfsService {
   constructor(options = {}) {
     this.cacheTtlMs = options.cacheTtlMs || 30000;
+    this.pakCacheByLang = new Map();
     this.pakCache = { clientRoot: '', timestamp: 0, lang: 'BRA', items: [] };
     this.pakCdIndexCache = new Map();
   }
@@ -61,6 +62,7 @@ export class ClientVfsService {
 
   discoverPaks(clientRoot, forceRefresh = false, langOverride = null) {
     if (!clientRoot || !fs.existsSync(clientRoot)) {
+      this.pakCacheByLang.clear();
       this.pakCache = { clientRoot: '', timestamp: 0, lang: 'BRA', items: [] };
       return { clientRoot: '', activeLanguage: 'BRA', items: [] };
     }
@@ -71,12 +73,22 @@ export class ClientVfsService {
       activeLang = String(cfg.activeLanguage || 'BRA').trim().toUpperCase() || 'BRA';
     }
     const now = Date.now();
-    if (!forceRefresh && this.pakCache.clientRoot === resolvedRoot && this.pakCache.lang === activeLang && (now - this.pakCache.timestamp) < this.cacheTtlMs) {
-      return { clientRoot: resolvedRoot, activeLanguage: this.pakCache.lang, items: this.pakCache.items };
+    const cacheKey = `${resolvedRoot}|${activeLang}`;
+    const hit = !forceRefresh ? this.pakCacheByLang.get(cacheKey) : null;
+    if (hit && (now - hit.timestamp) < this.cacheTtlMs) {
+      this.pakCache = hit;
+      return { clientRoot: resolvedRoot, activeLanguage: hit.lang, items: hit.items };
     }
 
     const items = scanPakFiles(resolvedRoot, activeLang);
-    this.pakCache = { clientRoot: resolvedRoot, timestamp: now, lang: activeLang, items };
+    const entry = { clientRoot: resolvedRoot, timestamp: now, lang: activeLang, items };
+    const maxLangEntries = this.maxLangCacheEntries || 16;
+    if (!this.pakCacheByLang.has(cacheKey) && this.pakCacheByLang.size >= maxLangEntries) {
+      const oldestKey = this.pakCacheByLang.keys().next().value;
+      if (oldestKey !== undefined) this.pakCacheByLang.delete(oldestKey);
+    }
+    this.pakCacheByLang.set(cacheKey, entry);
+    this.pakCache = entry;
     return { clientRoot: resolvedRoot, activeLanguage: activeLang, items };
   }
 
@@ -199,12 +211,20 @@ export class ClientVfsService {
     const normKey = cleanRel.toLowerCase();
     if (!this.isAllowedPakRel(normKey)) return null;
     const resolvedRoot = path.resolve(clientRoot);
-    if (this.pakCache.clientRoot === resolvedRoot && this.pakCache.items.length > 0) {
-      const cached = this.pakCache.items.find((i) => i.key === normKey);
-      if (cached) return cached;
+    const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
+    const now = Date.now();
+    for (const [k, entry] of this.pakCacheByLang.entries()) {
+      if ((now - (entry.timestamp || 0)) >= this.cacheTtlMs) {
+        this.pakCacheByLang.delete(k);
+        continue;
+      }
+      if (entry.clientRoot === resolvedRoot && entry.items.length > 0) {
+        const cached = entry.items.find((i) => i.key === normKey);
+        if (cached) return cached;
+      }
     }
     const targetAbs = path.resolve(resolvedRoot, ...cleanRel.split('/'));
-    if (!targetAbs.startsWith(resolvedRoot + path.sep) || !fs.existsSync(targetAbs)) return null;
+    if (!targetAbs.startsWith(rootPrefix) || !fs.existsSync(targetAbs)) return null;
     try {
       const st = fs.statSync(targetAbs);
       if (!st.isFile()) return null;
@@ -220,8 +240,9 @@ export class ClientVfsService {
     const normKey = cleanRel.toLowerCase();
     if (!this.isAllowedLooseRel(normKey)) return null;
     const resolvedRoot = path.resolve(clientRoot);
+    const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
     const targetAbs = path.resolve(resolvedRoot, ...cleanRel.split('/'));
-    if (!targetAbs.startsWith(resolvedRoot + path.sep) || !fs.existsSync(targetAbs)) return null;
+    if (!targetAbs.startsWith(rootPrefix) || !fs.existsSync(targetAbs)) return null;
     try {
       const st = fs.statSync(targetAbs);
       if (!st.isFile()) return null;

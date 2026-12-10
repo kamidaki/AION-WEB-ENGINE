@@ -355,6 +355,12 @@
   pointer-events: none;
 }
 
+.cry-ui-hud-dialog[data-local-dialog="1"] {
+  inset: auto;
+  transform-origin: top left;
+  overflow: visible;
+}
+
 .cry-ui-xml-gauge {
   overflow: hidden;
 }
@@ -578,8 +584,8 @@
   justify-content: center;
   white-space: nowrap;
   font-size: 11px;
-  color: rgba(206, 214, 224, 0.82);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+  color: rgba(226, 236, 248, 0.9);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.98);
 }
 
 .cry-ui-char-stat {
@@ -785,48 +791,48 @@
   align-items: center;
   justify-content: space-between;
   min-height: 15px;
-  padding: 0 8px;
+  padding: 5px 12px 0;
 }
 
 .cry-ui-server-card-lastlogin {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
-  color: #4b94f5;
+  color: #5ca4ff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
 }
 
 .cry-ui-server-card-badge {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 2px 7px;
   background: rgba(20, 90, 155, 0.86);
   border: 1px solid rgba(130, 195, 255, 0.6);
   color: #f8fbff;
 }
 
 .cry-ui-server-card-name {
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
   text-align: center;
   color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96);
-  margin: 0 8px;
+  margin: 0 10px;
 }
 
 .cry-ui-server-card-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 5px;
-  padding: 2px 6px 3px;
-  background: rgba(8, 15, 24, 0.56);
-  font-size: 9px;
+  gap: 8px;
+  padding: 5px 10px 6px;
+  background: rgba(8, 15, 24, 0.62);
+  font-size: 13px;
 }
 
 .cry-ui-server-dot {
   display: inline-block;
-  width: 13px;
-  height: 13px;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
   border-radius: 50%;
   background-size: 100% 100%;
@@ -835,9 +841,9 @@
 .cry-ui-server-desc {
   flex: 1;
   text-align: center;
-  color: #e4eef6;
-  font-size: 9px;
-  letter-spacing: -0.01em;
+  color: #e8f1f8;
+  font-size: 13px;
+  letter-spacing: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -846,10 +852,12 @@
 .cry-ui-server-charcount {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
   flex-shrink: 0;
   color: #ffffff;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
 }
 
 .cry-ui-char-emblem {

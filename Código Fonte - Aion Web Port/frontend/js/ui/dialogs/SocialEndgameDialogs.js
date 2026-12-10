@@ -2,6 +2,7 @@
 // Authentic PAK XML windows for Question Prompts, Party, Alliance, Legion, Friends, LFG, Macros, Mail, Broker & Siege.
 
 import { buildXmlDialogWindow } from '../CryPakDialogChrome.js';
+import { renderMacroDialogContent } from './MacroEngineHelper.js';
 
 export const socialEndgameDialogMethods = {
   showQuestionModal(q = {}) {
@@ -13,7 +14,7 @@ export const socialEndgameDialogMethods = {
     const rec = buildXmlDialogWindow(this, {
       id: 'cry-ui-question-modal',
       dialogNode: dlgNode,
-      titleText: 'Confirmacao',
+      titleText: 'Confirmação',
       fallbackWidth: 380,
       fallbackHeight: 200,
       viewportW: vw,
@@ -33,7 +34,7 @@ export const socialEndgameDialogMethods = {
     const host = rec.widgets.get('msg_head') || rec.bodyHost;
     const msg = document.createElement('div');
     msg.className = 'cry-pak-prose';
-    msg.textContent = (q.params || []).filter(Boolean).join(' ') || `Confirmar acao (#${q.code || 0})?`;
+    msg.textContent = (q.params || []).filter(Boolean).join(' ') || `Confirmar ação (#${q.code || 0})?`;
     const acts = document.createElement('div');
     acts.className = 'cry-pak-question-actions';
     const yesBtn = document.createElement('button');
@@ -131,6 +132,27 @@ export const socialEndgameDialogMethods = {
         if (hpEl) this.setGaugeValue(hpEl, (m.hp || 0) / Math.max(1, m.maxHp || 1), null);
         if (mpEl) this.setGaugeValue(mpEl, (m.mp || 0) / Math.max(1, m.maxMp || 1), null);
       }
+      if (list.length === 0 && forceShow) {
+        rec.el.style.display = 'block';
+        rec.el.style.minHeight = '108px';
+        rec.el.style.zIndex = '3350';
+        const emptyBox = document.createElement('div');
+        emptyBox.className = 'cry-pak-party-empty-card';
+        emptyBox.style.cssText = 'position:absolute;left:6px;top:24px;right:6px;padding:12px 10px;background:rgba(12,18,28,0.92);border:1px solid rgba(154,138,96,0.55);border-radius:3px;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center;color:#dce6f2;font-size:11.5px;z-index:10;pointer-events:auto;';
+        const msg = document.createElement('div');
+        msg.textContent = 'Você não está em um grupo.';
+        const lfgBtn = document.createElement('button');
+        lfgBtn.type = 'button';
+        lfgBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+        lfgBtn.textContent = 'Procurar Grupo';
+        lfgBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.toggleLfgWindow?.(true);
+        });
+        emptyBox.appendChild(msg);
+        emptyBox.appendChild(lfgBtn);
+        rec.el.appendChild(emptyBox);
+      }
     } else {
       for (const m of list.slice(0, 6)) {
         const row = document.createElement('div');
@@ -141,7 +163,7 @@ export const socialEndgameDialogMethods = {
       if (list.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'cry-pak-empty';
-        empty.textContent = 'Voce nao esta em um grupo.';
+        empty.textContent = 'Você não está em um grupo.';
         rec.bodyHost.appendChild(empty);
       }
     }
@@ -160,7 +182,7 @@ export const socialEndgameDialogMethods = {
       if (this._gameplayWindows?.has('cry-ui-alliance-window')) {
         this.renderAllianceWindow();
       }
-      return this.updateGroupPartyPanel({ info: { name: `Alianca (${members.size})` }, members });
+      return this.updateGroupPartyPanel({ info: { name: `Aliança (${members.size})` }, members });
     }
     return null;
   },
@@ -178,7 +200,7 @@ export const socialEndgameDialogMethods = {
       'cry-ui-alliance-window',
       'forceDialog',
       'ui/game/force_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_FORCE_DIALOG')) || 'Alianca',
+      this._cleanDisplayText(this.tr('STR_FORCE_DIALOG')) || 'Aliança',
       {
         fallbackWidth: 458,
         fallbackHeight: 484,
@@ -202,7 +224,7 @@ export const socialEndgameDialogMethods = {
     } else if (members.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'cry-pak-empty';
-      empty.textContent = 'Voce nao esta em uma Alianca.';
+      empty.textContent = 'Você não está em uma Aliança.';
       rec.bodyHost.appendChild(empty);
     } else {
       for (const m of members) {
@@ -230,7 +252,7 @@ export const socialEndgameDialogMethods = {
       'cry-ui-legion-window',
       'guildInfoDialog',
       'ui/game/guild_info_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_GUILD_INFO_DIALOG')) || 'Legiao',
+      this._cleanDisplayText(this.tr('STR_DLG_GUILD_INFO')) || 'Legião',
       {
         fallbackWidth: 1300,
         fallbackHeight: 648,
@@ -242,11 +264,11 @@ export const socialEndgameDialogMethods = {
     const members = [...(this.protocol?.legionMembers?.values?.() || [])];
 
     if (rec.isPakXml) {
-      this._setStaticWidgetText(rec.widgets, 'guild_name', leg?.name || 'Sem Legiao');
+      this._setStaticWidgetText(rec.widgets, 'guild_name', leg?.name || 'Sem Legião');
       this._setStaticWidgetText(rec.widgets, 'guild_level', leg ? `Nv.${leg.level}` : '-');
       this._setStaticWidgetText(rec.widgets, 'guild_point', String(leg?.contributionPoints || 0));
       this._setStaticWidgetText(rec.widgets, 'guild_member_count', `${members.length}`);
-      this._setStaticWidgetText(rec.widgets, 'guild_notice', leg?.announcement || 'Nenhum aviso da legiao.');
+      this._setStaticWidgetText(rec.widgets, 'guild_notice', leg?.announcement || 'Nenhum aviso da legião.');
     }
     const listHost = rec.widgets.get('member_list') || rec.widgets.get('guild_member_list') || rec.widgets.get('main_page_guild') || rec.bodyHost;
     if (rec.widgets.get('member_list')) listHost.innerHTML = '';
@@ -255,7 +277,7 @@ export const socialEndgameDialogMethods = {
     if (!leg && members.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'cry-pak-empty';
-      empty.textContent = 'Voce nao pertence a nenhuma Legiao no momento.';
+      empty.textContent = 'Você não pertence a nenhuma Legião no momento.';
       listWrap.appendChild(empty);
     } else {
       for (const m of members) {
@@ -279,7 +301,7 @@ export const socialEndgameDialogMethods = {
       'cry-ui-search-legion-window',
       'searchGuildDialog',
       'ui/game/search_guild_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_SEARCH_GUILD_DIALOG')) || 'Procurar Legiao',
+      this._cleanDisplayText(this.tr('STR_SEARCH_GUILD_DIALOG__TITLE')) || 'Buscar Legião',
       { fallbackWidth: 910, fallbackHeight: 498, onAsyncHydrated: () => this.toggleSearchLegionWindow(true) }
     );
     if (!rec) return false;
@@ -287,7 +309,7 @@ export const socialEndgameDialogMethods = {
     this._clearDialogHost(rec, listHost);
     const empty = document.createElement('div');
     empty.className = 'cry-pak-empty';
-    empty.textContent = 'Digite o nome da legiao para buscar recrutamento.';
+    empty.textContent = 'Digite o nome da legião para buscar recrutamento.';
     listHost.appendChild(empty);
     return true;
   },
@@ -386,7 +408,7 @@ export const socialEndgameDialogMethods = {
     this._clearDialogHost(rec, offerHost);
     const empty = document.createElement('div');
     empty.className = 'cry-pak-empty';
-    empty.textContent = 'Nenhum anuncio de grupo ativo no momento.';
+    empty.textContent = 'Nenhum anúncio de grupo ativo no momento.';
     offerHost.appendChild(empty);
     return true;
   },
@@ -405,12 +427,7 @@ export const socialEndgameDialogMethods = {
       { fallbackWidth: 406, fallbackHeight: 538, onAsyncHydrated: () => this.toggleMacroWindow(true) }
     );
     if (!rec) return false;
-    const listHost = rec.widgets.get('macro_list') || rec.bodyHost;
-    this._clearDialogHost(rec, listHost);
-    const empty = document.createElement('div');
-    empty.className = 'cry-pak-empty';
-    empty.textContent = 'Nenhuma macro registrada.';
-    listHost.appendChild(empty);
+    renderMacroDialogContent(this, rec);
     return true;
   },
 
@@ -421,10 +438,11 @@ export const socialEndgameDialogMethods = {
       return false;
     }
     this.protocol?.sendCheckMailList?.(false);
-    return Boolean(this.renderMailWindow());
+    return Boolean(this.renderMailWindow(this._mailTab || 'inbox'));
   },
 
-  renderMailWindow() {
+  renderMailWindow(tab = 'inbox') {
+    this._mailTab = tab;
     const rec = this._createPakDialogWindow(
       'cry-ui-mail-window',
       'mailboxDialog',
@@ -433,6 +451,12 @@ export const socialEndgameDialogMethods = {
       {
         fallbackWidth: 420,
         fallbackHeight: 594,
+        tabs: [
+          { key: 'inbox', label: 'Entrada' },
+          { key: 'compose', label: 'Escrever' }
+        ],
+        activeTab: tab,
+        onTabChange: (nextTab) => this.renderMailWindow(nextTab === 'compose' ? 'compose' : 'inbox'),
         onButtonClick: (item) => {
           if (item.name === 'btn_send_mail') {
             const to = rec.widgets.get('input_recipient')?.value?.trim() || '';
@@ -441,62 +465,116 @@ export const socialEndgameDialogMethods = {
             if (to) this.protocol?.sendSendMail?.({ to, title, message, kinah: 0 });
           }
         },
-        onAsyncHydrated: () => this.renderMailWindow()
+        onAsyncHydrated: () => this.renderMailWindow(this._mailTab || 'inbox')
       }
     );
     if (!rec) return null;
 
     const listHost = rec.widgets.get('mail_list') || rec.bodyHost;
     this._clearDialogHost(rec, listHost);
-    const letters = [...(this.protocol?.mailboxLetters?.values?.() || [])];
-    if (letters.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'cry-pak-empty';
-      empty.textContent = 'Caixa de entrada vazia.';
-      listHost.appendChild(empty);
+    if (tab === 'compose') {
+      const form = document.createElement('div');
+      form.className = 'cry-pak-list-stack';
+      form.style.cssText = 'gap:6px;padding:8px;';
+      const mkIn = (ph, type = 'text') => {
+        const el = document.createElement('input');
+        el.type = type;
+        el.placeholder = ph;
+        el.style.cssText = 'width:100%;box-sizing:border-box;background:#101826;color:#eef3fa;border:1px solid #594f3a;padding:5px 7px;font-size:11.5px;';
+        return el;
+      };
+      const toIn = mkIn('Destinatário...');
+      const titleIn = mkIn('Assunto...');
+      const kinahIn = mkIn('Kinah anexo (0)', 'number');
+      const bodyIn = document.createElement('textarea');
+      bodyIn.rows = 5;
+      bodyIn.placeholder = 'Mensagem da carta...';
+      bodyIn.style.cssText = 'width:100%;box-sizing:border-box;background:#101826;color:#eef3fa;border:1px solid #594f3a;padding:5px 7px;font-size:11.5px;';
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+      sendBtn.textContent = 'Enviar Carta';
+      sendBtn.addEventListener('click', () => {
+        const to = toIn.value.trim();
+        if (!to) return;
+        this.protocol?.sendSendMail?.({
+          to,
+          title: titleIn.value.trim() || '(Sem assunto)',
+          message: bodyIn.value.trim(),
+          kinah: Math.max(0, Number(kinahIn.value) || 0)
+        });
+        this.renderMailWindow('inbox');
+      });
+      form.appendChild(toIn);
+      form.appendChild(titleIn);
+      form.appendChild(kinahIn);
+      form.appendChild(bodyIn);
+      form.appendChild(sendBtn);
+      listHost.appendChild(form);
     } else {
-      for (const l of letters) {
-        const row = document.createElement('div');
-        row.className = 'cry-pak-list-row';
-        const txt = document.createElement('div');
-        txt.className = 'cry-pak-row-title';
-        txt.textContent = `${l.read ? '' : '[NOVA] '}${l.title || '(Sem titulo)'} — ${l.sender || '?'}${l.attachedKinah ? ` (+${l.attachedKinah} Kinah)` : ''}`;
-        const readBtn = document.createElement('button');
-        readBtn.type = 'button';
-        readBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
-        readBtn.textContent = 'Abrir';
-        readBtn.addEventListener('click', () => this.protocol?.sendReadMail?.(l.objectId));
-        row.appendChild(txt);
-        row.appendChild(readBtn);
-        listHost.appendChild(row);
+      const letters = [...(this.protocol?.mailboxLetters?.values?.() || [])];
+      if (letters.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'cry-pak-empty';
+        empty.textContent = 'Caixa de entrada vazia.';
+        listHost.appendChild(empty);
+      } else {
+        for (const l of letters) {
+          const row = document.createElement('div');
+          row.className = 'cry-pak-list-row';
+          const txt = document.createElement('div');
+          txt.className = 'cry-pak-row-title';
+          txt.textContent = `${l.read ? '' : '[NOVA] '}${l.title || '(Sem título)'} — ${l.sender || '?'}${l.attachedKinah ? ` (+${l.attachedKinah} Kinah)` : ''}`;
+          const readBtn = document.createElement('button');
+          readBtn.type = 'button';
+          readBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+          readBtn.textContent = 'Abrir';
+          readBtn.addEventListener('click', () => this.protocol?.sendReadMail?.(l.objectId));
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+          delBtn.textContent = 'Excluir';
+          delBtn.addEventListener('click', () => this.protocol?.sendDeleteMail?.(l.objectId));
+          row.appendChild(txt);
+          row.appendChild(readBtn);
+          row.appendChild(delBtn);
+          listHost.appendChild(row);
+        }
+      }
+      if (this.protocol?.activeLetter) {
+        const al = this.protocol.activeLetter;
+        const preview = document.createElement('div');
+        preview.className = 'cry-pak-prose';
+        preview.textContent = `${al.sender}: ${al.title}\n${al.message || ''}`;
+        if (al.attachedItemId) {
+          const claimItem = document.createElement('button');
+          claimItem.type = 'button';
+          claimItem.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+          claimItem.textContent = 'Pegar Item';
+          claimItem.addEventListener('click', () => this.protocol?.sendGetMailAttachment?.(al.objectId, 0));
+          preview.appendChild(claimItem);
+        }
+        if (al.attachedKinah > 0) {
+          const claimKinah = document.createElement('button');
+          claimKinah.type = 'button';
+          claimKinah.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+          claimKinah.textContent = `Pegar ${al.attachedKinah} Kinah`;
+          claimKinah.addEventListener('click', () => this.protocol?.sendGetMailAttachment?.(al.objectId, 1));
+          preview.appendChild(claimKinah);
+        }
+        const delActive = document.createElement('button');
+        delActive.type = 'button';
+        delActive.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+        delActive.textContent = 'Excluir Carta';
+        delActive.addEventListener('click', () => this.protocol?.sendDeleteMail?.(al.objectId));
+        preview.appendChild(delActive);
+        listHost.appendChild(preview);
       }
     }
-    if (this.protocol?.activeLetter) {
-      const al = this.protocol.activeLetter;
-      const preview = document.createElement('div');
-      preview.className = 'cry-pak-prose';
-      preview.textContent = `${al.sender}: ${al.title}\n${al.message || ''}`;
-      if (al.attachedItemId) {
-        const claimItem = document.createElement('button');
-        claimItem.type = 'button';
-        claimItem.className = 'cry-pak-mini-btn cry-ui-mini-btn';
-        claimItem.textContent = 'Pegar Item';
-        claimItem.addEventListener('click', () => this.protocol?.sendGetMailAttachment?.(al.objectId, 0));
-        preview.appendChild(claimItem);
-      }
-      if (al.attachedKinah > 0) {
-        const claimKinah = document.createElement('button');
-        claimKinah.type = 'button';
-        claimKinah.className = 'cry-pak-mini-btn cry-ui-mini-btn';
-        claimKinah.textContent = `Pegar ${al.attachedKinah} Kinah`;
-        claimKinah.addEventListener('click', () => this.protocol?.sendGetMailAttachment?.(al.objectId, 1));
-        preview.appendChild(claimKinah);
-      }
-      listHost.appendChild(preview);
-    }
+    const letters = [...(this.protocol?.mailboxLetters?.values?.() || [])];
     const st = this.protocol?.mailboxState || {};
     this._setStaticWidgetText(rec.widgets, 'mail_count', `${st.totalCount || letters.length}`);
-    if (rec.footer) rec.footer.textContent = `Cartas: ${st.totalCount || letters.length} | Nao lidas: ${st.unreadCount || 0}`;
+    if (rec.footer) rec.footer.textContent = `Cartas: ${st.totalCount || letters.length} | Não lidas: ${st.unreadCount || 0}`;
     return rec.el;
   },
 
@@ -513,56 +591,144 @@ export const socialEndgameDialogMethods = {
 
   renderBrokerWindow(tab = 'search') {
     this._brokerTab = tab;
+    const brokerObjId = Number(this.protocol?.selectedTarget?.objectId || 0);
     const rec = this._createPakDialogWindow(
       'cry-ui-broker-window',
       'vendorWorldDialog',
       'ui/game/vendor_world_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_VENDOR_WORLD_DIALOG')) || 'Trade Broker',
+      this._cleanDisplayText(this.tr('STR_VENDOR_WORLD_DIALOG__TITLE')) || 'Leilão Global',
       {
         fallbackWidth: 900,
         fallbackHeight: 630,
         tabs: [
           { key: 'search', label: 'Mercado' },
-          { key: 'registered', label: 'Meus Anuncios' }
+          { key: 'registered', label: 'Meus Anúncios' },
+          { key: 'register', label: 'Registrar' },
+          { key: 'settle', label: 'Vendas' }
         ],
         activeTab: tab,
         onTabChange: (nextTab) => {
-          if (nextTab === 'register_item_btn' || nextTab === 'registered') this.renderBrokerWindow('registered');
-          else this.renderBrokerWindow('search');
+          const norm = nextTab === 'register_item_btn' ? 'registered' : nextTab;
+          if (brokerObjId) {
+            if (norm === 'registered') this.protocol?.sendBrokerRegistered?.(brokerObjId);
+            else if (norm === 'settle') this.protocol?.sendBrokerSettleList?.(brokerObjId, 0);
+            else if (norm === 'search') this.protocol?.sendBrokerList?.(brokerObjId, 1, 0, 0);
+          }
+          this.renderBrokerWindow(norm);
         },
         onAsyncHydrated: () => this.renderBrokerWindow(this._brokerTab || 'search')
       }
     );
     if (!rec) return null;
-    const brokerObjId = Number(this.protocol?.selectedTarget?.objectId || 0);
-    const list = tab === 'registered'
-      ? (this.protocol?.brokerRegisteredItems || [])
-      : (this.protocol?.brokerSearchItems || []);
     const listHost = rec.widgets.get('qina_list_view') || rec.widgets.get('total_sell_list') || rec.bodyHost;
     this._clearDialogHost(rec, listHost);
-    if (list.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'cry-pak-empty';
-      empty.textContent = 'Nenhum item listado.';
-      listHost.appendChild(empty);
+
+    if (tab === 'register') {
+      const form = document.createElement('div');
+      form.className = 'cry-pak-list-stack';
+      form.style.cssText = 'gap:6px;padding:8px;';
+      const invItems = [...(this.protocol?.inventoryItems?.values?.() || [])].filter((it) => Number(it?.count || 0) > 0);
+      const itemSel = document.createElement('select');
+      itemSel.style.cssText = 'background:#101826;color:#eef3fa;border:1px solid #594f3a;padding:5px;font-size:11.5px;';
+      for (const it of invItems) {
+        const opt = document.createElement('option');
+        opt.value = String(it.objectId);
+        opt.textContent = `${this._resolveItemDisplayName(it.templateId)} (x${it.count})`;
+        itemSel.appendChild(opt);
+      }
+      const priceIn = document.createElement('input');
+      priceIn.type = 'number';
+      priceIn.placeholder = 'Preço total em Kinah...';
+      priceIn.value = '1000';
+      priceIn.style.cssText = 'background:#101826;color:#eef3fa;border:1px solid #594f3a;padding:5px;font-size:11.5px;';
+      const countIn = document.createElement('input');
+      countIn.type = 'number';
+      countIn.placeholder = 'Quantidade...';
+      countIn.value = '1';
+      countIn.style.cssText = 'background:#101826;color:#eef3fa;border:1px solid #594f3a;padding:5px;font-size:11.5px;';
+      const regBtn = document.createElement('button');
+      regBtn.type = 'button';
+      regBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+      regBtn.textContent = 'Registrar no Leilão';
+      regBtn.addEventListener('click', () => {
+        const uid = Number(itemSel.value || 0);
+        const price = Math.max(1, Number(priceIn.value) || 1);
+        const cnt = Math.max(1, Number(countIn.value) || 1);
+        if (uid > 0) this.protocol?.sendBrokerRegisterItem?.(brokerObjId, uid, price, cnt, false);
+      });
+      form.appendChild(itemSel);
+      form.appendChild(priceIn);
+      form.appendChild(countIn);
+      form.appendChild(regBtn);
+      listHost.appendChild(form);
+    } else if (tab === 'settle') {
+      const box = document.createElement('div');
+      box.className = 'cry-pak-list-stack';
+      box.style.cssText = 'gap:8px;padding:8px;';
+      const msg = document.createElement('div');
+      msg.className = 'cry-pak-prose';
+      msg.textContent = 'Resgate o Kinah de itens vendidos no Leilão Global.';
+      const settleBtn = document.createElement('button');
+      settleBtn.type = 'button';
+      settleBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+      settleBtn.textContent = 'Resgatar Kinah de Vendas';
+      settleBtn.addEventListener('click', () => this.protocol?.sendBrokerSettleAccount?.(brokerObjId));
+      box.appendChild(msg);
+      box.appendChild(settleBtn);
+      listHost.appendChild(box);
     } else {
-      for (const it of list) {
-        const row = document.createElement('div');
-        row.className = 'cry-pak-list-row';
-        const nm = document.createElement('div');
-        nm.className = 'cry-pak-row-title';
-        nm.textContent = `${this._resolveItemDisplayName(it.itemId)} x${it.count || 1} — ${Number(it.price || 0).toLocaleString('pt-BR')} Kinah`;
-        const act = document.createElement('button');
-        act.type = 'button';
-        act.className = 'cry-pak-mini-btn cry-ui-mini-btn';
-        act.textContent = tab === 'registered' ? 'Cancelar' : 'Comprar';
-        act.addEventListener('click', () => {
-          if (tab === 'registered') this.protocol?.sendBrokerCancel?.(brokerObjId, it.objectId);
-          else this.protocol?.sendBrokerBuyItem?.(brokerObjId, it.objectId, it.count || 1);
-        });
-        row.appendChild(nm);
-        row.appendChild(act);
-        listHost.appendChild(row);
+      const bar = document.createElement('div');
+      bar.style.cssText = 'display:flex;gap:6px;padding:4px 0 8px;';
+      const filterIn = document.createElement('input');
+      filterIn.type = 'text';
+      filterIn.placeholder = 'Filtrar por nome do item...';
+      filterIn.value = this._brokerSearchQuery || '';
+      filterIn.style.cssText = 'flex:1;background:#101826;color:#eef3fa;border:1px solid #594f3a;padding:4px 7px;font-size:11.5px;';
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+      refreshBtn.textContent = 'Atualizar';
+      refreshBtn.addEventListener('click', () => {
+        this._brokerSearchQuery = filterIn.value.trim();
+        if (brokerObjId) {
+          if (tab === 'registered') this.protocol?.sendBrokerRegistered?.(brokerObjId);
+          else this.protocol?.sendBrokerList?.(brokerObjId, 1, 0, 0);
+        }
+        this.renderBrokerWindow(tab);
+      });
+      bar.appendChild(filterIn);
+      bar.appendChild(refreshBtn);
+      listHost.appendChild(bar);
+
+      const q = (this._brokerSearchQuery || '').toLowerCase();
+      const rawList = tab === 'registered'
+        ? (this.protocol?.brokerRegisteredItems || [])
+        : (this.protocol?.brokerSearchItems || []);
+      const list = q ? rawList.filter((it) => this._resolveItemDisplayName(it.itemId).toLowerCase().includes(q)) : rawList;
+      if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'cry-pak-empty';
+        empty.textContent = 'Nenhum item listado.';
+        listHost.appendChild(empty);
+      } else {
+        for (const it of list) {
+          const row = document.createElement('div');
+          row.className = 'cry-pak-list-row';
+          const nm = document.createElement('div');
+          nm.className = 'cry-pak-row-title';
+          nm.textContent = `${this._resolveItemDisplayName(it.itemId)} x${it.count || 1} — ${Number(it.price || 0).toLocaleString('pt-BR')} Kinah`;
+          const act = document.createElement('button');
+          act.type = 'button';
+          act.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+          act.textContent = tab === 'registered' ? 'Cancelar' : 'Comprar';
+          act.addEventListener('click', () => {
+            if (tab === 'registered') this.protocol?.sendBrokerCancel?.(brokerObjId, it.objectId);
+            else this.protocol?.sendBrokerBuyItem?.(brokerObjId, it.objectId, it.count || 1);
+          });
+          row.appendChild(nm);
+          row.appendChild(act);
+          listHost.appendChild(row);
+        }
       }
     }
     if (rec.footer) rec.footer.textContent = `Kinah: ${Number(this.protocol?.kinah || 0).toLocaleString('pt-BR')}`;
@@ -583,7 +749,7 @@ export const socialEndgameDialogMethods = {
       'cry-ui-siege-window',
       'worldInfluenceDialog',
       'ui/game/world_influence_dialog.xml',
-      this._cleanDisplayText(this.tr('STR_WORLD_INFLUENCE_DIALOG')) || 'Influencia / Fortalezas',
+      this._cleanDisplayText(this.tr('STR_WORLD_INFLUENCE_DIALOG')) || 'Influência / Fortalezas',
       {
         fallbackWidth: 422,
         fallbackHeight: 484,
@@ -619,8 +785,8 @@ export const socialEndgameDialogMethods = {
       for (const l of locs.slice(0, 40)) {
         const row = document.createElement('div');
         row.className = 'cry-pak-list-row';
-        const stTxt = Number(l.state) === 3 ? 'VULNERAVEL' : 'Protegida';
-        row.textContent = `Loc #${l.locationId ?? l.id ?? 0} — ${raceName(l.race)} (${stTxt})${l.legionId ? ` | Legiao #${l.legionId}` : ''}`;
+        const stTxt = Number(l.state) === 3 ? 'VULNERÁVEL' : 'Protegida';
+        row.textContent = `Loc #${l.locationId ?? l.id ?? 0} — ${raceName(l.race)} (${stTxt})${l.legionId ? ` | Legião #${l.legionId}` : ''}`;
         listWrap.appendChild(row);
       }
     }

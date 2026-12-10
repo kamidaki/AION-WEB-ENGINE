@@ -8,6 +8,15 @@ import {
   encodeBrItemQueryPayload
 } from '../VersionDllProtocolBridge.js';
 import { buildGlobalTradeBuyPayload } from '../WebCompatibilityAdapter.js';
+import {
+  EXT_CLIENT_OPCODES,
+  encodeClassicClientOpcode,
+  buildCmTitleSetPayload,
+  buildCmMotionPayload,
+  buildCmGatherPayload,
+  buildCmMacroCreatePayload,
+  buildCmMacroDeletePayload
+} from './ExtendedPacketCodecs.js';
 
 export const gameCommandBuilderMethods = {
   enterWorld(objectId) {
@@ -166,7 +175,7 @@ export const gameCommandBuilderMethods = {
     return this._sendFrame(this.wasm.gameBuildDeleteQuest(questId));
   },
 
-  sendStartLoot(targetObjectId = 0, action = 2) {
+  sendStartLoot(targetObjectId = 0, action = 0) {
     if (this.phase !== 'IN_WORLD' || !this.wasm?.gameBuildStartLoot) return false;
     return this._sendFrame(this.wasm.gameBuildStartLoot(targetObjectId, action));
   },
@@ -324,5 +333,31 @@ export const gameCommandBuilderMethods = {
     const split = this.compat?.capabilities?.globalTrade?.splitBuyEnabled !== false;
     const payload = buildGlobalTradeBuyPayload(listingId, count, { splitBuyEnabled: split });
     return this.sendRawWirePacket(VDLL_OPCODES.CM_GLOBAL_TRADE_BUY_WIRE, payload);
+  },
+
+  sendSetTitle(titleId = -1, bonusTitleId = -1) {
+    return this.sendRawWirePacket(encodeClassicClientOpcode(EXT_CLIENT_OPCODES.CM_TITLE_SET), buildCmTitleSetPayload(titleId, bonusTitleId));
+  },
+
+  sendSetMotion(motionId = 0, slot = 1) {
+    return this.sendRawWirePacket(encodeClassicClientOpcode(EXT_CLIENT_OPCODES.CM_MOTION), buildCmMotionPayload(motionId, slot));
+  },
+
+  sendGather(actionId = 0) {
+    return this.sendRawWirePacket(encodeClassicClientOpcode(EXT_CLIENT_OPCODES.CM_GATHER), buildCmGatherPayload(actionId));
+  },
+
+  sendMacroCreate(slot = 1, macroXml = '') {
+    return this.sendRawWirePacket(encodeClassicClientOpcode(EXT_CLIENT_OPCODES.CM_MACRO_CREATE), buildCmMacroCreatePayload(slot, macroXml));
+  },
+
+  sendMacroDelete(slot = 1) {
+    return this.sendRawWirePacket(encodeClassicClientOpcode(EXT_CLIENT_OPCODES.CM_MACRO_DELETE), buildCmMacroDeletePayload(slot));
+  },
+
+  sendClaimDaevaPassReward(rewardId = 1) {
+    const buf = new ArrayBuffer(4);
+    new DataView(buf).setUint32(0, Math.max(0, Number(rewardId) | 0), true);
+    return this.sendRawWirePacket(0x018F, new Uint8Array(buf));
   }
 };

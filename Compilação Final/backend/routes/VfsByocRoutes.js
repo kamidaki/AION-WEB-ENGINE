@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { sendJson, parseJsonBody, streamLocalFileWithRange } from '../http/HttpHelpers.js';
 import { getServerState } from '../runtime/ServerState.js';
 import ClientProfileDetector from '../ClientProfileDetector.js';
+import { getQuestNpcIndexForClient } from '../vfs/QuestNpcIndexService.js';
 
 const inFlightVideoTranscodes = new Map();
 
@@ -133,6 +134,13 @@ export async function handleVfsByocRoutes(req, res, ctx) {
     const langParam = String(parsedUrl.searchParams.get('lang') || '').trim() || null;
     const nativeConfigs = clientVfsService.getClientNativeConfigs(clientRoot, langParam);
     sendJson(res, 200, { ok: true, ...nativeConfigs });
+    return true;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/vfs/quest-npc-index') {
+    const clientRoot = getClientRootPath();
+    const idx = getQuestNpcIndexForClient(clientRoot);
+    sendJson(res, 200, idx);
     return true;
   }
 

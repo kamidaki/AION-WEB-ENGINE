@@ -2,13 +2,16 @@
 // Multi-step character creation wizard (race, class + skill videos, name check, create/delete responses).
 
 import { getClassSkillVideos } from '../assets/CryUiHelpers.js';
+import { resolveClassPresetFilenameToken } from '../../app/ClassShowcasePresets.js';
 
 export const charCreateWizardMethods = {
   handleNicknameCheck(ev) {
     if (!ev) return;
     const ok = Boolean(ev.available || ev.code === 0);
     const candidate = this._lastCheckedNickname || '';
-    const isBra = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+    const cfgLang = this.wasm?.clientConfig;
+    const effLang = /^mob$/i.test(String(cfgLang?.activeLanguage || '')) ? String(cfgLang?.desktopBaseLanguage || 'bra') : String(cfgLang?.activeLanguage || '');
+    const isBra = /^(bra|pt(-br)?)$/i.test(effLang);
     const availText = this._cleanDisplayText(this.tr('STR_MSG_CHARACTER_NAME_OK'))
       || (isBra ? 'Nome disponível para criação.' : 'This character name is available.');
     const takenText = this._cleanDisplayText(this.tr('STR_MSG_CHARACTER_NAME_EXIST'))
@@ -52,7 +55,8 @@ export const charCreateWizardMethods = {
       gender: 1,
       charName: '',
       skillVideoIdx: 0,
-      armorMode: 'normal',
+      armorMode: 'class',
+      presetSourceKey: '',
       appearance: this._createDefaultAppearanceState()
     };
     await this._renderCreateWizardStep(1);
@@ -60,7 +64,16 @@ export const charCreateWizardMethods = {
 
   async _renderCreateWizardStep(step = 1) {
     if (!this.rootEl || typeof document === 'undefined') return;
-    document.getElementById('cry-ui-skill-video-modal')?.remove?.();
+    const prevVidModal = document.getElementById('cry-ui-skill-video-modal');
+    if (prevVidModal) {
+      const prevVid = prevVidModal.querySelector?.('video');
+      if (prevVid) {
+        prevVid.pause?.();
+        prevVid.removeAttribute?.('src');
+        prevVid.load?.();
+      }
+      prevVidModal.remove?.();
+    }
     this.closeAllGameplayWindows();
     this.dismissMessageBox?.();
     this.dismissCreditsScreen?.();
@@ -77,8 +90,34 @@ export const charCreateWizardMethods = {
     state.step = step;
     this._lastScreenArgs = { createStep: step };
 
-    // Launch 3D stage transition immediately in parallel with XML/asset hydration
-    if (step === 1) this.onStageTransitionBegin?.(260);
+    // On entering Step 3 Customizer, load the selected class+gender's official preset from custompreset.pak (P1.8)
+    if (step === 3) {
+      const cCode = `${Number(state.race) === 1 ? 'd' : 'l'}${Number(state.gender) === 0 ? 'm' : 'f'}`;
+      const pTok = resolveClassPresetFilenameToken(state.gender, state.classId);
+      const presetKey = `${cCode}${pTok}`;
+      if (state.presetSourceKey !== presetKey) {
+        try {
+          const classPreset = await this.wasm?.loadCustomPresetAsync?.(presetKey);
+          if (classPreset) {
+            state.appearance = {
+              ...this._createDefaultAppearanceState(),
+              ...classPreset,
+              heightPercent: classPreset.heightPercent != null
+                ? classPreset.heightPercent
+                : (classPreset.height != null ? Math.round((Number(classPreset.height) || 1.0) * 100) : 100),
+              _userCustomized: false
+            };
+          } else {
+            state.appearance = this._createDefaultAppearanceState();
+          }
+          state.armorMode = 'class';
+          state.presetSourceKey = presetKey;
+        } catch {}
+      }
+    }
+
+    // Hold transition curtain opaque until the target creation stage (Race / Class / Customizer) is 100% ready on GPU
+    const transToken = this.onStageTransitionBegin?.();
     const sceneReadyPromise = typeof this.onEnterCharSelect === 'function'
       ? Promise.resolve(this.onEnterCharSelect(this._lastCharacters || [], {
           _isCreate: true,
@@ -89,7 +128,7 @@ export const charCreateWizardMethods = {
           classId: state.classId,
           name: state.charName || '',
           appearance: state.appearance,
-          _armorMode: state.armorMode || 'light'
+          _armorMode: state.armorMode || 'default'
         })).catch(() => {})
       : Promise.resolve();
 
@@ -103,14 +142,17 @@ export const charCreateWizardMethods = {
         : 'create_char_dialog';
     const dlgNode = createTree?.children?.find((d) => d.attrs?.name === dialogName) || null;
     if (!dlgNode) {
+      this.onStageTransitionReady?.(transToken, 220);
       return this._renderCreateFallbackModal();
     }
-    const maxSceneWaitMs = step === 1 ? 4500 : 2800;
     await Promise.all([
       this.prepareUiAssets(dlgNode),
-      Promise.race([sceneReadyPromise, new Promise((r) => setTimeout(r, maxSceneWaitMs))])
+      sceneReadyPromise
     ]);
-    if (wizardRenderGen !== this._wizardRenderGen || this._currentScreenMode !== 'char_create') return;
+    if (wizardRenderGen !== this._wizardRenderGen || this._currentScreenMode !== 'char_create') {
+      if (transToken != null) this.onStageTransitionReady?.(transToken, 140);
+      return;
+    }
 
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
@@ -289,18 +331,25 @@ export const charCreateWizardMethods = {
           }
         }
         if (previewEls) {
-          const rawDesc = infoByName?.descRaw ? this._cleanDisplayText(this.tr(infoByName.descRaw)) : '';
+          const cCfg = this.wasm?.clientConfig;
+          const cEff = /^mob$/i.test(String(cCfg?.activeLanguage || '')) ? String(cCfg?.desktopBaseLanguage || 'bra') : String(cCfg?.activeLanguage || '');
+          const isBraCreate = /^(bra|pt(-br)?)$/i.test(cEff);
+          let rawDesc = infoByName?.descRaw ? this._cleanDisplayText(this.tr(infoByName.descRaw)) : '';
+          if (isBraCreate && rawDesc) {
+            rawDesc = rawDesc
+              .replace(/\bSoul Reapers\b/gi, 'Ceifadores de Almas')
+              .replace(/\bSoul Reaper\b/gi, 'Ceifador de Almas');
+          }
           previewEls.descEl.textContent = rawDesc || `Prévia de habilidades da classe ${resolvedName}.`;
           const videos = getClassSkillVideos(state.classId);
           const xmlSkills = Array.isArray(infoByName?.skills) ? infoByName.skills : [];
           const vIdx = Math.max(0, Math.min(videos.length - 1, Number(state.skillVideoIdx) || 0));
           const activeVid = videos[vIdx];
-          if (activeVid && previewEls.videoEl.dataset.activeFile !== activeVid.filename) {
+          const isModalOpen = previewEls.modalEl?.style?.display !== 'none';
+          if (activeVid && isModalOpen && previewEls.videoEl.dataset.activeFile !== activeVid.filename) {
             previewEls.videoEl.dataset.activeFile = activeVid.filename;
             previewEls.videoEl.src = activeVid.url;
-            if (previewEls.modalEl?.style?.display !== 'none') {
-              previewEls.videoEl.play?.().catch(() => { });
-            }
+            previewEls.videoEl.play?.().catch(() => { });
           }
           const resolveSkillStrings = (skMeta) => {
             if (!skMeta) return { title: '', desc: '' };
@@ -426,12 +475,16 @@ export const charCreateWizardMethods = {
               const isOpen = previewEls.modalEl.style.display !== 'none';
               previewEls.modalEl.style.display = isOpen ? 'none' : 'flex';
               if (!isOpen) {
+                syncWizardHighlights(widgets);
                 Promise.resolve(this.wasm?.ensureExtendedGameCatalogsAsync?.()).then(() => {
                   syncWizardHighlights(widgets);
                 }).catch(() => { });
                 previewEls.videoEl?.play?.().catch(() => { });
               } else {
                 previewEls.videoEl?.pause?.();
+                previewEls.videoEl?.removeAttribute?.('src');
+                if (previewEls.videoEl) previewEls.videoEl.dataset.activeFile = '';
+                previewEls.videoEl?.load?.();
               }
             }
             return;
@@ -491,14 +544,26 @@ export const charCreateWizardMethods = {
       await this._wireCharCreateStep3Controls({ state, widgets });
     }
 
-    // Make bottom-left Quit / Previous labels clickable across all creation steps
-    for (const [txtName, btnName] of [['Create_exit_txt', 'quit_button'], ['Create_back_txt', 'prev_button']]) {
+    // Make bottom-left Quit / Previous & bottom-right Next labels clickable and unclipped (fixes 'Próximc')
+    for (const [txtName, btnName] of [['Create_exit_txt', 'quit_button'], ['Create_back_txt', 'prev_button'], ['Create_next_txt', 'next_button'], ['create_next_txt', 'next_button'], ['next_txt', 'next_button']]) {
       const tEl = widgets.get(txtName);
       const bEl = widgets.get(btnName);
-      if (tEl && bEl) {
-        tEl.style.pointerEvents = 'auto';
-        tEl.style.cursor = 'pointer';
-        tEl.addEventListener('click', (e) => { e.stopPropagation(); bEl.click(); });
+      if (tEl) {
+        tEl.style.overflow = 'visible';
+        const inner = tEl.querySelector?.('.cry-ui-widget-text') || tEl;
+        inner.style.whiteSpace = 'nowrap';
+        inner.style.overflow = 'visible';
+        const tLeft = parseFloat(tEl.style.left);
+        const tW = parseFloat(tEl.style.width) || 0;
+        if (btnName === 'next_button' && Number.isFinite(tLeft) && tLeft + tW > vw - 14) {
+          tEl.style.left = `${Math.max(0, Math.round(vw - Math.max(tW, 64) - 8))}px`;
+          tEl.style.width = `${Math.max(tW, 64)}px`;
+        }
+        if (bEl) {
+          tEl.style.pointerEvents = 'auto';
+          tEl.style.cursor = 'pointer';
+          tEl.addEventListener('click', (e) => { e.stopPropagation(); bEl.click(); });
+        }
       }
     }
 
@@ -530,10 +595,17 @@ export const charCreateWizardMethods = {
         parseRaceHtmlDesc('ui/Light_Desc.html'),
         parseRaceHtmlDesc('ui/Dark_Desc.html')
       ]);
+      const isBraRace = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
       const elyosTitle = lightHtml?.title || resolveRaceLabel(['STR_LOBBY_CREATE__RACE_LIGHT', 'STR_RACE_ELYOS', 'STR_COMMON__LIGHT_RACE'], 'Elyos');
       const asmoTitle = darkHtml?.title || resolveRaceLabel(['STR_LOBBY_CREATE__RACE_DARK', 'STR_RACE_DARK', 'STR_COMMON__DARK_RACE'], 'Asmodian');
-      const elyosLore = lightHtml?.body || resolveRaceLabel(['STR_LOGINSTAGE_LIGHT_DESC', 'STR_LOBBY_CREATE_RACE_LIGHT_DESC'], 'The Elyos are the rightful rulers of Elysea, the southern half of the broken world of Atreia. Their pride is the only thing that shines brighter than their gracefulness.');
-      const asmoLore = darkHtml?.body || resolveRaceLabel(['STR_LOGINSTAGE_DARK_DESC', 'STR_LOBBY_CREATE_RACE_DARK_DESC'], 'Asmodians are the rulers of Asmodae, the northern half of the world of Atreia. Their brutal struggle for survival has made this faction harsh and uncompromising.');
+      const elyosLorePt = 'Os Elyos são os legítimos soberanos de Elysea, a metade sul do mundo partido de Atreia. Seu orgulho é a única coisa que brilha ainda mais do que sua graça.';
+      const asmoLorePt = 'Os Asmodians são os soberanos de Asmodae, a metade norte de Atreia. Sua luta brutal pela sobrevivência tornou esta facção implacável e destemida.';
+      const elyosLore = isBraRace
+        ? elyosLorePt
+        : (lightHtml?.body || resolveRaceLabel(['STR_LOGINSTAGE_LIGHT_DESC', 'STR_LOBBY_CREATE_RACE_LIGHT_DESC'], 'The Elyos are the rightful rulers of Elysea, the southern half of the broken world of Atreia. Their pride is the only thing that shines brighter than their gracefulness.'));
+      const asmoLore = isBraRace
+        ? asmoLorePt
+        : (darkHtml?.body || resolveRaceLabel(['STR_LOGINSTAGE_DARK_DESC', 'STR_LOBBY_CREATE_RACE_DARK_DESC'], 'Asmodians are the rulers of Asmodae, the northern half of the world of Atreia. Their brutal struggle for survival has made this faction harsh and uncompromising.'));
       const populateRaceHtmlView = (hostEl, titleText, loreText, targetBtn) => {
         if (!hostEl || typeof document === 'undefined') return;
         hostEl.innerHTML = '';
@@ -571,6 +643,7 @@ export const charCreateWizardMethods = {
       const statLabelDefs = [
         ['class_attr_name_1', 'STR_STR', 'Power'],
         ['class_attr_name_2', 'STR_VIT', 'Health'],
+        // Note: NCSoft client_strings_ui.xml maps STR_AGI -> Accuracy/Precisão and STR_DEX -> Agility/Agilidade
         ['class_attr_name_3', 'STR_AGI', 'Accuracy'],
         ['class_attr_name_4', 'STR_DEX', 'Agility'],
         ['class_attr_name_5', 'STR_KNO', 'Knowledge'],
@@ -608,9 +681,12 @@ export const charCreateWizardMethods = {
       // Keep ALL 14 class diamond buttons above create_deco_back (critical for class_14 Bard on far right, Item 2D)
       // and re-center class_1..class_13 by +55px*scale when Bard is hidden on Battle Royale (harp_fix.h:773)
       const shiftX = !bardVisible ? (55 * dlgScale) : 0;
-      for (const btnName of Object.keys(CREATE_CLASS_BTN_MAP)) {
+      for (const [btnName, cid] of Object.entries(CREATE_CLASS_BTN_MAP)) {
         const cb = widgets.get(btnName);
         if (!cb) continue;
+        const cLabel = this.wasm?.resolveClassDisplayNameSync?.(cid) || btnName;
+        cb.title = cLabel;
+        cb.setAttribute?.('aria-label', cLabel);
         cb.style.zIndex = '12';
         if (shiftX > 0 && btnName !== 'class_14') {
           const curL = parseFloat(cb.style.left);
@@ -673,7 +749,16 @@ export const charCreateWizardMethods = {
         const modalH = Math.round(modalW * 0.614);
         const modalLeft = Math.max(16, Math.round((vw * 0.77 - modalW) * 0.5));
         const modalTop = Math.max(36, Math.round((vh - modalH) * 0.48));
-        document.getElementById('cry-ui-skill-video-modal')?.remove?.();
+        const prevVidModal = document.getElementById('cry-ui-skill-video-modal');
+    if (prevVidModal) {
+      const prevVid = prevVidModal.querySelector?.('video');
+      if (prevVid) {
+        prevVid.pause?.();
+        prevVid.removeAttribute?.('src');
+        prevVid.load?.();
+      }
+      prevVidModal.remove?.();
+    }
         const modalEl = document.createElement('div');
         modalEl.id = 'cry-ui-skill-video-modal';
         modalEl.className = 'cry-skill-video-modal';
@@ -701,6 +786,9 @@ export const charCreateWizardMethods = {
           e.stopPropagation();
           modalEl.style.display = 'none';
           videoEl.pause?.();
+          videoEl.removeAttribute?.('src');
+          videoEl.dataset.activeFile = '';
+          videoEl.load?.();
         });
 
         const videoEl = document.createElement('video');
@@ -711,7 +799,7 @@ export const charCreateWizardMethods = {
         videoEl.muted = true;
         videoEl.loop = true;
         videoEl.playsInline = true;
-        videoEl.preload = 'metadata';
+        videoEl.preload = 'none';
 
         const captionEl = document.createElement('div');
         captionEl.className = 'cry-skill-video-caption';
@@ -769,12 +857,87 @@ export const charCreateWizardMethods = {
           }
         });
       }
+      // Prevent ellipsis truncation strictly inside the Quadro corporal right-panel column
+      const hSl = widgets.get('height_ruler');
+      const bodySlLeft = hSl ? (parseFloat(hSl.style.left) || 0) : 0;
+      const bodyPage = hSl?.parentElement || null;
+      if (bodyPage && bodySlLeft > 30 && typeof bodyPage.querySelectorAll === 'function') {
+        const shiftPx = Math.round(28 * dlgScale);
+        const newSlLeft = bodySlLeft + shiftPx;
+        let maxSlTop = parseFloat(hSl.style.top) || 0;
+        for (const sl of bodyPage.querySelectorAll('input[type="range"]')) {
+          const curL = parseFloat(sl.style.left), curW = parseFloat(sl.style.width), curT = parseFloat(sl.style.top) || 0;
+          if (Number.isFinite(curL) && Number.isFinite(curW) && Math.abs(curL - bodySlLeft) <= 12 && curW > shiftPx + 50) {
+            sl.style.left = `${Math.round(curL + shiftPx)}px`;
+            sl.style.width = `${Math.round(curW - shiftPx)}px`;
+            if (curT > maxSlTop) maxSlTop = curT;
+          }
+        }
+        const listBodyEl = widgets.get('list_body');
+        const minRowTop = (listBodyEl ? (parseFloat(listBodyEl.style.top) || 0) : (parseFloat(hSl.style.top) || 0)) - 12;
+        const maxRowTop = maxSlTop + 20;
+        const colMinX = Math.max(0, Math.round(bodySlLeft - 165 * dlgScale));
+        const availW = Math.max(76, Math.round(newSlLeft - colMinX - 8));
+        for (const host of bodyPage.querySelectorAll('.cry-ui-static, [data-xml-kind="static"]')) {
+          const sl = parseFloat(host.style.left), stTop = parseFloat(host.style.top), sw = parseFloat(host.style.width) || 0;
+          if (!Number.isFinite(sl) || !Number.isFinite(stTop) || sl < colMinX || sl >= bodySlLeft - 4 || stTop < minRowTop || stTop > maxRowTop || sw > 175 * dlgScale) continue;
+          const inner = host.querySelector?.('.cry-ui-widget-text') || host;
+          const rawTxt = String(inner.textContent || '').trim();
+          if (!rawTxt) continue;
+          host.style.left = `${colMinX}px`;
+          host.style.width = `${availW}px`;
+          host.style.overflow = 'visible';
+          inner.style.fontSize = `${Math.max(8, Math.round(11 * dlgScale))}px`;
+          inner.style.whiteSpace = 'nowrap';
+          inner.style.textAlign = 'right';
+          inner.style.justifyContent = 'flex-end';
+          inner.style.overflow = 'visible';
+          inner.style.textOverflow = 'clip';
+          inner.style.maxWidth = 'none';
+          const cleanLbl = rawTxt
+            .replace(/^Predefini[çc][ãa]o F[íi]sica$/i, 'Predefinição')
+            .replace(/^Comprimento (?:da|de|do|das|dos) /i, 'Comp. ')
+            .replace(/^Tamanho (?:da|de|do|das|dos) /i, 'Tam. ')
+            .replace(/^Espessura (?:da|de|do|das|dos) /i, 'Esp. ')
+            .replace(/^Largura (?:da|de|do|das|dos) /i, 'Larg. ');
+          if (cleanLbl !== rawTxt) inner.textContent = cleanLbl;
+        }
+      }
+    }
+
+    // Unclip bottom navigation labels ('Próximo' right-edge 'o' fix across Race/Class/Custom steps)
+    const nextBtnEl = widgets.get('next_button');
+    for (const el of (wrap.querySelectorAll?.('.cry-ui-widget-text, .cry-ui-static') || [])) {
+      const t = String(el.textContent || '').trim();
+      if (!/^(Pr[óo]ximo|Next|Anterior|Previous|Criar|Create|Sair|Quit)$/i.test(t)) continue;
+      const box = el.classList?.contains?.('cry-ui-widget-text') ? (el.parentElement || el) : el;
+      box.style.overflow = 'visible';
+      el.style.overflow = 'visible';
+      el.style.whiteSpace = 'nowrap';
+      el.style.textOverflow = 'clip';
+      if (/^(Pr[óo]ximo|Next|Criar|Create)$/i.test(t)) {
+        const curL = parseFloat(box.style.left);
+        const targetW = Math.max(parseFloat(box.style.width) || 0, 72);
+        box.style.width = `${Math.round(targetW)}px`;
+        if (Number.isFinite(curL) && curL + targetW > vw - 10) {
+          box.style.left = `${Math.max(0, Math.round(vw - targetW - 10))}px`;
+        }
+        if (nextBtnEl) {
+          box.style.pointerEvents = 'auto';
+          box.style.cursor = 'pointer';
+          if (!box._boundNextFwd) {
+            box._boundNextFwd = true;
+            box.addEventListener('click', (e) => { e.stopPropagation(); nextBtnEl.click(); });
+          }
+        }
+      }
     }
 
     syncWizardHighlights(widgets);
     this.rootEl.innerHTML = '';
     this.rootEl.style.display = 'block';
     this.rootEl.appendChild(wrap);
+    this.onStageTransitionReady?.(transToken, 240);
     if (step === 3) {
       widgets.get('char_name')?.focus?.();
     }
@@ -788,7 +951,16 @@ export const charCreateWizardMethods = {
         this._selectedCharObjectId = ev.character.objectId;
       }
       if (typeof document !== 'undefined') {
-        document.getElementById('cry-ui-skill-video-modal')?.remove?.();
+        const prevVidModal = document.getElementById('cry-ui-skill-video-modal');
+    if (prevVidModal) {
+      const prevVid = prevVidModal.querySelector?.('video');
+      if (prevVid) {
+        prevVid.pause?.();
+        prevVid.removeAttribute?.('src');
+        prevVid.load?.();
+      }
+      prevVidModal.remove?.();
+    }
       }
       this.dismissMessageBox();
       return;

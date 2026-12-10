@@ -265,6 +265,13 @@ export const wasmVfsMethods = {
     if (!this.initialized || !this.module || !virtualPath || typeof this.module._aion_pak_evict_entry !== 'function') {
       return false;
     }
+    const key = String(virtualPath).toLowerCase();
+    const hold = this._sharedEntryEvictHold?.get(key);
+    if (hold) {
+      hold.pendingEvict = true;
+      hold.virtualPath = virtualPath;
+      return true;
+    }
     return Boolean(this._withCStr(virtualPath, (p) => this.module._aion_pak_evict_entry(p)));
   },
 
@@ -331,11 +338,69 @@ export const wasmVfsMethods = {
     return anyReady || Boolean(this._withCStr(virtualPath, (p) => m._aion_pak_get_entry_meta(p, 0)));
   },
 
+  _touchSharedEntryHold(inflightKey, virtualPath, epoch) {
+    if (!this._sharedEntryEvictHold) this._sharedEntryEvictHold = new Map();
+    const prevHold = this._sharedEntryEvictHold.get(inflightKey);
+    if (prevHold?.timer) clearTimeout(prevHold.timer);
+    const hold = { pendingEvict: false, virtualPath, epoch, timer: null };
+    hold.timer = setTimeout(() => {
+      if (this._sharedEntryEvictHold?.get(inflightKey) !== hold) return;
+      this._sharedEntryEvictHold.delete(inflightKey);
+      if (hold.pendingEvict && hold.epoch === (this._vfsEpoch || 0) && !this._inFlightEntries?.has(inflightKey) && this.initialized && this.module?._aion_pak_evict_entry) {
+        this._withCStr(hold.virtualPath, (p) => this.module._aion_pak_evict_entry(p));
+      }
+    }, 0);
+    hold.timer?.unref?.();
+    this._sharedEntryEvictHold.set(inflightKey, hold);
+  },
+
   async ensureEntryAvailable(virtualPath) {
     if (!this.initialized || !virtualPath) return false;
     const m = this.module;
+    const epoch = this._vfsEpoch || 0;
+    const inflightKey = String(virtualPath).toLowerCase();
     const isCached = this._withCStr(virtualPath, (p) => m._aion_pak_is_entry_cached(p));
-    if (isCached) return true;
+    if (isCached) {
+      if (!this._cacheHitReaders) this._cacheHitReaders = new Map();
+      const hits = (this._cacheHitReaders.get(inflightKey) || 0) + 1;
+      this._cacheHitReaders.set(inflightKey, hits);
+      if (hits === 1) {
+        queueMicrotask(() => { this._cacheHitReaders?.delete(inflightKey); });
+      }
+      // Only defer eviction when another reader is concurrently sharing this cached slice in the same turn
+      if (hits > 1 || this._sharedEntryEvictHold?.has(inflightKey)) {
+        this._touchSharedEntryHold(inflightKey, virtualPath, epoch);
+      }
+      return true;
+    }
+    if (!this._inFlightEntries) this._inFlightEntries = new Map();
+    const pending = this._inFlightEntries.get(inflightKey);
+    if (pending) {
+      pending.waiters++;
+      return pending.promise;
+    }
+    const rec = { waiters: 1, promise: null };
+    rec.promise = this._fetchAndCacheEntrySlice(virtualPath, m).then((ok) => {
+      if (ok && epoch === (this._vfsEpoch || 0) && this._inFlightEntries?.get(inflightKey) === rec) {
+        if (rec.waiters > 1 || this._sharedEntryEvictHold?.has(inflightKey)) {
+          this._touchSharedEntryHold(inflightKey, virtualPath, epoch);
+        } else {
+          if (!this._cacheHitReaders) this._cacheHitReaders = new Map();
+          this._cacheHitReaders.set(inflightKey, (this._cacheHitReaders.get(inflightKey) || 0) + 1);
+          queueMicrotask(() => { this._cacheHitReaders?.delete(inflightKey); });
+        }
+      }
+      return ok;
+    }).finally(() => {
+      if (this._inFlightEntries?.get(inflightKey) === rec) {
+        this._inFlightEntries.delete(inflightKey);
+      }
+    });
+    this._inFlightEntries.set(inflightKey, rec);
+    return rec.promise;
+  },
+
+  async _fetchAndCacheEntrySlice(virtualPath, m) {
 
     let found = 0, localOff = 0, compSize = 0;
     let pakName = '';
@@ -389,6 +454,15 @@ export const wasmVfsMethods = {
   clearPaks() {
     if (!this.module) return;
     this.module._aion_pak_clear();
+    this._vfsEpoch = (this._vfsEpoch || 0) + 1;
+    this._inFlightEntries?.clear();
+    this._cacheHitReaders?.clear();
+    if (this._sharedEntryEvictHold) {
+      for (const h of this._sharedEntryEvictHold.values()) {
+        if (h?.timer) clearTimeout(h.timer);
+      }
+      this._sharedEntryEvictHold.clear();
+    }
     this._cafResolveCache = null;
     this.mountedPaks = [];
     this.streamSources.clear();

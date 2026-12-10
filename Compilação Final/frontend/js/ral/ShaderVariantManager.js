@@ -66,7 +66,7 @@ export class ShaderVariantManager {
       return ShaderMode.LOGIN_WATER;
     }
     if (raw.includes('water') || raw.includes('ocean') || raw.includes('river')) return ShaderMode.WATER;
-    if (raw.includes('vegetation') || raw.includes('leaves') || raw.includes('foliage') || raw.includes('grass') || raw.includes('deform')) {
+    if (raw.includes('vegetation') || raw.includes('leaves') || raw.includes('leaf') || raw.includes('foliage') || raw.includes('grass') || raw.includes('deform') || raw.includes('cloth') || raw.includes('flag') || raw.includes('banner')) {
       return ShaderMode.VEGETATION;
     }
     if (raw.includes('beam') || raw.includes('particle') || raw.includes('additive') || raw.includes('fx')) {

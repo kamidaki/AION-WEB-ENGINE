@@ -598,6 +598,16 @@ export const sceneCameraMethods = {
         return true;
       } catch { }
     }
+    // Never overwrite Profile [P]'s native v5_paperdoll_bg studio backdrop with a raw world-camera crop
+    // when the offscreen full-body character portrait has not been captured yet.
+    if (!isSmallHudPortrait) {
+      ctx.clearRect(0, 0, tw, th);
+      return false;
+    }
+    if (!this._cachedHudPortraitCanvas && !this.localPlayerObjectId && this.mode !== 'in_world') {
+      ctx.clearRect(0, 0, tw, th);
+      return false;
+    }
     const sw = this.canvas.width || 1280;
     const sh = this.canvas.height || 720;
     if (sw <= 0 || sh <= 0) return false;

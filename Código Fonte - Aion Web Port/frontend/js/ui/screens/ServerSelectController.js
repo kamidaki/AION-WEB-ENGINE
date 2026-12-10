@@ -10,13 +10,22 @@ export const serverSelectMethods = {
 
 
   handlePlayFail(ev = null) {
-    if (typeof document !== 'undefined') {
+    this.onStageTransitionReady?.(null, 180);
+    const hasEnterBtn = typeof document !== 'undefined' && Boolean(document.getElementById('cry-ui-btn-server-enter'));
+    if (hasEnterBtn) {
       for (const id of ['cry-ui-btn-server-enter', 'cry-ui-start_button', 'cry-ui-prev_button']) {
         const el = document.getElementById(id);
         if (el) el.disabled = false;
       }
+      this._showServerUnavailableModal(ev?.reason ? `Falha ao conectar ao servidor do jogo (código ${ev.reason}).` : null);
+    } else if (Array.isArray(this._lastServers) && this._lastServers.length > 0) {
+      Promise.resolve(this.renderServerSelectScreen(this._lastServers, this._lastServerMeta)).then(() => {
+        if (this._currentScreenMode !== 'server_select') return;
+        this._showServerUnavailableModal(ev?.reason ? `Falha ao conectar ao servidor do jogo (código ${ev.reason}).` : null);
+      }).catch(() => {});
+    } else {
+      this._showServerUnavailableModal(ev?.reason ? `Falha ao conectar ao servidor do jogo (código ${ev.reason}).` : null);
     }
-    this._showServerUnavailableModal(ev?.reason ? `Falha ao conectar ao servidor do jogo (código ${ev.reason}).` : null);
   },
 
   _showServerUnavailableModal(customMsg = null) {
@@ -59,6 +68,10 @@ export const serverSelectMethods = {
     this.rootEl.innerHTML = '';
     this._bindInWorldHotkeys();
     this._currentScreenMode = 'server_select';
+    const srvRenderGen = (this._serverSelectRenderGen = (this._serverSelectRenderGen || 0) + 1);
+    this._mobileHud?.destroy?.();
+    this._mobileHud = null;
+    this.onStageTransitionReady?.(null, 180);
     this._lastServers = Array.isArray(servers) ? servers : [];
     if (meta && meta.lastServerId !== undefined) {
       this._lastServerMeta = { ...(this._lastServerMeta || {}), ...meta };
@@ -69,6 +82,7 @@ export const serverSelectMethods = {
     await this.wasm?.ensureClientCatalogsAsync?.();
     const screenTree = await this._ensureDialogTree('serverSelect', 'ui/ui_serverselect.xml');
     if (screenTree) await this.prepareUiAssets(screenTree);
+    if (srvRenderGen !== this._serverSelectRenderGen || this._currentScreenMode !== 'server_select') return;
 
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
@@ -101,31 +115,77 @@ export const serverSelectMethods = {
         skipNames: new Set(['serverList_origin', 'security_button'])
       });
 
-      // Dynamically expand the central server panel vertically to fit all server cards unclipped (Aion0000/Aion0005 parity)
+      // Dynamically size the central server panel so text, character counts, and status orbs match official native legibility
       const sc = dialogRect?.scale || Math.min(vw / 1920, vh / 1080);
+      const uiSc = vw >= 1024 ? Math.max(sc, Math.min(vw / 1420, vh / 800, 0.96)) : Math.max(sc, 0.78);
       const srvBgItem = items.find((it) => it.name === 'server_list_bg');
       const mainGridItem = items.find((it) => it.name === 'main_grid');
-      if (srvBgItem && mainGridItem && srvBgItem.refH < 460) {
-        const targetRefH = Math.max(496, Math.min(548, 37 + 34 + Math.max(3, this._lastServers.length) * 116 + 76));
-        const deltaRefH = targetRefH - srvBgItem.refH;
-        const deltaTopPx = Math.round(((vh - targetRefH * sc) * 0.48) - srvBgItem.y);
-        const shiftNames = new Set([
-          'server_container', 'server_list_bg', 'main_grid', 'server_status_container',
+      if (srvBgItem && mainGridItem) {
+        const panelW = Math.round(Math.min(vw * 0.62, 560 * uiSc));
+        const panelX = Math.round((vw - panelW) * 0.5);
+        const cardCount = Math.max(3, this._lastServers.length);
+        const cardH = Math.max(96, Math.round(112 * uiSc));
+        const headerH = Math.round(46 * uiSc);
+        const legendH = Math.round(50 * uiSc);
+        const gridPadX = Math.round(16 * uiSc);
+        const gridH = Math.min(Math.round(vh * 0.58), cardCount * (cardH + 8) + 12);
+        const panelH = Math.min(Math.round(vh * 0.74), headerH + gridH + legendH + 14);
+        const panelY = Math.max(Math.round(vh * 0.09), Math.round((vh - panelH) * 0.44));
+        const scaleRatio = uiSc / Math.max(0.01, sc);
+        const oldContainer = items.find((it) => it.name === 'server_container');
+        const oldCx = oldContainer ? (oldContainer.x + oldContainer.w * 0.5) : (vw * 0.5);
+        const legendItemNames = new Set([
+          'server_status_container',
           'server_stat_Green', 'server_stat_Yellow', 'server_stat_Orange', 'server_stat_Red', 'server_stat_Gray',
           'server_text_01', 'server_text_02', 'server_text_03', 'server_text_04', 'server_text_05'
         ]);
+        const legendBaseY = panelY + panelH - legendH + Math.round(10 * uiSc);
+        const orbSize = Math.max(18, Math.round(20 * uiSc));
         for (const it of items) {
-          if (!shiftNames.has(it.name)) continue;
-          it.y += deltaTopPx;
           if (it.name === 'server_container' || it.name === 'server_list_bg') {
-            it.refH = targetRefH;
-            it.h = targetRefH * sc;
+            it.x = panelX;
+            it.y = panelY;
+            it.w = panelW;
+            it.h = panelH;
           } else if (it.name === 'main_grid') {
-            it.refH += deltaRefH;
-            it.h += deltaRefH * sc;
-          } else {
-            // Legend container & its child orbs/labels move to bottom of expanded frame
-            it.y += deltaRefH * sc;
+            it.x = panelX + gridPadX;
+            it.y = panelY + headerH + 6;
+            it.w = panelW - gridPadX * 2;
+            it.h = panelH - headerH - legendH - 12;
+          } else if (legendItemNames.has(it.name)) {
+            if (it.name === 'server_status_container') {
+              it.x = panelX + gridPadX;
+              it.y = legendBaseY;
+              it.w = panelW - gridPadX * 2;
+              it.h = legendH - 8;
+            } else {
+              const orbOrder = { server_stat_Green: 0, server_stat_Yellow: 1, server_stat_Orange: 2, server_stat_Red: 3, server_stat_Gray: 4 };
+              const mTxt = /^server_text_0([1-5])$/i.exec(it.name);
+              const isOrb = Object.prototype.hasOwnProperty.call(orbOrder, it.name);
+              const idx0 = isOrb ? orbOrder[it.name] : (mTxt ? Number(mTxt[1]) - 1 : -1);
+              if (idx0 >= 0) {
+                const innerW = Math.max(240, panelW - gridPadX * 2);
+                const colW = innerW / 5;
+                const colLeft = Math.round(panelX + gridPadX + idx0 * colW);
+                const effOrb = Math.max(12, Math.min(orbSize, Math.round(colW * 0.2)));
+                it.y = legendBaseY + Math.round((isOrb ? 8 : 7) * uiSc);
+                if (isOrb) {
+                  it.x = colLeft;
+                  it.w = effOrb;
+                  it.h = effOrb;
+                } else {
+                  it.x = colLeft + effOrb + Math.max(4, Math.round(5 * uiSc));
+                  it.w = Math.max(36, Math.round(colW - effOrb - Math.max(8, Math.round(10 * uiSc))));
+                  it.h = Math.max(18, Math.round(22 * uiSc));
+                }
+              } else {
+                const relX = (it.x - oldCx) * scaleRatio;
+                it.x = Math.round(vw * 0.5 + relX);
+                it.y = legendBaseY + Math.round(8 * uiSc);
+                it.w = Math.round(it.w * scaleRatio * 1.15);
+                it.h = Math.max(20, Math.round(22 * uiSc));
+              }
+            }
           }
         }
       }
@@ -170,30 +230,37 @@ export const serverSelectMethods = {
       }
       const prevTxt = widgets.get('create_prev_txt');
       if (prevTxt && lastServerId > 0) {
+        prevTxt.style.overflow = 'visible';
         const lbl = prevTxt.querySelector?.('.cry-ui-widget-text') || prevTxt;
         lbl.textContent = this._cleanDisplayText(this.tr('STR_LOBBY_SERVER__LAST_SERVER')) || 'Último servidor';
+        lbl.style.whiteSpace = 'nowrap';
+        lbl.style.overflow = 'visible';
       }
 
       const bgTitleEl = widgets.get('server_list_bg')?.querySelector?.('.cry-ui-widget-text');
       if (bgTitleEl) {
-        bgTitleEl.style.color = '#d8e6f4';
-        bgTitleEl.style.fontSize = `${Math.max(11, Math.round(16 * sc))}px`;
+        bgTitleEl.style.color = '#e6f0fa';
+        bgTitleEl.style.fontSize = `${Math.max(15, Math.round(18 * uiSc))}px`;
         bgTitleEl.style.fontWeight = '600';
       }
-      const isPtServer = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+      const srvCfg = this.wasm?.clientConfig;
+      const srvRawLang = String(srvCfg?.activeLanguage || 'bra');
+      const srvEffLang = /^mob$/i.test(srvRawLang) ? String(srvCfg?.desktopBaseLanguage || 'bra') : srvRawLang;
+      const isPtServer = /^(bra|pt(-br)?)$/i.test(srvEffLang);
       const statusLegendLabels = isPtServer
         ? { server_text_01: 'Normal', server_text_02: 'Médio', server_text_03: 'Ocupado', server_text_04: 'Cheio', server_text_05: 'Off-line' }
         : { server_text_01: 'Smooth', server_text_02: 'Moderate', server_text_03: 'Busy', server_text_04: 'Full', server_text_05: 'Offline' };
+      const legFontPx = Math.max(10, Math.min(Math.round(13.5 * uiSc), Math.round((vw < 960 ? 11 : 13.5))));
       for (const [tName, legendText] of Object.entries(statusLegendLabels)) {
         const el = widgets.get(tName);
         if (!el) continue;
         el.style.overflow = 'visible';
         const inner = el.querySelector?.('.cry-ui-widget-text') || el;
         inner.textContent = legendText;
-        inner.style.fontSize = `${Math.max(10, Math.round(13.5 * sc))}px`;
+        inner.style.fontSize = `${legFontPx}px`;
         inner.style.whiteSpace = 'nowrap';
         inner.style.overflow = 'visible';
-        inner.style.color = '#dce8f2';
+        inner.style.color = '#e2edf7';
       }
 
       const cardUpSkin = this._resolvePresetSkin('origin_server_dialog', 'up', '0') || 'origin_server_up';
@@ -201,7 +268,9 @@ export const serverSelectMethods = {
       const cardSelSkin = this._resolvePresetSkin('server_seleted', 'up', '0') || 'server_seleted';
       const charInfoSkin = this._resolvePresetSkin('Server_character_info', 'up', '0') || 'v2_Server_character_info_01';
       const lastLoginText = this._cleanDisplayText(this.tr('STR_LOBBY_SERVER__LAST_LOGIN')) || 'Último login';
-      const cardHeightPx = Math.max(66, Math.round(112 * sc));
+      const cardHeightPx = Math.max(96, Math.round(112 * uiSc));
+      const dotPx = Math.max(18, Math.round(20 * uiSc));
+      const charIconPx = Math.max(20, Math.round(22 * uiSc));
 
       if (gridEl) {
         gridEl.classList.add('cry-ui-xml-server-grid');
@@ -250,11 +319,13 @@ export const serverSelectMethods = {
             topRow.className = 'cry-ui-server-card-top';
             const lastEl = document.createElement('span');
             lastEl.className = 'cry-ui-server-card-lastlogin';
+            lastEl.style.fontSize = `${Math.max(12, Math.round(14 * uiSc))}px`;
             lastEl.textContent = isLastLogin ? lastLoginText : '';
             topRow.appendChild(lastEl);
 
             const nameCol = document.createElement('div');
             nameCol.className = 'cry-ui-server-card-name';
+            nameCol.style.fontSize = `${Math.max(15, Math.round(17 * uiSc))}px`;
             const l10nServerName = cardMeta?.name || this.wasm?.resolveServerDisplayName?.(srv.id) || '';
             nameCol.textContent = (l10nServerName && !/^Server #\d+$/i.test(l10nServerName))
               ? l10nServerName
@@ -265,8 +336,10 @@ export const serverSelectMethods = {
 
             const dot = document.createElement('span');
             dot.className = `cry-ui-server-dot ${srv.online ? 'online' : 'offline'}`;
+            dot.style.width = `${dotPx}px`;
+            dot.style.height = `${dotPx}px`;
             const dotSkin = resolveServerStatusSkinName(srv);
-            const dotUrl = this.renderSkinDataUrl(dotSkin, 18, 18);
+            const dotUrl = this.renderSkinDataUrl(dotSkin, 20, 20);
             if (dotUrl) {
               dot.style.backgroundImage = `url("${dotUrl}")`;
             } else {
@@ -275,16 +348,18 @@ export const serverSelectMethods = {
 
             const descEl = document.createElement('span');
             descEl.className = 'cry-ui-server-desc';
+            descEl.style.fontSize = `${Math.max(12, Math.round(13.5 * uiSc))}px`;
             descEl.textContent = this._resolveServerDescription(srv, cardMeta);
 
             const charCol = document.createElement('span');
             charCol.className = 'cry-ui-server-charcount';
-            const charIconUrl = charInfoSkin ? this.renderSkinDataUrl(charInfoSkin, 18, 18) : null;
+            charCol.style.fontSize = `${Math.max(15, Math.round(16 * uiSc))}px`;
+            const charIconUrl = charInfoSkin ? this.renderSkinDataUrl(charInfoSkin, 22, 22) : null;
             if (charIconUrl) {
               const img = document.createElement('span');
               img.style.display = 'inline-block';
-              img.style.width = '14px';
-              img.style.height = '14px';
+              img.style.width = `${charIconPx}px`;
+              img.style.height = `${charIconPx}px`;
               img.style.backgroundImage = `url("${charIconUrl}")`;
               img.style.backgroundSize = '100% 100%';
               charCol.appendChild(img);

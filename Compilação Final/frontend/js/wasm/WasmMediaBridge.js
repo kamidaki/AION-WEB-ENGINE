@@ -213,6 +213,26 @@ export const wasmMediaMethods = {
     }
   },
 
+  decodeFsbBytes(rawBytes, subsoundIndex = 0) {
+    if (!this.initialized || !rawBytes || typeof this.module._aion_sound_decode_fsb !== 'function') return null;
+    const bytes = rawBytes instanceof Uint8Array
+      ? rawBytes
+      : (rawBytes instanceof ArrayBuffer ? new Uint8Array(rawBytes) : null);
+    if (!bytes || bytes.byteLength < 24) return null;
+    const m = this.module;
+    const ptr = m._malloc(bytes.byteLength);
+    try {
+      m.HEAPU8.set(bytes, ptr);
+      if (!m._aion_sound_decode_fsb(ptr, bytes.byteLength >>> 0, subsoundIndex | 0)) return null;
+      const outPtr = m._aion_sound_get_decoded_wav_ptr() >>> 0;
+      const outLen = m._aion_sound_get_decoded_wav_size() >>> 0;
+      if (!outPtr || outLen < 16) return null;
+      return m.HEAPU8.slice(outPtr, outPtr + outLen);
+    } finally {
+      m._free(ptr);
+    }
+  },
+
   async decodeWavAdpcmFromPakAsync(virtualPath) {
     if (!this.initialized || !virtualPath || typeof this.module._aion_sound_decode_wav_adpcm_from_pak !== 'function') return null;
     if (!(await this.ensureEntryAvailable(virtualPath))) return null;

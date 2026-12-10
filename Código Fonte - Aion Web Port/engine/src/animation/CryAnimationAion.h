@@ -110,6 +110,12 @@ struct SkinnedCharacterSlot {
   float rootOffsetY = 0.0f;
 };
 
+struct BoneCustomOverride {
+  float skinScale[3] = {1.0f, 1.0f, 1.0f};
+  float hierScale[3] = {1.0f, 1.0f, 1.0f};
+  float posOffset[3] = {0.0f, 0.0f, 0.0f};
+};
+
 class CryAnimationRuntime {
 public:
   void Reset();
@@ -137,6 +143,13 @@ public:
 
   bool SetMorphWeight(const char* morphName, float weight);
   uint32_t GetMorphTargetCount(int slot = 0) const;
+  bool SetBoneCustomTransform(
+    int32_t boneIdx,
+    float skinSx, float skinSy, float skinSz,
+    float hierSx, float hierSy, float hierSz,
+    float offX, float offY, float offZ
+  );
+  void ClearBoneCustomTransforms();
 
   uint32_t GetBoneCount() const {
     return m_cgaNodes.empty()
@@ -176,6 +189,7 @@ private:
   std::vector<float> m_globalBones43;       // 12 * N (Cry Z-up)
   std::vector<float> m_globalBones44;       // 16 * N (row-major Matrix44 for CrySkinFull)
   std::vector<float> m_gpuPalette3x4;       // 12 * min(N, 128) (Web Y-up row-major 3xvec4 for GPU skinning)
+  std::unordered_map<uint32_t, BoneCustomOverride> m_boneOverrides;
   float m_modelScale = 0.01f;
   float m_modelOffset[3] = {0.0f, 0.0f, 0.0f};
   float m_rootOffsetY = 0.0f;

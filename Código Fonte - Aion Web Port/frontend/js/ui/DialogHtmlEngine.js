@@ -206,10 +206,12 @@ function stripTagsSafe(htmlFragment) {
     String(htmlFragment || '')
       .replace(/<script[\s\S]*?<\/script>/gi, '')
       .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<key\b[^>]*map[^>]*\/?>/gi, '[M]')
+      .replace(/<key\b[^>]*name\s*=\s*["']([^"']+)["'][^>]*\/?>/gi, '[$1]')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/p>/gi, '\n')
       .replace(/<[^>]+>/g, '')
-  ).replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
+  ).replace(/\r\n/g, '\n').replace(/\bpress\s{2,}to open the map/gi, 'press [M] to open the map').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
 }
 
 /**

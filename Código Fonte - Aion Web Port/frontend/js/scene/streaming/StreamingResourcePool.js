@@ -37,9 +37,10 @@ export const streamingResourcePoolMethods = {
         const inst = brushScene.instances[i];
         if (!inst || (inst.eventMask && inst.eventMask !== 0)) continue;
         const geomPath = String(brushScene.geoms[inst.geomIndex] || '').replace(/\\/g, '/').toLowerCase();
-        if (!geomPath || /occluder|bu_id_transform_shadow/i.test(geomPath)) continue;
+        if (!geomPath || /bu_id_transform_shadow/i.test(geomPath)) continue;
+        const isOccluderOnly = /occluder/i.test(geomPath);
         const isCollisionOnly = Boolean(
-          inst.isCollisionOnly || /collision_wall|walk_obstacle|nodraw|phys_proxy/i.test(geomPath)
+          !isOccluderOnly && (inst.isCollisionOnly || /(?:^|\/)(?:col_|nowalk_)|_col(?:_|\.)|collision_wall|walk_obstacle|nodraw|phys_proxy/i.test(geomPath))
         );
         const m = inst.modelMatrix;
         if (!m || m.length < 16) continue;
@@ -59,6 +60,7 @@ export const streamingResourcePoolMethods = {
           wx, wy, wz,
           scaleApprox,
           isCollisionOnly,
+          isOccluderOnly,
           isVegetation: false,
           maxDist: 1200.0,
           aabb: new Float32Array([wx - 24 * scaleApprox, wy - 8 * scaleApprox, wz - 24 * scaleApprox, wx + 24 * scaleApprox, wy + 36 * scaleApprox, wz + 24 * scaleApprox]),
@@ -204,6 +206,106 @@ export const streamingResourcePoolMethods = {
     }
   },
 
+  _ensureCollisionCache() {
+    if (!this.collisionGeomCache) this.collisionGeomCache = new Map();
+    if (!Number.isFinite(this.maxCollisionBytes)) this.maxCollisionBytes = 96 * 1024 * 1024;
+    return this.collisionGeomCache;
+  },
+
+  _storeCollisionGeom(geomPath, colVerts, colIdxs, localBounds) {
+    if (!geomPath || !(colVerts?.length >= 9) || !(colIdxs?.length >= 3)) return;
+    const cache = this._ensureCollisionCache();
+    const prev = cache.get(geomPath);
+    const bytes = (colVerts.byteLength || colVerts.length * 4) + (colIdxs.byteLength || colIdxs.length * 4);
+    cache.set(geomPath, {
+      collisionVertices: colVerts,
+      collisionIndices: colIdxs,
+      localBounds: localBounds || null,
+      bytes,
+      lastUsedAt: ++this._lruTick
+    });
+    this._collisionCacheBytes = Math.max(0, (this._collisionCacheBytes || 0) - (prev?.bytes || 0)) + bytes;
+    this.stats.collisionCacheBytes = this._collisionCacheBytes;
+    const refPos = this.lastPlayerPos || this._lastPhysScanPos || null;
+    if (this._collisionCacheBytes > this.maxCollisionBytes) {
+      const s = this.chunkSize || 128;
+      const cellKey = refPos ? `${Math.floor((Number(refPos[0]) || 0) / s)},${Math.floor((Number(refPos[2]) || 0) / s)}:${cache.size}` : `none:${cache.size}`;
+      if (this._lastZeroColEvictKey !== cellKey) {
+        const evicted = this.evictCollisionCacheLru(refPos, this.maxCollisionBytes);
+        this._lastZeroColEvictKey = evicted === 0 ? cellKey : null;
+      }
+    }
+  },
+
+  _collectProtectedCollisionPaths(playerPos, protectRadius = 96.0) {
+    const out = new Set();
+    if (!playerPos || !this.chunks) return out;
+    const px = Number(playerPos[0]) || 0;
+    const pz = Number(playerPos[2]) || 0;
+    const rSq = protectRadius * protectRadius;
+    const s = this.chunkSize || 128;
+    const rChunks = Math.ceil(protectRadius / s) + 1;
+    const pcx = Math.floor(px / s);
+    const pcz = Math.floor(pz / s);
+    for (let dz = -rChunks; dz <= rChunks; dz++) {
+      for (let dx = -rChunks; dx <= rChunks; dx++) {
+        const ch = this.chunks.get(`${pcx + dx},${pcz + dz}`);
+        if (!ch?.instances) continue;
+        for (let i = 0; i < ch.instances.length; i++) {
+          const inst = ch.instances[i];
+          const b = inst.aabb;
+          const ddx = b ? (px < b[0] ? b[0] - px : (px > b[3] ? px - b[3] : 0)) : (inst.wx - px);
+          const ddz = b ? (pz < b[2] ? b[2] - pz : (pz > b[5] ? pz - b[5] : 0)) : (inst.wz - pz);
+          if (ddx * ddx + ddz * ddz <= rSq) out.add(inst.geomPath);
+        }
+      }
+    }
+    return out;
+  },
+
+  _isGeomProtectedNearPlayer(geomPath, playerPos, protectRadius = 96.0) {
+    return this._collectProtectedCollisionPaths(playerPos, protectRadius).has(geomPath);
+  },
+
+  evictCollisionCacheLru(playerPos = this.lastPlayerPos || this._lastPhysScanPos || null, maxBytes = this.maxCollisionBytes || (96 * 1024 * 1024)) {
+    const cache = this._ensureCollisionCache();
+    let total = 0;
+    for (const rec of cache.values()) total += rec.bytes || 0;
+    this._collisionCacheBytes = total;
+    this.stats.collisionCacheBytes = total;
+    if (total <= maxBytes) return 0;
+    const protectedPaths = this._collectProtectedCollisionPaths(playerPos, 96.0);
+    const victims = [];
+    for (const [gp, rec] of cache.entries()) {
+      if (protectedPaths.has(gp)) continue;
+      victims.push({ gp, rec });
+    }
+    victims.sort((a, b) => (a.rec.lastUsedAt || 0) - (b.rec.lastUsedAt || 0));
+    let evicted = 0;
+    for (const v of victims) {
+      if (total <= maxBytes) break;
+      cache.delete(v.gp);
+      total -= v.rec.bytes || 0;
+      evicted++;
+      for (const [chunkKey, list] of (this._physChunkEntities?.entries?.() || [])) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].geomPath === v.gp) {
+            this.wasm?.unregisterPhysicsEntity?.(list[i].entityId);
+            if (list[i].inst) list[i].inst._physEntityId = -1;
+            list.splice(i, 1);
+          }
+        }
+        if (list.length === 0) {
+          this._physChunkEntities.delete(chunkKey);
+          this._physRegisteredChunks?.delete?.(chunkKey);
+        }
+      }
+    }
+    this._collisionCacheBytes = Math.max(0, total);
+    this.stats.collisionCacheBytes = this._collisionCacheBytes;
+    return evicted;
+  },
+
   _releaseGeomEntry(geomPath, entry) {
     if (!entry) return;
     if (entry.gpuMesh) {
@@ -225,16 +327,25 @@ export const streamingResourcePoolMethods = {
       }
       for (const desc of uniqueDescs) this._releaseTexDesc(desc);
     }
-    for (const [chunkKey, list] of this._physChunkEntities.entries()) {
-      for (let i = list.length - 1; i >= 0; i--) {
-        if (list[i].geomPath === geomPath) {
-          this.wasm?.unregisterPhysicsEntity?.(list[i].entityId);
-          list.splice(i, 1);
+    const colRefPos = this.lastPlayerPos || this._lastPhysScanPos || null;
+    const retainCol = Boolean(
+      this.collisionGeomCache?.has(geomPath)
+      && colRefPos
+      && this._isGeomProtectedNearPlayer(geomPath, colRefPos, 96.0)
+    );
+    if (!retainCol) {
+      for (const [chunkKey, list] of this._physChunkEntities.entries()) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].geomPath === geomPath) {
+            this.wasm?.unregisterPhysicsEntity?.(list[i].entityId);
+            if (list[i].inst) list[i].inst._physEntityId = -1;
+            list.splice(i, 1);
+          }
         }
-      }
-      if (list.length === 0) {
-        this._physChunkEntities.delete(chunkKey);
-        this._physRegisteredChunks.delete(chunkKey);
+        if (list.length === 0) {
+          this._physChunkEntities.delete(chunkKey);
+          this._physRegisteredChunks.delete(chunkKey);
+        }
       }
     }
     this.geomCache.delete(geomPath);
@@ -361,12 +472,14 @@ export const streamingResourcePoolMethods = {
         await this.wasm.locateAndMountMissingPaks?.([geomPath]);
       }
       const mesh = await this.wasm.loadCgfFromPakAsync(geomPath, 0.01);
-      const hasVisual = Boolean(mesh?.vertices?.length && mesh?.indices?.length && this.backend?.createBuffer);
+      const isOccluderOnly = /occluder/i.test(geomPath);
+      const hasVisual = Boolean(!isOccluderOnly && mesh?.vertices?.length && mesh?.indices?.length && this.backend?.createBuffer);
       const hasCollision = Boolean(mesh?.collisionVertices?.length && mesh?.collisionIndices?.length);
-      if (!mesh || (!hasVisual && !hasCollision)) {
+      if (!mesh || (!hasVisual && !hasCollision && !(isOccluderOnly && mesh?.bounds))) {
         entry.status = 'failed';
         return;
       }
+      entry.isOccluderOnly = isOccluderOnly;
       const subMats = hasVisual
         ? (typeof this.wasm.loadSubmeshMaterialsForMesh === 'function'
             ? await this.wasm.loadSubmeshMaterialsForMesh(mesh, null)
@@ -440,7 +553,9 @@ export const streamingResourcePoolMethods = {
           if (dist > radiusMeters) continue;
           const isArch = /levels\/common\/.*(?:buildings|structures)/i.test(inst.geomPath);
           const isCommon = inst.geomPath.startsWith('levels/common/');
-          const sortScore = isArch ? dist * 0.45 : (isCommon ? dist * 0.75 : dist);
+          const sortScore = inst.isCollisionOnly
+            ? dist * 0.18
+            : (isArch ? dist * 0.42 : (isCommon ? dist * 0.72 : dist));
           const prev = bestByGeom.get(inst.geomPath);
           if (!prev || sortScore < prev.sortScore) {
             bestByGeom.set(inst.geomPath, { geomPath: inst.geomPath, dist, sortScore });
@@ -459,7 +574,7 @@ export const streamingResourcePoolMethods = {
       this.geomCache.set(gp, {
         status: 'loading',
         _started: true,
-        refCount: Math.max(1, this._geomRefCounts.get(gp) || 0),
+        refCount: this._geomRefCounts.get(gp) || 0,
         lastUsedAt: ++this._lruTick,
         vramBytes: 0,
         textureDescs: []
@@ -482,10 +597,12 @@ export const streamingResourcePoolMethods = {
       const slice = targets.slice(i, i + 8);
       await Promise.all(slice.map(async (gp) => {
         try {
+          const isOcc = /occluder/i.test(gp);
           const mesh = await this.wasm.loadCgfFromPakAsync(gp, 0.01);
-          const hasVisual = Boolean(mesh?.vertices?.length && mesh?.indices?.length);
+          const hasVisual = Boolean(!isOcc && mesh?.vertices?.length && mesh?.indices?.length);
           const hasCollision = Boolean(mesh?.collisionVertices?.length && mesh?.collisionIndices?.length);
-          if (!mesh || (!hasVisual && !hasCollision)) {
+          const hasBounds = Boolean(isOcc && Array.isArray(mesh?.bounds) && mesh.bounds.length >= 6);
+          if (!mesh || (!hasVisual && !hasCollision && !hasBounds)) {
             this.geomCache.set(gp, { status: 'failed', _started: true, refCount: this._geomRefCounts.get(gp) || 0 });
             return;
           }
@@ -525,12 +642,14 @@ export const streamingResourcePoolMethods = {
         const entry = this.geomCache.get(gp);
         if (!entry) return;
         try {
-          const hasVisual = Boolean(mesh?.vertices?.length && mesh?.indices?.length);
+          const isOcc = /occluder/i.test(gp);
+          const hasVisual = Boolean(!isOcc && mesh?.vertices?.length && mesh?.indices?.length);
           const subMats = hasVisual
             ? (typeof this.wasm.loadSubmeshMaterialsForMesh === 'function'
                 ? await this.wasm.loadSubmeshMaterialsForMesh(mesh, allDds)
                 : [await this.wasm.loadMaterialBundleForMesh(mesh, null, allDds, true)])
             : [];
+          entry.isOccluderOnly = isOcc;
           entry.mesh = mesh;
           entry.localBounds = mesh.bounds || [-2, 0, -2, 2, 4, 2];
           entry.rawSubMaterials = subMats;
@@ -549,8 +668,15 @@ export const streamingResourcePoolMethods = {
     const entry = this.geomCache.get(geomPath);
     if (!entry || entry.status !== 'upload_pending' || !entry.mesh) return;
     const mesh = entry.mesh;
-    const hasVisual = Boolean(mesh.vertices?.length && mesh.indices?.length && this.backend?.createBuffer);
+    const isOccluderOnly = Boolean(entry.isOccluderOnly || /occluder/i.test(geomPath));
+    const hasVisual = Boolean(!isOccluderOnly && mesh.vertices?.length && mesh.indices?.length && this.backend?.createBuffer);
     if (!hasVisual) {
+      if (mesh.collisionVertices?.length >= 9 && mesh.collisionIndices?.length >= 3 && !isOccluderOnly) {
+        this._storeCollisionGeom(geomPath, mesh.collisionVertices, mesh.collisionIndices, entry.localBounds);
+      }
+      entry.rawSubMaterials = null;
+      entry.mesh = { vertices: null, vertices48: null, indices: null, collisionVertices: null, collisionIndices: null, bounds: mesh.bounds || null };
+      entry.isOccluderOnly = isOccluderOnly;
       entry.gpuMesh = null;
       entry.submeshes = [];
       entry.gpuSubMaterials = [];
@@ -559,6 +685,19 @@ export const streamingResourcePoolMethods = {
       entry.refCount = this._geomRefCounts.get(geomPath) || 0;
       entry.lastUsedAt = ++this._lruTick;
       entry.status = 'ready';
+      if (entry.localBounds && this._activeChunkKeys && this.chunks) {
+        for (const ck of this._activeChunkKeys) {
+          const ch = this.chunks.get(ck);
+          if (!ch?.instances) continue;
+          for (let i = 0; i < ch.instances.length; i++) {
+            const inst = ch.instances[i];
+            if (inst.geomPath === geomPath && !inst._boundsResolved) {
+              this._updateInstanceBoundsFromGeom(inst, entry.localBounds);
+            }
+          }
+        }
+      }
+      this._physHasPendingInRadius = true;
       this.stats.loadedGeoms++;
       return;
     }
@@ -595,7 +734,7 @@ export const streamingResourcePoolMethods = {
             emissive,
             shaderName: smMtl.shaderName || mb?.shaderName || '',
             normalStrength: 0.85,
-            emissiveStrength: smMtl.selfIllum || mb?.selfIllum || 0.75
+            emissiveStrength: smMtl.selfIllum || mb?.selfIllum || 0.0
           }
         : null;
       return {
@@ -618,19 +757,45 @@ export const streamingResourcePoolMethods = {
     entry.gpuSubMaterials = gpuSubMaterials;
     entry.textureDescs = textureDescs;
     entry.vramBytes = ((use48 ? mesh.vertices48.byteLength : mesh.vertices?.byteLength) || 0) + (mesh.indices?.byteLength || 0);
+    // Extract compact fallback collision geometry for solid architecture BEFORE releasing heavy CPU vertex arrays
+    if ((!mesh.collisionVertices?.length || !mesh.collisionIndices?.length) && mesh.vertices?.length >= 24 && mesh.indices?.length >= 3) {
+      const isSolidArch = /(?:structures\/|buildings|city\/|bu_|bridge|floor|road|stair|ground|rock|cliff|wall|gate|tower|pillar|arch|temple|sanctum|pandae|plaza|fence|railing|balustrade|fort|castle|house|ruin|statue|fountain|step)/i.test(geomPath);
+      const isNonSolidProp = /tree|vege|canopy|event_object|pavilion|lamp|lantern|flag|banner|curtain|wreath|light|water|vine|leaf|grass|flower|bush|deco|giftbox|prop|portal|trigger|fx_|effect|cam_col|nocollid|shadow|glow|fog|cloud|carpet|rug|cloth|rope|sunbeam|godray|decal|windbox|mist/i.test(geomPath);
+      if (isSolidArch && !isNonSolidProp) {
+        const vc = Math.floor(mesh.vertices.length / 8);
+        const pos3 = new Float32Array(vc * 3);
+        for (let vi = 0; vi < vc; vi++) {
+          pos3[vi * 3] = mesh.vertices[vi * 8];
+          pos3[vi * 3 + 1] = mesh.vertices[vi * 8 + 1];
+          pos3[vi * 3 + 2] = mesh.vertices[vi * 8 + 2];
+        }
+        entry._fallbackColPos = pos3;
+        entry._fallbackColIdxs = mesh.indices instanceof Uint32Array ? new Uint32Array(mesh.indices) : Uint32Array.from(mesh.indices);
+      }
+    }
     // Release heavy CPU mesh reference after GPU upload without mutating shared _decodedCgfCache objects
+    const nonSolidOcc = /arch|gate|bridge|fence|rail|window|door|stair|pillar|statue|fountain|canopy|gazebo|ruin|balustrade|tree|leaf/i.test(geomPath);
+    entry._canBeSolidOccluder = !nonSolidOcc && gpuSubMaterials.length > 0 && gpuSubMaterials.every(
+      (mt) => !mt || !(mt.opacity < 0.995 || mt.additive || mt.isOpacityShift || mt.alphaTest > 0 || mt.unlit)
+    );
     entry.rawSubMaterials = null;
+    const finalColV = mesh.collisionVertices?.length >= 9 ? mesh.collisionVertices : entry._fallbackColPos;
+    const finalColI = mesh.collisionIndices?.length >= 3 ? mesh.collisionIndices : entry._fallbackColIdxs;
+    if (finalColV?.length >= 9 && finalColI?.length >= 3) {
+      this._storeCollisionGeom(geomPath, finalColV, finalColI, entry.localBounds);
+      this._physHasPendingInRadius = true;
+    }
+    entry._fallbackColPos = null;
+    entry._fallbackColIdxs = null;
     entry.mesh = {
       vertices: null,
       vertices48: null,
       indices: null,
-      collisionVertices: mesh.collisionVertices || null,
-      collisionIndices: mesh.collisionIndices || null,
+      collisionVertices: null,
+      collisionIndices: null,
       bounds: mesh.bounds || null
     };
-    entry.refCount = skipEvict
-      ? Math.max(1, this._geomRefCounts.get(geomPath) || 0)
-      : (this._geomRefCounts.get(geomPath) || 0);
+    entry.refCount = this._geomRefCounts.get(geomPath) || 0;
     entry.lastUsedAt = ++this._lruTick;
     entry.status = 'ready';
     // Resolve exact transformed world AABBs for all active instances sharing this mesh immediately

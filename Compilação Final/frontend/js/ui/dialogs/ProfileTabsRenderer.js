@@ -3,6 +3,65 @@
 // Equipment Sets switcher & Detailed Attributes modal (Aion0000.jpg parity).
 
 import { renderItemViewSlot } from '../CryPakDialogChrome.js';
+import { formatAbyssRankName } from '../../net/protocol/ExtendedPacketCodecs.js';
+
+function getCharStorageSuffix(renderer, ch = {}) {
+  const oid = Number(ch?.objectId || renderer?.protocol?.selectedChar?.objectId || 0);
+  return oid > 0 ? String(oid) : 'default';
+}
+
+function readJsonStorage(key, fallback) {
+  try {
+    if (typeof localStorage === 'undefined') return fallback;
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage(key, value) {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadSavedEquipmentSets(renderer, ch = {}) {
+  return readJsonStorage(`aion_equip_sets_${getCharStorageSuffix(renderer, ch)}`, {});
+}
+
+export function saveCurrentEquipmentSet(renderer, setIdx, ch = {}) {
+  const key = `aion_equip_sets_${getCharStorageSuffix(renderer, ch)}`;
+  const all = readJsonStorage(key, {});
+  const equipped = [...(renderer?.protocol?.equippedItems?.values?.() || [])]
+    .filter((it) => Number(it?.objectId) > 0)
+    .map((it) => ({
+      objectId: Number(it.objectId),
+      templateId: Number(it.templateId || 0),
+      slot: Number(it.equippedSlotMask || it.slot || 0)
+    }));
+  all[String(setIdx)] = equipped;
+  writeJsonStorage(key, all);
+  return equipped;
+}
+
+export function applySavedEquipmentSet(renderer, setIdx, ch = {}) {
+  const all = loadSavedEquipmentSets(renderer, ch);
+  const items = Array.isArray(all[String(setIdx)]) ? all[String(setIdx)] : [];
+  let sent = 0;
+  for (const it of items) {
+    if (renderer?.protocol?.equippedItems?.has?.(it.objectId)) continue;
+    if (renderer?.protocol?.inventoryItems?.has?.(it.objectId) && typeof renderer.protocol?.sendEquipItem === 'function') {
+      renderer.protocol.sendEquipItem(it.objectId, it.slot);
+      sent++;
+    }
+  }
+  return { totalSaved: items.length, equippedSent: sent };
+}
 
 function fmtNum(val, isPt) {
   const n = Math.round(Number(val) || 0);
@@ -115,9 +174,12 @@ export function buildProfile28AttributeGroups(stats = {}, ch = {}, gearSums = {}
 export function renderProfileStatTable(statHost, stats, ch, gearSums, isPt) {
   if (!statHost || typeof document === 'undefined') return;
   statHost.innerHTML = '';
+  statHost.style.paddingBottom = '18px';
+  statHost.style.boxSizing = 'border-box';
   const groups = buildProfile28AttributeGroups(stats, ch, gearSums, isPt);
   const statList = document.createElement('div');
   statList.className = 'cry-pak-stat-grid cry-pak-stat-compact';
+  statList.style.paddingBottom = '16px';
   for (const grp of groups) {
     const hdr = document.createElement('div');
     hdr.className = 'cry-pak-stat-group-hdr';
@@ -145,8 +207,11 @@ export function populateProfileCombatTalent(renderer, rec, stats = {}, isPt = fa
   const leftHeader = rec.widgets.get('status_left_page0');
   if (leftHeader) {
     for (const tx of leftHeader.querySelectorAll?.('.cry-ui-widget-text') || []) {
-      if (/Kinah|milh/i.test(tx.textContent || '')) {
+      if (/Kinah|milh|Talento|Combat/i.test(tx.textContent || '')) {
         tx.textContent = isPt ? 'Talento de Combate' : 'Combat Talent';
+        tx.style.fontSize = '10.5px';
+        tx.style.paddingRight = '56px';
+        tx.style.boxSizing = 'border-box';
       }
     }
   }
@@ -159,7 +224,7 @@ export function populateProfileCombatTalent(renderer, rec, stats = {}, isPt = fa
     combatEl.style.justifyContent = 'flex-end';
     combatEl.style.color = '#ffd96e';
     combatEl.style.fontWeight = '700';
-    combatEl.style.fontSize = '13px';
+    combatEl.style.fontSize = '12px';
     combatEl.style.textShadow = '0 1px 3px #000';
     combatEl.title = isPt
       ? `Talento de Combate: ${scoreText}`
@@ -198,8 +263,45 @@ export function populateProfileSecondaryTabs(renderer, rec, { stats = {}, ch = {
       renderer._setStaticWidgetText(rec.widgets, `stigma_stone_desc_${slotNum}`, lockTxt);
     }
   });
-  renderer._setStaticWidgetText(rec.widgets, 'stigma_shard', `${isPt ? 'Fragmentos de Estigma' : 'Stigma Shards'}: 0`);
-  renderer._setStaticWidgetText(rec.widgets, 'event_stigma_shard', '');
+  let stdShards = 0;
+  let evtShards = 0;
+  for (const invItem of (renderer.protocol?.inventoryItems?.values?.() || [])) {
+    const tid = Number(invItem?.templateId || 0);
+    const cnt = Math.max(0, Number(invItem?.count || 0));
+    if (tid === 141000001) stdShards += cnt;
+    else if (tid === 141000002 || tid === 141000003) evtShards += cnt;
+    else if (tid > 0 && cnt > 0) {
+      const nm = String(renderer._resolveItemDisplayName?.(tid) || '').toLowerCase();
+      if (/stigma shard|fragmento de estigma/.test(nm)) {
+        if (/event|\[evento\]/.test(nm)) evtShards += cnt;
+        else stdShards += cnt;
+      }
+    }
+  }
+  renderer._setStaticWidgetText(rec.widgets, 'stigma_shard', fmtNum(stdShards, isPt));
+  renderer._setStaticWidgetText(rec.widgets, 'event_stigma_shard', fmtNum(evtShards, isPt));
+  for (const shKey of ['stigma_shard', 'event_stigma_shard']) {
+    const shEl = rec.widgets.get(shKey);
+    if (!shEl) continue;
+    const inner = shEl.querySelector?.('.cry-ui-widget-text') || shEl;
+    inner.style.justifyContent = 'flex-end';
+    inner.style.paddingRight = '8px';
+    inner.style.color = '#f2e8cf';
+    inner.style.fontWeight = '600';
+  }
+  const stShortcutSel = rec.widgets.get('stigma_page_shorcut');
+  if (stShortcutSel && stShortcutSel.tagName === 'SELECT' && stShortcutSel.options.length === 0) {
+    for (const [val, lbl] of [
+      ['0', isPt ? 'Inalterada' : 'Unchanged'],
+      ['1', isPt ? 'Barra 1' : 'Bar 1'],
+      ['2', isPt ? 'Barra 2' : 'Bar 2']
+    ]) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = lbl;
+      stShortcutSel.appendChild(opt);
+    }
+  }
   const p1Btn = rec.widgets.get('btn_stigma_page_1');
   const p2Btn = rec.widgets.get('btn_stigma_page_2');
   const syncStigmaPages = () => {
@@ -210,64 +312,216 @@ export function populateProfileSecondaryTabs(renderer, rec, { stats = {}, ch = {
   if (p2Btn) p2Btn.addEventListener('click', () => { activeStigmaPage = 2; renderer._activeStigmaPage = 2; syncStigmaPages(); });
   syncStigmaPages();
 
-  // 2. Rank / Competition Tab (tabpage_abyss)
+  // 2. Rank / Competition Tab (tabpage_abyss -> modern 5.0 new_ap_container; legacy_ap_container skipped)
   const abyssPage = rec.widgets.get('tabpage_abyss');
   if (abyssPage) {
-    const apTotal = Number(stats.ap || ch.abyssPoints || 0);
-    const gpTotal = Number(stats.gp || ch.gloryPoints || 0);
-    const killsTotal = Number(stats.kills || 0);
-    const rankLabel = isPt ? 'Soldado Rank 9' : 'Soldier, Rank 9';
-    renderer._setStaticWidgetText(rec.widgets, 'abyss_best_rank', rankLabel);
-    renderer._setStaticWidgetText(rec.widgets, 'abyss_get_point_0', `0 AP`);
-    renderer._setStaticWidgetText(rec.widgets, 'abyss_kill_0', `0`);
-    renderer._setStaticWidgetText(rec.widgets, 'abyss_get_point_3', `${fmtNum(apTotal, isPt)} AP  /  ${fmtNum(gpTotal, isPt)} GP`);
-    renderer._setStaticWidgetText(rec.widgets, 'abyss_kill_3', fmtNum(killsTotal, isPt));
+    const ar = renderer.protocol?.abyssRank || null;
+    const apTotal = Number(ar?.ap ?? stats.ap ?? ch.abyssPoints ?? 0);
+    const gpTotal = Number(stats.gp ?? ch.gloryPoints ?? ar?.weeklyAp ?? 0);
+    const killsTotal = Number(ar?.allKill ?? stats.kills ?? 0);
+    const rankLabel = formatAbyssRankName(ar?.rankId || 1, isPt);
+    const bestRankLabel = formatAbyssRankName(ar?.maxRank || ar?.rankId || 1, isPt);
+    const orderLabel = (ar && ar.rankingPosition > 0) ? `#${fmtNum(ar.rankingPosition, isPt)}` : '-';
+    const setAbyssValue = (wName, text) => {
+      const all = rec.widgets._allByName?.get(wName) || [];
+      const target = all.find((el) => el.dataset?.xmlKind === 'static') || rec.widgets.get(wName);
+      if (!target) return;
+      let tx = target.querySelector?.('.cry-ui-widget-text');
+      if (!tx && typeof document !== 'undefined') {
+        tx = document.createElement('div');
+        tx.className = 'cry-ui-widget-text';
+        target.appendChild(tx);
+      }
+      if (tx) {
+        tx.textContent = String(text);
+        tx.style.justifyContent = 'flex-end';
+        tx.style.paddingRight = '10px';
+        tx.style.color = '#f4ead2';
+        tx.style.fontWeight = '600';
+      }
+    };
+    setAbyssValue('abyss_rank', rankLabel);
+    setAbyssValue('abyss_order', orderLabel);
+    setAbyssValue('abyss_point', fmtNum(gpTotal, isPt));
+    setAbyssValue('abyss_get_point_0', fmtNum(ar?.dailyAp ?? 0, isPt));
+    setAbyssValue('abyss_kill_0', fmtNum(ar?.dailyKill ?? 0, isPt));
+    setAbyssValue('abyss_best_rank', bestRankLabel);
+    setAbyssValue('abyss_kill_3', fmtNum(killsTotal, isPt));
+    setAbyssValue('abyss_get_point_3', fmtNum(apTotal, isPt));
+
+    for (const hName of ['abyss_rank_title', 'abyss_pvp_info', 'abyss_today_point_title', 'abyss_point_sum_title', 'abyss_ap_info_title']) {
+      const hEl = rec.widgets.get(hName);
+      const tx = hEl?.querySelector?.('.cry-ui-widget-text');
+      if (tx) {
+        tx.style.color = '#f0ddb2';
+        tx.style.fontWeight = '700';
+      }
+    }
+    for (const dName of ['abyss_rank_title_desc', 'abyss_rank_ap_info_desc']) {
+      const dEl = rec.widgets.get(dName);
+      const tx = dEl?.querySelector?.('.cry-ui-widget-text');
+      if (tx) tx.style.color = '#b8cadc';
+    }
   }
 
-  // 3. Title Tab (tabpage_title)
+  // 3. Title Tab (tabpage_title -> mount inside title_list so right-hand current/selection headers stay unobstructed)
   const titlePage = rec.widgets.get('tabpage_title');
-  if (titlePage && !titlePage.querySelector?.('.cry-pak-profile-subpanel')) {
+  if (titlePage) {
+    const curTitleId = Number(renderer.protocol?.activeTitleId > 0 ? renderer.protocol.activeTitleId : (ch.titleId || -1));
+    const bonusTitleId = Number(renderer.protocol?.bonusTitleId || -1);
+    const ownedTitles = Array.isArray(renderer.protocol?.titles) ? renderer.protocol.titles : [];
+    const titleListHost = rec.widgets.get('title_list') || titlePage;
+    titleListHost.querySelector?.('.cry-pak-profile-subpanel')?.remove?.();
     const panel = document.createElement('div');
     panel.className = 'cry-pak-profile-subpanel';
-    const curTitleId = Number(ch.titleId || -1);
-    const hdr = document.createElement('div');
-    hdr.className = 'cry-pak-stat-group-hdr';
-    hdr.textContent = isPt ? 'Títulos Disponíveis' : 'Available Titles';
-    panel.appendChild(hdr);
-    const row = document.createElement('div');
-    row.className = 'cry-pak-list-row';
-    row.textContent = curTitleId > 0
-      ? (isPt ? `Título Ativo #${curTitleId}` : `Active Title #${curTitleId}`)
-      : (isPt ? 'Nenhum título desbloqueado neste personagem.' : 'No titles unlocked on this character yet.');
-    panel.appendChild(row);
-    titlePage.appendChild(panel);
-  }
-
-  // 4. Motion Tab (tabpage_custom_motion)
-  const motionPage = rec.widgets.get('tabpage_custom_motion');
-  if (motionPage && !motionPage.querySelector?.('.cry-pak-profile-subpanel')) {
-    const panel = document.createElement('div');
-    panel.className = 'cry-pak-profile-subpanel';
-    const hdr = document.createElement('div');
-    hdr.className = 'cry-pak-stat-group-hdr';
-    hdr.textContent = isPt ? 'Movimentos Personalizados' : 'Custom Motions';
-    panel.appendChild(hdr);
-    const categories = isPt
-      ? ['Parado (Idle)', 'Correr (Run)', 'Saltar (Jump)', 'Descansar (Rest)']
-      : ['Idle Motion', 'Running Motion', 'Jumping Motion', 'Resting Motion'];
-    for (const cat of categories) {
+    const setHtmlNote = (wName, txt) => {
+      const el = rec.widgets.get(wName);
+      if (!el) return;
+      el.innerHTML = '';
+      const p = document.createElement('div');
+      p.style.cssText = 'padding:8px 10px;color:#d6e3f0;font-size:11px;line-height:1.45;';
+      p.textContent = txt;
+      el.appendChild(p);
+    };
+    if (ownedTitles.length === 0) {
       const row = document.createElement('div');
       row.className = 'cry-pak-list-row';
-      const lbl = document.createElement('span');
-      lbl.textContent = cat;
-      const val = document.createElement('span');
-      val.className = 'cry-pak-stat-val';
-      val.textContent = isPt ? 'Padrão' : 'Default';
-      row.appendChild(lbl);
-      row.appendChild(val);
+      row.textContent = curTitleId > 0
+        ? (isPt ? `Título Ativo #${curTitleId}` : `Active Title #${curTitleId}`)
+        : (isPt ? 'Nenhum título desbloqueado.' : 'No titles unlocked.');
       panel.appendChild(row);
+    } else {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'cry-pak-list-row';
+      clearBtn.style.cssText = 'width:100%;text-align:left;cursor:pointer;';
+      clearBtn.textContent = isPt ? '[Remover título ativo]' : '[Clear active title]';
+      clearBtn.addEventListener('click', () => {
+        renderer.protocol?.sendSetTitle?.(-1, -1);
+      });
+      panel.appendChild(clearBtn);
+      for (const t of ownedTitles) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `cry-pak-list-row${t.id === curTitleId ? ' active' : ''}`;
+        btn.style.cssText = 'width:100%;text-align:left;cursor:pointer;display:flex;justify-content:space-between;';
+        const titleTxt = isPt ? `Título #${t.id}` : `Title #${t.id}`;
+        btn.textContent = `${titleTxt}${t.id === curTitleId ? (isPt ? ' (Ativo)' : ' (Active)') : ''}`;
+        btn.addEventListener('click', () => {
+          setHtmlNote('selection_title_html', titleTxt);
+          renderer.protocol?.sendSetTitle?.(t.id, bonusTitleId > 0 ? bonusTitleId : t.id);
+        });
+        panel.appendChild(btn);
+      }
     }
-    motionPage.appendChild(panel);
+    titleListHost.appendChild(panel);
+    for (const secName of ['current', 'selection_title', 'selection_attr']) {
+      const box = rec.widgets.get(secName);
+      if (!box) continue;
+      for (const st of box.querySelectorAll?.(':scope > [data-xml-kind="static"]') || []) {
+        const tx = st.querySelector?.('.cry-ui-widget-text');
+        if (tx) {
+          tx.style.color = '#f2dfb4';
+          tx.style.fontWeight = '700';
+        }
+      }
+    }
+    setHtmlNote('current_title_html', curTitleId > 0
+      ? (isPt ? `Título Atual: #${curTitleId}` : `Current Title: #${curTitleId}`)
+      : (isPt ? 'Nenhum título equipado.' : 'No title equipped.'));
+    setHtmlNote('selection_title_html', isPt ? 'Clique em um título à esquerda para equipar.' : 'Click a title on the left to equip.');
+    setHtmlNote('selection_attr_html', bonusTitleId > 0
+      ? (isPt ? `Atributo de bônus ativo: Título #${bonusTitleId}` : `Active bonus stat title: #${bonusTitleId}`)
+      : (isPt ? 'Nenhum atributo de título selecionado.' : 'No title attribute effects selected.'));
+  }
+
+  // 4. Motion Tab (tabpage_motion in native v3_player_info_dialog.xml)
+  const motionPage = rec.widgets.get('tabpage_motion') || rec.widgets.get('tabpage_custom_motion');
+  if (motionPage) {
+    const defaultLbl = isPt ? 'Padrão' : 'Default';
+    const motionRows = isPt
+      ? [
+          ['static_idle', 'cur_idle', 'Parado'],
+          ['static_run', 'cur_run', 'Correr'],
+          ['static_jump', 'cur_jump', 'Saltar'],
+          ['static_rest', 'cur_rest', 'Descansar'],
+          ['static_shop', 'cur_shop', 'Loja Privada'],
+          ['static_provoc', 'cur_provoc', 'Provocar'],
+          ['static_away', 'cur_away', 'Ausente']
+        ]
+      : [
+          ['static_idle', 'cur_idle', 'Idle'],
+          ['static_run', 'cur_run', 'Run'],
+          ['static_jump', 'cur_jump', 'Jump'],
+          ['static_rest', 'cur_rest', 'Rest'],
+          ['static_shop', 'cur_shop', 'Private Store'],
+          ['static_provoc', 'cur_provoc', 'Taunt'],
+          ['static_away', 'cur_away', 'Away']
+        ];
+    const activeSlots = renderer.protocol?.activeMotionSlots || {};
+    const ownedMotions = Array.isArray(renderer.protocol?.motions) ? renderer.protocol.motions : [];
+    const formatMotionVal = (slotIdx) => {
+      const mid = Number(activeSlots[slotIdx] || 0);
+      return mid > 0 ? `#${mid}` : defaultLbl;
+    };
+    renderer._setStaticWidgetText(rec.widgets, 'current_motion_desc_title', isPt ? 'Movimentos Atuais' : 'Current Motions');
+    motionRows.forEach(([sName, cName, lbl], idx) => {
+      renderer._setStaticWidgetText(rec.widgets, sName, lbl);
+      renderer._setStaticWidgetText(rec.widgets, cName, formatMotionVal(idx + 1));
+      const sEl = rec.widgets.get(sName)?.querySelector?.('.cry-ui-widget-text');
+      if (sEl) sEl.style.color = '#d8e4f0';
+      const cEl = rec.widgets.get(cName)?.querySelector?.('.cry-ui-widget-text');
+      if (cEl) {
+        cEl.style.justifyContent = 'center';
+        cEl.style.color = '#f0dfa9';
+      }
+    });
+    const selDescEl = rec.widgets.get('selected_motion_desc');
+    const setMotionDesc = (txt) => {
+      if (!selDescEl) return;
+      selDescEl.innerHTML = '';
+      const d = document.createElement('div');
+      d.style.cssText = 'padding:8px 10px;color:#d6e3f0;font-size:11px;line-height:1.45;';
+      d.textContent = txt;
+      selDescEl.appendChild(d);
+    };
+    setMotionDesc(ownedMotions.length > 0
+      ? (isPt ? `${ownedMotions.length} movimento(s) disponíveis. Clique em uma linha para alternar.` : `${ownedMotions.length} motion(s) available. Click a row to switch.`)
+      : (isPt ? 'Movimento Padrão de Daeva ativo. Cartões adquiridos aparecerão aqui.' : 'Default Daeva motion active. Acquired cards will appear here.'));
+
+    const motionHost = rec.widgets.get('motion_list') || motionPage;
+    if (motionHost) motionHost.style.backgroundImage = 'none';
+    motionHost.querySelector?.('.cry-pak-profile-subpanel')?.remove?.();
+    const mPanel = document.createElement('div');
+    mPanel.className = 'cry-pak-profile-subpanel';
+    const hdr = document.createElement('div');
+    hdr.className = 'cry-pak-stat-group-hdr';
+    hdr.textContent = isPt ? 'Movimentos Disponíveis' : 'Available Motions';
+    mPanel.appendChild(hdr);
+    motionRows.forEach(([, , lbl], idx) => {
+      const slotIdx = idx + 1;
+      const row = document.createElement('div');
+      row.className = 'cry-pak-list-row';
+      row.style.cursor = 'pointer';
+      const lSpan = document.createElement('span');
+      lSpan.textContent = lbl;
+      const vSpan = document.createElement('span');
+      vSpan.className = 'cry-pak-stat-val';
+      vSpan.textContent = formatMotionVal(slotIdx);
+      row.appendChild(lSpan);
+      row.appendChild(vSpan);
+      row.addEventListener('click', () => {
+        const curId = Number(activeSlots[slotIdx] || 0);
+        const ids = [0, ...ownedMotions.map((m) => m.id)];
+        const nextId = ids[(ids.indexOf(curId) + 1) % ids.length] || 0;
+        if (nextId !== curId) renderer.protocol?.sendSetMotion?.(nextId, slotIdx);
+        setMotionDesc(isPt
+          ? `Categoria "${lbl}": ${nextId > 0 ? `movimento #${nextId} selecionado.` : `usando animação ${defaultLbl}.`}`
+          : `Category "${lbl}": ${nextId > 0 ? `motion #${nextId} selected.` : `using ${defaultLbl} animation.`}`);
+      });
+      mPanel.appendChild(row);
+    });
+    motionHost.appendChild(mPanel);
   }
 }
 
@@ -278,25 +532,52 @@ export function openDetailedAttributesModal(renderer, stats = {}, ch = {}, isPt 
     renderer.closeGameplayWindow(id);
     return null;
   }
+  const titleRaw = renderer._cleanDisplayText?.(renderer.tr?.('STR_DIALOG_PC_ATTR_INFO_TITLE'));
+  const title = (titleRaw && !/^STR_/i.test(titleRaw))
+    ? titleRaw
+    : (isPt ? 'Atributos Detalhados' : 'Detailed Attributes');
+
   const rec = renderer._createPakDialogWindow(
     id,
-    null,
-    '',
-    isPt ? 'Atributos Detalhados' : 'Detailed Attributes',
-    { fallbackWidth: 420, fallbackHeight: 460 }
+    'attrInfoDialog',
+    'ui/game/attr_info_dialog.xml',
+    title,
+    {
+      fallbackWidth: 320,
+      fallbackHeight: 747,
+      onButtonClick: (item) => {
+      const prefKey = `aion_attr_prefs_${getCharStorageSuffix(renderer, ch)}`;
+      if (item.name === 'save') {
+          const prefs = {};
+          for (const cb of rec?.el?.querySelectorAll?.('.cry-attr-row-check') || []) {
+            if (cb.dataset?.attrKey) prefs[cb.dataset.attrKey] = Boolean(cb.checked);
+          }
+          if (!(renderer._profileAttrPrefs instanceof Map)) renderer._profileAttrPrefs = new Map();
+          renderer._profileAttrPrefs.set(prefKey, prefs);
+          writeJsonStorage(prefKey, prefs);
+          renderer.closeGameplayWindow(id);
+        } else if (item.name === 'reset') {
+          for (const cb of rec?.el?.querySelectorAll?.('.cry-attr-row-check') || []) {
+            cb.checked = true;
+          }
+        }
+      },
+      onAsyncHydrated: () => openDetailedAttributesModal(renderer, stats, ch, isPt)
+    }
   );
   if (!rec) return null;
 
   const sections = [
+    ...buildProfile28AttributeGroups(stats, ch, {}, isPt),
     {
       title: isPt ? 'Atributos Base' : 'Base Attributes',
       rows: [
-        [isPt ? 'Força (Power)' : 'Power', fmtNum(stats.power ?? 100, isPt)],
-        [isPt ? 'Saúde (Health)' : 'Health', fmtNum(stats.health ?? 100, isPt)],
-        [isPt ? 'Agilidade (Agility)' : 'Agility', fmtNum(stats.agility ?? 100, isPt)],
-        [isPt ? 'Precisão (Accuracy)' : 'Accuracy', fmtNum(stats.accuracy ?? 100, isPt)],
-        [isPt ? 'Conhecimento (Knowledge)' : 'Knowledge', fmtNum(stats.knowledge ?? 100, isPt)],
-        [isPt ? 'Vontade (Will)' : 'Will', fmtNum(stats.will ?? 100, isPt)]
+        [isPt ? 'Força' : 'Power', fmtNum(stats.power ?? 100, isPt)],
+        [isPt ? 'Saúde' : 'Health', fmtNum(stats.health ?? 100, isPt)],
+        [isPt ? 'Agilidade' : 'Agility', fmtNum(stats.agility ?? 100, isPt)],
+        [isPt ? 'Precisão' : 'Accuracy', fmtNum(stats.accuracy ?? 100, isPt)],
+        [isPt ? 'Conhecimento' : 'Knowledge', fmtNum(stats.knowledge ?? 100, isPt)],
+        [isPt ? 'Vontade' : 'Will', fmtNum(stats.will ?? 100, isPt)]
       ]
     },
     {
@@ -311,16 +592,32 @@ export function openDetailedAttributesModal(renderer, stats = {}, ch = {}, isPt 
       ]
     },
     {
-      title: isPt ? 'Voo & Inventário' : 'Flight & Capacity',
+      title: isPt ? 'Voo e Inventário' : 'Flight & Capacity',
       rows: [
         [isPt ? 'Tempo de Voo' : 'Flight Time', `${fmtNum(stats.fp ?? stats.maxFp ?? 60, isPt)} / ${fmtNum(stats.maxFp ?? 60, isPt)}s`],
         [isPt ? 'Vel. de Voo' : 'Flight Speed', fmtSpeed(stats.flySpeed ?? 9.0)],
-        [isPt ? 'Alcance Ataque' : 'Attack Range', `${((Number(stats.attackRange) || 1500) / 1000).toFixed(1)}m`],
-        [isPt ? 'Capacidade Cubo' : 'Cube Limit', `${Number(stats.inventorySize || renderer.protocol?.cubeSize || 27)} slots`]
+        [isPt ? 'Alcance Ataque' : 'Attack Range', `${(() => { const r = Number(stats.attackRange); return (Number.isFinite(r) && r > 0) ? (r >= 100 ? r / 1000 : r) : 2.0; })().toFixed(1)}m`],
+        [isPt ? 'Capacidade Cubo' : 'Cube Limit', `${Number(stats.inventorySize || renderer.protocol?.cubeSize || 27)} ${isPt ? 'espaços' : 'slots'}`]
       ]
     }
   ];
 
+  const host = rec.widgets.get('status_page_grid') || rec.bodyHost;
+  renderer._clearDialogHost?.(rec, host);
+  host.style.overflowY = 'auto';
+  host.style.paddingBottom = '16px';
+  const totalAttrCount = sections.reduce((sum, s) => sum + s.rows.length, 0);
+  const helpEl = rec.widgets.get('puzzle_help_static');
+  if (helpEl) {
+    const helpTxt = helpEl.querySelector?.('.cry-ui-widget-text') || helpEl;
+    helpTxt.textContent = isPt
+      ? `Selecione estatísticas favoritas para exibir no Perfil (${totalAttrCount}/${totalAttrCount}).`
+      : `Select favorite stats to highlight on Profile (${totalAttrCount}/${totalAttrCount}).`;
+  }
+  const resetBtn = rec.widgets.get('reset');
+  if (resetBtn) resetBtn.textContent = isPt ? 'Redefinir' : 'Reset';
+  const saveBtn = rec.widgets.get('save');
+  if (saveBtn) saveBtn.textContent = isPt ? 'Salvar' : 'Save';
   const wrap = document.createElement('div');
   wrap.className = 'cry-pak-stat-grid cry-pak-stat-compact';
   for (const sec of sections) {
@@ -331,24 +628,131 @@ export function openDetailedAttributesModal(renderer, stats = {}, ch = {}, isPt 
     for (const [k, v] of sec.rows) {
       const row = document.createElement('div');
       row.className = 'cry-pak-stat-row';
-      row.innerHTML = '';
+      const leftGrp = document.createElement('span');
+      leftGrp.style.display = 'inline-flex';
+      leftGrp.style.alignItems = 'center';
+      leftGrp.style.gap = '6px';
+      if (rec.isPakXml) {
+        const rowPrefKey = `aion_attr_prefs_${getCharStorageSuffix(renderer, ch)}`;
+        const savedPrefs = (renderer._profileAttrPrefs instanceof Map ? renderer._profileAttrPrefs.get(rowPrefKey) : null) || readJsonStorage(rowPrefKey, null);
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.dataset.attrKey = k;
+        chk.checked = savedPrefs && k in savedPrefs ? Boolean(savedPrefs[k]) : true;
+        chk.className = 'cry-attr-row-check';
+        leftGrp.appendChild(chk);
+      }
       const kEl = document.createElement('span');
       kEl.className = 'cry-pak-stat-key';
       kEl.textContent = k;
+      leftGrp.appendChild(kEl);
       const vEl = document.createElement('span');
       vEl.className = 'cry-pak-stat-val';
       vEl.textContent = v;
-      row.appendChild(kEl);
+      row.appendChild(leftGrp);
       row.appendChild(vEl);
       wrap.appendChild(row);
     }
   }
-  rec.bodyHost.appendChild(wrap);
+  host.appendChild(wrap);
+
+  // Dock cleanly beside Profile [P] window
+  const profWin = renderer._gameplayWindows?.get('cry-ui-profile-window')?.el;
+  if (profWin && typeof window !== 'undefined' && !rec.el.classList?.contains?.('aion-mob-sheet')) {
+    const vw = window.innerWidth || 1280;
+    const pL = parseFloat(profWin.style.left) || 200;
+    const pT = parseFloat(profWin.style.top) || 40;
+    const pW = parseFloat(profWin.style.width) || 686;
+    const aW = parseFloat(rec.el.style.width) || 320;
+    rec.el.style.left = `${pL + pW + 8 + aW <= vw ? pL + pW + 8 : Math.max(8, pL - aW - 8)}px`;
+    rec.el.style.top = `${pT}px`;
+  }
   return rec.el;
 }
 
 export function toggleEquipmentSetsPopover(renderer, anchorEl, isPt = false) {
   if (typeof document === 'undefined') return false;
+  const winId = 'cry-ui-equip-sets-window';
+  if (renderer._gameplayWindows?.has(winId)) {
+    renderer.closeGameplayWindow(winId);
+    return false;
+  }
+  // Prefer authentic native ui/game/equipment_change_dialog.xml when available
+  const hasXml = Boolean(renderer.wasm?.uiScreens?.equipmentChangeDialog?.tree || renderer.wasm?.decodeXmlFromPakAsync);
+  if (hasXml && typeof renderer._createPakDialogWindow === 'function') {
+    const titleRaw = renderer._cleanDisplayText?.(renderer.tr?.('STR_EQUIPMENT_CHANGE_DIALOG'));
+    const title = (titleRaw && !/^STR_/i.test(titleRaw))
+      ? titleRaw
+      : (isPt ? 'Conjuntos de Equipamento' : 'Equipment Sets');
+    const rec = renderer._createPakDialogWindow(
+      winId,
+      'equipmentChangeDialog',
+      'ui/game/equipment_change_dialog.xml',
+      title,
+      {
+        fallbackWidth: 710,
+        fallbackHeight: 747,
+        onAsyncHydrated: () => toggleEquipmentSetsPopover(renderer, anchorEl, isPt)
+      }
+    );
+    if (rec) {
+      const portraitHost = rec.widgets.get('portrait');
+      if (portraitHost?._portraitCanvas) {
+        renderer.scene?.captureCharacterPortraitTo2D?.(portraitHost._portraitCanvas);
+      }
+      const listHost = rec.widgets.get('set_list') || rec.widgets.get('equipment_list') || rec.bodyHost;
+      if (listHost && !rec.widgets.get('set_list')) {
+        const bar = document.createElement('div');
+        bar.style.position = 'absolute';
+        bar.style.left = '14px';
+        bar.style.top = '18px';
+        bar.style.width = '216px';
+        bar.style.display = 'flex';
+        bar.style.flexDirection = 'column';
+        bar.style.gap = '6px';
+        bar.style.zIndex = '8';
+        const activeSet = renderer._activeEquipSet || 1;
+        const savedSets = loadSavedEquipmentSets(renderer);
+        for (const setIdx of [1, 2, 3]) {
+          const rowDiv = document.createElement('div');
+          rowDiv.style.cssText = 'display:flex;gap:4px;';
+          const savedCount = Array.isArray(savedSets[String(setIdx)]) ? savedSets[String(setIdx)].length : 0;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.style.flex = '1';
+          btn.className = `cry-pak-action-btn${activeSet === setIdx ? ' active' : ''}`;
+          btn.textContent = isPt
+            ? `Conjunto ${setIdx} (${savedCount})${activeSet === setIdx ? ' *' : ''}`
+            : `Set ${setIdx} (${savedCount})${activeSet === setIdx ? ' *' : ''}`;
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            renderer._activeEquipSet = setIdx;
+            const res = applySavedEquipmentSet(renderer, setIdx);
+            renderer.appendChatMessage?.({
+              message: res.totalSaved === 0
+                ? (isPt ? `Conjunto ${setIdx} vazio. Clique em Salvar para gravar o equipamento atual.` : `Set ${setIdx} is empty. Click Save to store equipped gear.`)
+                : (isPt ? `Conjunto ${setIdx} aplicado (${res.equippedSent} item(ns) enviados via CM_EQUIP_ITEM).` : `Set ${setIdx} applied (${res.equippedSent} item(s) sent via CM_EQUIP_ITEM).`)
+            });
+            renderer.closeGameplayWindow(winId);
+          });
+          const saveSetBtn = document.createElement('button');
+          saveSetBtn.type = 'button';
+          saveSetBtn.className = 'cry-pak-action-btn';
+          saveSetBtn.textContent = isPt ? 'Salvar' : 'Save';
+          saveSetBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const stored = saveCurrentEquipmentSet(renderer, setIdx);
+            btn.textContent = isPt ? `Conjunto ${setIdx} (${stored.length})` : `Set ${setIdx} (${stored.length})`;
+          });
+          rowDiv.append(btn, saveSetBtn);
+          bar.appendChild(rowDiv);
+        }
+        listHost.appendChild(bar);
+      }
+      return true;
+    }
+  }
+
   const existing = document.getElementById('cry-ui-equip-sets-popover');
   if (existing) {
     existing.remove();

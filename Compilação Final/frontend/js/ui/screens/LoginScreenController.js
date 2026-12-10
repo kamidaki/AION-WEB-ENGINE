@@ -73,7 +73,7 @@ export const loginScreenMethods = {
     this.rootEl.innerHTML = '';
     this.rootEl.style.display = 'block';
 
-    const fontStack = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    const fontStack = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`;
     let accountInput = null;
     let passwordInput = null;
 
@@ -152,7 +152,9 @@ export const loginScreenMethods = {
         const isBottomBtn = bottomBarNames.has(item.name);
         if (isBottomBtn) {
           btn.style.whiteSpace = 'nowrap';
-          btn.style.fontSize = `${Math.min(item.fontSize, 11)}px`;
+          btn.style.padding = '0 2px';
+          const fitSize = (item.text || '').length > 9 ? Math.min(item.fontSize, 10) : Math.min(item.fontSize, 11);
+          btn.style.fontSize = `${fitSize}px`;
         }
 
         const upSkin = this._resolvePresetSkin(item.preset, 'up') || item.skin;
@@ -321,7 +323,7 @@ export const loginScreenMethods = {
     box.className = 'cry-ui-msgbox cry-ui-credits-box';
     box.style.width = `${boxW}px`;
     box.style.height = `${boxH}px`;
-    box.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    box.style.fontFamily = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`;
     const bgUrl = this.renderSkinDataUrl('v3_dialog02', boxW, boxH) || this.renderSkinDataUrl('lobby_dialog_frame', boxW, boxH);
     if (bgUrl) {
       box.style.backgroundImage = `url("${bgUrl}")`;
@@ -410,7 +412,7 @@ export const loginScreenMethods = {
     const scale = Math.min(vw / 1280, vh / 720, 1.0);
     const boxW = Math.round(696 * scale);
     const boxH = Math.round(573 * scale);
-    const fontStack = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    const fontStack = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`;
 
     const box = document.createElement('div');
     box.className = 'cry-ui-eula-box';
@@ -684,7 +686,7 @@ export const loginScreenMethods = {
     box.className = 'cry-ui-msgbox';
     box.style.width = `${boxW}px`;
     box.style.minHeight = `${boxH}px`;
-    box.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    box.style.fontFamily = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`;
 
     const bgUrl = this.renderSkinDataUrl('lobby_dialog_frame', boxW, boxH);
     if (bgUrl) {

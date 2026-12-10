@@ -49,6 +49,31 @@ export class XmlTooltipManager {
     this.primaryEl = null;
     this.compareEl = null;
     this._visible = false;
+    this._awaitPointerMove = false;
+    this._suppressStartPos = null;
+    this._onUnlockMove = null;
+  }
+
+  suppressUntilPointerMove() {
+    this.hide();
+    this._awaitPointerMove = true;
+    this._suppressStartPos = null;
+    if (typeof window === 'undefined' || this._onUnlockMove) return;
+    this._onUnlockMove = (ev) => {
+      const x = Number(ev?.clientX);
+      const y = Number(ev?.clientY);
+      if (!this._suppressStartPos) {
+        this._suppressStartPos = { x, y };
+        return;
+      }
+      if (Math.hypot(x - this._suppressStartPos.x, y - this._suppressStartPos.y) >= 4) {
+        this._awaitPointerMove = false;
+        this._suppressStartPos = null;
+        window.removeEventListener('pointermove', this._onUnlockMove, true);
+        this._onUnlockMove = null;
+      }
+    };
+    window.addEventListener('pointermove', this._onUnlockMove, { capture: true, passive: true });
   }
 
   _ensureDom() {
@@ -57,6 +82,8 @@ export class XmlTooltipManager {
     wrap.id = 'cry-ui-xml-tooltip';
     wrap.className = 'cry-xml-tooltip-wrap';
     wrap.style.display = 'none';
+    const uiFont = this.cryUi?.getUiFontStack?.();
+    if (uiFont) wrap.style.fontFamily = uiFont;
 
     const primary = document.createElement('div');
     primary.className = 'cry-xml-tooltip-card';
@@ -198,7 +225,7 @@ export class XmlTooltipManager {
   }
 
   showItemTooltip(item, anchorX, anchorY) {
-    if (!item || typeof document === 'undefined') return false;
+    if (this._awaitPointerMove || !item || typeof document === 'undefined') return false;
     const wrap = this._ensureDom();
     if (!wrap) return false;
     const tpl = this.cryUi?.wasm?.lookupItemById?.(item.templateId) || null;
@@ -212,7 +239,7 @@ export class XmlTooltipManager {
   }
 
   showSkillTooltip(skill, anchorX, anchorY) {
-    if (!skill || typeof document === 'undefined') return false;
+    if (this._awaitPointerMove || !skill || typeof document === 'undefined') return false;
     const wrap = this._ensureDom();
     if (!wrap) return false;
     const isPt = /^bra$/i.test(this.cryUi?.wasm?.clientConfig?.activeLanguage || 'bra');
@@ -259,8 +286,27 @@ export class XmlTooltipManager {
 
     const foot = document.createElement('div');
     foot.className = 'cry-tip-footer cry-tip-footer-gold';
-    foot.textContent = skill.chainCategory
-      ? (isPt ? `Cadeia: ${skill.chainCategory}` : `Chain Trigger: ${skill.chainCategory}`)
+    const chainCat = skill.chainCategory || tpl?.chainCategory || '';
+    let chainDisplay = '';
+    if (chainCat) {
+      const nextChains = this.cryUi?.wasm?.chainQueryNext?.(
+        chainCat,
+        this.cryUi?.protocol?.selectedChar?.classId || 0,
+        0
+      ) || [];
+      if (nextChains[0]) {
+        const ntpl = this.cryUi?.wasm?.lookupSkillById?.(nextChains[0].skillId);
+        const rawNext = (ntpl?.desc && this.cryUi?.wasm?.lookupString?.(ntpl.desc)) || nextChains[0].name || '';
+        chainDisplay = this.cryUi?._cleanDisplayText?.(rawNext)?.replace(/\s+(?:eu|i)$/i, ' I') || '';
+      }
+      if (!chainDisplay && !/^[A-Z]{2,5}_/i.test(String(chainCat))) {
+        chainDisplay = String(chainCat);
+      }
+    }
+    foot.textContent = chainCat
+      ? (chainDisplay
+        ? (isPt ? `Cadeia: ${chainDisplay}` : `Chain: ${chainDisplay}`)
+        : (isPt ? 'Habilidade em Cadeia' : 'Chain Skill'))
       : (isPt ? 'Clique para usar ou arraste para a Barra Rápida' : 'Click to cast or drag to Quickbar');
     this.primaryEl.appendChild(foot);
 
@@ -268,9 +314,28 @@ export class XmlTooltipManager {
     return true;
   }
 
+  _applyNativeTooltipSkin(cardEl) {
+    if (!cardEl || !this.cryUi?.renderSkinDataUrl) return;
+    if (!this.cryUi.skins?.has?.('v4_tooltip')) return;
+    const w = Math.max(226, Math.round(cardEl.offsetWidth || 280));
+    const h = Math.max(96, Math.round(cardEl.offsetHeight || 160));
+    const url = this.cryUi.renderSkinDataUrl('v4_tooltip', w, h);
+    if (url) {
+      cardEl.style.backgroundImage = `url("${url}")`;
+      cardEl.style.backgroundSize = '100% 100%';
+      cardEl.style.backgroundColor = 'transparent';
+      cardEl.style.border = 'none';
+      cardEl.classList?.add?.('cry-xml-tooltip-native-skin');
+    }
+  }
+
   _positionAndReveal(anchorX, anchorY) {
     if (!this.containerEl) return;
     this.containerEl.style.display = 'flex';
+    this._applyNativeTooltipSkin(this.primaryEl);
+    if (this.compareEl && this.compareEl.style.display !== 'none') {
+      this._applyNativeTooltipSkin(this.compareEl);
+    }
     const vw = typeof window !== 'undefined' ? (window.innerWidth || 1280) : 1280;
     const vh = typeof window !== 'undefined' ? (window.innerHeight || 720) : 720;
     const w = this.containerEl.offsetWidth || (this.compareEl.style.display === 'none' ? 284 : 568);
@@ -291,6 +356,11 @@ export class XmlTooltipManager {
 
   dispose() {
     this.hide();
+    if (this._onUnlockMove && typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', this._onUnlockMove, true);
+      this._onUnlockMove = null;
+    }
+    this._awaitPointerMove = false;
     if (this.containerEl?.parentNode) this.containerEl.parentNode.removeChild(this.containerEl);
     this.containerEl = null;
     this.primaryEl = null;

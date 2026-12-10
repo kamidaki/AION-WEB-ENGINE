@@ -154,7 +154,7 @@ export const webgpuPipelineMethods = {
         layout: this.shadowPipelineLayout,
         vertex: { module: shaderModule, entryPoint, buffers: instanced ? [vLayout, instanceLayout] : [vLayout] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
-        depthStencil: { depthWriteEnabled: true, depthCompare: 'less-equal', format: 'depth32float', depthBias: 2, depthBiasSlopeScale: 1.8 }
+        depthStencil: { depthWriteEnabled: true, depthCompare: 'less-equal', format: 'depth32float', depthBias: 1, depthBiasSlopeScale: 1.2 }
       });
     };
 
@@ -191,10 +191,20 @@ export const webgpuPipelineMethods = {
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } }
       ]
     });
+    this.compositeBgl = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth', multisampled: true } }
+      ]
+    });
     const postLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.postBgl] });
-    const makePost = (entryPoint, targetFormat) =>
+    const compositeLayout = this.device.createPipelineLayout({ bindGroupLayouts: [this.compositeBgl] });
+    const makePost = (entryPoint, targetFormat, layout = postLayout) =>
       this.device.createRenderPipeline({
-        layout: postLayout,
+        layout,
         vertex: { module: postModule, entryPoint: 'vs_quad' },
         fragment: { module: postModule, entryPoint, targets: [{ format: targetFormat }] },
         primitive: { topology: 'triangle-list' }
@@ -204,7 +214,7 @@ export const webgpuPipelineMethods = {
       prefilter: makePost('fs_prefilter', 'rgba16float'),
       down: makePost('fs_kawase_down', 'rgba16float'),
       up: makePost('fs_kawase_up', 'rgba16float'),
-      composite: makePost('fs_hdr_composite', this.format)
+      composite: makePost('fs_hdr_composite', this.format, compositeLayout)
     };
     this.postUniformBuffer = this.device.createBuffer({
       size: 256 * 6,

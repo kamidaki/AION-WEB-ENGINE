@@ -21,16 +21,16 @@
   font-weight: 700;
   letter-spacing: 0.4px;
   margin-bottom: 5px;
-  color: #141218;
-  text-shadow: 0 1px 4px rgba(255, 224, 210, 0.35);
+  color: #f4e6c2;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.94), 0 0 8px rgba(0, 0, 0, 0.65);
 }
 
 .cry-ui-create-layer[data-create-step="1"] .cry-pak-race-desc {
   font-size: 11px;
   line-height: 1.38;
   font-weight: 500;
-  color: #18141c;
-  text-shadow: 0 1px 3px rgba(255, 224, 210, 0.28);
+  color: #dce6f2;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.94);
 }
 
 .cry-ui-create-layer[data-create-step="1"] .cry-pak-race-lore.selected .cry-pak-race-title {

@@ -60,6 +60,8 @@ struct LivingPlayerState {
   float groundNormal[3] = {0.0f, 1.0f, 0.0f};
   bool bFlying = false;
   bool bOnStairs = false;
+  bool bInWater = false;
+  int32_t moveMode = 0; // 0=ground/air, 1=flight, 2=glide, 3=swim
   float camOffset[3] = {0.0f, 0.0f, 0.0f};
 };
 

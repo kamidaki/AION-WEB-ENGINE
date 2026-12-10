@@ -61,7 +61,7 @@ function uploadResolvedEntityToGpu(scene, resolved) {
     const s = upTex(mDesc?.specular);
     const e = upTex(mDesc?.emissive);
     const t = mDesc?.tint || null;
-    const tm = (t && (t.skin || t.hair || t.dye)) ? upTex(mDesc?.tintMask) : null;
+    const tm = (t && (t.skin || t.hair || t.eye || t.lip || t.dye)) ? upTex(mDesc?.tintMask) : null;
     return {
       diffuse: d,
       gpuMaterial: (d || n || s || e)
@@ -73,6 +73,8 @@ function uploadResolvedEntityToGpu(scene, resolved) {
             tintMask: tm,
             tintSkin: tm ? t.skin : null,
             tintHair: tm ? t.hair : null,
+            tintEye: tm ? (t.eye || null) : null,
+            tintLip: tm ? (t.lip || null) : null,
             tintDye: tm ? t.dye : null,
             shaderName: mDesc?.shaderName || '',
             specularLevel: mDesc?.specLevel ?? 0.32,
@@ -113,6 +115,10 @@ function uploadResolvedEntityToGpu(scene, resolved) {
             indexCount: sm.indexCount,
             gpuTexture: smUp.diffuse || mainMat.diffuse,
             gpuMaterial: smUp.gpuMaterial || mainMat.gpuMaterial,
+            shaderName: smMb?.shaderName || md.shaderName || 'Illum',
+            selfIllum: Number.isFinite(smMb?.selfIllum) ? smMb.selfIllum : (md.selfIllum ?? 0.0),
+            specLevel: Number.isFinite(smMb?.specLevel) ? smMb.specLevel : (md.specLevel ?? 0.32),
+            specShininess: Number.isFinite(smMb?.specShininess) ? smMb.specShininess : (md.specShininess ?? 36.0),
             twoSided: smMb?.twoSided !== false,
             additive: Boolean(smMb?.additive),
             opacity: Number.isFinite(smMb?.opacity) ? smMb.opacity : (Number.isFinite(md.opacity) ? md.opacity : 1.0),
@@ -152,6 +158,10 @@ function uploadResolvedEntityToGpu(scene, resolved) {
         boneName: att.boneName,
         activeBone: att.activeBone,
         sheathedBone: att.sheathedBone,
+        isTransparent: Boolean(att.materialBundle?.isTransparent || up.additive || (Number.isFinite(up.opacity) && up.opacity < 0.999 && !(up.alphaTest > 0))),
+        fxName: att.fxName || '',
+        bladeFx: att.bladeFx || '',
+        enchantLevel: Number(att.enchantLevel) || 0,
         twoSided: Boolean(att.materialBundle?.twoSided || att.kind === 'wing' || (att.materialBundle?.alphaTest || 0) > 0)
       });
     }

@@ -33,7 +33,8 @@ export const npcTradeDialogMethods = {
       {
         fallbackWidth: 410,
         fallbackHeight: 536,
-        onClose: () => this.protocol?.sendCloseDialog?.(vm.targetObjectId)
+        onClose: () => this.protocol?.sendCloseDialog?.(vm.targetObjectId),
+        onAsyncHydrated: () => this.handleDialogWindow(dialogEv)
       }
     );
     if (!rec) return vm;
@@ -84,6 +85,7 @@ export const npcTradeDialogMethods = {
       return null;
     }
     const lootAll = () => {
+      this.scene?.soundBridge?.playUiSfx?.('loot', 0.36);
       for (const it of lootEv.items) {
         this.protocol?.sendLootItem?.(lootEv.targetObjectId, it.index);
       }
@@ -96,6 +98,10 @@ export const npcTradeDialogMethods = {
       {
         fallbackWidth: 267,
         fallbackHeight: 366,
+        onClose: () => {
+          if (lootEv?.targetObjectId) this.protocol?.sendStartLoot?.(lootEv.targetObjectId, 1);
+        },
+        onAsyncHydrated: () => this.handleLootUpdate(lootEv),
         onButtonClick: (item) => {
           if (item.name === 'takeall_button') lootAll();
         }
@@ -124,7 +130,10 @@ export const npcTradeDialogMethods = {
       btn.type = 'button';
       btn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
       btn.textContent = 'Pegar';
-      btn.addEventListener('click', () => this.protocol?.sendLootItem?.(lootEv.targetObjectId, it.index));
+      btn.addEventListener('click', () => {
+        this.scene?.soundBridge?.playUiSfx?.('loot', 0.36);
+        this.protocol?.sendLootItem?.(lootEv.targetObjectId, it.index);
+      });
       row.appendChild(iconBox);
       row.appendChild(nm);
       row.appendChild(btn);
@@ -171,6 +180,7 @@ export const npcTradeDialogMethods = {
           ...(shopEv.showSellTab !== false ? [{ key: 'sell', label: 'Vender' }] : [])
         ],
         activeTab: mode,
+        onAsyncHydrated: () => this.handleTradeList(shopEv, mode),
         onTabChange: (nextMode) => {
           if (nextMode === 'register_item_btn' || nextMode === 'sell') this.handleTradeList(shopEv, 'sell');
           else this.handleTradeList(shopEv, 'buy');
@@ -279,7 +289,7 @@ export const npcTradeDialogMethods = {
   },
 
   // ---------- 8. Warehouse (ui/game/warehouse_dialog.xml) ----------
-  handleWarehouseUpdate(whEv) {
+  handleWarehouseUpdate(whEv, mode = 'withdraw') {
     if (!whEv) return null;
     const isAlreadyOpen = Boolean(this._gameplayWindows?.has?.('cry-ui-warehouse-window'));
     // GameServer sends SM_WAREHOUSE_INFO silently during initial login sync; only open the UI on explicit request or refresh.
@@ -287,19 +297,68 @@ export const npcTradeDialogMethods = {
       return null;
     }
     this._warehouseOpenRequested = false;
-    const whType = Number(whEv.warehouseType || 0);
+    this._lastWarehouseEv = whEv;
+    this._warehouseMode = mode === 'deposit' ? 'deposit' : 'withdraw';
+    const whType = Number(whEv.warehouseType || 1);
     const rec = this._createPakDialogWindow(
       'cry-ui-warehouse-window',
       'warehouseDialog',
       'ui/game/warehouse_dialog.xml',
       this._cleanDisplayText(this.tr('STR_WAREHOUSE_DIALOG')) || `Armazem (#${whType})`,
-      { fallbackWidth: 414, fallbackHeight: 421 }
+      {
+        fallbackWidth: 414,
+        fallbackHeight: 421,
+        tabs: [
+          { key: 'withdraw', label: 'Retirar' },
+          { key: 'deposit', label: 'Depositar' }
+        ],
+        activeTab: this._warehouseMode,
+        onAsyncHydrated: () => this.handleWarehouseUpdate(this._lastWarehouseEv || whEv, this._warehouseMode),
+        onTabChange: (nextTab) => this.handleWarehouseUpdate(this._lastWarehouseEv || whEv, nextTab === 'deposit' ? 'deposit' : 'withdraw')
+      }
     );
     if (!rec) return null;
     const listHost = rec.widgets.get('personal_warehouse') || rec.bodyHost;
     this._clearDialogHost(rec, listHost);
     const whItems = [...(this.protocol?.warehouseItems?.get?.(whType)?.values?.() || whEv.items || [])];
-    if (whItems.length === 0) {
+    if (this._warehouseMode === 'deposit') {
+      const invItems = [...(this.protocol?.inventoryItems?.values?.() || [])]
+        .filter((it) => Number(it.templateId) !== 182400001 && !it.soulBound);
+      if (invItems.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'cry-pak-empty';
+        empty.textContent = 'Nenhum item disponivel no inventario para depositar.';
+        listHost.appendChild(empty);
+      } else {
+        for (const it of invItems) {
+          const tpl = this.wasm?.lookupItemById?.(it.templateId) || null;
+          const dispName = this._resolveItemDisplayName(it.templateId);
+          const row = document.createElement('div');
+          row.className = 'cry-pak-list-row';
+          const iconBox = document.createElement('div');
+          iconBox.className = 'cry-pak-itemview cry-pak-row-icon';
+          renderItemViewSlot(this, iconBox, {
+            filled: true,
+            label: dispName,
+            iconName: tpl?.iconName || '',
+            count: Number(it.count || 1),
+            enchantLevel: Number(it.enchantLevel || 0)
+          });
+          const nm = document.createElement('div');
+          nm.className = 'cry-pak-row-title';
+          nm.textContent = `${dispName} x${it.count || 1}`;
+          const depBtn = document.createElement('button');
+          depBtn.type = 'button';
+          depBtn.className = 'cry-pak-mini-btn cry-ui-mini-btn';
+          depBtn.textContent = 'Depositar';
+          depBtn.addEventListener('click', () => this.protocol?.sendMoveItem?.(it.objectId, 0, whType, -1));
+          row.appendChild(iconBox);
+          row.appendChild(nm);
+          row.appendChild(depBtn);
+          listHost.appendChild(row);
+        }
+      }
+    } else if (whItems.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'cry-pak-empty';
       empty.textContent = 'Armazem vazio.';

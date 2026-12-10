@@ -138,7 +138,12 @@ export class MobileControls {
   }
 
   _unlockAudioOnFirstGesture() {
+    if (this._audioUnlocked) return;
     const unlock = () => {
+      if (this._audioUnlocked) return;
+      this._audioUnlocked = true;
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
       try {
         const NativeAudio = window.AudioContext || window.webkitAudioContext;
         if (NativeAudio) {
@@ -148,15 +153,20 @@ export class MobileControls {
           src.buffer = buf;
           src.connect(probe.destination);
           src.start(0);
-          probe.resume().catch(() => {});
+          probe.resume()
+            .then(() => probe.close())
+            .catch(() => {
+              probe.close().catch(() => {});
+              this._audioUnlocked = false;
+              this._unlockAudioOnFirstGesture();
+            });
         }
       } catch {}
-
       this._triggerAudioResume();
     };
 
-    window.addEventListener('pointerdown', unlock, { passive: true });
-    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('pointerdown', unlock, { passive: true, once: true });
+    window.addEventListener('touchstart', unlock, { passive: true, once: true });
   }
 
   applySettings() {

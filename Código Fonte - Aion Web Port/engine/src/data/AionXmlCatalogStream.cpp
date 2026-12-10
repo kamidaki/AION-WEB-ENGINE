@@ -22,6 +22,8 @@ static void ExtractItemFromNodeTree(const BinXmlNode& node, uint32_t& indexed) {
       else if (EqualsAsciiLower(ch.tag, "equipment_slots")) item.equipmentSlots = ch.text;
       else if (EqualsAsciiLower(ch.tag, "weapon_type")) item.weaponType = ch.text;
       else if (EqualsAsciiLower(ch.tag, "icon_name")) item.iconName = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "default_color_m")) item.defaultColorM = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "default_color_f")) item.defaultColorF = ch.text;
     }
     if (item.id != 0) {
       g_itemsById[item.id] = std::move(item);
@@ -61,8 +63,16 @@ static void ExtractNpcFromNodeTree(const BinXmlNode& node, uint32_t& indexed) {
       else if (EqualsAsciiLower(ch.tag, "desc")) npc.desc = ch.text;
       else if (EqualsAsciiLower(ch.tag, "dir")) npc.dir = ch.text;
       else if (EqualsAsciiLower(ch.tag, "mesh")) npc.mesh = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "ui_type")) npc.uiType = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "cursor_type")) npc.cursorType = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "npc_function_type")) npc.npcFunctionType = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "npc_rating") || EqualsAsciiLower(ch.tag, "rating") || EqualsAsciiLower(ch.tag, "rank")) npc.rating = ch.text;
+      else if (EqualsAsciiLower(ch.tag, "race_type") || EqualsAsciiLower(ch.tag, "race")) npc.race = ch.text;
       else if (EqualsAsciiLower(ch.tag, "scale")) npc.scale = std::atoi(ch.text.c_str());
-      else if (EqualsAsciiLower(ch.tag, "title_desc")) npc.titleDesc = static_cast<uint32_t>(std::strtoul(ch.text.c_str(), nullptr, 10));
+      else if (EqualsAsciiLower(ch.tag, "title_desc")) {
+        npc.titleDesc = static_cast<uint32_t>(std::strtoul(ch.text.c_str(), nullptr, 10));
+        if (npc.titleDesc == 0) npc.titleKey = ch.text;
+      } else if (EqualsAsciiLower(ch.tag, "npc_title")) npc.titleKey = ch.text;
     }
     if (npc.id != 0) {
       g_npcsById[npc.id] = std::move(npc);
@@ -207,6 +217,10 @@ static bool StreamIndexBinXmlCatalog(const uint8_t* data, size_t len, bool isIte
         else if (EqualsAsciiLower(fTag, "item_type")) item.itemType = std::move(val);
         else if (EqualsAsciiLower(fTag, "quality")) item.quality = std::move(val);
         else if (EqualsAsciiLower(fTag, "icon_name")) item.iconName = std::move(val);
+        else if (EqualsAsciiLower(fTag, "default_color_m")) item.defaultColorM = std::move(val);
+        else if (EqualsAsciiLower(fTag, "default_color_f")) item.defaultColorF = std::move(val);
+        else if (EqualsAsciiLower(fTag, "fx_name") || EqualsAsciiLower(fTag, "equip_fx")) item.fxName = std::move(val);
+        else if (EqualsAsciiLower(fTag, "blade_fx")) item.bladeFx = std::move(val);
         else if (EqualsAsciiLower(fTag, "level")) item.level = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
         else if (EqualsAsciiLower(fTag, "price")) item.price = static_cast<uint64_t>(std::strtoull(val.c_str(), nullptr, 10));
         else if (EqualsAsciiLower(fTag, "max_stack_count")) item.maxStackCount = std::max<uint32_t>(1u, static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10)));
@@ -225,8 +239,14 @@ static bool StreamIndexBinXmlCatalog(const uint8_t* data, size_t len, bool isIte
         else if (EqualsAsciiLower(fTag, "mesh")) npc.mesh = std::move(val);
         else if (EqualsAsciiLower(fTag, "ui_type")) npc.uiType = std::move(val);
         else if (EqualsAsciiLower(fTag, "cursor_type")) npc.cursorType = std::move(val);
+        else if (EqualsAsciiLower(fTag, "npc_function_type")) npc.npcFunctionType = std::move(val);
+        else if (EqualsAsciiLower(fTag, "npc_rating") || EqualsAsciiLower(fTag, "rating") || EqualsAsciiLower(fTag, "rank")) npc.rating = std::move(val);
+        else if (EqualsAsciiLower(fTag, "race_type") || EqualsAsciiLower(fTag, "race")) npc.race = std::move(val);
         else if (EqualsAsciiLower(fTag, "scale")) npc.scale = std::atoi(val.c_str());
-        else if (EqualsAsciiLower(fTag, "title_desc")) npc.titleDesc = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
+        else if (EqualsAsciiLower(fTag, "title_desc")) {
+          npc.titleDesc = static_cast<uint32_t>(std::strtoul(val.c_str(), nullptr, 10));
+          if (npc.titleDesc == 0) npc.titleKey = std::move(val);
+        } else if (EqualsAsciiLower(fTag, "npc_title")) npc.titleKey = std::move(val);
       }
     }
     if (wantedEntry) {
@@ -431,6 +451,14 @@ const char* XmlLookupItemJson(uint32_t itemId) {
   out += ",\"itemType\":"; AppendJsonEscaped(out, e.itemType);
   out += ",\"quality\":"; AppendJsonEscaped(out, e.quality);
   out += ",\"iconName\":"; AppendJsonEscaped(out, e.iconName);
+  if (!e.defaultColorM.empty() && e.defaultColorM != "0") {
+    out += ",\"defaultColorM\":"; AppendJsonEscaped(out, e.defaultColorM);
+  }
+  if (!e.defaultColorF.empty() && e.defaultColorF != "0") {
+    out += ",\"defaultColorF\":"; AppendJsonEscaped(out, e.defaultColorF);
+  }
+  if (!e.fxName.empty()) { out += ",\"fxName\":"; AppendJsonEscaped(out, e.fxName); }
+  if (!e.bladeFx.empty()) { out += ",\"bladeFx\":"; AppendJsonEscaped(out, e.bladeFx); }
   out += ",\"level\":" + std::to_string(e.level);
   out += ",\"price\":" + std::to_string(e.price);
   out += ",\"maxStackCount\":" + std::to_string(e.maxStackCount);
@@ -485,6 +513,10 @@ const char* XmlLookupNpcJson(uint32_t npcId) {
   out += ",\"mesh\":"; AppendJsonEscaped(out, e.mesh);
   out += ",\"uiType\":"; AppendJsonEscaped(out, e.uiType);
   out += ",\"cursorType\":"; AppendJsonEscaped(out, e.cursorType);
+  if (!e.npcFunctionType.empty()) { out += ",\"npcFunctionType\":"; AppendJsonEscaped(out, e.npcFunctionType); }
+  if (!e.rating.empty()) { out += ",\"rating\":"; AppendJsonEscaped(out, e.rating); }
+  if (!e.race.empty()) { out += ",\"race\":"; AppendJsonEscaped(out, e.race); }
+  if (!e.titleKey.empty()) { out += ",\"titleKey\":"; AppendJsonEscaped(out, e.titleKey); }
   out += ",\"scale\":" + std::to_string(e.scale);
   out += ",\"titleDesc\":" + std::to_string(e.titleDesc);
   if (!e.pcType.empty()) {

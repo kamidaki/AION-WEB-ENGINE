@@ -4,20 +4,15 @@
 
 import { MobileSkillArcController, findXmlTagNode } from './MobileSkillArcController.js';
 import { toggleMobileMenuDrawer } from './MobileDialogAdapter.js';
-
-const UTIL_SVGS = {
-  bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 8h12l1.2 12H4.8L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
-  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></svg>',
-  quests: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h12v18l-6-3-6 3V3z"/><path d="M9 8h6M9 12h4"/></svg>',
-  skills: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3 7h7l-5.5 4.2L18.5 21 12 16.5 5.5 21l2-7.8L2 9h7z"/></svg>',
-  profile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-4 5-6 8-6s6.4 2 8 6"/></svg>',
-  menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
-};
+import { MobileHudEditController, hydrateMobileGameIcon } from './MobileHudEditController.js';
+import { MobileHudModeManager } from './MobileHudModeManager.js';
+import { MobileConsumableRail } from './MobileConsumableRail.js';
 
 const CLASS_SHORT_TAG = {
   0: 'WAR', 1: 'GLD', 2: 'TMP', 3: 'SCT', 4: 'ASN', 5: 'RNG',
   6: 'MAG', 7: 'SRC', 8: 'SMN', 9: 'PRS', 10: 'CLR', 11: 'CHT',
-  12: 'ENG', 13: 'GNR', 14: 'ATH', 15: 'ART', 16: 'BRD', 17: 'PNT'
+  12: 'MNK', 13: 'REV', 15: 'STR', 16: 'BRW', 17: 'LUM', 18: 'LUM',
+  19: 'LUM', 20: 'BRD', 21: 'ENG', 22: 'GNR', 24: 'SLR', 25: 'SLR'
 };
 
 export function parseMobileHudProfileFromWasm(wasmClient) {
@@ -49,6 +44,9 @@ export class MobileHudLayoutController {
     this.root = null;
     this.mobProfile = parseMobileHudProfileFromWasm(cryUi?.wasm);
     this.skillArc = null;
+    this.consumableRail = null;
+    this.editCtrl = null;
+    this.modeManager = null;
     this.utilityCollapsed = false;
     this.questCollapsed = false;
     this._joyActive = false;
@@ -238,7 +236,8 @@ export class MobileHudLayoutController {
     const collapseBtn = document.createElement('button');
     collapseBtn.type = 'button';
     collapseBtn.className = 'aion-mob-util-toggle';
-    collapseBtn.textContent = '<';
+    collapseBtn.textContent = '\u2039';
+    collapseBtn.setAttribute?.('aria-label', 'Recolher barra de utilitários');
     const iconStrip = document.createElement('div');
     iconStrip.className = 'aion-mob-util-icons';
 
@@ -256,7 +255,10 @@ export class MobileHudLayoutController {
       btn.className = 'aion-mob-util-btn';
       btn.dataset.mobUtil = id;
       btn.title = title;
-      btn.innerHTML = UTIL_SVGS[id];
+      const ico = document.createElement('span');
+      ico.className = 'aion-mob-dds-icon';
+      btn.appendChild(ico);
+      hydrateMobileGameIcon(this.cryUi, ico, id);
       btn.addEventListener('click', (e) => {
         e.stopPropagation?.();
         globalThis.window?.aionApp?.androidBridge?.vibrate?.(12);
@@ -268,7 +270,7 @@ export class MobileHudLayoutController {
       e.stopPropagation?.();
       this.utilityCollapsed = !this.utilityCollapsed;
       iconStrip.style.display = this.utilityCollapsed ? 'none' : 'flex';
-      collapseBtn.textContent = this.utilityCollapsed ? '>' : '<';
+      collapseBtn.textContent = this.utilityCollapsed ? '\u203A' : '\u2039';
     });
     utilBar.appendChild(collapseBtn);
     utilBar.appendChild(iconStrip);
@@ -367,10 +369,13 @@ export class MobileHudLayoutController {
     expBarWrap.appendChild(expBarFill);
     expBarWrap.appendChild(expRing);
 
-    // 6. BOTTOM-RIGHT: Authentic 5-Slot Semi-Arc + Long-Press Additional Slot + Chains Row Above
+    // 6. BOTTOM-RIGHT: Authentic 5-Slot Semi-Arc + Vertical 5-Slot Consumable Rail
     this.skillArc = new MobileSkillArcController(this.cryUi, this.mobProfile);
     this.skillArc.mount(root, { onPulseKey: (code, ms) => this._pulseKey(code, ms) });
     this._skillBtns = this.skillArc.skillBtns;
+
+    this.consumableRail = new MobileConsumableRail(this.cryUi);
+    this.consumableRail.mount(root);
 
     root.appendChild(topLeft);
     root.appendChild(targetBox);
@@ -381,6 +386,11 @@ export class MobileHudLayoutController {
     parentEl.appendChild(root);
 
     this.root = root;
+    this.editCtrl = new MobileHudEditController(this.cryUi, this);
+    this.editCtrl.loadAndApply(root);
+    this.modeManager = this.cryUi?._mobileHudMode || new MobileHudModeManager(this.cryUi);
+    if (this.cryUi) this.cryUi._mobileHudMode = this.modeManager;
+    this.modeManager.attach();
     this._els = {
       portraitCanvas, classBadge, lvlBadge, nameEl, hpFill, hpTxt, mpFill, mpTxt,
       buffStrip, targetBox, tgtName, tgtDist, tgtHpFill, tgtHpPctTxt, totLine,
@@ -419,6 +429,7 @@ export class MobileHudLayoutController {
     const sens = this.mobProfile.cameraOrbitSensitivity || 0.28;
 
     zone.addEventListener('pointerdown', (e) => {
+      if (this.editCtrl?.isEditing) return;
       this._camPointers.set(e.pointerId ?? 0, { x: Number(e.clientX) || 0, y: Number(e.clientY) || 0 });
       zone.setPointerCapture?.(e.pointerId);
       if (this._camPointers.size === 1) {
@@ -474,13 +485,8 @@ export class MobileHudLayoutController {
         // Clean tap on open 3D world selects NPC/monster or triggers world pick
         this.skillArc?.dismissLongPress?.();
         const sc = this.cryUi?.scene;
-        const rect = sc?.canvas?.getBoundingClientRect?.();
-        if (sc && rect && rect.width > 0 && rect.height > 0 && typeof sc._handleCanvasWorldClick === 'function') {
-          sc._handleCanvasWorldClick(
-            (Number(e.clientX) - rect.left) / rect.width,
-            (Number(e.clientY) - rect.top) / rect.height,
-            0
-          );
+        if (sc && typeof sc.handleWorldClick === 'function') {
+          sc.handleWorldClick(Number(e.clientX) || 0, Number(e.clientY) || 0, e);
         }
       }
     };
@@ -549,6 +555,7 @@ export class MobileHudLayoutController {
     };
 
     zone.addEventListener('pointerdown', (e) => {
+      if (this.editCtrl?.isEditing) return;
       e.stopPropagation?.();
       this._joyActive = true;
       this._joyPointerId = e.pointerId ?? 0;
@@ -569,7 +576,11 @@ export class MobileHudLayoutController {
 
   syncStats(stats = null) {
     if (!this.root || !stats) return;
-    const fmt = (n) => Math.max(0, Math.round(Number(n) || 0)).toLocaleString('en-US');
+    const mCfg = this.cryUi?.wasm?.clientConfig;
+    const mRaw = String(mCfg?.activeLanguage || '');
+    const mEff = /^mob$/i.test(mRaw) ? String(mCfg?.desktopBaseLanguage || 'bra') : mRaw;
+    const numLoc = (mCfg && /^(bra|pt(-br)?)$/i.test(mEff)) ? 'pt-BR' : 'en-US';
+    const fmt = (n) => Math.max(0, Math.round(Number(n) || 0)).toLocaleString(numLoc);
     const hp = Number(stats.currentHp ?? stats.hp ?? 0);
     const maxHp = Math.max(1, Number(stats.maxHp ?? 1));
     const mp = Number(stats.currentMp ?? stats.mp ?? 0);
@@ -691,8 +702,18 @@ export class MobileHudLayoutController {
     this._els.questBody.textContent = rows.length > 0 ? rows.join('\n') : 'Nenhuma missão ativa.';
   }
 
+  enterEditMode() {
+    this.editCtrl?.enter?.();
+  }
+
+  exitEditMode(commit = true) {
+    this.editCtrl?.exit?.(commit);
+  }
+
   syncQuickbar() {
     this.skillArc?.syncQuickbar?.();
+    this.consumableRail?.sync?.();
+    this.editCtrl?.syncExtraBars?.();
   }
 
   syncMinimap(zoneName = '', x = 0, y = 0, srcCanvas = null, z = null, flyState = null) {
@@ -731,9 +752,26 @@ export class MobileHudLayoutController {
   }
 
   destroy() {
+    if (this._joyKeys && this._joyKeys.size > 0) {
+      const sc = this.cryUi?.scene;
+      for (const code of this._joyKeys) {
+        sc?.activeKeys?.delete?.(code);
+        sc?.wasmClient?.feedKeyEvent?.(code, false, 0);
+      }
+      this._joyKeys.clear();
+    }
     if (typeof document !== 'undefined') {
       document.body?.classList?.remove?.('aion-mobile-hud-active');
       document.getElementById('aion-mob-menu-drawer')?.remove?.();
+    }
+    this.editCtrl?.destroy?.();
+    this.editCtrl = null;
+    this.consumableRail?.destroy?.();
+    this.consumableRail = null;
+    if (this.modeManager) {
+      this.modeManager.destroy?.();
+      if (this.cryUi?._mobileHudMode === this.modeManager) this.cryUi._mobileHudMode = null;
+      this.modeManager = null;
     }
     this.skillArc?.destroy?.();
     this.skillArc = null;

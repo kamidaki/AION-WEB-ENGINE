@@ -542,7 +542,7 @@ export const wasmAssetDecoderMethods = {
       const primaryRef = diffuseOverride || mtlRaw.diffuseTex;
       if (primaryRef && /\.dds$/i.test(String(primaryRef))) {
         const stem = String(primaryRef).trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase().replace(/\.dds$/i, '');
-        for (const suf of ['_ddn.dds', '_sp.dds', '_illum.dds', '_mask.dds']) {
+        for (const suf of ['_ddn.dds', '_sp.dds', '_illum.dds', '_glow.dds', '_mask.dds']) {
           for (const cand of expandTexCandidates(stem + suf)) locateSet.add(cand);
         }
       }
@@ -552,9 +552,10 @@ export const wasmAssetDecoderMethods = {
     }
     const vfsIdx = (!ddsEntries && typeof this._ensureEntryIndex === 'function') ? this._ensureEntryIndex() : null;
     const allDds = ddsEntries || (vfsIdx ? null : this.listEntries('.dds'));
-    const findMatch = (candidate) => {
+    const normDds = (e) => String(e).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    const findMatch = (candidate, exactDirOnly = false) => {
       if (!candidate) return null;
-      const cleanFull = String(candidate).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      const cleanFull = normDds(candidate);
       if (vfsIdx) {
         const exact = vfsIdx.ddsByFull.get(cleanFull);
         if (exact) return exact;
@@ -562,19 +563,21 @@ export const wasmAssetDecoderMethods = {
           const alt = vfsIdx.ddsByFull.get(cleanFull.replace('/mesh/', '/texture/'));
           if (alt) return alt;
         }
+        if (exactDirOnly) return null;
         const slash = cleanFull.lastIndexOf('/');
         const base = slash >= 0 ? cleanFull.slice(slash + 1) : cleanFull;
         return vfsIdx.ddsByBase.get(base) || null;
       }
-      const exactFull = allDds.find((e) => e.toLowerCase() === cleanFull);
+      const exactFull = allDds.find((e) => normDds(e) === cleanFull);
       if (exactFull) return exactFull;
       const texAlt = cleanFull.includes('/mesh/') ? cleanFull.replace('/mesh/', '/texture/') : null;
       if (texAlt) {
-        const altMatch = allDds.find((e) => e.toLowerCase() === texAlt);
+        const altMatch = allDds.find((e) => normDds(e) === texAlt);
         if (altMatch) return altMatch;
       }
+      if (exactDirOnly) return null;
       const base = cleanFull.split('/').pop();
-      return allDds.find((e) => e.replace(/\\/g, '/').split('/').pop().toLowerCase() === base) || null;
+      return allDds.find((e) => normDds(e).split('/').pop() === base) || null;
     };
     const findDdsPredicate = (fn) => {
       if (vfsIdx) {
@@ -605,40 +608,60 @@ export const wasmAssetDecoderMethods = {
         null;
     }
 
-    const diffBase = diffPath ? diffPath.replace(/\.dds$/i, '').replace(/\\/g, '/').split('/').pop().toLowerCase() : '';
+    const diffStemFull = diffPath ? diffPath.replace(/\.dds$/i, '').replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase() : '';
+    const diffBase = diffStemFull ? diffStemFull.split('/').pop() : '';
     const stemBase = diffBase.replace(/_d\d+$/i, '');
 
     const normPath =
-      (diffBase && findMatch(diffBase + '_ddn.dds')) ||
+      (diffStemFull && findMatch(diffStemFull + '_ddn.dds')) ||
       findMatch(mtl.normalTex) ||
       (stemBase ? findDdsPredicate((b) => b.startsWith(stemBase) && b.endsWith('_ddn.dds')) : null) ||
       null;
 
     let specPath =
-      (diffBase && findMatch(diffBase + '_sp.dds')) ||
+      (diffStemFull && findMatch(diffStemFull + '_sp.dds')) ||
       findMatch(mtl.specularTex) ||
       (stemBase ? findDdsPredicate((b) => b.startsWith(stemBase) && b.endsWith('_sp.dds')) : null) ||
       null;
 
     let illumPath =
-      (diffBase && findMatch(diffBase + '_illum.dds')) ||
+      (diffStemFull && findMatch(diffStemFull + '_glow.dds', true)) ||
       findMatch(mtl.emissiveTex) ||
+      (diffStemFull && findMatch(diffStemFull + '_illum.dds')) ||
       (stemBase ? findDdsPredicate((b) => b.startsWith(stemBase) && b.endsWith('_illum.dds')) : null) ||
       null;
 
-    // AION Classic 5.0 character/armor shaders (aion_ch_face / aion_char_lux / aion_ch_overlay / objects/pc/)
-    // store eye/lip/skin/specular masks in *_i.dds and *_illum.dds rather than additive emissive glow;
-    // never feed character skin/face/hair/body masks into t_emissive.
+    // Suppress non-emissive channel masks (in Aion Classic 5.0 CryEngine 1.x, Aion_Char_Lux and general
+    // objects/pc, objects/npc, objects/monster *_illum.dds files pack specular/mask scalars primarily in G/B,
+    // NOT raw RGB emissive color). Preserve genuine RGB emissive glow maps on Flame/WeaponFlame shaders,
+    // OpacityShiftLayer spectral aura submeshes, and explicit *_aura.dds / *_glow.dds assets.
     const shaderLow = String(mtl.shaderName || '').toLowerCase();
-    const meshRefLow = String(diffPath || cgfMesh?.path || cgfMesh?.name || '').toLowerCase();
-    const isCharMaterial = /aion_char|aion_ch_|aiondiffuse/i.test(shaderLow) || /(?:^|\/)objects\/pc\//i.test(meshRefLow);
-    if (illumPath && isCharMaterial && (/_i\.dds$/i.test(illumPath) || /_illum\.dds$/i.test(illumPath) || /_ilum\.dds$/i.test(illumPath))) {
-      if (!specPath && /_i\.dds$/i.test(illumPath)) specPath = illumPath;
+    const meshRefLow = `${diffPath || ''} ${cgfMesh?.path || ''} ${cgfMesh?.name || ''}`.replace(/\\/g, '/').toLowerCase();
+    const isBodySkinOrHair = /aion_ch_face|aion_ch_hair|aion_ch_eye/.test(shaderLow)
+      || /(?:^|\/|\s)(?:[ld][mf]\d{2,3}_(?:face|hair|eye|body|hand|foot|leg|emblem)|guild_emblem_)/i.test(diffBase || meshRefLow);
+    const isAuraOrGlowSub = /opacityshiftlayer/.test(shaderLow) || /_(?:aura|glow)\.dds$/i.test(diffPath || '');
+    const isFlameGlowShader = /aion_char_flame|aion_char_weaponflame/.test(shaderLow);
+    const isCharLuxShader = /aion_char_lux/.test(shaderLow) && !isBodySkinOrHair;
+    const isExplicitGlowFile = Boolean(illumPath && /_(?:aura|glow)\.dds$/i.test(illumPath));
+    const isCharMaterial = /(?:^|\/|\s)objects\/(?:pc|npc|monster)\//i.test(meshRefLow)
+      || /aion_char(?!.*(?:flame|lux))|aion_ch_|aiondiffuse/i.test(shaderLow);
+    const isLoginPlatformMask = Boolean(illumPath && /loginpaltform_illum|loginplatform.*_illum|_matid\.dds$/i.test(illumPath));
+    const hasExplicitSelfIllum = isFlameGlowShader || isCharLuxShader || isExplicitGlowFile || (!isCharMaterial && Number(mtl.selfIllum) > 0.05);
+    if (isAuraOrGlowSub && diffPath) {
+      illumPath = diffPath;
+    } else if (illumPath && (
+      isLoginPlatformMask ||
+      (isBodySkinOrHair && !isFlameGlowShader && !isExplicitGlowFile) ||
+      /_i\.dds$/i.test(illumPath) ||
+      (isCharMaterial && !isFlameGlowShader && !isCharLuxShader && !isExplicitGlowFile && /_il?lum\.dds$/i.test(illumPath)) ||
+      (!hasExplicitSelfIllum && (/_illum\.dds$/i.test(illumPath) || /_ilum\.dds$/i.test(illumPath)))
+    )) {
+      if ((isCharMaterial || isBodySkinOrHair) && !specPath && /_i\.dds$/i.test(illumPath)) specPath = illumPath;
       illumPath = null;
     }
 
     // AION character tint mask (<diffuse>_mask.dds): R = skin, G = hair, B = dye area.
-    const maskPath = (diffBase && findMatch(diffBase + '_mask.dds')) || null;
+    const maskPath = (diffStemFull && findMatch(diffStemFull + '_mask.dds')) || null;
 
     const ddsOpts = { wantRgbaFallback: this.preferBcNative ? false : true };
     const [diffuse, normal, specular, emissive, tintMask] = await Promise.all([
@@ -649,6 +672,17 @@ export const wasmAssetDecoderMethods = {
       maskPath ? this.loadDdsFromPakAsync(maskPath, ddsOpts) : Promise.resolve(null)
     ]);
 
+    // Negative selfIllum encodes NCSoft CryCG sampleIRRAD channel-packed modes (R=FlameMask, G=fScattering, B=fIrradiance):
+    //   (-10, 0) => AION_Char_Flame / WeaponFlame; <= -10 => Aion_Char_Lux neutral albedo irradiance.
+    let effSelfIllum = Number(mtl.selfIllum) || 0.0;
+    if (emissive && !isAuraOrGlowSub && !isExplicitGlowFile) {
+      if (isFlameGlowShader) effSelfIllum = -2.4;
+      else if (isCharLuxShader) effSelfIllum = -10.65;
+    } else if (emissive && effSelfIllum <= 0.001) {
+      effSelfIllum = isAuraOrGlowSub ? 2.0 : (isExplicitGlowFile ? 1.45 : effSelfIllum);
+    }
+    const forceAdditiveGlow = Boolean(isAuraOrGlowSub && /_(?:aura|glow)\.dds$/i.test(diffPath || ''));
+
     return {
       diffuse,
       normal,
@@ -656,12 +690,14 @@ export const wasmAssetDecoderMethods = {
       emissive,
       tintMask,
       shaderName: mtl.shaderName || '',
-      opacity: mtl.opacity ?? 1.0,
-      alphaTest: mtl.alphaTest ?? 0.0,
+      opacity: forceAdditiveGlow ? 0.86 : (mtl.opacity ?? 1.0),
+      alphaTest: forceAdditiveGlow ? 0.0 : (mtl.alphaTest ?? 0.0),
+      additive: forceAdditiveGlow || Boolean(mtl.additive),
+      twoSided: forceAdditiveGlow ? true : mtl.twoSided,
       diffuseColor: mtl.diffuseColor || [1, 1, 1],
       specLevel: mtl.specLevel ?? 0.28,
       specShininess: mtl.specShininess ?? 36.0,
-      selfIllum: mtl.selfIllum ?? 0.0
+      selfIllum: effSelfIllum
     };
   },
 
@@ -679,12 +715,20 @@ export const wasmAssetDecoderMethods = {
         batchRefs.add(clean);
         if (clean.includes('/mesh/')) batchRefs.add(clean.replace('/mesh/', '/texture/'));
       };
-      for (const r of [cgfMesh.material?.diffuseTex, cgfMesh.material?.normalTex, cgfMesh.material?.specularTex, cgfMesh.material?.emissiveTex]) {
+      const pushDiffuseAndCompanions = (r) => {
+        pushRef(r);
+        const clean = String(r || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+        if (!clean || !clean.endsWith('.dds')) return;
+        const stem = clean.slice(0, -4);
+        for (const sfx of ['_ddn.dds', '_sp.dds', '_illum.dds', '_glow.dds', '_mask.dds']) pushRef(stem + sfx);
+      };
+      pushDiffuseAndCompanions(cgfMesh.material?.diffuseTex);
+      for (const r of [cgfMesh.material?.normalTex, cgfMesh.material?.specularTex, cgfMesh.material?.emissiveTex]) {
         pushRef(r);
       }
       for (const sm of subs) {
         const m = sm.material || {};
-        pushRef(m.diffuseTex);
+        pushDiffuseAndCompanions(m.diffuseTex);
         pushRef(m.normalTex);
         pushRef(m.specularTex);
         pushRef(m.emissiveTex);
@@ -697,11 +741,12 @@ export const wasmAssetDecoderMethods = {
     for (const sm of subs) {
       const pseudoMesh = {
         name: cgfMesh.name,
+        path: cgfMesh.path || cgfMesh.name || '',
         material: { ...(cgfMesh.material || {}), ...(sm.material || {}) }
       };
       const bundle = await this.loadMaterialBundleForMesh(pseudoMesh, sm.material?.diffuseTex || null, ddsEntries, true);
-      bundle.twoSided = sm.material?.twoSided;
-      bundle.additive = sm.material?.additive;
+      bundle.twoSided = bundle.twoSided ?? sm.material?.twoSided;
+      bundle.additive = Boolean(bundle.additive || sm.material?.additive);
       bundles.push(bundle);
     }
     return bundles;

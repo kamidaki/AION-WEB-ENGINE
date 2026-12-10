@@ -376,10 +376,13 @@ bool HandleGameAuthWorldPacket(uint16_t op, ByteReader& r) {
     ent.moveTypeMask = 0;
     ent.glideFlag = 0;
     ent.stateFlags = 0;
+    ent.titleId = 0;
     ent.timestampMs = GetNetTimeMs();
     // Read trailing title/legion + hpPct + equippedItems block per SM_PLAYER_INFO.java
     if (r.Remaining() >= 18) {
-      r.Skip(6);  // titleId + mentorFlag + castingSkillId
+      const uint16_t rawTitle = r.ReadU16();
+      ent.titleId = (rawTitle == 0xFFFFu) ? 0u : static_cast<uint32_t>(rawTitle);
+      r.Skip(4);  // mentorFlag + castingSkillId
       r.Skip(10); // legionId + emblem
       (void)r.ReadWStr(); // legionName
       if (r.Remaining() >= 8) {
@@ -403,6 +406,7 @@ bool HandleGameAuthWorldPacket(uint16_t op, ByteReader& r) {
 
     std::string out = "{\"type\":\"SM_PLAYER_INFO\",\"objectId\":" + std::to_string(objId) +
       ",\"entityId\":" + std::to_string(ent.localEntityId) +
+      ",\"titleId\":" + std::to_string(ent.titleId) +
       ",\"race\":" + std::to_string(race) + ",\"classId\":" + std::to_string(cls) + ",\"gender\":" + std::to_string(gender) +
       ",\"x\":" + std::to_string(x) + ",\"y\":" + std::to_string(y) + ",\"z\":" + std::to_string(z) +
       ",\"heading\":" + std::to_string(heading) + ",\"name\":";
@@ -425,14 +429,17 @@ bool HandleGameAuthWorldPacket(uint16_t op, ByteReader& r) {
     AppendVisibleItemsJson(out, items);
     out.push_back('}');
     g_lastEventJson = std::move(out);
-  } else if (op == 14) { // SM_NPC_INFO
+  } else if (op == 14 && r.Remaining() >= 47) { // SM_NPC_INFO
     float x = r.ReadF32(), y = r.ReadF32(), z = r.ReadF32();
     uint32_t objId = r.ReadU32();
     uint32_t tplId = r.ReadU32();
-    r.Skip(4 + 1 + 2);
+    (void)r.ReadU32(); // visual template id
+    uint8_t creatureType = r.ReadU8();
+    uint16_t npcState = r.ReadU16();
     uint8_t heading = r.ReadU8();
     uint32_t l10nId = r.ReadU32();
-    r.Skip(4 + 2 + 1 + 4 + 4);
+    uint32_t titleId = r.ReadU32();
+    r.Skip(2 + 1 + 4 + 4);
     (void)r.ReadWStr(); // masterName
     uint8_t hpPct = r.ReadU8();
     r.Skip(4);
@@ -444,6 +451,9 @@ bool HandleGameAuthWorldPacket(uint16_t op, ByteReader& r) {
     ent.isNpc = true;
     ent.templateId = tplId;
     ent.l10nId = l10nId;
+    ent.titleId = (titleId == 0xFFFFFFFFu) ? 0u : titleId;
+    ent.creatureType = creatureType;
+    ent.entityState = npcState;
     ent.hpPct = hpPct;
     ent.level = lvl;
     ent.x = x;
@@ -466,6 +476,8 @@ bool HandleGameAuthWorldPacket(uint16_t op, ByteReader& r) {
     std::string out = "{\"type\":\"SM_NPC_INFO\",\"objectId\":" + std::to_string(objId) +
       ",\"entityId\":" + std::to_string(ent.localEntityId) +
       ",\"templateId\":" + std::to_string(tplId) + ",\"l10nId\":" + std::to_string(l10nId) +
+      ",\"titleId\":" + std::to_string(titleId) + ",\"creatureType\":" + std::to_string(creatureType) +
+      ",\"state\":" + std::to_string(npcState) +
       ",\"level\":" + std::to_string(lvl) + ",\"hpPct\":" + std::to_string(hpPct) +
       ",\"heading\":" + std::to_string(heading) +
       ",\"x\":" + std::to_string(x) + ",\"y\":" + std::to_string(y) + ",\"z\":" + std::to_string(z) + "}";

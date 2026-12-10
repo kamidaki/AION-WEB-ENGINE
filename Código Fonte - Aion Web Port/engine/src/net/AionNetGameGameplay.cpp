@@ -82,6 +82,12 @@ bool HandleGameCombatMotionPacket(uint16_t op, ByteReader& r) {
       hasCritPos ? "true" : "false", critX, critY, critZ
     );
     g_lastEventJson = std::string(msg) + resultsJson + "}";
+  } else if (op == 114 && r.Remaining() >= 1) { // SM_ATTACK_RESPONSE (0x0072 / S_ATTACK_RESULT)
+    const uint8_t code = r.ReadU8();
+    const uint8_t attackCount = (r.Remaining() >= 1) ? r.ReadU8() : 0u;
+    char msg[96];
+    std::snprintf(msg, sizeof(msg), "{\"type\":\"SM_ATTACK_RESPONSE\",\"code\":%u,\"attackCount\":%u}", code, attackCount);
+    g_lastEventJson = msg;
   } else if (op == 5 && r.Remaining() >= 14) { // SM_ATTACK_STATUS (0x0005 / wire 0x001D)
     const uint32_t objId = r.ReadU32();
     const int32_t value = static_cast<int32_t>(r.ReadU32());

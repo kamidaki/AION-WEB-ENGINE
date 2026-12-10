@@ -375,5 +375,6 @@
   "_aion_net_game_build_broker_cancel",
   "_aion_net_get_last_rx_plain_ptr",
   "_aion_net_get_last_rx_plain_size",
-  "_aion_net_game_build_raw_wire"
+  "_aion_net_game_build_raw_wire",
+  "_aion_sound_decode_fsb"
 ]

@@ -27,6 +27,7 @@ import { audioGovernanceMethods } from './app/AudioGovernance.js';
 import { fullscreenAfkMethods } from './app/FullscreenAfkController.js';
 import { settingsTelemetryMethods } from './app/SettingsTelemetryController.js';
 import { stageTransitionMethods } from './app/StageTransitionController.js';
+import { lobbyPreviewMethods } from './app/LobbyPreviewController.js';
 
 class AionApp {
   constructor() {
@@ -332,11 +333,18 @@ class AionApp {
       await this._initProtocolAndUi(mergedSceneData);
       this._bindTelemetryHotkeys();
 
-      this.mobileControls = new MobileControls(this.scene);
+      const hasTouch = Boolean(
+        this.cryUi?.isMobileMode
+        || this.platformInfo?.isMobile
+        || this.platformInfo?.hasTouch
+        || (typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) > 0)
+        || (typeof window !== 'undefined' && 'ontouchstart' in window)
+      );
+      this.mobileControls = hasTouch ? new MobileControls(this.scene) : null;
       window.mobileControls = this.mobileControls;
       this._syncTouchscreenSectionVisibility();
       if (this.modalMobileToggle) {
-        this.modalMobileToggle.checked = this.mobileControls.enabled;
+        this.modalMobileToggle.checked = Boolean(this.mobileControls?.enabled);
       }
       this.canvas?.focus?.();
 
@@ -369,7 +377,8 @@ Object.assign(
   audioGovernanceMethods,
   fullscreenAfkMethods,
   settingsTelemetryMethods,
-  stageTransitionMethods
+  stageTransitionMethods,
+  lobbyPreviewMethods
 );
 
 function bootAionApp() {

@@ -1,16 +1,22 @@
 /* frontend/css/modules/mobile-aion-hud.css
- * Asian Aion Classic Mobile Touch-First HUD, 5-Slot Semi-Arc + Long-Press Chains Row,
- * Cinematic NPC Dialog (0:10), Right Touch Menu Drawer (0:17) & Pre-World Touch Screen Adaptation.
- * Strictly scoped to body.aion-mobile-runtime and body.aion-mobile-hud-active (zero Desktop impact).
+ * Exclusive Aion Classic Mobile Touch HUD:
+ * - Translucent light glass palette (pearl white, warm beige, soft lilac) — ZERO solid dark blocks
+ * - Zero border lines (border: none) on HUD modules & slots, soft diffused glow shadows & crisp blur
+ * - Real game .dds icon framing, uniform slot spacing, Return in middle vertical tactical slot,
+ *   vertical 5-slot consumable column (incl. scrolls), Edit Mode toolbar/extra quickbars,
+ *   and responsive Desktop-HUD-on-Mobile mode with mandatory landscape rotate pause overlay.
  */
 
-/* Suppress legacy Sheikah gamepad layer & Desktop HUD widgets when Aion Mobile HUD is active */
 body.aion-mobile-hud-active #cry-ui-inworld-hud > *:not(#aion-mobile-hud-root):not([data-xml-dialog="chat_dialog"]):not(.cry-ui-zone-banner),
 body.aion-mobile-hud-active #mobile-controls-layer,
 body.aion-mobile-runtime #mobile-controls-layer {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+
+body.aion-mobile-desktop-hud-mode #cry-ui-inworld-hud {
+  transform-origin: center center;
 }
 
 body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-dialog="chat_dialog"]:not(.chat-typing) {
@@ -29,7 +35,6 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   pointer-events: auto !important;
 }
 
-/* Open center viewport touch camera orbit & pinch-zoom zone */
 .aion-mob-camera-zone {
   position: fixed;
   inset: 0;
@@ -43,27 +48,38 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   inset: 0;
   z-index: 3300;
   pointer-events: none;
-  font-family: "Inter", "Segoe UI", sans-serif;
+  font-family: "AionUiSans", "Inter", "Segoe UI", sans-serif;
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* TOP-LEFT: Hex Class Frame + Crimson HP / Azure MP + Buffs + Quest Tracker */
+.aion-mob-dds-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+/* TOP-LEFT: Portrait + Light Semi-Transparent HP/MP + Buffs + Quest Tracker */
 .aion-mob-top-left {
   position: fixed;
-  top: max(8px, env(safe-area-inset-top));
+  top: max(10px, env(safe-area-inset-top));
   left: max(10px, env(safe-area-inset-left));
   z-index: 10;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
   pointer-events: none;
 }
 
 .aion-mob-unit-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   pointer-events: auto;
 }
 
@@ -71,11 +87,12 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   position: relative;
   width: 52px;
   height: 52px;
-  padding: 2px;
-  border-radius: 12px;
-  border: 1.5px solid rgba(212, 234, 255, 0.78);
-  background: linear-gradient(155deg, rgba(16, 30, 50, 0.92), rgba(6, 12, 22, 0.96));
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.75), inset 0 0 8px rgba(99, 221, 255, 0.18);
+  padding: 3px;
+  border-radius: 14px;
+  border: none;
+  background: linear-gradient(145deg, rgba(255, 252, 248, 0.42), rgba(226, 214, 246, 0.30));
+  box-shadow: 0 4px 16px rgba(32, 24, 48, 0.24);
+  backdrop-filter: blur(7px);
   cursor: pointer;
   overflow: visible;
 }
@@ -84,7 +101,7 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   position: relative !important;
   width: 100% !important;
   height: 100% !important;
-  border-radius: 9px !important;
+  border-radius: 11px !important;
   display: block !important;
 }
 
@@ -92,14 +109,15 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   position: absolute;
   top: -5px;
   left: -5px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: rgba(6, 14, 26, 0.92);
-  border: 1px solid rgba(99, 221, 255, 0.72);
-  color: #bceeff;
+  padding: 1px 5px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(232, 222, 250, 0.72);
+  color: #2c233c;
   font-size: 8px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.04em;
+  box-shadow: 0 2px 6px rgba(24, 18, 36, 0.22);
 }
 
 .aion-mob-lvl-badge {
@@ -108,36 +126,38 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   right: -5px;
   min-width: 20px;
   height: 18px;
-  padding: 0 4px;
+  padding: 0 5px;
   border-radius: 9px;
-  background: linear-gradient(180deg, #274160, #0d1a2c);
-  border: 1px solid #e5c77b;
-  color: #f8e6b4;
+  border: none;
+  background: rgba(248, 238, 218, 0.80);
+  color: #3a2b14;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 2px 6px rgba(24, 18, 36, 0.22);
 }
 
 .aion-mob-bars {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  width: 150px;
-  padding: 5px 8px;
-  border-radius: 7px;
-  background: rgba(6, 12, 22, 0.74);
-  border: 1px solid rgba(212, 234, 255, 0.24);
-  backdrop-filter: blur(4px);
+  gap: 4px;
+  width: 152px;
+  padding: 6px 9px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, rgba(255, 252, 248, 0.34), rgba(244, 234, 218, 0.28));
+  box-shadow: 0 4px 16px rgba(28, 22, 42, 0.20);
+  backdrop-filter: blur(7px);
 }
 
 .aion-mob-char-name {
   font-size: 11px;
   font-weight: 700;
-  color: #f2f8ff;
+  color: #ffffff;
   line-height: 1.1;
-  text-shadow: 0 1px 2px #000;
+  text-shadow: 0 1px 3px rgba(22, 16, 34, 0.92), 0 0 6px rgba(22, 16, 34, 0.45);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -146,21 +166,23 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
 .aion-mob-bar {
   position: relative;
   height: 11px;
-  border-radius: 3px;
-  background: rgba(2, 6, 12, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  border: none;
+  background: rgba(255, 250, 245, 0.28);
   overflow: hidden;
 }
 
 .aion-mob-bar-hp .aion-mob-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #9d2424, #d94b43);
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(224, 92, 92, 0.88), rgba(242, 134, 122, 0.90));
   transition: width 0.12s linear;
 }
 
 .aion-mob-bar-mp .aion-mob-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #1d5ba8, #3aa0e8);
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(118, 162, 238, 0.88), rgba(168, 156, 244, 0.90));
   transition: width 0.12s linear;
 }
 
@@ -173,41 +195,42 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   font-size: 8.5px;
   font-weight: 700;
   color: #ffffff;
-  text-shadow: 0 1px 2px #000;
+  text-shadow: 0 1px 2px rgba(20, 14, 30, 0.95);
 }
 
 .aion-mob-buff-strip {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   pointer-events: none;
 }
 
 .aion-mob-buff-ico {
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  border: 1px solid rgba(99, 221, 255, 0.65);
-  background: rgba(6, 12, 22, 0.82);
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: none;
+  background: rgba(244, 234, 218, 0.34);
   background-size: cover;
   background-position: center;
+  box-shadow: 0 2px 8px rgba(24, 18, 36, 0.22);
   color: #fff;
   font-size: 8px;
   font-weight: 700;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  text-shadow: 0 1px 2px #000;
+  text-shadow: 0 1px 2px rgba(20, 14, 30, 0.95);
 }
 
 .aion-mob-quest-card {
-  width: 204px;
-  background: rgba(6, 12, 22, 0.68);
-  border: 1px solid rgba(229, 199, 123, 0.34);
-  border-left: 2.5px solid #e5c77b;
-  border-radius: 6px;
-  padding: 5px 8px;
+  width: 198px;
+  border: none;
+  border-radius: 12px;
+  padding: 6px 10px;
+  background: linear-gradient(135deg, rgba(248, 240, 228, 0.30), rgba(232, 222, 246, 0.24));
+  box-shadow: 0 4px 14px rgba(28, 22, 42, 0.18);
   pointer-events: auto;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(7px);
 }
 
 .aion-mob-quest-head {
@@ -218,37 +241,39 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   text-align: left;
   font-size: 10.5px;
   font-weight: 700;
-  color: #e5c77b;
+  color: #fff6de;
+  text-shadow: 0 1px 3px rgba(22, 16, 34, 0.92);
   cursor: pointer;
 }
 
 .aion-mob-quest-body {
   margin-top: 3px;
   font-size: 10px;
-  color: #ddeaf7;
-  line-height: 1.3;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(20, 14, 30, 0.90);
+  line-height: 1.32;
   white-space: pre-line;
   cursor: pointer;
 }
 
-/* TOP-CENTER: Authentic Target Frame with Dismiss X + Distance + Target-of-Target */
+/* TOP-CENTER: Light Translucent Target Frame (Zero Border Lines) */
 .aion-mob-target-box {
   position: fixed;
-  top: max(8px, env(safe-area-inset-top));
+  top: max(10px, env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   width: 224px;
-  padding: 5px 9px;
-  border-radius: 8px;
-  background: rgba(16, 8, 12, 0.80);
-  border: 1px solid rgba(217, 75, 67, 0.62);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.72);
+  padding: 7px 11px;
+  border-radius: 14px;
+  border: none;
+  background: linear-gradient(135deg, rgba(255, 248, 244, 0.38), rgba(234, 218, 246, 0.32));
+  box-shadow: 0 4px 18px rgba(32, 22, 46, 0.24);
   pointer-events: auto;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(8px);
 }
 
 .aion-mob-tgt-header {
@@ -257,7 +282,8 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   gap: 6px;
   font-size: 11px;
   font-weight: 700;
-  color: #ffecea;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(22, 16, 34, 0.92);
 }
 
 .aion-mob-tgt-name {
@@ -269,16 +295,17 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
 
 .aion-mob-tgt-dist {
   font-size: 9.5px;
-  color: #9ed9ff;
+  color: #fff3da;
 }
 
 .aion-mob-tgt-close {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  border: none;
+  background: rgba(255, 252, 248, 0.36);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(20, 14, 30, 0.88);
   font-size: 10px;
   font-weight: 700;
   cursor: pointer;
@@ -286,79 +313,79 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
 
 .aion-mob-tot-line {
   font-size: 9.5px;
-  color: #d4eaff;
-  opacity: 0.9;
+  color: #f6f0ff;
+  text-shadow: 0 1px 2px rgba(20, 14, 30, 0.9);
 }
 
-/* TOP-RIGHT: Silver-Glass Utility Bar + Circular HiDPI Minimap */
+/* TOP-RIGHT: Translucent Pearl/Lilac Utility Pill + Circular Minimap */
 .aion-mob-top-right {
   position: fixed;
-  top: max(8px, env(safe-area-inset-top));
+  top: max(10px, env(safe-area-inset-top));
   right: max(10px, env(safe-area-inset-right));
   z-index: 10;
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 9px;
   pointer-events: none;
 }
 
 .aion-mob-util-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  border-radius: 22px;
-  background: rgba(6, 12, 22, 0.72);
-  border: 1px solid rgba(212, 234, 255, 0.28);
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 26px;
+  border: none;
+  background: linear-gradient(135deg, rgba(255, 252, 248, 0.32), rgba(226, 214, 246, 0.28));
+  box-shadow: 0 4px 16px rgba(28, 22, 42, 0.20);
   pointer-events: auto;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(7px);
 }
 
 .aion-mob-util-toggle {
-  width: 28px;
+  width: 24px;
   height: 36px;
   border: none;
   background: transparent;
-  color: #d4eaff;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(20, 14, 30, 0.9);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 800;
   cursor: pointer;
 }
 
 .aion-mob-util-icons {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 7px;
 }
 
 .aion-mob-util-btn {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
+  padding: 3px;
   border-radius: 50%;
-  border: 1px solid rgba(212, 234, 255, 0.22);
-  background: rgba(14, 24, 40, 0.78);
-  color: #e8f4ff;
+  border: none;
+  background: rgba(250, 244, 236, 0.38);
+  box-shadow: 0 2px 8px rgba(26, 20, 40, 0.22);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  transition: transform 0.1s ease;
 }
 
 .aion-mob-util-btn:active {
-  border-color: #63ddff;
-  background: rgba(34, 72, 108, 0.85);
-}
-
-.aion-mob-util-btn svg {
-  width: 18px;
-  height: 18px;
+  transform: scale(0.92);
+  background: rgba(232, 220, 250, 0.58);
 }
 
 .aion-mob-minimap-col {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
   pointer-events: auto;
 }
 
@@ -366,11 +393,12 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   position: relative;
   width: 108px;
   height: 108px;
-  padding: 0;
+  padding: 3px;
   border-radius: 50%;
-  border: 2px solid rgba(212, 234, 255, 0.72);
-  background: rgba(6, 12, 22, 0.88);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.78), 0 0 10px rgba(99, 221, 255, 0.16);
+  border: none;
+  background: linear-gradient(145deg, rgba(255, 252, 248, 0.44), rgba(226, 214, 246, 0.34));
+  box-shadow: 0 4px 18px rgba(28, 22, 42, 0.26);
+  backdrop-filter: blur(6px);
   overflow: hidden;
   cursor: pointer;
   pointer-events: auto;
@@ -386,39 +414,41 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
 
 .aion-mob-minimap-coords {
   position: static !important;
-  left: auto !important;
-  right: auto !important;
-  bottom: auto !important;
   max-width: 124px;
-  padding: 2px 7px;
-  border-radius: 8px;
-  background: rgba(6, 12, 22, 0.82);
-  border: 1px solid rgba(212, 234, 255, 0.25);
-  color: #d4eaff;
+  padding: 2px 9px;
+  border-radius: 10px;
+  border: none;
+  background: rgba(248, 242, 234, 0.34);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 8px rgba(24, 18, 36, 0.18);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(20, 14, 30, 0.95);
   font-size: 8.5px;
-  font-weight: 600;
+  font-weight: 700;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* BOTTOM-LEFT: Clean Translucent Floating Virtual Joystick */
+/* BOTTOM-LEFT: Translucent Pearl Floating Virtual Joystick */
 .aion-mob-bottom-left {
   position: fixed;
   left: max(18px, env(safe-area-inset-left));
-  bottom: max(22px, env(safe-area-inset-bottom));
+  bottom: max(20px, env(safe-area-inset-bottom));
   z-index: 10;
   pointer-events: none;
 }
 
 .aion-mob-joystick {
   position: relative;
-  width: 114px;
-  height: 114px;
+  width: 112px;
+  height: 112px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.08), rgba(6, 12, 22, 0.42));
-  border: 1.5px solid rgba(212, 234, 255, 0.42);
+  border: none;
+  background: radial-gradient(circle, rgba(255, 252, 248, 0.28), rgba(232, 222, 246, 0.16));
+  box-shadow: 0 4px 18px rgba(26, 20, 40, 0.20), inset 0 0 18px rgba(255, 252, 248, 0.18);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -427,55 +457,56 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
 }
 
 .aion-mob-joystick.active {
-  border-color: rgba(99, 221, 255, 0.82);
-  box-shadow: 0 0 14px rgba(99, 221, 255, 0.25);
+  background: radial-gradient(circle, rgba(255, 252, 248, 0.38), rgba(226, 214, 246, 0.26));
 }
 
 .aion-mob-joy-ring {
   position: absolute;
-  width: 72%;
-  height: 72%;
+  width: 68%;
+  height: 68%;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: none;
+  background: rgba(255, 252, 248, 0.12);
 }
 
 .aion-mob-joy-thumb {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, rgba(240, 248, 255, 0.88), rgba(140, 176, 214, 0.62));
-  border: 1.5px solid rgba(255, 255, 255, 0.85);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.6);
+  border: none;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 254, 250, 0.82), rgba(232, 220, 246, 0.56));
+  box-shadow: 0 4px 12px rgba(26, 20, 40, 0.28);
 }
 
-/* BOTTOM-CENTER: Cast Bar + 3-Line Translucent Chat + Flush Cyan EXP Bar */
+/* BOTTOM-CENTER: Cast Bar + Light Glass Mini Chat + Soft EXP Strip */
 .aion-mob-bottom-center {
   position: fixed;
-  left: 50%;
-  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 44%;
+  bottom: max(10px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 10;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  width: min(36vw, 290px);
+  gap: 6px;
+  width: min(30vw, 248px);
   pointer-events: none;
 }
 
 .aion-mob-cast-bar {
   position: relative;
-  width: 224px;
+  width: 220px;
   height: 18px;
-  border-radius: 9px;
-  background: rgba(6, 12, 22, 0.84);
-  border: 1px solid rgba(99, 221, 255, 0.72);
+  border-radius: 10px;
+  border: none;
+  background: rgba(246, 238, 228, 0.36);
+  backdrop-filter: blur(6px);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px;
-  color: #f4faff;
+  padding: 0 9px;
+  color: #ffffff;
   font-size: 10px;
   font-weight: 700;
 }
@@ -485,26 +516,28 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   left: 0;
   top: 0;
   bottom: 0;
-  background: linear-gradient(90deg, #2d82d4, #63ddff);
-  opacity: 0.72;
+  background: linear-gradient(90deg, rgba(196, 176, 244, 0.85), rgba(244, 220, 178, 0.88));
 }
 
 .aion-mob-cast-lbl,
 .aion-mob-cast-time {
   position: relative;
   z-index: 2;
-  text-shadow: 0 1px 2px #000;
+  text-shadow: 0 1px 2px rgba(20, 14, 30, 0.92);
 }
 
 .aion-mob-chat-mini {
   width: 100%;
   min-height: 44px;
   max-height: 54px;
-  padding: 5px 9px;
-  border-radius: 7px;
-  background: rgba(6, 12, 22, 0.62);
-  border: 1px solid rgba(212, 234, 255, 0.22);
-  color: #e6eff8;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, rgba(255, 252, 248, 0.28), rgba(242, 232, 218, 0.22));
+  box-shadow: 0 3px 14px rgba(26, 20, 40, 0.16);
+  backdrop-filter: blur(6px);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(18, 14, 28, 0.94);
   font-size: 10px;
   line-height: 1.32;
   overflow: hidden;
@@ -525,14 +558,13 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   bottom: 0;
   height: 4px;
   z-index: 14;
-  background: rgba(6, 14, 26, 0.82);
+  background: rgba(255, 252, 248, 0.24);
   pointer-events: none;
 }
 
 .aion-mob-exp-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #3aa0e8, #63ddff);
-  box-shadow: 0 0 8px rgba(99, 221, 255, 0.85);
+  background: linear-gradient(90deg, #e7d8b8, #d4c0f8);
 }
 
 .aion-mob-exp-pct {
@@ -541,16 +573,79 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   bottom: 5px;
   font-size: 8.5px;
   font-weight: 700;
-  color: #bceeff;
-  text-shadow: 0 1px 2px #000;
+  color: #fffaf0;
+  text-shadow: 0 1px 2px rgba(18, 14, 28, 0.95);
 }
 
-/* BOTTOM-RIGHT: Primary Attack + 5-Slot Semi-Arc + Long-Press Additional Slot + Horizontal Chains Row */
+/* VERTICAL 5-SLOT CONSUMABLE COLUMN (Potions, Serums, Scrolls — separate from 5 main skill slots) */
+.aion-mob-consumable-rail {
+  position: fixed;
+  right: max(262px, calc(262px + env(safe-area-inset-right)));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 26px;
+  border: none;
+  background: linear-gradient(180deg, rgba(255, 252, 248, 0.28), rgba(232, 220, 246, 0.24));
+  box-shadow: 0 4px 16px rgba(26, 20, 40, 0.20);
+  backdrop-filter: blur(7px);
+  pointer-events: auto;
+}
+
+.aion-mob-consumable-slot {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  padding: 3px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(246, 236, 222, 0.36);
+  box-shadow: 0 2px 8px rgba(26, 20, 40, 0.18);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  transition: transform 0.1s ease;
+}
+
+.aion-mob-consumable-slot:active {
+  transform: scale(0.91);
+}
+
+.aion-mob-consumable-icon {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background-size: cover;
+  background-position: center;
+}
+
+.aion-mob-consumable-count {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  border: none;
+  background: rgba(255, 252, 246, 0.84);
+  color: #2b2238;
+  font-size: 8.5px;
+  font-weight: 800;
+  text-align: center;
+}
+
+/* BOTTOM-RIGHT: Attack + 5-Slot Combat Semi-Arc + Target / Return / Swap Vertical Column */
 .aion-mob-bottom-right {
   position: fixed;
-  right: max(12px, env(safe-area-inset-right));
+  right: max(10px, env(safe-area-inset-right));
   bottom: max(10px, env(safe-area-inset-bottom));
-  width: 300px;
+  width: 248px;
   height: 262px;
   z-index: 12;
   pointer-events: none;
@@ -559,75 +654,66 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
 .aion-mob-chain-row {
   position: absolute;
   right: 8px;
-  bottom: 196px;
+  bottom: 202px;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 26px;
-  background: rgba(6, 14, 28, 0.86);
-  border: 1px solid rgba(99, 221, 255, 0.72);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.82), 0 0 14px rgba(99, 221, 255, 0.28);
+  padding: 6px 9px;
+  border-radius: 28px;
+  border: none;
+  background: linear-gradient(135deg, rgba(255, 252, 248, 0.38), rgba(226, 214, 246, 0.34));
+  box-shadow: 0 4px 18px rgba(26, 20, 40, 0.24);
+  backdrop-filter: blur(8px);
   pointer-events: auto;
   z-index: 25;
 }
 
-.aion-mob-chain-slot {
+.aion-mob-chain-slot,
+.aion-mob-additional-slot {
   position: relative;
   width: 46px;
   height: 46px;
-  padding: 0;
+  padding: 3px;
   border-radius: 50%;
-  border: 1.5px solid #63ddff;
-  background: radial-gradient(circle, rgba(22, 46, 72, 0.94), rgba(6, 14, 26, 0.96));
-  color: #f4fbff;
+  border: none;
+  background: linear-gradient(145deg, rgba(248, 240, 228, 0.50), rgba(226, 214, 246, 0.42));
+  color: #ffffff;
+  box-shadow: 0 3px 12px rgba(26, 20, 40, 0.26);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   pointer-events: auto;
-}
-
-.aion-mob-chain-slot.is-proc {
-  border-color: #e5c77b;
-  box-shadow: 0 0 12px rgba(229, 199, 123, 0.8);
-}
-
-.aion-mob-chain-slot.slide-hover,
-.aion-mob-additional-slot.slide-hover {
-  transform: scale(1.14);
-  border-color: #ffffff;
-  box-shadow: 0 0 18px rgba(99, 221, 255, 0.95);
-}
-
-.aion-mob-chain-lbl {
-  position: relative;
-  z-index: 2;
-  font-size: 8px;
-  font-weight: 700;
-  text-shadow: 0 1px 2px #000;
 }
 
 .aion-mob-additional-slot {
   position: absolute;
   width: 48px;
   height: 48px;
-  padding: 0;
-  border-radius: 50%;
-  border: 2px solid #63ddff;
-  background: radial-gradient(circle, rgba(22, 52, 82, 0.95), rgba(6, 14, 26, 0.96));
-  color: #ffffff;
-  box-shadow: 0 0 16px rgba(99, 221, 255, 0.65);
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: auto;
-  cursor: pointer;
   z-index: 24;
+}
+
+.aion-mob-chain-slot.is-proc {
+  box-shadow: 0 0 16px rgba(255, 236, 178, 0.92);
+}
+
+.aion-mob-chain-slot.slide-hover,
+.aion-mob-additional-slot.slide-hover {
+  transform: scale(1.12);
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.95);
+}
+
+.aion-mob-chain-lbl,
+.aion-mob-skill-lbl {
+  position: relative;
+  z-index: 2;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(18, 14, 28, 0.95);
 }
 
 .aion-mob-add-tag {
@@ -637,38 +723,44 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   transform: translateX(-50%);
   z-index: 4;
   padding: 0 4px;
-  border-radius: 4px;
-  background: rgba(6, 14, 28, 0.9);
-  color: #63ddff;
-  font-size: 7.5px;
-  font-weight: 700;
+  border-radius: 5px;
+  background: rgba(255, 252, 248, 0.82);
+  color: #2c223c;
+  font-size: 7px;
+  font-weight: 800;
 }
 
 .aion-mob-attack-btn {
   position: absolute;
-  right: 14px;
-  bottom: 14px;
-  width: 68px;
-  height: 68px;
+  right: 12px;
+  bottom: 12px;
+  width: 66px;
+  height: 66px;
+  padding: 5px;
   border-radius: 50%;
-  border: 2px solid rgba(229, 199, 123, 0.92);
-  background: radial-gradient(circle at 35% 28%, rgba(162, 52, 46, 0.94), rgba(42, 12, 18, 0.96));
-  color: #fff6e0;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.82), inset 0 0 12px rgba(229, 199, 123, 0.28);
+  border: none;
+  background: radial-gradient(circle at 32% 28%, rgba(255, 250, 240, 0.56), rgba(238, 220, 200, 0.36));
+  box-shadow: 0 5px 20px rgba(28, 20, 42, 0.28), inset 0 0 12px rgba(255, 252, 246, 0.34);
+  backdrop-filter: blur(7px);
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: auto;
   cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.1s ease;
 }
 
 .aion-mob-attack-btn:active {
-  transform: scale(0.93);
+  transform: scale(0.92);
 }
 
-.aion-mob-attack-inner svg {
-  width: 30px;
-  height: 30px;
+.aion-mob-attack-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  display: block;
 }
 
 .aion-mob-skill-btn {
@@ -677,10 +769,11 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   height: 46px;
   padding: 0;
   border-radius: 50%;
-  border: 1.5px solid rgba(212, 234, 255, 0.72);
-  background: radial-gradient(circle, rgba(20, 34, 54, 0.9), rgba(6, 12, 22, 0.95));
-  color: #eef6ff;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.78);
+  border: none;
+  background: linear-gradient(145deg, rgba(255, 252, 248, 0.40), rgba(234, 224, 246, 0.30));
+  box-shadow: 0 3px 14px rgba(26, 20, 40, 0.24);
+  backdrop-filter: blur(6px);
+  color: #ffffff;
   overflow: visible;
   display: flex;
   align-items: center;
@@ -692,33 +785,24 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
 
 .aion-mob-skill-btn.pressing,
 .aion-mob-skill-btn.long-press-open {
-  border-color: #63ddff;
-  box-shadow: 0 0 16px rgba(99, 221, 255, 0.85);
+  transform: scale(1.06);
+  box-shadow: 0 0 18px rgba(232, 218, 255, 0.92);
 }
 
 .aion-mob-skill-btn.active-proc {
-  border-color: #e5c77b;
-  box-shadow: 0 0 16px rgba(229, 199, 123, 0.9);
+  box-shadow: 0 0 18px rgba(255, 236, 178, 0.95);
 }
 
 .aion-mob-skill-btn.out-of-range {
-  filter: saturate(0.45) brightness(0.75);
+  filter: saturate(0.55) brightness(0.84);
 }
 
 .aion-mob-skill-icon {
   position: absolute;
-  inset: 2px;
+  inset: 3px;
   border-radius: 50%;
   background-size: cover;
   background-position: center;
-}
-
-.aion-mob-skill-lbl {
-  position: relative;
-  z-index: 2;
-  font-size: 9px;
-  font-weight: 700;
-  text-shadow: 0 1px 2px #000;
 }
 
 .aion-mob-chain-pill {
@@ -727,19 +811,18 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   left: 50%;
   transform: translateX(-50%);
   z-index: 4;
-  padding: 1px 4px;
+  padding: 1px 5px;
   border-radius: 6px;
-  background: #1a4b74;
-  border: 1px solid #63ddff;
-  color: #dff8ff;
+  border: none;
+  background: rgba(226, 214, 248, 0.88);
+  color: #2b2140;
   font-size: 7.5px;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .aion-mob-chain-pill.is-proc {
-  background: #8a6416;
-  border-color: #f6db88;
-  color: #fff6d6;
+  background: rgba(252, 234, 186, 0.92);
+  color: #3d2a08;
 }
 
 .aion-mob-sub-dot {
@@ -749,19 +832,21 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #63ddff;
-  border: 1px solid #060c16;
+  border: none;
+  background: #f5ecff;
+  box-shadow: 0 1px 4px rgba(26, 20, 40, 0.45);
   z-index: 4;
 }
 
 .aion-mob-skill-cd {
   position: absolute;
-  inset: 2px;
+  inset: 3px;
   border-radius: 50%;
   z-index: 5;
-  color: #ffe291;
-  font-size: 12px;
-  font-weight: 700;
+  color: #fff6d6;
+  text-shadow: 0 1px 3px rgba(18, 12, 28, 0.95);
+  font-size: 11px;
+  font-weight: 800;
   align-items: center;
   justify-content: center;
 }
@@ -770,49 +855,61 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   position: absolute;
   width: 42px;
   height: 42px;
+  padding: 3px;
   border-radius: 50%;
-  border: 1.5px solid rgba(212, 234, 255, 0.52);
-  background: rgba(8, 16, 30, 0.84);
-  color: #eef6ff;
+  border: none;
+  background: linear-gradient(145deg, rgba(255, 252, 248, 0.40), rgba(242, 232, 218, 0.30));
+  box-shadow: 0 3px 13px rgba(26, 20, 40, 0.22);
+  backdrop-filter: blur(6px);
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: auto;
   cursor: pointer;
+  overflow: visible;
+  transition: transform 0.1s ease;
 }
 
-.aion-mob-action-btn svg {
-  width: 19px;
-  height: 19px;
+.aion-mob-action-btn:active {
+  transform: scale(0.91);
 }
 
-.aion-mob-pos-jump { right: 90px; bottom: 10px; }
-.aion-mob-pos-wings { right: 8px; bottom: 90px; }
-.aion-mob-pos-swap { right: 194px; bottom: 6px; }
-.aion-mob-pos-potion { right: 194px; bottom: 56px; }
-.aion-mob-pos-target { right: 194px; bottom: 106px; }
+/* Evenly spaced tactical ring & middle vertical Return column (Target -> Return -> Swap) */
+.aion-mob-pos-jump { right: 92px; bottom: 10px; }
+.aion-mob-pos-wings { right: 8px; bottom: 92px; }
+.aion-mob-pos-swap { right: 196px; bottom: 6px; }
+.aion-mob-pos-potion { right: 196px; bottom: 60px; background: linear-gradient(145deg, rgba(232, 222, 250, 0.46), rgba(255, 252, 248, 0.34)); }
+.aion-mob-pos-target { right: 196px; bottom: 114px; }
+
 .aion-mob-pos-interact {
-  right: 170px;
-  bottom: 158px;
+  right: 162px;
+  bottom: 168px;
   width: auto;
-  min-width: 96px;
-  height: 44px;
-  padding: 0 12px;
-  gap: 6px;
+  min-width: 104px;
+  height: 42px;
+  padding: 4px 13px 4px 6px;
+  gap: 7px;
   border-radius: 22px;
-  border-color: #63ddff;
-  background: rgba(8, 22, 40, 0.9);
+  border: none;
+  background: linear-gradient(135deg, rgba(255, 252, 248, 0.44), rgba(230, 218, 248, 0.36));
+}
+
+.aion-mob-pos-interact .aion-mob-dds-icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
 }
 
 .aion-mob-interact-lbl {
   font-size: 11px;
   font-weight: 700;
-  color: #e8f7ff;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(18, 14, 28, 0.92);
 }
 
 .aion-mob-pos-wings.is-flying {
-  border-color: #63ddff;
-  box-shadow: 0 0 14px rgba(99, 221, 255, 0.8);
+  box-shadow: 0 0 16px rgba(220, 236, 255, 0.95);
 }
 
 .aion-mob-potion-icon {
@@ -821,21 +918,11 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   border-radius: 50%;
   background-size: cover;
   background-position: center;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
 }
 
 .aion-mob-potion-count {
-  position: absolute;
-  right: 1px;
-  bottom: -1px;
-  padding: 0 4px;
-  border-radius: 6px;
-  background: rgba(6, 12, 22, 0.92);
-  color: #ffffff;
-  font-size: 9px;
-  font-weight: 700;
+  display: none;
 }
 
 .aion-mob-page-tag {
@@ -845,13 +932,13 @@ body.aion-mobile-hud-active #cry-ui-inworld-hud > .cry-ui-hud-dialog[data-xml-di
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #1a3a5c;
-  border: 1px solid #e5c77b;
-  color: #fff2cc;
+  border: none;
+  background: rgba(248, 238, 218, 0.90);
+  color: #2f2310;
   font-size: 9px;
-  font-weight: 700;
+  font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 1px 4px rgba(20, 14, 30, 0.3);
 }
-

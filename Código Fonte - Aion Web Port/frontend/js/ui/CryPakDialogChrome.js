@@ -47,7 +47,8 @@ export function buildXmlDialogWindow(renderer, {
 
   const vw = Math.max(320, Number(viewportW) || 1280);
   const vh = Math.max(240, Number(viewportH) || 720);
-  const fontStack = `"${renderer?.fontFamilyName || 'AIONAtreia'}", "Cinzel", "Inter", sans-serif`;
+  const fontStack = renderer?.getUiFontStack?.(dialogNode?.attrs?.font || '')
+    || `"${renderer?.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", "Inter", sans-serif`;
 
   const widgets = new Map();
   const allWidgetsByName = new Map();
@@ -68,11 +69,15 @@ export function buildXmlDialogWindow(renderer, {
     win.style.zIndex = String(zIndex);
     win.style.fontFamily = fontStack;
     const w = Math.min(fallbackWidth, vw - 24);
-    const h = Math.min(fallbackHeight, vh - 24);
+    const h = Math.min(fallbackHeight, vh - 84);
     win.style.width = `${Math.round(w)}px`;
-    win.style.maxHeight = `${Math.round(vh - 24)}px`;
+    win.style.height = `${Math.round(h)}px`;
+    win.style.maxHeight = `${Math.round(vh - 84)}px`;
+    win.style.display = 'flex';
+    win.style.flexDirection = 'column';
+    win.style.background = 'rgba(10, 15, 24, 0.96)';
     win.style.left = `${Math.max(12, Math.round((vw - w) * 0.5))}px`;
-    win.style.top = `${Math.max(12, Math.round((vh - h) * 0.5))}px`;
+    win.style.top = `${Math.max(20, Math.round((vh - 56 - h) * 0.5))}px`;
 
     const header = document.createElement('div');
     header.className = 'cry-pak-titlebar';
@@ -82,6 +87,7 @@ export function buildXmlDialogWindow(renderer, {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'cry-pak-close-btn cry-ui-window-close';
+    closeBtn.style.right = '8px';
     closeBtn.textContent = 'X';
     closeBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -112,6 +118,7 @@ export function buildXmlDialogWindow(renderer, {
 
     const bodyHost = document.createElement('div');
     bodyHost.className = 'cry-pak-client cry-pak-headless-body';
+    bodyHost.style.cssText = 'position:relative;flex:1 1 auto;min-height:0;overflow:hidden;';
     const footer = document.createElement('div');
     footer.className = 'cry-pak-footer';
     win.appendChild(bodyHost);

@@ -607,6 +607,8 @@ export class VersionDllSessionState {
     if ((decoded.seasons || []).length > 0) {
       this.daevaPassStringOverrides.clear();
       this.daevaPass.seasons = decoded.seasons;
+      this.daevaPass.rewards = [];
+      this.daevaPass.missions = [];
     }
     if ((decoded.rewards || []).length > 0) {
       this.daevaPass.rewards = [...this.daevaPass.rewards, ...decoded.rewards];

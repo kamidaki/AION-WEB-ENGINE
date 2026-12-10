@@ -18,6 +18,7 @@ void CryAnimationRuntime::Reset() {
   m_globalBones43.clear();
   m_globalBones44.clear();
   m_gpuPalette3x4.clear();
+  m_boneOverrides.clear();
   m_modelScale = 0.01f;
   m_modelOffset[0] = m_modelOffset[1] = m_modelOffset[2] = 0.0f;
   m_rootOffsetY = 0.0f;
@@ -93,7 +94,23 @@ void CryAnimationRuntime::EvaluateSkeletonPoseAt(float layer0TimeSec, float laye
     std::memcpy(&m_curLocalQuat4[i * 4], q0, 16);
 
     float local43[12];
-    QuatPosToMat43(q0, pos0, local43);
+    if (!m_boneOverrides.empty()) {
+      auto oit = m_boneOverrides.find(i);
+      if (oit != m_boneOverrides.end()) {
+        const auto& ov = oit->second;
+        float adjPos[3] = { pos0[0] + ov.posOffset[0], pos0[1] + ov.posOffset[1], pos0[2] + ov.posOffset[2] };
+        QuatPosToMat43(q0, adjPos, local43);
+        for (int r = 0; r < 3; ++r) {
+          local43[r * 3 + 0] *= ov.hierScale[r];
+          local43[r * 3 + 1] *= ov.hierScale[r];
+          local43[r * 3 + 2] *= ov.hierScale[r];
+        }
+      } else {
+        QuatPosToMat43(q0, pos0, local43);
+      }
+    } else {
+      QuatPosToMat43(q0, pos0, local43);
+    }
 
     float* g43 = m_globalBones43.data() + i * 12;
     if (bone.parentId < 0 || static_cast<uint32_t>(bone.parentId) >= i) {
@@ -204,7 +221,26 @@ void CryAnimationRuntime::RebuildPalettes(float scale, float rootOffsetY) {
     if (i < palCount) {
       float skin43[12];
       if (!m_bones.empty()) {
-        MulMat43(m_bones[i].invInitPose43, g43, skin43);
+        if (!m_boneOverrides.empty()) {
+          auto oit = m_boneOverrides.find(i);
+          if (oit != m_boneOverrides.end()) {
+            const auto& ov = oit->second;
+            float scaledG43[12];
+            for (int r = 0; r < 3; ++r) {
+              scaledG43[r * 3 + 0] = g43[r * 3 + 0] * ov.skinScale[r];
+              scaledG43[r * 3 + 1] = g43[r * 3 + 1] * ov.skinScale[r];
+              scaledG43[r * 3 + 2] = g43[r * 3 + 2] * ov.skinScale[r];
+            }
+            scaledG43[9] = g43[9];
+            scaledG43[10] = g43[10];
+            scaledG43[11] = g43[11];
+            MulMat43(m_bones[i].invInitPose43, scaledG43, skin43);
+          } else {
+            MulMat43(m_bones[i].invInitPose43, g43, skin43);
+          }
+        } else {
+          MulMat43(m_bones[i].invInitPose43, g43, skin43);
+        }
         ConvertCry43ToWeb3x4RowMajor(skin43, scale, rootOffsetY, &m_gpuPalette3x4[i * 12]);
       } else if (i < m_cgaNodes.size()) {
         MulMat43(m_cgaNodes[i].invBindGlobal43, g43, skin43);
@@ -341,6 +377,31 @@ bool CryAnimationRuntime::SetMorphWeight(const char* morphName, float weight) {
 uint32_t CryAnimationRuntime::GetMorphTargetCount(int slot) const {
   if (slot < 0 || slot >= kMaxSlots) return 0u;
   return static_cast<uint32_t>(m_slots[slot].morphs.size());
+}
+
+bool CryAnimationRuntime::SetBoneCustomTransform(
+  int32_t boneIdx,
+  float skinSx, float skinSy, float skinSz,
+  float hierSx, float hierSy, float hierSz,
+  float offX, float offY, float offZ
+) {
+  if (boneIdx < 0 || static_cast<size_t>(boneIdx) >= m_bones.size()) return false;
+  BoneCustomOverride ov;
+  ov.skinScale[0] = std::max(0.35f, std::min(2.4f, skinSx));
+  ov.skinScale[1] = std::max(0.35f, std::min(2.4f, skinSy));
+  ov.skinScale[2] = std::max(0.35f, std::min(2.4f, skinSz));
+  ov.hierScale[0] = std::max(0.5f, std::min(2.0f, hierSx));
+  ov.hierScale[1] = std::max(0.5f, std::min(2.0f, hierSy));
+  ov.hierScale[2] = std::max(0.5f, std::min(2.0f, hierSz));
+  ov.posOffset[0] = std::max(-15.0f, std::min(15.0f, offX));
+  ov.posOffset[1] = std::max(-15.0f, std::min(15.0f, offY));
+  ov.posOffset[2] = std::max(-15.0f, std::min(15.0f, offZ));
+  m_boneOverrides[static_cast<uint32_t>(boneIdx)] = ov;
+  return true;
+}
+
+void CryAnimationRuntime::ClearBoneCustomTransforms() {
+  m_boneOverrides.clear();
 }
 
 float CryAnimationRuntime::GetAnimationDuration(int layer) const {

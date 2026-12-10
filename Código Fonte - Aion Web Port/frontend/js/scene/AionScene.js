@@ -16,6 +16,7 @@ import { sceneInputMethods } from './subsystems/SceneInputController.js';
 import { sceneRemoteEntityMethods } from './subsystems/SceneRemoteEntities.js';
 import { scenePhysicsMovementMethods } from './subsystems/ScenePhysicsMovement.js';
 import { sceneWasmLoaderMethods } from './subsystems/SceneWasmLoader.js';
+import { sceneLobbyFastSwapMethods } from './subsystems/SceneLobbyFastSwap.js';
 import { sceneWasmRendererMethods } from './subsystems/SceneWasmRenderer.js';
 
 export class AionScene {
@@ -221,7 +222,8 @@ export class AionScene {
     this._wasmLockedStatePose = false;
     this.setGraphicsQuality(this.graphicsQuality);
     if (Number.isFinite(Number(options.renderScale)) && Number(options.renderScale) > 0) {
-      this.renderScale = Math.max(0.25, Math.min(2.0, Number(options.renderScale)));
+      this._requestedRenderScale = Math.max(0.25, Math.min(2.0, Number(options.renderScale)));
+      this.renderScale = this._isWebGl2Backend() ? Math.min(1.0, this._requestedRenderScale) : this._requestedRenderScale;
       this._syncCanvasResolution(true);
     }
     this._setupInputListeners();
@@ -237,6 +239,10 @@ export class AionScene {
   /**
    * Builds a spatial height index over a loaded terrain mesh or heightfield for bilinear queries.
    */
+
+  _isWebGl2Backend() {
+    return String(this.backend?.type || '').toLowerCase().includes('webgl');
+  }
 
   setGraphicsQuality(quality) {
     const q = String(quality || 'HIGH').toUpperCase();
@@ -254,13 +260,17 @@ export class AionScene {
       this.renderScale = 1.0;
       this.lighting.fogDensity = 0.0006;
     }
+    if (this.graphicsQuality !== 'CUSTOM') this._requestedRenderScale = this.renderScale;
+    if (this._isWebGl2Backend()) this.renderScale = Math.min(1.0, this.renderScale);
     this._syncCanvasResolution(true);
   }
 
   setRenderScale(scale) {
     const val = Number(scale);
     if (Number.isFinite(val) && val > 0) {
-      this.renderScale = Math.max(0.5, Math.min(2.0, val));
+      this._requestedRenderScale = Math.max(0.5, Math.min(2.0, val));
+      const maxScale = this._isWebGl2Backend() ? 1.0 : 2.0;
+      this.renderScale = Math.min(maxScale, this._requestedRenderScale);
       this._syncCanvasResolution(true);
     }
   }
@@ -270,7 +280,9 @@ export class AionScene {
     if (force) {
       this._refreshCanvasRect();
     }
-    const dpr = (typeof window !== 'undefined' && (this.graphicsQuality === 'HIGH' || this.graphicsQuality === 'ULTRA' || this.graphicsQuality === 'CUSTOM'))
+    const isWebGl2 = this._isWebGl2Backend();
+    if (isWebGl2 && this.renderScale > 1.0) this.renderScale = 1.0;
+    const dpr = (!isWebGl2 && typeof window !== 'undefined' && (this.graphicsQuality === 'HIGH' || this.graphicsQuality === 'ULTRA' || this.graphicsQuality === 'CUSTOM'))
       ? Math.min(2.0, window.devicePixelRatio || 1.0)
       : 1.0;
     const winW = (typeof window !== 'undefined' ? (window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || (window.screen && window.screen.width)) : 0) || 0;
@@ -299,6 +311,15 @@ export class AionScene {
 
   async switchBackend(newBackend) {
     this.backend = newBackend;
+    const reqScale = Number.isFinite(this._requestedRenderScale) ? this._requestedRenderScale : (Number(this.renderScale) || 1.0);
+    const nextScale = Math.max(0.25, Math.min(this._isWebGl2Backend() ? 1.0 : 2.0, reqScale));
+    if (nextScale !== this.renderScale || (this.graphicsProfile && Number(this.graphicsProfile.renderScale) !== nextScale)) {
+      this.renderScale = nextScale;
+      if (this.graphicsProfile) {
+        this.graphicsProfile = { ...this.graphicsProfile, renderScale: nextScale };
+      }
+    }
+    this._syncCanvasResolution(true);
     // Purge stale GPU handles from the prior backend so zero cross-backend resources are submitted
     this.envCubemapTex = null;
     this._remoteModelGpuCache?.clear?.();
@@ -349,13 +370,24 @@ export class AionScene {
 
   pauseRendering() {
     this.isPaused = true;
+    if (this._resumeRafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._resumeRafId);
+      this._resumeRafId = 0;
+    }
   }
 
   resumeRendering() {
+    if (typeof document !== 'undefined' && document.body?.dataset?.aionDesktopPortraitLock === '1') return;
+    if (!this.isPaused && this._resumeRafId) return;
     this.isPaused = false;
     this.lastFrameTime = performance.now();
     this.lastSimTime = this.lastFrameTime;
-    requestAnimationFrame(() => this._frameLoop());
+    if (!this._resumeRafId && typeof requestAnimationFrame === 'function') {
+      this._resumeRafId = requestAnimationFrame(() => {
+        this._resumeRafId = 0;
+        if (!this.isPaused) this._frameLoop();
+      });
+    }
   }
 
   /**
@@ -410,5 +442,6 @@ Object.assign(
   sceneRemoteEntityMethods,
   scenePhysicsMovementMethods,
   sceneWasmLoaderMethods,
+  sceneLobbyFastSwapMethods,
   sceneWasmRendererMethods
 );

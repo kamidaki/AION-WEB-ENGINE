@@ -195,9 +195,34 @@ server.on('upgrade', (request, socket, head) => {
         socket.destroy();
         return;
       }
-      aionTcpProxy.wss.handleUpgrade(request, socket, head, (ws) => {
-        aionTcpProxy.wss.emit('connection', ws, request);
-      });
+      const maxWsPerIp = Math.max(4, Number(process.env.AION_MAX_WS_PER_IP) || 16);
+      if (!globalThis.__aionWsCountByIp) globalThis.__aionWsCountByIp = new Map();
+      const curIpWs = globalThis.__aionWsCountByIp.get(effectiveIp) || 0;
+      if (curIpWs >= maxWsPerIp) {
+        logger.logEvent('SECURITY_BLOCKED', { ip: effectiveIp, country: geoResult.country, reason: 'WS_IP_CONN_LIMIT', path: pathname });
+        socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      globalThis.__aionWsCountByIp.set(effectiveIp, curIpWs + 1);
+      let ipSlotReleased = false;
+      const decIp = () => {
+        if (ipSlotReleased) return;
+        ipSlotReleased = true;
+        const next = (globalThis.__aionWsCountByIp.get(effectiveIp) || 1) - 1;
+        if (next <= 0) globalThis.__aionWsCountByIp.delete(effectiveIp);
+        else globalThis.__aionWsCountByIp.set(effectiveIp, next);
+      };
+      socket.once('close', decIp);
+      try {
+        aionTcpProxy.wss.handleUpgrade(request, socket, head, (ws) => {
+          ws.once('close', decIp);
+          aionTcpProxy.wss.emit('connection', ws, request);
+        });
+      } catch (err) {
+        decIp();
+        throw err;
+      }
       return;
     }
   } catch {}

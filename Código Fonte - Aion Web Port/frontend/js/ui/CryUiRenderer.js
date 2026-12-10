@@ -35,6 +35,12 @@ import { characterDialogMethods } from './dialogs/CharacterDialogs.js';
 import { npcTradeDialogMethods } from './dialogs/NpcTradeDialogs.js';
 import { worldSystemDialogMethods } from './dialogs/WorldSystemDialogs.js';
 import { socialEndgameDialogMethods } from './dialogs/SocialEndgameDialogs.js';
+import {
+  toggleAionLookShopWindow,
+  toggleDaevaPassWindow,
+  toggleHighcraftWindow
+} from './dialogs/VersionDllFeatureDialogs.js';
+import { HudStateStore } from './hud/HudStateStore.js';
 
 export {
   LAST_CHAR_STORAGE_KEY,
@@ -69,6 +75,7 @@ export class CryUiRenderer {
     this.skins = new Map();
     this.presets = new Map();
     this.colorTable = new Map();
+    this.fontShaders = new Map();
     this.textureCanvases = new Map();
     this.spriteDataUrls = new Map();
     this._iconDataUrls = new Map();
@@ -77,6 +84,7 @@ export class CryUiRenderer {
     this._maxIconDataUrls = 256;
     this._zIndexCounter = 3420;
     this.hudConditions = new HudConditionManager();
+    this.hudStore = options.hudStore || new HudStateStore();
     this.visualEffects = options.visualEffects || this.scene?.visualEffects || new VisualEffectsManager({ scene: this.scene });
     this.xmlUi = new XmlUiRuntimeRenderer(this, { vfxManager: this.visualEffects });
     this.tooltipManager = new XmlTooltipManager(this);
@@ -88,6 +96,7 @@ export class CryUiRenderer {
     }
     this.fontLoaded = false;
     this.fontFamilyName = 'AIONAtreia';
+    this.uiFontFamilyName = 'AionUiSans';
     this._currentScreenMode = 'login';
     this.uiStrings = {};
     this._activeModalEl = null;
@@ -106,13 +115,36 @@ export class CryUiRenderer {
     return applyDesktopHudReflow(this, solution);
   }
 
+  toggleAionLookShopWindow(forceOpen = false) { return toggleAionLookShopWindow(this, forceOpen); }
+  toggleDaevaPassWindow(forceOpen = false) { return toggleDaevaPassWindow(this, forceOpen); }
+  toggleHighcraftWindow(forceOpen = false) { return toggleHighcraftWindow(this, forceOpen); }
+  captureCanvasScreenshot() {
+    if (typeof document === 'undefined') return false;
+    const cv = this.scene?.canvas || document.querySelector('canvas');
+    if (!cv || typeof cv.toDataURL !== 'function') return false;
+    const runCapture = () => {
+      try {
+        const a = document.createElement('a');
+        a.href = cv.toDataURL('image/png');
+        a.download = `aion_web_${Date.now()}.png`;
+        a.click();
+      } catch { }
+    };
+    if (this.scene && this.scene.backend) {
+      this.scene._pendingScreenshotCb = runCapture;
+      return true;
+    }
+    runCapture();
+    return true;
+  }
+
   dispose() {
     if (this._lastResizeHandler && typeof window !== 'undefined') {
       window.removeEventListener('resize', this._lastResizeHandler);
       this._lastResizeHandler = null;
     }
     if (this._onWindowKeyDown && typeof window !== 'undefined') {
-      window.removeEventListener('keydown', this._onWindowKeyDown);
+      window.removeEventListener('keydown', this._onWindowKeyDown, { capture: true });
       this._onWindowKeyDown = null;
       this._combatHotkeysBound = false;
     }
@@ -120,6 +152,9 @@ export class CryUiRenderer {
       clearInterval(this._combatTickTimer);
       this._combatTickTimer = null;
     }
+    this._mobileHud?.destroy?.();
+    this._mobileHud = null;
+    this._resetInWorldHudState?.();
     this.dismissCreditsScreen?.();
     this.closeAllGameplayWindows();
     this.tooltipManager?.dispose?.();
@@ -133,6 +168,8 @@ export class CryUiRenderer {
     this.presets?.clear?.();
     this.colorTable?.clear?.();
     this._pendingDialogLoads?.clear?.();
+    this.hudStore?.reset?.();
+    if (typeof document !== 'undefined') document.getElementById('cry-ui-br-lobby-hud')?.remove?.();
     if (this.rootEl) this.rootEl.innerHTML = '';
   }
 }

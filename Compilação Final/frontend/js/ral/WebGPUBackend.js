@@ -66,12 +66,16 @@ export class WebGPUBackend extends IRenderBackend {
     this.uniformBindGroup = null;
     this.maxDrawsCapacity = INITIAL_DRAW_CAPACITY;
     this._growUniformsNextFrame = false;
-    this.uniformStaging = new Float32Array(168);
+    this.uniformStaging = new Float32Array(176);
+    this.maxAnisotropy = 16;
+    this._aoEnabled = true;
     this.instanceBuffer = null;
     this.instanceCapacityMatrices = INITIAL_INSTANCE_MATRICES;
     this.instanceOffsetFloats = 0;
     this._growInstancesNextFrame = false;
     this._transientBuffers = [];
+    this._pendingDestroyTextures = [];
+    this._retiringDestroyTextures = [];
     this.materialBindGroupCache = new Map();
     this._nextTexViewId = 1;
     this._texViewIds = new WeakMap();
@@ -139,9 +143,11 @@ export class WebGPUBackend extends IRenderBackend {
     }
     if (this.device.lost && typeof this.device.lost.then === 'function') {
       this.device.lost.then((info) => {
+        this._deviceLost = true;
         this.deviceLostInfo = { reason: info?.reason || 'unknown', message: info?.message || '' };
         if (info?.reason !== 'destroyed') {
           console.error('[WebGPUBackend] GPU device lost:', this.deviceLostInfo);
+          try { this.onDeviceLost?.(this.deviceLostInfo); } catch { }
         }
       }).catch(() => { });
     }
@@ -214,13 +220,14 @@ export class WebGPUBackend extends IRenderBackend {
     this._createDummyTexture();
     this._createPipelines(shaderModule, postModule);
 
+    const aniso = Math.max(1, Math.min(16, Math.round(Number(this.maxAnisotropy) || 16)));
     this.defaultSampler = this.device.createSampler({
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-      addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 16
+      addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: aniso
     });
     this.clampSampler = this.device.createSampler({
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-      addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', maxAnisotropy: 16
+      addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', maxAnisotropy: aniso
     });
     this.linearPostSampler = this.device.createSampler({
       magFilter: 'linear', minFilter: 'linear',
@@ -254,14 +261,32 @@ export class WebGPUBackend extends IRenderBackend {
   }
 
   resize(width, height) {
-    if (!this.disposed && this.device && width > 0 && height > 0) {
+    if (!this.disposed && !this._deviceLost && this.device && width > 0 && height > 0) {
       if (!this.depthTexture || this.depthTexture.width !== width || this.depthTexture.height !== height) {
-        this._createRenderTargets();
+        this._createRenderTargets(width, height);
       }
     }
   }
 
+  _flushRetiredTextures(destroyAll = false) {
+    for (const tex of this._retiringDestroyTextures) {
+      try { tex.destroy(); } catch { }
+    }
+    this._retiringDestroyTextures.length = 0;
+    if (destroyAll) {
+      for (const tex of this._pendingDestroyTextures) {
+        try { tex.destroy(); } catch { }
+      }
+      this._pendingDestroyTextures.length = 0;
+    } else if (this._pendingDestroyTextures.length > 0) {
+      const tmp = this._retiringDestroyTextures;
+      this._retiringDestroyTextures = this._pendingDestroyTextures;
+      this._pendingDestroyTextures = tmp;
+    }
+  }
+
   _ensureFrameCommandState() {
+    this._flushRetiredTextures(false);
     for (const tb of this._transientBuffers) {
       try { tb.destroy(); } catch { }
     }
@@ -284,12 +309,11 @@ export class WebGPUBackend extends IRenderBackend {
     this.instanceOffsetFloats = 0;
     this._shadowsRenderedThisFrame = false;
     this._shadowCascadeMat[0] = null;
-    this._shadowCascadeMat[1] = null;
     this.commandEncoder = this.device.createCommandEncoder();
   }
 
   beginShadowPass(cascadeIdx, lightViewProjMatrix, splitDist = 28.0) {
-    if (this.disposed || !this.device || !this.shadowLayerViews[cascadeIdx]) return false;
+    if (this.disposed || this._deviceLost || !this.device || !this.shadowLayerViews[cascadeIdx]) return false;
     if (!this.commandEncoder) this._ensureFrameCommandState();
     this._shadowCascadeMat[cascadeIdx] = new Float32Array(lightViewProjMatrix);
     this._shadowSplits[cascadeIdx] = Number(splitDist) || (cascadeIdx === 0 ? 28.0 : 160.0);
@@ -318,7 +342,7 @@ export class WebGPUBackend extends IRenderBackend {
   }
 
   beginFrame(clearColor = [0.05, 0.07, 0.12, 1.0], _depth = 1.0, frameOptions = null) {
-    if (this.disposed || !this.device || !this.context) return;
+    if (this.disposed || this._deviceLost || !this.device || !this.context) return;
 
     if (!this.commandEncoder) this._ensureFrameCommandState();
     this._activePipeline = null;
@@ -330,11 +354,14 @@ export class WebGPUBackend extends IRenderBackend {
     const canvasW = Math.max(1, this.canvas.width);
     const canvasH = Math.max(1, this.canvas.height);
     if (!this.depthTexture || this.depthTexture.width !== canvasW || this.depthTexture.height !== canvasH) {
-      this._createRenderTargets();
+      this._createRenderTargets(canvasW, canvasH);
     }
-    if (!this.depthView) return;
+    if (!this.depthView) {
+      this.commandEncoder = null;
+      return;
+    }
 
-    const wantHdr = frameOptions?.postProcess !== false && Boolean(this.hdrMsaaView && this.hdrResolveView);
+    const wantHdr = frameOptions?.postProcess !== false && Boolean(this.hdrMsaaView && this.hdrResolveView && this.depthMsaaView);
     this._hdrActiveThisFrame = wantHdr;
 
     const tsWrites = (this._tsQuerySet && !this._tsReadPending)
@@ -356,13 +383,16 @@ export class WebGPUBackend extends IRenderBackend {
             view: this.depthMsaaView,
             depthClearValue: 1.0,
             depthLoadOp: 'clear',
-            depthStoreOp: 'discard'
+            depthStoreOp: this._aoEnabled !== false ? 'store' : 'discard'
           },
           ...(tsWrites ? { timestampWrites: tsWrites } : {})
         });
       } else {
         const currentTexture = this.context.getCurrentTexture();
-        if (!currentTexture) return;
+        if (!currentTexture) {
+          this.commandEncoder = null;
+          return;
+        }
         this.currentPass = this.commandEncoder.beginRenderPass({
           colorAttachments: [{
             view: currentTexture.createView(),
@@ -386,6 +416,8 @@ export class WebGPUBackend extends IRenderBackend {
     } catch (e) {
       console.warn('[WebGPUBackend] beginFrame notice:', e.message);
       this.currentPass = null;
+      this.commandEncoder = null;
+      this._inShadowPass = false;
     }
   }
 
@@ -453,7 +485,11 @@ export class WebGPUBackend extends IRenderBackend {
     const capFloats = this.instanceCapacityMatrices * 16;
     if (this.instanceOffsetFloats + neededFloats <= capFloats) {
       instByteOffset = this.instanceOffsetFloats * 4;
-      this.device.queue.writeBuffer(this.instanceBuffer, instByteOffset, srcSlice);
+      if (this.instanceFrameStaging && this.instanceFrameStaging.length >= this.instanceOffsetFloats + neededFloats) {
+        this.instanceFrameStaging.set(srcSlice, this.instanceOffsetFloats);
+      } else {
+        this.device.queue.writeBuffer(this.instanceBuffer, instByteOffset, srcSlice);
+      }
       this.instanceOffsetFloats += neededFloats;
     } else {
       this._growInstancesNextFrame = true;
@@ -499,6 +535,32 @@ export class WebGPUBackend extends IRenderBackend {
     }
   }
 
+  setMaxAnisotropy(val) {
+    const next = Math.max(1, Math.min(16, Math.round(Number(val) || 1)));
+    if (this.maxAnisotropy === next && this.defaultSampler) return next;
+    this.maxAnisotropy = next;
+    if (this.capabilities) this.capabilities.maxAnisotropy = next;
+    if (this.device && !this.disposed && !this._deviceLost) {
+      this.defaultSampler = this.device.createSampler({
+        magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+        addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: next
+      });
+      this.clampSampler = this.device.createSampler({
+        magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
+        addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', maxAnisotropy: next
+      });
+      this.materialBindGroupCache.clear();
+      this._lastMaterialBindGroup = null;
+    }
+    return next;
+  }
+
+  setAmbientOcclusion(enabled) {
+    this._aoEnabled = Boolean(enabled);
+    if (this.capabilities) this.capabilities.ambientOcclusion = this._aoEnabled;
+    return this._aoEnabled;
+  }
+
   setColorGrading(cg = null) {
     if (!cg || typeof cg !== 'object') return;
     this._colorGrade = {
@@ -514,16 +576,17 @@ export class WebGPUBackend extends IRenderBackend {
   }
 
   _runBloomAndComposite() {
-    if (!this.postPipelines || this.bloomTargets.length < 5 || !this.hdrResolveView) return;
+    if (!this.postPipelines || this.bloomTargets.length < 5 || !this.hdrResolveView || !this.depthMsaaView) return;
     const [bt0, bt1, bt2, btUp4, btUp2] = this.bloomTargets;
     if (!this._postBindGroups) {
-      const mkBg = (slotIdx, srcView, bloomView) => this.device.createBindGroup({
-        layout: this.postBgl,
+      const mkBg = (slotIdx, srcView, bloomView, depthView = null) => this.device.createBindGroup({
+        layout: depthView ? this.compositeBgl : this.postBgl,
         entries: [
           { binding: 0, resource: { buffer: this.postUniformBuffer, offset: slotIdx * 256, size: 48 } },
           { binding: 1, resource: this.linearPostSampler },
           { binding: 2, resource: srcView },
-          { binding: 3, resource: bloomView || this.dummyBlackView }
+          { binding: 3, resource: bloomView || this.dummyBlackView },
+          ...(depthView ? [{ binding: 4, resource: depthView }] : [])
         ]
       });
       this._postBindGroups = [
@@ -532,26 +595,38 @@ export class WebGPUBackend extends IRenderBackend {
         mkBg(2, bt1.view, null),
         mkBg(3, bt2.view, null),
         mkBg(4, btUp4.view, null),
-        mkBg(5, this.hdrResolveView, btUp2.view)
+        mkBg(5, this.hdrResolveView, btUp2.view, this.depthMsaaView)
       ];
     }
 
-    const pData = this._postUniformStaging;
+    const pAll = this._postAllStaging || (this._postAllStaging = new Float32Array(6 * 64));
     const cg = this._colorGrade || { brightness: 1.0, contrast: 1.0, saturation: 1.0, colorProfile: 0, colorTemp: 0.0, sharpness: 0.0, gamma: this._lastGamma || 2.2 };
-    const runPostPass = (slotIdx, pipeline, targetView, texW, texH, threshold = 0.92, intensity = 0.30) => {
-      pData[0] = 1 / Math.max(1, texW);
-      pData[1] = 1 / Math.max(1, texH);
-      pData[2] = threshold;
-      pData[3] = intensity;
-      pData[4] = cg.gamma ?? this._lastGamma ?? 2.2;
-      pData[5] = cg.brightness ?? 1.0;
-      pData[6] = cg.contrast ?? 1.0;
-      pData[7] = cg.saturation ?? 1.0;
-      pData[8] = cg.colorProfile ?? 0;
-      pData[9] = cg.colorTemp ?? 0.0;
-      pData[10] = cg.sharpness ?? 0.0;
-      pData[11] = 0;
-      this.device.queue.writeBuffer(this.postUniformBuffer, slotIdx * 256, pData);
+    const packPostSlot = (slotIdx, texW, texH, threshold = 0.92, intensity = 0.30) => {
+      const o = slotIdx * 64;
+      pAll[o + 0] = 1 / Math.max(1, texW);
+      pAll[o + 1] = 1 / Math.max(1, texH);
+      pAll[o + 2] = threshold;
+      pAll[o + 3] = intensity;
+      pAll[o + 4] = cg.gamma ?? this._lastGamma ?? 2.2;
+      pAll[o + 5] = cg.brightness ?? 1.0;
+      pAll[o + 6] = cg.contrast ?? 1.0;
+      pAll[o + 7] = cg.saturation ?? 1.0;
+      pAll[o + 8] = cg.colorProfile ?? 0;
+      pAll[o + 9] = cg.colorTemp ?? 0.0;
+      pAll[o + 10] = cg.sharpness ?? 0.0;
+      pAll[o + 11] = (slotIdx === 5 && this._aoEnabled !== false && this.depthMsaaView) ? 0.42 : 0.0;
+    };
+    const sw = Math.max(1, this.canvas.width);
+    const sh = Math.max(1, this.canvas.height);
+    packPostSlot(0, sw, sh, 0.92, 0.30);
+    packPostSlot(1, bt0.w, bt0.h);
+    packPostSlot(2, bt1.w, bt1.h);
+    packPostSlot(3, bt2.w, bt2.h);
+    packPostSlot(4, btUp4.w, btUp4.h);
+    packPostSlot(5, sw, sh, 0.92, 0.30);
+    this.device.queue.writeBuffer(this.postUniformBuffer, 0, pAll);
+
+    const runPostPass = (slotIdx, pipeline, targetView) => {
       const pass = this.commandEncoder.beginRenderPass({
         colorAttachments: [{ view: targetView, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }]
       });
@@ -560,21 +635,23 @@ export class WebGPUBackend extends IRenderBackend {
       pass.draw(3, 1, 0, 0);
       pass.end();
     };
-
-    const sw = Math.max(1, this.canvas.width);
-    const sh = Math.max(1, this.canvas.height);
-    runPostPass(0, this.postPipelines.prefilter, bt0.view, sw, sh, 0.92, 0.30);
-    runPostPass(1, this.postPipelines.down, bt1.view, bt0.w, bt0.h);
-    runPostPass(2, this.postPipelines.down, bt2.view, bt1.w, bt1.h);
-    runPostPass(3, this.postPipelines.up, btUp4.view, bt2.w, bt2.h);
-    runPostPass(4, this.postPipelines.up, btUp2.view, btUp4.w, btUp4.h);
+    runPostPass(0, this.postPipelines.prefilter, bt0.view);
+    runPostPass(1, this.postPipelines.down, bt1.view);
+    runPostPass(2, this.postPipelines.down, bt2.view);
+    runPostPass(3, this.postPipelines.up, btUp4.view);
+    runPostPass(4, this.postPipelines.up, btUp2.view);
 
     const swapView = this.context.getCurrentTexture().createView();
-    runPostPass(5, this.postPipelines.composite, swapView, sw, sh, 0.92, 0.30);
+    runPostPass(5, this.postPipelines.composite, swapView);
   }
 
   endFrame() {
-    if (this.disposed || !this.currentPass || !this.commandEncoder) return;
+    if (this.disposed || this._deviceLost || !this.currentPass || !this.commandEncoder) {
+      this.currentPass = null;
+      this.commandEncoder = null;
+      this._inShadowPass = false;
+      return;
+    }
     try {
       this.currentPass.end();
       this.currentPass = null;
@@ -586,6 +663,7 @@ export class WebGPUBackend extends IRenderBackend {
         this.commandEncoder.resolveQuerySet(this._tsQuerySet, 0, 2, this._tsResolveBuffer, 0);
         this.commandEncoder.copyBufferToBuffer(this._tsResolveBuffer, 0, this._tsReadBuffer, 0, 16);
       }
+      this._flushFrameStagingBuffers();
       this.device.queue.submit([this.commandEncoder.finish()]);
       if (doTsResolve) {
         this._tsReadPending = true;
@@ -616,11 +694,19 @@ export class WebGPUBackend extends IRenderBackend {
   dispose() {
     super.dispose();
     this.materialBindGroupCache.clear();
+    this._flushRetiredTextures(true);
     for (const tb of this._transientBuffers) {
       try { tb.destroy(); } catch { }
     }
     this._transientBuffers.length = 0;
     this._destroyTargetTextures();
+    try { this.context?.unconfigure?.(); } catch { }
+    this.context = null;
+    this.defaultSampler = null;
+    this.clampSampler = null;
+    this.linearPostSampler = null;
+    this.shadowBindGroup = null;
+    this.postPipelines = null;
     for (const key of [
       'shadowDepthTex', 'postUniformBuffer', 'uniformBuffer', 'bonePaletteBuffer',
       'instanceBuffer', 'dummyTexture', 'dummyNormalTexture', 'dummyBlackTexture',

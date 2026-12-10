@@ -95,7 +95,7 @@
 }
 
 .aion-loading-tip {
-  font-family: "AIONAtreia", var(--font-family);
+  font-family: "AionUiSans", var(--font-family);
   font-size: 13px;
   font-weight: 500;
   color: #f3e6be;
@@ -134,6 +134,21 @@
   box-shadow: 0 0 12px rgba(78, 195, 255, 0.85);
   border-radius: 1px;
   transition: width 0.22s ease-out;
+}
+
+.loading-screen-overlay.has-embedded-bar .aion-loading-tip {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 14.5%;
+  margin: 0;
+  width: 60vw;
+  max-width: 780px;
+}
+
+.loading-screen-overlay.has-embedded-bar .minimal-progress-fill {
+  border-radius: 2px;
+  box-shadow: 0 0 10px rgba(84, 210, 255, 0.72);
 }
 
 .stage-transition-curtain {

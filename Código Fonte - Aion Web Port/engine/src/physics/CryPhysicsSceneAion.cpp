@@ -122,10 +122,19 @@ static int32_t RegisterPhysGeomEntity(
     return -1;
   }
 
-  WORD entId = (preferredId > 0 && preferredId < 65535 && !g_idGenerator.IsUsed(static_cast<WORD>(preferredId)))
+  if (g_entities.size() >= 65000) {
+    world->GetGeomManager()->UnregisterGeometry(pGeom);
+    return -1;
+  }
+  const bool usePreferred = (preferredId > 0 && preferredId <= 65535 && !g_idGenerator.IsUsed(static_cast<WORD>(preferredId)));
+  const WORD entId = usePreferred
     ? static_cast<WORD>(preferredId)
     : (dynamicId ? g_idGenerator.GetNewDynamic() : g_idGenerator.GetNewStatic());
-  if (preferredId > 0 && preferredId < 65535 && !g_idGenerator.IsUsed(static_cast<WORD>(preferredId))) {
+  if (entId == 0) {
+    world->GetGeomManager()->UnregisterGeometry(pGeom);
+    return -1;
+  }
+  if (usePreferred) {
     g_idGenerator.Mark(entId);
   }
 
@@ -134,13 +143,19 @@ static int32_t RegisterPhysGeomEntity(
   IPhysicalEntity* pEnt = world->CreatePhysicalEntity(PE_STATIC, &ppos, nullptr, 0, entId);
   if (!pEnt) {
     world->GetGeomManager()->UnregisterGeometry(pGeom);
+    g_idGenerator.Remove(entId);
     return -1;
   }
 
   pe_geomparams gp;
   gp.flags = geom_collides;
   gp.flagsCollider = geom_colltype0;
-  pEnt->AddGeometry(pGeom, &gp, 0);
+  if (pEnt->AddGeometry(pGeom, &gp, 0) < 0) {
+    world->DestroyPhysicalEntity(pEnt, 0);
+    world->GetGeomManager()->UnregisterGeometry(pGeom);
+    g_idGenerator.Remove(entId);
+    return -1;
+  }
 
   RegisteredPhysEntity rec;
   rec.id = static_cast<int32_t>(entId);
@@ -167,8 +182,10 @@ static void SyncLivingStateLocked() {
     ToWebGpu(sl.vel, g_livingState.vel);
     g_livingState.groundHeight = sl.groundHeight;
     ToWebGpu(sl.groundSlope, g_livingState.groundNormal);
-    g_livingState.bFlying = (sl.bFlying != 0);
+    g_livingState.bFlying = (sl.bFlying != 0) && (g_livingFlyMode != 3);
     g_livingState.bOnStairs = (sl.bOnStairs != 0);
+    g_livingState.bInWater = (g_livingFlyMode == 3);
+    g_livingState.moveMode = g_livingFlyMode;
     ToWebGpu(sl.camOffset, g_livingState.camOffset);
   }
   g_livingState.active = true;
@@ -305,6 +322,7 @@ bool PhysicsRegisterTerrainTriMesh(
     world->SetupEntityGrid(2, vectorf(g_gridMinX, g_gridMinY, 0.0f), 128, 128, gridSpanX / 128.0f, gridSpanY / 128.0f);
     // Re-register any existing entities into the resized spatial grid
     pe_params_pos refreshPos;
+    refreshPos.bRecalcBounds = 1;
     for (const auto& rec : g_entities) {
       if (rec.physEnt) rec.physEnt->SetParams(&refreshPos);
     }
@@ -482,7 +500,7 @@ bool PhysicsUnregisterEntity(int32_t entityId) {
     if (rec.physGeom) {
       world->GetGeomManager()->UnregisterGeometry(rec.physGeom);
     }
-    if (entityId > 0 && entityId < 65535) {
+    if (entityId > 0 && entityId <= 65535 && g_idGenerator.IsUsed(static_cast<WORD>(entityId))) {
       g_idGenerator.Remove(static_cast<WORD>(entityId));
     }
     if (i + 1 < g_entities.size()) {
@@ -597,25 +615,42 @@ uint32_t PhysicsGetEntityCount() {
 }
 
 int32_t PhysicsCreateLivingPlayer(float x, float y, float z, float radius, float height) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return -1;
   IPhysicalWorld* world = EnsureWorld();
   if (!world) return -1;
+
+  // Allocate replacement ID before removing the pending-delete living entity ID (#17).
+  const int32_t oldEntId = g_livingEnt ? g_livingState.entityId : -1;
+  if (g_entities.size() + (g_livingEnt ? 1 : 0) >= 65000) return -1;
+  const WORD entId = g_idGenerator.GetNewDynamic();
+  if (entId == 0) return -1;
 
   if (g_livingEnt) {
     world->DestroyPhysicalEntity(g_livingEnt);
     g_livingEnt = nullptr;
+    g_livingState = LivingPlayerState{};
+    g_livingFlyMode = 0;
+    if (oldEntId > 0 && oldEntId <= 65535 && oldEntId != static_cast<int32_t>(entId) && g_idGenerator.IsUsed(static_cast<WORD>(oldEntId))) {
+      g_idGenerator.Remove(static_cast<WORD>(oldEntId));
+    }
   }
 
   const float startW[3] = {x, y, z};
-  const WORD entId = g_idGenerator.GetNewDynamic();
-
   pe_params_pos ppos;
   ppos.pos = ToCry(startW);
   g_livingEnt = world->CreatePhysicalEntity(PE_LIVING, &ppos, nullptr, 0, entId);
-  if (!g_livingEnt) return -1;
+  if (!g_livingEnt) {
+    g_idGenerator.Remove(entId);
+    g_livingState = LivingPlayerState{};
+    g_livingFlyMode = 0;
+    return -1;
+  }
 
-  const float r = std::max(0.2f, std::min(radius, 2.0f));
-  const float h = std::max(0.9f, std::min(height, 4.0f));
-  const float stepHover = 0.42f;
+  const float safeRadius = std::isfinite(radius) ? radius : 0.4f;
+  const float safeHeight = std::isfinite(height) ? height : 1.8f;
+  const float r = std::max(0.2f, std::min(safeRadius, 2.0f));
+  const float h = std::max(0.9f, std::min(safeHeight, 4.0f));
+  const float stepHover = 0.52f;
   const float hh = std::max(0.20f, (h - stepHover - 2.0f * r) * 0.5f);
 
   pe_player_dimensions pdim;
@@ -653,15 +688,18 @@ int32_t PhysicsCreateLivingPlayer(float x, float y, float z, float radius, float
 }
 
 bool PhysicsSetLivingPlayerPos(float x, float y, float z, bool resetVelocity) {
-  if (!g_livingEnt) return false;
+  if (!g_livingEnt || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
   const float w[3] = {x, y, z};
   pe_params_pos ppos;
   ppos.pos = ToCry(w);
   g_livingEnt->SetParams(&ppos);
   if (resetVelocity) {
+    pe_action_set_velocity sv;
+    sv.v.Set(0.0f, 0.0f, 0.0f);
+    g_livingEnt->Action(&sv);
     pe_action_move am;
     am.dir.Set(0.0f, 0.0f, 0.0f);
-    am.iJump = 1;
+    am.iJump = 0;
     am.dt = 0.0f;
     g_livingEnt->Action(&am);
   }
@@ -681,27 +719,56 @@ bool PhysicsStepLivingPlayer(
   IPhysicalWorld* world = EnsureWorld();
   if (!world || !g_livingEnt) return false;
 
-  const int targetSwim = (flyMode != 0) ? 1 : 0;
-  if (targetSwim != g_livingFlyMode) {
-    g_livingFlyMode = targetSwim;
+  // Mode encoding: 0=ground/air, 1=aerial flight, 2=glide, 3=water swimming (distinct inertia & resistance).
+  const int targetMode = (flyMode >= 0 && flyMode <= 3) ? flyMode : 0;
+  if (targetMode != g_livingFlyMode) {
+    g_livingFlyMode = targetMode;
     pe_player_dynamics pdyn;
-    pdyn.bSwimming = targetSwim;
-    pdyn.gravity = (targetSwim != 0) ? 0.0f : 18.0f;
+    if (targetMode == 3) {
+      pdyn.bSwimming = 1;
+      pdyn.gravity = 0.0f;
+      pdyn.kInertia = 4.2f;
+      pdyn.kAirControl = 0.85f;
+      pdyn.kAirResistance = 2.6f;
+    } else if (targetMode == 1) {
+      pdyn.bSwimming = 1; // CryPhysics PE_LIVING uses zero-g 3D locomotion solver; bInWater stays false in LivingPlayerState.
+      pdyn.gravity = 0.0f;
+      pdyn.kInertia = 8.5f;
+      pdyn.kAirControl = 1.0f;
+      pdyn.kAirResistance = 0.45f;
+    } else if (targetMode == 2) {
+      pdyn.bSwimming = 1;
+      pdyn.gravity = 0.0f;
+      pdyn.kInertia = 5.5f;
+      pdyn.kAirControl = 0.9f;
+      pdyn.kAirResistance = 0.35f;
+    } else {
+      pdyn.bSwimming = 0;
+      pdyn.gravity = 18.0f;
+      pdyn.kInertia = 9.0f;
+      pdyn.kAirControl = 0.7f;
+      pdyn.kAirResistance = 0.25f;
+    }
     g_livingEnt->SetParams(&pdyn);
   }
 
-  const float clampedDt = std::max(0.0f, std::min(dt, 0.15f));
+  const float safeDt = std::isfinite(dt) ? dt : 0.0f;
+  const float clampedDt = std::max(0.0f, std::min(safeDt, 0.15f));
   const float maxSub = 1.0f / 60.0f;
   const int substeps = (clampedDt > 0.0f) ? std::max(1, static_cast<int>(std::ceil(clampedDt / maxSub))) : 0;
   const float subDt = (substeps > 0) ? (clampedDt / static_cast<float>(substeps)) : 0.0f;
-  const float wishW[3] = {wishVelX, wishVelY, wishVelZ};
+  const float wishW[3] = {
+    std::isfinite(wishVelX) ? wishVelX : 0.0f,
+    std::isfinite(wishVelY) ? wishVelY : 0.0f,
+    std::isfinite(wishVelZ) ? wishVelZ : 0.0f
+  };
   const vectorf cryWish = ToCry(wishW);
 
   bool didJump = false;
   for (int s = 0; s < substeps; ++s) {
     pe_action_move am;
     am.dir = cryWish;
-    am.iJump = (!didJump && jumpFlag > 0) ? jumpFlag : 0;
+    am.iJump = (!didJump && jumpFlag > 0) ? 1 : 0;
     am.dt = subDt;
     didJump = true;
     g_livingEnt->Action(&am);

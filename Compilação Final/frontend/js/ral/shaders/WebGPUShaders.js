@@ -32,7 +32,9 @@ struct Uniforms {
   extraFlags: vec4<f32>,         // x: normalIsBc5, y: hasEnvCubemap, z: hasDetailArray, w: hasDetailParams
   terrainArrayScales: vec4<f32>, // x: scaleA, y: scaleB, z: layerCount, w: unused
   colorGradeA: vec4<f32>,        // x: brightness, y: contrast, z: saturation, w: colorProfile
-  colorGradeB: vec4<f32>         // x: colorTemp, y: sharpness, z: unused, w: unused
+  colorGradeB: vec4<f32>,        // x: colorTemp, y: sharpness, z: fogStart, w: fogEnd
+  tintEye: vec4<f32>,            // rgb: iris color, w: enabled
+  tintLip: vec4<f32>             // rgb: lip color, w: enabled
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -142,31 +144,14 @@ fn applyColorProfileLinear(mappedIn: vec3<f32>, colorProfile: f32, colorTemp: f3
   let temp = clamp(colorTemp, -0.5, 0.5);
   c = c * vec3<f32>(1.0 + temp * 0.24, 1.0 + temp * 0.03, 1.0 - temp * 0.24);
   let pid = i32(round(colorProfile));
-  if (pid == 2) {
-    c = c * vec3<f32>(1.08, 1.02, 0.91);
-  } else if (pid == 3) {
-    c = c * vec3<f32>(0.91, 0.99, 1.10);
-  } else if (pid == 6) {
-    // Protanopia clarity remix (shift reds toward gold/blue contrast)
-    c = vec3<f32>(
-      c.r * 0.567 + c.g * 0.433,
-      c.r * 0.242 + c.g * 0.758,
-      c.g * 0.200 + c.b * 0.800
-    );
+  if (pid == 2) { c = c * vec3<f32>(1.08, 1.02, 0.91); }
+  else if (pid == 3) { c = c * vec3<f32>(0.91, 0.99, 1.10); }
+  else if (pid == 6) {
+    c = vec3<f32>(c.r * 0.567 + c.g * 0.433, c.r * 0.242 + c.g * 0.758, c.g * 0.200 + c.b * 0.800);
   } else if (pid == 7) {
-    // Deuteranopia clarity remix
-    c = vec3<f32>(
-      c.r * 0.625 + c.g * 0.375,
-      c.r * 0.300 + c.g * 0.700,
-      c.g * 0.250 + c.b * 0.750
-    );
+    c = vec3<f32>(c.r * 0.625 + c.g * 0.375, c.r * 0.300 + c.g * 0.700, c.g * 0.250 + c.b * 0.750);
   } else if (pid == 8) {
-    // Tritanopia clarity remix
-    c = vec3<f32>(
-      c.r * 0.950 + c.g * 0.050,
-      c.g * 0.433 + c.b * 0.567,
-      c.g * 0.475 + c.b * 0.525
-    );
+    c = vec3<f32>(c.r * 0.950 + c.g * 0.050, c.g * 0.433 + c.b * 0.567, c.g * 0.475 + c.b * 0.525);
   }
   return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
 }
@@ -255,7 +240,8 @@ fn vs_main_48(in: VertexInput48) -> VertexOutput {
 fn vs_instanced_32(in: VertexInput32, inst: InstanceInput) -> VertexOutput {
   var out: VertexOutput;
   let instModel = mat4x4<f32>(inst.instCol0, inst.instCol1, inst.instCol2, inst.instCol3);
-  let worldPos4 = instModel * vec4<f32>(in.position, 1.0);
+  let baseWp = (instModel * vec4<f32>(in.position, 1.0)).xyz;
+  let worldPos4 = vec4<f32>(applyFoliageSway(baseWp, in.uv), 1.0);
   out.clipPosition = u.viewProjMatrix * worldPos4;
   out.worldPos = worldPos4.xyz;
   out.worldNormal = safeNormalize((instModel * vec4<f32>(in.normal, 0.0)).xyz, vec3<f32>(0.0, 1.0, 0.0));
@@ -269,7 +255,8 @@ fn vs_instanced_32(in: VertexInput32, inst: InstanceInput) -> VertexOutput {
 fn vs_instanced_48(in: VertexInput48, inst: InstanceInput) -> VertexOutput {
   var out: VertexOutput;
   let instModel = mat4x4<f32>(inst.instCol0, inst.instCol1, inst.instCol2, inst.instCol3);
-  let worldPos4 = instModel * vec4<f32>(in.position, 1.0);
+  let baseWp = (instModel * vec4<f32>(in.position, 1.0)).xyz;
+  let worldPos4 = vec4<f32>(applyFoliageSway(baseWp, in.uv), 1.0);
   out.clipPosition = u.viewProjMatrix * worldPos4;
   out.worldPos = worldPos4.xyz;
   out.worldNormal = safeNormalize((instModel * vec4<f32>(in.normal, 0.0)).xyz, vec3<f32>(0.0, 1.0, 0.0));
@@ -352,8 +339,8 @@ fn vs_shadow_instanced_48(in: VertexInput48, inst: InstanceInput) -> @builtin(po
 
 fn sampleShadowCascadePCF3x3(worldPos: vec3<f32>, biasN: vec3<f32>, sunDir: vec3<f32>, cascadeIdx: i32) -> f32 {
   let ndl = clamp(dot(biasN, sunDir), 0.0, 1.0);
-  let baseBias = select(0.11, 0.055, cascadeIdx == 0);
-  let slopeBias = (1.0 - ndl) * select(0.08, 0.045, cascadeIdx == 0);
+  let baseBias = select(0.065, 0.022, cascadeIdx == 0);
+  let slopeBias = (1.0 - ndl) * select(0.055, 0.020, cascadeIdx == 0);
   let biasedPos = worldPos + biasN * (baseBias + slopeBias);
   var mat = u.shadowMat1;
   if (cascadeIdx == 0) {
@@ -548,7 +535,18 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
         + (u.tintSkin.rgb * 1.32) * (wR * invSum)
         + (u.tintHair.rgb * 1.50) * (wG * invSum)
         + (u.tintDye.rgb * 1.55) * (wB * invSum);
-      tinted = tinted * maskTint;
+      tinted = clamp(tinted * maskTint, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    let unmaskedFace = clamp(1.0 - max(tintMaskS.r, tintMaskS.g) * 2.2, 0.0, 1.0);
+    if (u.tintEye.w > 0.5 && unmaskedFace > 0.1 && sampleUv.y < 0.56) {
+      let el = dot(tinted, vec3<f32>(0.299, 0.587, 0.114));
+      let irisW = unmaskedFace * smoothstep(0.08, 0.22, el) * (1.0 - smoothstep(0.50, 0.68, el)) * 0.62;
+      tinted = mix(tinted, clamp(vec3<f32>(el * 1.45) * u.tintEye.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), irisW);
+    }
+    if (u.tintLip.w > 0.5 && sampleUv.y >= 0.44 && sampleUv.y <= 0.88) {
+      let redness = clamp((tinted.r - max(tinted.g, tinted.b)) * 4.5, 0.0, 1.0);
+      let lipW = redness * clamp(1.0 - tintMaskS.g * 3.0, 0.0, 1.0) * 0.52;
+      tinted = mix(tinted, clamp(tinted * 0.55 + u.tintLip.rgb * 0.65, vec3<f32>(0.0), vec3<f32>(1.0)), lipW);
     }
   }
   let texColor = vec4<f32>(tinted, detColor.a);
@@ -685,7 +683,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
   let ambient = mix(groundBounce, skyAmbient, hemiFactor) * aoFactor;
 
   let specLuma = dot(specSample.rgb, vec3<f32>(0.299, 0.587, 0.114));
-  var specStrength = max(u.params.z, 0.22);
+  var specStrength = select(0.0, max(u.params.z, 0.22), u.params.z > 0.001);
   if (u.materialFlags.y > 0.5) {
     specStrength = specStrength * (0.25 + specLuma * max(u.materialParams.y, 1.8));
   }
@@ -712,11 +710,16 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) isFrontFacing: bool) -> @loc
 
   var emissive = vec3<f32>(0.0);
   if (u.materialFlags.z > 0.5) {
-    var pulse = 1.0;
-    if (shaderMode > 2.5 && shaderMode < 3.5) {
-      pulse = 0.85 + 0.15 * sin(timeSec * 3.0);
+    let emP = u.materialParams.z;
+    if (emP < 0.0) {
+      let isFl = emP > -10.0; let fFl = select(0.0, max(illumSample.r - 0.08, 0.0), isFl);
+      let fN = 0.72 + 0.28 * sin(sampleUv.y * 18.0 - timeSec * 4.2 + sin(sampleUv.x * 11.0 + timeSec * 2.1));
+      let amp = select(abs(emP) - 10.0, abs(emP), isFl); let fPow = select(0.0, pow(max(fFl, 1e-5), 1.25), fFl > 0.0);
+      emissive = baseLinear * (illumSample.b * select(amp, 0.75, isFl)) + mix(vec3<f32>(0.96, 0.14, 0.02), vec3<f32>(1.0, 0.64, 0.14), clamp(fFl * 2.2 * fN, 0.0, 1.0)) * (fPow * amp * fN);
+    } else {
+      let p = select(0.92 + 0.08 * sin(timeSec * 2.6), 0.78 + 0.22 * sin(timeSec * 3.4 + in.worldPos.y * 4.0), shaderMode > 2.5 && shaderMode < 3.5);
+      emissive = safePow3(max(illumSample - vec3<f32>(0.045), vec3<f32>(0.0)), vec3<f32>(1.45)) * emP * p;
     }
-    emissive = safePow3(illumSample, vec3<f32>(2.2)) * max(u.materialParams.z, 0.65) * pulse;
   }
 
   var pointDiffuse = vec3<f32>(0.0);
@@ -825,13 +828,14 @@ struct PostParams {
   colorProfile: f32,
   colorTemp: f32,
   sharpness: f32,
-  pad0: f32
+  aoStrength: f32
 };
 
 @group(0) @binding(0) var<uniform> p: PostParams;
 @group(0) @binding(1) var s_lin: sampler;
 @group(0) @binding(2) var t_src: texture_2d<f32>;
 @group(0) @binding(3) var t_bloom: texture_2d<f32>;
+@group(0) @binding(4) var t_depth: texture_depth_multisampled_2d;
 
 struct FsOut {
   @builtin(position) pos: vec4<f32>,
@@ -899,6 +903,26 @@ fn fs_kawase_up(in: FsOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_hdr_composite(in: FsOut) -> @location(0) vec4<f32> {
   var sceneCol = sanitizePost(textureSample(t_src, s_lin, in.uv).rgb);
+  if (p.aoStrength > 0.01) {
+    let dDim = vec2<i32>(textureDimensions(t_depth));
+    let px = clamp(vec2<i32>(in.uv * vec2<f32>(dDim)), vec2<i32>(0), dDim - vec2<i32>(1));
+    let cd = textureLoad(t_depth, px, 0);
+    if (cd < 0.9992) {
+      let cz = 450.0 / max(1800.0 - cd * 1799.75, 1e-4);
+      let rot = fract(52.9829189 * fract(dot(in.pos.xy, vec2<f32>(0.06711056, 0.00583715)))) * 6.2831853;
+      var occ = 0.0;
+      for (var i = 0; i < 8; i = i + 1) {
+        let fi = f32(i) + 0.5;
+        let ang = fi * 2.3999632 + rot;
+        let rad = 2.5 + sqrt(fi / 8.0) * 8.5;
+        let sc = clamp(px + vec2<i32>(vec2<f32>(cos(ang), sin(ang)) * rad), vec2<i32>(0), dDim - vec2<i32>(1));
+        let nd = textureLoad(t_depth, sc, 0);
+        let dz = cz - (450.0 / max(1800.0 - nd * 1799.75, 1e-4));
+        occ = occ + smoothstep(0.05, 0.30, dz) * (1.0 - smoothstep(1.2, 3.2, dz));
+      }
+      sceneCol = sceneCol * (1.0 - clamp((occ * 0.125) * p.aoStrength * 1.35, 0.0, 0.48));
+    }
+  }
   if (p.sharpness > 0.01) {
     let o = p.texelSize;
     let n0 = sanitizePost(textureSample(t_src, s_lin, in.uv + vec2<f32>( o.x,  0.0)).rgb);

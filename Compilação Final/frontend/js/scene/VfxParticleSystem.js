@@ -4,55 +4,32 @@
 // authentic CryEngine .prt textured GPU billboard particles and dynamic shader point lights.
 
 import { parseCryPrtLibrary, resolvePrtEffectEmitters } from './CryPrtParser.js';
+import { loadParticleObjMeshAsync } from './EnvironmentWeatherController.js';
 
 const BUCKET_PALETTES = {
-  gold: {
-    texPath: 'effects/env/aura_light4_w.dds',
-    ambient: [1.0, 0.84, 0.48],
-    emissive: 1.45,
-    additive: true,
-    opacity: 0.52,
-    driftSpeed: 0.42
-  },
-  magic: {
-    texPath: 'effects/env/aura_blue.dds',
-    ambient: [0.46, 0.82, 1.0],
-    emissive: 1.55,
-    additive: true,
-    opacity: 0.48,
-    driftSpeed: 0.55
-  },
-  smoke: {
-    texPath: 'effects/env/ab1_smoke.dds',
-    ambient: [0.76, 0.82, 0.90],
-    emissive: 0.25,
-    additive: false,
-    opacity: 0.20,
-    driftSpeed: 0.28
-  }
+  gold: { texPath: 'effects/env/aura_light4_w.dds', ambient: [1.0, 0.84, 0.48], emissive: 1.45, additive: true, opacity: 0.52, driftSpeed: 0.42 },
+  magic: { texPath: 'effects/env/aura_blue.dds', ambient: [0.46, 0.82, 1.0], emissive: 1.55, additive: true, opacity: 0.48, driftSpeed: 0.55 },
+  smoke: { texPath: 'effects/env/ab1_smoke.dds', ambient: [0.76, 0.82, 0.90], emissive: 0.25, additive: false, opacity: 0.20, driftSpeed: 0.28 }
 };
 
 export function classifyEffectBucket(effectName = '') {
   const s = String(effectName || '').toLowerCase();
   if (/smoke|dust|fog|mist|ash|cloud|steam/.test(s)) return 'smoke';
-  if (/blue|mana|spirit|magic|ether|portal|soul|star|crystal|select|aether/.test(s)) return 'magic';
+  if (/blue|mana|spirit|magic|ether|portal|soul|star|crystal|select|aether|water|ice|frost|wind|abyss|drana|tiamat|dread|cold|wave|rain|snow|beam/.test(s)) return 'magic';
   return 'gold';
 }
 
 export class VfxParticleSystem {
-  constructor({ wasmClient = null, backend = null, maxParticles = 320 } = {}) {
+  constructor({ wasmClient = null, backend = null, maxParticles = 1024 } = {}) {
     this.wasmClient = wasmClient;
     this.backend = backend;
     this.maxParticles = maxParticles;
-    this.emitters = [];
-    this.deferredLights = [];
-    this.particles = [];
-    this.particleDensity = 1.0;
-    this.unitQuadMesh = null;
-    this.textures = {}; // bucket -> gpuTexture
-    this._customTextures = new Map(); // texPath -> gpuTexture
-    this._prtLibraries = new Map(); // libName -> parsed library
-    this._prtResolvedEffects = new Map(); // lowerEffectName -> resolved emitter specs
+    this.allEmitters = []; this.emitters = []; this.deferredLights = []; this.particles = [];
+    this.particleDensity = 1.0; this.spatialRadius = 180.0; this._lastFocusPos = null;
+    this._weatherKind = 'none'; this._weatherIntensity = 0; this._weatherFocus = [0, 0, 0];
+    this.unitQuadMesh = null; this.textures = {};
+    this._customTextures = new Map(); this._objMeshCache = new Map();
+    this._prtLibraries = new Map(); this._prtResolvedEffects = new Map();
     this._prtLoadGen = 0;
     this._bucketScratch = {
       gold: new Float32Array(maxParticles * 16),
@@ -65,13 +42,94 @@ export class VfxParticleSystem {
     this._activePointLightsCount = 0;
   }
 
-  setSceneEffects({ emitters = [], deferredLights = [], particleDensity = 1.0 } = {}) {
-    this.emitters = Array.isArray(emitters) ? emitters : [];
+  setSceneEffects({ emitters = [], deferredLights = [], particleDensity = 1.0, focusPos = null } = {}) {
+    this.allEmitters = Array.isArray(emitters) ? emitters : [];
     this.deferredLights = Array.isArray(deferredLights) ? deferredLights : [];
     this.particleDensity = Math.max(0.15, Math.min(1.5, Number(particleDensity) || 1.0));
+    this._lastFocusPos = null;
+    if (Array.isArray(focusPos) && focusPos.length >= 3 && this.allEmitters.length > 96) {
+      this.updateSpatialFocus(focusPos, { force: true });
+    } else {
+      this.emitters = this.allEmitters.slice();
+      this._rebuildParticles();
+      if (this.wasmClient && this.emitters.length > 0) {
+        this._hydratePrtLibrariesAsync(++this._prtLoadGen).catch(() => {});
+      }
+    }
+  }
+
+  updateSpatialFocus(focusPos = null, { force = false } = {}) {
+    if (!Array.isArray(focusPos) || focusPos.length < 3 || this.allEmitters.length === 0) return;
+    const fx = Number(focusPos[0]) || 0, fy = Number(focusPos[1]) || 0, fz = Number(focusPos[2]) || 0;
+    this._weatherFocus = [fx, fy, fz];
+    if (!force && this._lastFocusPos) {
+      const moved = Math.hypot(fx - this._lastFocusPos[0], fy - this._lastFocusPos[1], fz - this._lastFocusPos[2]);
+      if (moved < 24.0) return;
+    }
+    this._lastFocusPos = [fx, fy, fz];
+    const r2 = this.spatialRadius * this.spatialRadius;
+    const nearby = [];
+    for (let i = 0; i < this.allEmitters.length; i++) {
+      const em = this.allEmitters[i];
+      const p = em?.pos;
+      if (!Array.isArray(p) || p.length < 3) continue;
+      const d2 = (p[0] - fx) * (p[0] - fx) + (p[1] - fy) * (p[1] - fy) + (p[2] - fz) * (p[2] - fz);
+      if (d2 <= r2) nearby.push(em);
+    }
+    if (nearby.length === 0 && this.allEmitters.length <= 64) return;
+    this.emitters = nearby;
+    const oneShots = this.particles.filter((p) => p.oneShot || p.isWeather);
     this._rebuildParticles();
+    const keepAmbient = Math.max(0, this.maxParticles - oneShots.length);
+    if (this.particles.length > keepAmbient) this.particles.length = keepAmbient;
+    for (let i = 0; i < oneShots.length && this.particles.length < this.maxParticles; i++) this.particles.push(oneShots[i]);
     if (this.wasmClient && this.emitters.length > 0) {
       this._hydratePrtLibrariesAsync(++this._prtLoadGen).catch(() => {});
+    }
+  }
+
+  setWeather(precipKind = 'none', intensity = 0, focusPos = null) {
+    const kind = (precipKind === 'rain' || precipKind === 'snow') ? precipKind : 'none';
+    const amt = kind === 'none' ? 0 : Math.max(0, Math.min(1, Number(intensity) || 0));
+    if (Array.isArray(focusPos) && focusPos.length >= 3) this._weatherFocus = [focusPos[0], focusPos[1], focusPos[2]];
+    const desired = kind === 'none' ? 0 : Math.round((kind === 'rain' ? 140 : 96) * amt * Math.max(0.25, this.particleDensity));
+    if (this._weatherKind === kind && Math.abs(this._weatherIntensity - amt) < 0.05) return;
+    this._weatherKind = kind;
+    this._weatherIntensity = amt;
+    this.particles = this.particles.filter((p) => !p.isWeather);
+    if (desired <= 0) return;
+    const [fx, fy, fz] = this._weatherFocus;
+    const isRain = kind === 'rain';
+    const spec = {
+      texPath: isRain ? 'effects/env/aura_blue.dds' : 'effects/env/ab1_smoke.dds',
+      ambient: isRain ? [0.74, 0.86, 1.0] : [0.95, 0.97, 1.0],
+      emissive: isRain ? 0.55 : 0.45,
+      additive: isRain,
+      opacity: isRain ? 0.34 : 0.62
+    };
+    const styleKey = `weather_${kind}`;
+    for (let i = 0; i < desired && this.particles.length < this.maxParticles; i++) {
+      const ox = (Math.random() - 0.5) * 38;
+      const oy = Math.random() * 20;
+      const oz = (Math.random() - 0.5) * 38;
+      this.particles.push({
+        bucket: isRain ? 'magic' : 'smoke',
+        isWeather: true,
+        isVerticalBeam: isRain,
+        motion: kind,
+        originX: ox, originY: oy, originZ: oz,
+        x: fx + ox, y: fy + oy, z: fz + oz,
+        radius: isRain ? 0.2 : 1.1,
+        angle: Math.random() * 6.28,
+        twinklePhase: 0,
+        twinkleFreq: 0,
+        life: Math.random(),
+        lifeRate: isRain ? 1.45 : 0.24,
+        size: isRain ? 0.055 : (0.12 + Math.random() * 0.12),
+        heightY: isRain ? 0.95 : 0,
+        driftSpeed: isRain ? -19.5 : (-2.1 - Math.random() * 1.1),
+        styleKey, styleSpec: spec
+      });
     }
   }
 
@@ -190,143 +248,189 @@ export class VfxParticleSystem {
         const isCandleGroup = /candle/i.test(lowerEffect);
         const isRaceKindFx = /sys_uifx\.kind\./i.test(lowerEffect);
         const isStageBeamFx = /sys_loginstage_v4\.v4\./i.test(lowerEffect);
+        const isBindpointFx = /sys_bindpoint\.bindpoint\.|bindpoint_point/i.test(`${lowerEffect} ${em.name || ''}`);
         const isClassMagicFx = /env_login\.magic\.magic/i.test(lowerEffect);
         for (const sp of prtSpecs) {
           // Skip ground-projected rings / opaque radial spheres on class pedestal magic emitters (render clean sparks only)
           if (isClassMagicFx && /(?:^|\/)(?:thr|attck2|login_circle_01)\.dds$/i.test(sp.texPath)) continue;
-          const isVerticalBeam = isStageBeamFx && (/login_light\d\.dds$/i.test(sp.texPath) || /mon_longcircle\.dds$/i.test(sp.texPath));
-          const isMainPillarBeam = isStageBeamFx && /login_light\d\.dds$/i.test(sp.texPath);
+          const isBindCoreBeam = isBindpointFx && /(?:type02upbeamw|heal_lights12)\.dds$|\.(?:cast0|point_l1)$/i.test(`${sp.name} ${sp.texPath}`);
+          const isBindThinRay = isBindpointFx && !isBindCoreBeam && /(?:rays2\.dds$|\.beam\d*$)/i.test(`${sp.name} ${sp.texPath}`);
+          const isBindMote = isBindpointFx && !isBindCoreBeam && !isBindThinRay;
+          const isVerticalBeam = (isStageBeamFx && (/login_light\d\.dds$/i.test(sp.texPath) || /mon_longcircle\.dds$/i.test(sp.texPath))) || isBindCoreBeam || isBindThinRay;
+          const isMainPillarBeam = (isStageBeamFx && /login_light\d\.dds$/i.test(sp.texPath)) || isBindCoreBeam;
           const isCandleGlow = isCandleGroup && /glowball|circle_big/i.test(`${sp.name} ${sp.texPath}`);
           const isCandle = isCandleGroup && !isCandleGlow || (/candle/i.test(sp.name) || /candle/i.test(sp.texPath));
-          const isTinyMote = /item_star_blue|stage\.particle/i.test(`${lowerEffect} ${sp.name} ${sp.texPath}`) || ((isClassMagicFx || isStageBeamFx) && !isVerticalBeam && /rays2|rain_splash|heal_lights|fi_light|fx_star/i.test(sp.texPath));
+          const isTinyMote = isBindMote || /item_star_blue|stage\.particle/i.test(`${lowerEffect} ${sp.name} ${sp.texPath}`) || ((isClassMagicFx || isStageBeamFx) && !isVerticalBeam && /rays2|rain_splash|heal_lights|fi_light|fx_star/i.test(sp.texPath));
           const isStar = !isCandleGroup && !isTinyMote && !isRaceKindFx && !isClassMagicFx && !isStageBeamFx && (/star|firefly|fx_star/i.test(sp.name) || /fx_star/i.test(sp.texPath));
           const isLight = !isCandleGroup && !isCandleGlow && !isRaceKindFx && !isTinyMote && !isVerticalBeam && (/light|sun|shaft|highlight|beam|rays/i.test(sp.name) || /loot_highlight|heal_lights|fi_light|rays/i.test(sp.texPath));
           const isSmoke = !isRaceKindFx && (/smoke|mist|fog|dust/i.test(sp.name) || /smoke/i.test(sp.texPath));
 
-          const count = isMainPillarBeam
-            ? 1
-            : isVerticalBeam
-              ? 2
-              : isStar
-                ? Math.round(30 * this.particleDensity)
-                : isRaceKindFx
-                  ? Math.round(3 * this.particleDensity)
-                  : isTinyMote
-                    ? Math.round(((isClassMagicFx || isStageBeamFx) ? 4 : 14) * this.particleDensity)
-                    : isCandle
-                      ? Math.round(2 * this.particleDensity)
-                      : isCandleGlow
-                        ? 1
-                        : isLight
-                          ? Math.round(3 * this.particleDensity)
-                          : isSmoke
-                            ? Math.round(3 * this.particleDensity)
-                            : Math.round(6 * this.particleDensity);
+          const count = isBindCoreBeam
+            ? (/type02upbeamw/i.test(sp.texPath) ? 2 : 1)
+            : isBindThinRay
+              ? Math.max(3, Math.round(6 * this.particleDensity))
+              : isBindMote
+                ? Math.max(4, Math.round(9 * this.particleDensity))
+                : isMainPillarBeam
+                  ? 1
+                  : isVerticalBeam
+                    ? 2
+                    : isStar
+                      ? Math.round(30 * this.particleDensity)
+                      : isRaceKindFx
+                        ? Math.round(3 * this.particleDensity)
+                        : isTinyMote
+                          ? Math.round(((isClassMagicFx || isStageBeamFx) ? 4 : 14) * this.particleDensity)
+                          : isCandle
+                            ? Math.round(2 * this.particleDensity)
+                            : isCandleGlow
+                              ? 1
+                              : isLight
+                                ? Math.round(3 * this.particleDensity)
+                                : isSmoke
+                                  ? Math.round(3 * this.particleDensity)
+                                  : Math.round(6 * this.particleDensity);
 
           const spread = isMainPillarBeam
             ? 0.0
+            : isBindThinRay
+              ? 0.85 * baseScale
+              : isBindMote
+                ? 1.15 * baseScale
+                : isVerticalBeam
+                  ? 0.35 * baseScale
+                  : isCandle || isCandleGlow
+                    ? (isCandle ? 0.025 : 0.0) * baseScale
+                    : isRaceKindFx
+                      ? 0.14 * baseScale
+                      : (isClassMagicFx || isStageBeamFx)
+                        ? 0.65 * baseScale
+                        : isTinyMote
+                          ? Math.max(0.65, sp.spreadRadius) * baseScale
+                          : sp.spreadRadius > 0
+                            ? sp.spreadRadius * baseScale * (isLight ? 0.42 : 1.0)
+                            : 1.6 * baseScale;
+          const isDarkFx = /dark|df\d/i.test(`${lowerEffect} ${em.layer || ''}`);
+          const toneTag = isCandle || isCandleGlow
+            ? 'candle'
             : isVerticalBeam
-              ? 0.35 * baseScale
-              : isCandle || isCandleGlow
-                ? (isCandle ? 0.025 : 0.0) * baseScale
-                : isRaceKindFx
-                  ? 0.14 * baseScale
-                  : (isClassMagicFx || isStageBeamFx)
-                    ? 0.65 * baseScale
-                    : isTinyMote
-                      ? Math.max(0.65, sp.spreadRadius) * baseScale
-                      : sp.spreadRadius > 0
-                        ? sp.spreadRadius * baseScale * (isLight ? 0.42 : 1.0)
-                        : 1.6 * baseScale;
-          const styleKey = `prt:${sp.texPath}|${(isCandle || isCandleGlow) ? 'candle' : (isVerticalBeam ? (isMainPillarBeam ? 'beam' : 'ray') : ((isClassMagicFx || isStageBeamFx) ? 'cls' : sp.color.map((v) => v.toFixed(2)).join(',')))}|${isSmoke ? 'a' : 'add'}|${isCandleGlow ? 'g' : (isRaceKindFx ? 'r' : 'n')}`;
+              ? `${isBindCoreBeam ? 'bcore' : (isBindThinRay ? 'bray' : (isMainPillarBeam ? 'beam' : 'ray'))}_${isDarkFx ? 'd' : 'l'}`
+              : (isClassMagicFx || isStageBeamFx)
+                ? `cls_${isDarkFx ? 'd' : 'l'}`
+                : sp.color.map((v) => v.toFixed(2)).join(',');
+          const styleKey = `prt:${sp.texPath}|${toneTag}|${isSmoke ? 'a' : 'add'}|${isCandleGlow ? 'g' : (isRaceKindFx ? 'r' : 'n')}`;
           const styleSpec = {
             texPath: sp.texPath,
             ambient: isCandleGlow
               ? [1.0, 0.72, 0.30]
               : isCandle
                 ? [1.0, 0.80, 0.40]
-                : isRaceKindFx
-                  ? (/dark/i.test(lowerEffect) ? [1.0, 0.24, 0.10] : [0.88, 0.72, 1.0])
+                : isBindpointFx
+                  ? (isDarkFx ? [0.54, 0.68, 1.0] : [0.60, 0.90, 1.0])
+                  : isRaceKindFx
+                  ? (isDarkFx ? [1.0, 0.24, 0.10] : [0.88, 0.72, 1.0])
                   : isMainPillarBeam
-                    ? (/dark/i.test(lowerEffect) ? [1.0, 0.30, 0.24] : [0.65, 0.92, 1.0])
+                    ? (isDarkFx ? [1.0, 0.30, 0.24] : [0.65, 0.92, 1.0])
                     : isVerticalBeam
-                      ? (/dark/i.test(lowerEffect) ? [0.95, 0.32, 0.24] : [0.46, 0.86, 1.0])
+                      ? (isDarkFx ? [0.95, 0.32, 0.24] : [0.46, 0.86, 1.0])
                       : (isClassMagicFx || isStageBeamFx)
-                        ? (/dark/i.test(lowerEffect) ? [0.96, 0.42, 0.32] : [0.48, 0.78, 1.0])
+                        ? (isDarkFx ? [0.96, 0.42, 0.32] : [0.48, 0.78, 1.0])
                         : isTinyMote
                           ? [0.46, 0.74, 1.0]
-                          : isLight
-                            ? (/dark/i.test(lowerEffect) ? [0.46, 0.76, 1.0] : [1.0, 0.90, 0.62])
-                            : sp.color,
-            emissive: isMainPillarBeam ? 1.85 : (isVerticalBeam ? 1.35 : (isStar ? 3.0 : (isRaceKindFx ? 2.4 : (isCandle ? 2.2 : (isCandleGlow ? 1.25 : (isTinyMote ? 1.75 : (isLight ? 1.15 : (isSmoke ? 0.12 : 1.4)))))))),
+                          : sp.color,
+            emissive: isBindCoreBeam ? 1.65 : (isBindThinRay ? 1.45 : (isMainPillarBeam ? 1.85 : (isVerticalBeam ? 1.35 : (isStar ? 3.0 : (isRaceKindFx ? 2.4 : (isCandle ? 2.2 : (isCandleGlow ? 1.25 : (isTinyMote ? 1.75 : (isLight ? 1.15 : (isSmoke ? 0.12 : 1.4)))))))))),
             additive: !isSmoke,
-            opacity: isMainPillarBeam
-              ? 0.62
-              : isVerticalBeam
-                ? 0.16
-                : isStar
-                  ? 0.96
-                  : isRaceKindFx
-                    ? (/dark/i.test(lowerEffect) ? 0.68 : 0.48)
-                    : isCandleGlow
-                      ? 0.22
-                      : isCandle
-                        ? 0.85
-                        : (isClassMagicFx || isStageBeamFx)
-                          ? 0.36
-                          : isTinyMote
-                            ? 0.52
-                            : isLight
-                              ? Math.min(0.14, sp.alpha * 0.30)
-                              : isSmoke
-                                ? 0.07
-                                : Math.min(0.85, sp.alpha),
-            driftSpeed: isVerticalBeam ? 0.0 : (isStar ? 2.6 : (isRaceKindFx ? 0.08 : (isCandle ? 0.04 : (isCandleGlow ? 0.01 : (isTinyMote ? 0.32 : (isLight ? 0.45 : 0.75))))))
+            opacity: isBindCoreBeam
+              ? (/type02upbeamw/i.test(sp.texPath) ? 0.34 : 0.28)
+              : isBindThinRay
+                ? 0.24
+                : isBindMote
+                  ? 0.56
+                  : isMainPillarBeam
+                    ? 0.62
+                    : isVerticalBeam
+                      ? 0.16
+                      : isStar
+                        ? 0.96
+                        : isRaceKindFx
+                          ? (/dark/i.test(lowerEffect) ? 0.68 : 0.48)
+                          : isCandleGlow
+                            ? 0.22
+                            : isCandle
+                              ? 0.85
+                              : (isClassMagicFx || isStageBeamFx)
+                                ? 0.36
+                                : isTinyMote
+                                  ? 0.52
+                                  : isLight
+                                    ? Math.min(0.14, sp.alpha * 0.30)
+                                    : isSmoke
+                                      ? 0.07
+                                      : Math.min(0.85, sp.alpha),
+            driftSpeed: isBindThinRay ? 0.34 : (isBindMote ? 0.44 : (isVerticalBeam ? 0.0 : (isStar ? 2.6 : (isRaceKindFx ? 0.08 : (isCandle ? 0.04 : (isCandleGlow ? 0.01 : (isTinyMote ? 0.32 : (isLight ? 0.45 : 0.75))))))))
           };
 
           for (let p = 0; p < count && this.particles.length < this.maxParticles; p++) {
             const angle = rand() * Math.PI * 2;
             const rNorm = Math.sqrt(rand());
-            const rx = (rand() * 2 - 1) * spread;
-            const ry = isMainPillarBeam
-              ? 12.0 * baseScale
-              : isVerticalBeam
-                ? (3.5 + rand() * 3.0) * baseScale
-                : isStar
-                  ? (rand() * 1.4 - 0.35) * spread * 1.15
-                  : isRaceKindFx
-                    ? (rand() * 2 - 1) * 0.10 * baseScale
-                    : isTinyMote
-                      ? (0.2 + rand() * 2.1) * baseScale
-                      : isCandle
-                        ? 0.02 + rand() * 0.05
-                        : isCandleGlow
-                          ? 0.04
-                          : (rand() * 2 - 1) * spread * 0.35;
-            const rz = (rand() * 2 - 1) * spread;
+            const rx = isBindpointFx ? Math.cos(angle) * rNorm * spread : (rand() * 2 - 1) * spread;
+            const bindCoreH = (/type02upbeamw/i.test(sp.texPath) ? 4.2 : 2.8) * baseScale;
+            const bindThinH = (1.6 + rand() * 1.4) * baseScale;
+            const ry = isBindCoreBeam
+              ? bindCoreH * 0.44
+              : isBindThinRay
+                ? (0.25 + rand() * 1.35) * baseScale + bindThinH * 0.35
+                : isMainPillarBeam
+                  ? 12.0 * baseScale
+                  : isBindMote
+                    ? (0.15 + rand() * 2.6) * baseScale
+                    : isVerticalBeam
+                      ? (3.5 + rand() * 3.0) * baseScale
+                      : isStar
+                        ? (rand() * 1.4 - 0.35) * spread * 1.15
+                        : isRaceKindFx
+                          ? (rand() * 2 - 1) * 0.10 * baseScale
+                          : isTinyMote
+                            ? (0.2 + rand() * 2.1) * baseScale
+                            : isCandle
+                              ? 0.02 + rand() * 0.05
+                              : isCandleGlow
+                                ? 0.04
+                                : (rand() * 2 - 1) * spread * 0.35;
+            const rz = isBindpointFx ? Math.sin(angle) * rNorm * spread : (rand() * 2 - 1) * spread;
             const rawSize = sp.sizeMin + rand() * Math.max(0.01, sp.sizeMax - sp.sizeMin);
-            const size = isMainPillarBeam
-              ? Math.max(1.85, sp.sizeMin * 1.65) * baseScale
-              : isVerticalBeam
-                ? Math.max(0.35, sp.sizeMin) * baseScale
-                : isStar
-                  ? (1.15 + rand() * 1.25) * baseScale
-                  : isRaceKindFx
-                    ? Math.min(0.62, Math.max(0.22, rawSize * 0.45)) * baseScale
-                    : isTinyMote
-                      ? (0.04 + rand() * 0.07) * baseScale
-                      : isCandle
-                        ? (0.14 + rand() * 0.09) * baseScale
-                        : isCandleGlow
-                          ? 0.44 * baseScale
-                          : isLight
-                            ? Math.min(26.0, Math.max(8.0, rawSize * 0.42)) * baseScale
-                            : Math.min(10.0, Math.max(0.35, rawSize * 0.35)) * baseScale;
-            const heightY = isMainPillarBeam
-              ? Math.min(28.0, Math.max(18.0, sp.sizeMax)) * baseScale
-              : isVerticalBeam
-                ? Math.min(10.0, Math.max(5.0, sp.sizeMax)) * baseScale
-                : 0;
+            const size = isBindCoreBeam
+              ? (/type02upbeamw/i.test(sp.texPath) ? 1.15 : 1.35) * baseScale
+              : isBindThinRay
+                ? (0.10 + rand() * 0.09) * baseScale
+                : isMainPillarBeam
+                  ? Math.max(1.85, sp.sizeMin * 1.65) * baseScale
+                  : isBindMote
+                    ? (0.08 + rand() * 0.14) * baseScale
+                    : isVerticalBeam
+                      ? Math.max(0.35, sp.sizeMin) * baseScale
+                      : isStar
+                        ? (1.15 + rand() * 1.25) * baseScale
+                        : isRaceKindFx
+                          ? Math.min(0.62, Math.max(0.22, rawSize * 0.45)) * baseScale
+                          : isTinyMote
+                            ? (0.04 + rand() * 0.07) * baseScale
+                            : isCandle
+                              ? (0.14 + rand() * 0.09) * baseScale
+                              : isCandleGlow
+                                ? 0.44 * baseScale
+                                : isLight
+                                  ? Math.min(6.5, Math.max(1.2, rawSize * 0.24)) * baseScale
+                                  : Math.min(5.5, Math.max(0.28, rawSize * 0.28)) * baseScale;
+            const heightY = isBindCoreBeam
+              ? bindCoreH
+              : isBindThinRay
+                ? bindThinH
+                : isMainPillarBeam
+                  ? Math.min(28.0, Math.max(18.0, sp.sizeMax)) * baseScale
+                  : isVerticalBeam
+                    ? Math.min(10.0, Math.max(5.0, sp.sizeMax)) * baseScale
+                    : 0;
 
             const lifeDur = Math.max(1.2, sp.lifeMin + rand() * Math.max(0.5, sp.lifeMax - sp.lifeMin));
             this.particles.push({
@@ -614,10 +718,41 @@ export class VfxParticleSystem {
       }
       p.angle += dt * (p.isStar ? 0.65 : 0.45);
       p.twinklePhase += dt * (p.twinkleFreq || 0);
-      const swayR = p.radius * (0.7 + 0.5 * p.life);
-      p.x = p.originX + Math.cos(p.angle) * swayR;
-      p.z = p.originZ + Math.sin(p.angle) * swayR;
-      p.y = p.originY + (p.life * (p.driftSpeed || 0.42) * 2.2);
+      if (p.motion === 'rain' || p.motion === 'snow') {
+        const [fx, fy, fz] = this._weatherFocus;
+        p.originY += dt * (p.driftSpeed || -14.0);
+        if (p.originY < -2.0) p.originY += 21.0;
+        if (p.motion === 'rain') {
+          p.originX -= dt * 1.4;
+          if (p.originX < -19.0) p.originX += 38.0;
+        }
+        const sway = p.motion === 'snow' ? Math.sin(p.angle * 2.1) * 0.65 : 0;
+        p.x = fx + p.originX + sway;
+        p.y = fy + p.originY;
+        p.z = fz + p.originZ + (p.motion === 'snow' ? Math.cos(p.angle * 1.7) * 0.55 : 0);
+      } else if (p.motion === 'radial') {
+        const drag = 1.0 - 0.55 * p.life;
+        const dist = p.radius * (0.25 + p.life * 1.65 * drag);
+        p.x = p.originX + Math.cos(p.angle) * dist;
+        p.z = p.originZ + Math.sin(p.angle) * dist;
+        p.y = p.originY + (p.velY ?? 1.8) * p.life - 1.9 * p.life * p.life;
+      } else if (p.motion === 'ring') {
+        const ringR = p.radius * (0.35 + p.life * 1.35);
+        p.x = p.originX + Math.cos(p.angle) * ringR;
+        p.z = p.originZ + Math.sin(p.angle) * ringR;
+        p.y = p.originY + p.life * 0.35;
+      } else if (p.motion === 'beam') {
+        p.x = p.originX; p.y = p.originY; p.z = p.originZ;
+      } else if (p.motion === 'spiral') {
+        const sA = p.angle + p.life * 6.28; const sR = p.radius * (0.55 + 0.45 * p.life);
+        p.x = p.originX + Math.cos(sA) * sR; p.z = p.originZ + Math.sin(sA) * sR;
+        p.y = p.originY + p.life * Math.min(0.45, Math.max(0.14, p.radius * 1.8));
+      } else {
+        const swayR = p.radius * (0.7 + 0.5 * p.life);
+        p.x = p.originX + Math.cos(p.angle) * swayR;
+        p.z = p.originZ + Math.sin(p.angle) * swayR;
+        p.y = p.originY + (p.life * (p.driftSpeed || 0.42) * 2.2);
+      }
     }
   }
 
@@ -725,6 +860,15 @@ export class VfxParticleSystem {
     let draws = 0;
     const submitBatch = (arr, count, spec, tex) => {
       if (count <= 0 || typeof backend.drawMeshInstanced !== 'function') return;
+      let targetMesh = quadMesh;
+      if (spec.objPath && this.wasmClient) {
+        const cachedObj = this._objMeshCache.get(spec.objPath);
+        if (cachedObj?.gpuVertexBuffer && cachedObj?.gpuIndexBuffer) {
+          targetMesh = cachedObj;
+        } else if (!this._objMeshCache.has(spec.objPath)) {
+          loadParticleObjMeshAsync(this.wasmClient, backend, this._objMeshCache, spec.objPath).catch(() => {});
+        }
+      }
       const fxLighting = {
         ...lighting,
         sunDir: [0, 1, 0],
@@ -741,7 +885,7 @@ export class VfxParticleSystem {
         twoSided: true
       };
       const mat = tex ? { diffuse: tex, emissive: tex, shaderName: 'TemplBeamProc' } : null;
-      backend.drawMeshInstanced(quadMesh, arr, count, viewProjMatrix, fxLighting, mat);
+      backend.drawMeshInstanced(targetMesh, arr, count, viewProjMatrix, fxLighting, mat);
       draws++;
     };
 
@@ -760,14 +904,22 @@ export class VfxParticleSystem {
     return draws;
   }
 
-  spawnBurst({ position = [0, 1, 0], bucket = 'gold', count = 12, radius = 1.2, durationSec = 0.9 } = {}) {
-    const cx = Number(position[0]) || 0;
-    const cy = Number(position[1]) || 1;
-    const cz = Number(position[2]) || 0;
-    const n = Math.max(2, Math.min(28, Number(count) || 12));
-    const maxTotal = Math.max(this.maxParticles, 320);
+  spawnBurst({ position = [0, 1, 0], bucket = 'gold', count = 12, radius = 1.2, durationSec = 0.9, color = null, motion = 'radial', size = 0.42 } = {}) {
+    const cx = Number(position[0]) || 0, cy = Number(position[1]) || 1, cz = Number(position[2]) || 0;
+    const n = Math.max(1, Math.min(36, Math.round(Number(count)) || 12));
+    const maxTotal = Math.max(this.maxParticles, 1024);
     const safeBucket = bucket in BUCKET_PALETTES ? bucket : 'gold';
-    const ttl = Math.max(0.25, Math.min(4.0, Number(durationSec) || 0.9));
+    const basePal = BUCKET_PALETTES[safeBucket];
+    let styleKey = null;
+    let styleSpec = null;
+    if (Array.isArray(color) && color.length >= 3) {
+      const ch = (v, fb) => (Number.isFinite(Number(v)) ? Number(v) : fb);
+      const rc = [ch(color[0], 1), ch(color[1], 0.85), ch(color[2], 0.45)];
+      styleKey = `burst_${safeBucket}_${Math.round(rc[0] * 15)}_${Math.round(rc[1] * 15)}_${Math.round(rc[2] * 15)}`;
+      styleSpec = { texPath: basePal.texPath, ambient: rc, emissive: 1.65, additive: safeBucket !== 'smoke', opacity: 0.72 };
+    }
+    const baseSize = Math.max(0.12, Math.min(2.2, Number(size) || 0.42));
+    const ttl = Math.max(0.15, Math.min(4.0, Number(durationSec) || 0.9));
     const rate = 1.0 / ttl;
     for (let i = 0; i < n; i++) {
       if (this.particles.length >= maxTotal) {
@@ -776,22 +928,26 @@ export class VfxParticleSystem {
         else break;
       }
       const ang = (i / n) * Math.PI * 2 + (Math.random() * 0.4);
-      const rad = (0.25 + Math.random() * 0.75) * Math.max(0.3, Number(radius) || 1.2);
+      const rad = (0.25 + Math.random() * 0.75) * Math.max(0.08, Number(radius) || 1.2);
       this.particles.push({
         bucket: safeBucket,
+        styleKey,
+        styleSpec,
+        motion: motion || 'radial',
+        velY: 1.1 + Math.random() * 1.9,
         oneShot: true,
         isBurst: true,
         originX: cx,
         originY: cy,
         originZ: cz,
-        x: cx + Math.cos(ang) * rad * 0.35,
-        y: cy + (Math.random() * 0.4),
-        z: cz + Math.sin(ang) * rad * 0.35,
+        x: cx + Math.cos(ang) * rad * (motion === 'spiral' ? 0.55 : 0.35),
+        y: motion === 'spiral' ? cy : (cy + Math.random() * 0.4),
+        z: cz + Math.sin(ang) * rad * (motion === 'spiral' ? 0.55 : 0.35),
         radius: rad,
         angle: ang,
         life: 0,
         lifeRate: rate * (0.85 + Math.random() * 0.3),
-        size: 0.28 + Math.random() * 0.32,
+        size: baseSize * (0.68 + Math.random() * 0.65),
         driftSpeed: 0.65 + Math.random() * 0.45,
         isStar: i % 2 === 0,
         twinklePhase: ang,
@@ -822,10 +978,15 @@ export class VfxParticleSystem {
       for (const tex of this._customTextures.values()) {
         if (tex) this.backend.deleteTexture?.(tex);
       }
+      for (const m of this._objMeshCache.values()) {
+        if (m?.gpuVertexBuffer) this.backend.deleteBuffer?.(m.gpuVertexBuffer);
+        if (m?.gpuIndexBuffer) this.backend.deleteBuffer?.(m.gpuIndexBuffer);
+      }
     }
     this.unitQuadMesh = null;
     this.textures = {};
     this._customTextures.clear();
+    this._objMeshCache.clear();
     this._texturesPromise = null;
   }
 }

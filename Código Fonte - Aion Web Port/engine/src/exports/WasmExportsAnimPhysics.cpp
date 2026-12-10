@@ -115,6 +115,20 @@ AION_EXPORT uint32_t aion_anim_inst_get_morph_count(uint32_t handle, int slot) {
   return rt ? rt->GetMorphTargetCount(slot) : 0u;
 }
 
+AION_EXPORT int aion_anim_inst_set_bone_custom(
+  uint32_t handle, int32_t boneIdx,
+  float skinSx, float skinSy, float skinSz,
+  float hierSx, float hierSy, float hierSz,
+  float offX, float offY, float offZ
+) {
+  auto* rt = aion_wasm::GetAnimInstance(handle);
+  return (rt && rt->SetBoneCustomTransform(boneIdx, skinSx, skinSy, skinSz, hierSx, hierSy, hierSz, offX, offY, offZ)) ? 1 : 0;
+}
+
+AION_EXPORT void aion_anim_inst_clear_bone_customs(uint32_t handle) {
+  if (auto* rt = aion_wasm::GetAnimInstance(handle)) rt->ClearBoneCustomTransforms();
+}
+
 AION_EXPORT uint32_t aion_anim_inst_get_bone_count(uint32_t handle) {
   auto* rt = aion_wasm::GetAnimInstance(handle);
   return rt ? rt->GetBoneCount() : 0u;
@@ -311,6 +325,7 @@ AION_EXPORT float aion_anim_slot_get_bound(int slot, int idx) { return aion_anim
 // ---------- CryPhysics + CryEntitySystem + brush.lst Scene Placement ----------
 AION_EXPORT void aion_phys_reset() {
   aion_wasm::PhysicsResetWorld();
+  g_lastRayHit = aion_wasm::RaycastResult{};
   g_lastLivingState = aion_wasm::LivingPlayerState{};
   g_lastSpringArm = aion_wasm::SpringArmResult{};
 }
@@ -386,7 +401,9 @@ AION_EXPORT uint32_t aion_phys_get_entity_count() { return aion_wasm::PhysicsGet
 
 AION_EXPORT int32_t aion_phys_create_living(float x, float y, float z, float radius, float height) {
   const int32_t id = aion_wasm::PhysicsCreateLivingPlayer(x, y, z, radius, height);
-  aion_wasm::PhysicsGetLivingPlayerState(g_lastLivingState);
+  if (id < 0 || !aion_wasm::PhysicsGetLivingPlayerState(g_lastLivingState)) {
+    g_lastLivingState = aion_wasm::LivingPlayerState{};
+  }
   return id;
 }
 
@@ -397,7 +414,9 @@ AION_EXPORT int aion_phys_set_living_pos(float x, float y, float z, int resetVel
 }
 
 AION_EXPORT int aion_phys_step_living(float dt, float wishVelX, float wishVelY, float wishVelZ, int jumpFlag, int flyMode) {
-  return aion_wasm::PhysicsStepLivingPlayer(dt, wishVelX, wishVelY, wishVelZ, jumpFlag, flyMode, g_lastLivingState) ? 1 : 0;
+  const bool ok = aion_wasm::PhysicsStepLivingPlayer(dt, wishVelX, wishVelY, wishVelZ, jumpFlag, flyMode, g_lastLivingState);
+  if (!ok) g_lastLivingState = aion_wasm::LivingPlayerState{};
+  return ok ? 1 : 0;
 }
 
 AION_EXPORT float aion_phys_get_living_vec(int idx) {
@@ -412,7 +431,9 @@ AION_EXPORT float aion_phys_get_living_vec(int idx) {
 AION_EXPORT int aion_phys_get_living_flags() {
   return (g_lastLivingState.active ? 1 : 0) |
          (g_lastLivingState.bFlying ? 2 : 0) |
-         (g_lastLivingState.bOnStairs ? 4 : 0);
+         (g_lastLivingState.bOnStairs ? 4 : 0) |
+         (g_lastLivingState.bInWater ? 8 : 0) |
+         ((g_lastLivingState.moveMode & 3) << 4);
 }
 
 AION_EXPORT int32_t aion_phys_get_living_entity_id() {

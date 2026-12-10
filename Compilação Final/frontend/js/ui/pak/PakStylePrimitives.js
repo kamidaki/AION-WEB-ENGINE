@@ -73,21 +73,34 @@ export function renderTiledNineSlice(ctx, atlas, attrs, w, h) {
   const midH = Math.max(0, h - topH - botH);
 
   const isTiled = String(attrs.type || '').toLowerCase() === 'tiled';
+  const repAttr = String(attrs.repeat ?? '').trim().toLowerCase();
+  const repXAttr = String(attrs.repeat_x ?? '').trim().toLowerCase();
+  const repYAttr = String(attrs.repeat_y ?? '').trim().toLowerCase();
+  const allowRepeat = repAttr !== 'false' && repAttr !== '0';
+  const allowTileX = isTiled && allowRepeat && repXAttr !== '0' && repXAttr !== 'false';
+  // For 3-slice horizontal skins (no top/bottom bands, e.g. v3_hud_subzone_name_s2, v3_exp_bar_bg),
+  // stretch vertically cleanly to avoid 1px wrap seam artifacts unless repeat_y is explicitly enabled.
+  const isThreeSliceH = topH === 0 && botH === 0 && (lm[2] > 0 || rm[2] > 0);
+  const isThreeSliceV = leftW === 0 && rightW === 0 && (mt[3] > 0 || mb[3] > 0);
+  const allowTileY = isTiled && allowRepeat && repYAttr !== '0' && repYAttr !== 'false' && (!isThreeSliceH || repYAttr === '1' || repYAttr === 'true');
+  const effTileX = allowTileX && (!isThreeSliceV || repXAttr === '1' || repXAttr === 'true');
 
   const drawPatch = (src, dx, dy, dw, dh, tileX = false, tileY = false) => {
     if (src[2] <= 0 || src[3] <= 0 || dw <= 0 || dh <= 0) return;
-    if (!isTiled || (!tileX && !tileY)) {
+    const doX = tileX && effTileX;
+    const doY = tileY && allowTileY;
+    if (!doX && !doY) {
       ctx.drawImage(atlas, src[0], src[1], src[2], src[3], dx, dy, dw, dh);
       return;
     }
-    const stepX = tileX ? Math.max(1, src[2]) : dw;
-    const stepY = tileY ? Math.max(1, src[3]) : dh;
+    const stepX = doX ? Math.max(1, src[2]) : dw;
+    const stepY = doY ? Math.max(1, src[3]) : dh;
     for (let y = 0; y < dh; y += stepY) {
       const sliceH = Math.min(stepY, dh - y);
-      const srcH = tileY ? Math.max(1, Math.round((sliceH / stepY) * src[3])) : src[3];
+      const srcH = doY ? Math.max(1, Math.round((sliceH / stepY) * src[3])) : src[3];
       for (let x = 0; x < dw; x += stepX) {
         const sliceW = Math.min(stepX, dw - x);
-        const srcW = tileX ? Math.max(1, Math.round((sliceW / stepX) * src[2])) : src[2];
+        const srcW = doX ? Math.max(1, Math.round((sliceW / stepX) * src[2])) : src[2];
         ctx.drawImage(atlas, src[0], src[1], srcW, srcH, dx + x, dy + y, sliceW, sliceH);
       }
     }
@@ -101,8 +114,18 @@ export function renderTiledNineSlice(ctx, atlas, attrs, w, h) {
   drawPatch(mm, leftW, topH, midW, midH, true, true);
   drawPatch(rm, leftW + midW, topH, rightW, midH, false, true);
 
+  // Optional 11-slice middle-bottom left/right accents (used by select Classic 5.0 dialogs)
+  const mbl = parseRect(attrs.src_middle_bottom_left);
+  const mbr = parseRect(attrs.src_middle_bottom_right);
+  const sMBL = parsePair(attrs.size_middle_bottom_left, [mbl[2], mbl[3]]);
+  const sMBR = parsePair(attrs.size_middle_bottom_right, [mbr[2], mbr[3]]);
+  const mblW = (mbl[2] > 0 && midW > sMBL[0] + sMBR[0]) ? Math.max(0, sMBL[0]) : 0;
+  const mbrW = (mbr[2] > 0 && midW > sMBL[0] + sMBR[0]) ? Math.max(0, sMBR[0]) : 0;
+
   drawPatch(lb, 0, topH + midH, leftW, botH, false, false);
-  drawPatch(mb, leftW, topH + midH, midW, botH, true, false);
+  if (mblW > 0) drawPatch(mbl, leftW, topH + midH, mblW, botH, false, false);
+  drawPatch(mb, leftW + mblW, topH + midH, Math.max(0, midW - mblW - mbrW), botH, true, false);
+  if (mbrW > 0) drawPatch(mbr, leftW + midW - mbrW, topH + midH, mbrW, botH, false, false);
   drawPatch(rb, leftW + midW, topH + midH, rightW, botH, false, false);
 }
 
@@ -130,15 +153,81 @@ export function isCheckboxWidget(node) {
   return kind === 'checkbox' || style === 'checkbox' || preset === 'v4_check' || preset === 'v3_radio' || preset.includes('_check');
 }
 
+export function collectWidgetStateSkins(node) {
+  const stateSkins = {};
+  let defaultSkin = null;
+  for (const gc of (node?.children || [])) {
+    if (gc.tag !== 'Skin' || !gc.attrs?.name) continue;
+    const st = String(gc.attrs.state ?? '').trim().toLowerCase();
+    if (st) {
+      stateSkins[st] = gc.attrs.name;
+      if (!defaultSkin && (st === '0' || st === 'frame' || st === 'normal' || st === 'up')) {
+        defaultSkin = gc.attrs.name;
+      }
+    } else if (!defaultSkin) {
+      defaultSkin = gc.attrs.name;
+    }
+  }
+  return { defaultSkin, stateSkins };
+}
+
+export function shouldPreferPresetOverChildSkin(renderer, presetName, childSkinName, refW = 0, refH = 0, widgetKind = '') {
+  if (!presetName || !childSkinName || !renderer) return false;
+  const prSkinName = renderer._resolvePresetSkin?.(presetName, 'frame') || renderer._resolvePresetSkin?.(presetName, 'up');
+  if (!prSkinName || prSkinName === childSkinName) return false;
+  const prSk = renderer.skins?.get?.(prSkinName);
+  const chSk = renderer.skins?.get?.(childSkinName);
+  if (!prSk?.attrs?.src_image || !chSk?.attrs?.src_image) {
+    return String(widgetKind).toLowerCase() === 'image';
+  }
+  const [, , pw, ph] = parseRect(prSk.attrs.src_image);
+  const [, , cw, ch] = parseRect(chSk.attrs.src_image);
+  if (refW > 0 && refH > 0 && pw > 0 && ph > 0 && cw > 0 && ch > 0) {
+    const errPreset = Math.abs(pw - refW) + Math.abs(ph - refH);
+    const errChild = Math.abs(cw - refW) + Math.abs(ch - refH);
+    if (errPreset < errChild) return true;
+  }
+  return false;
+}
+
+export function resolveFontShaderStyle(renderer, attrs = {}, scale = 1, fallbackColor = '#e6edf4') {
+  const shaderName = attrs?.font || '';
+  const sh = renderer?.getFontShader?.(shaderName) || null;
+  const rawFs = Number(attrs?.font_size);
+  const baseSize = (Number.isFinite(rawFs) && rawFs !== 0)
+    ? Math.abs(rawFs)
+    : (sh?.logicalSize || 12);
+  const fontSize = Math.max(9.5, Math.round(baseSize * scale));
+  const color = attrs?.text_color
+    ? parseColorRgba(attrs.text_color, sh?.color || fallbackColor, renderer?.colorTable)
+    : (sh?.color || fallbackColor);
+  const overColor = attrs?.text_over_color
+    ? parseColorRgba(attrs.text_over_color, sh?.over || color, renderer?.colorTable)
+    : (sh?.over || (attrs?.text_color ? color : '#fff6d8'));
+  const hasOutline = String(attrs?.text_outline || '').toLowerCase() === 'true';
+  const hasShade = String(attrs?.text_shade || '').toLowerCase() === 'true' || Boolean(sh?.shadow);
+  let textShadow = '';
+  if (hasOutline) {
+    textShadow = '0 0 2px #000, 1px 0 1px #000, -1px 0 1px #000, 0 1px 1px #000, 0 -1px 1px #000';
+  } else if (hasShade) {
+    textShadow = '1px 1px 2px rgba(0, 0, 0, 0.92)';
+  }
+  const fontStack = renderer?.getUiFontStack?.(shaderName) || '"AionUiSans", "DejaVu Sans", "Segoe UI", "Inter", sans-serif';
+  return { fontSize, color, overColor, textShadow, fontStack };
+}
+
 export function getWidgetBgSkin(renderer, node, state = 'up', mainState = '0') {
   if (!renderer || !node) return null;
-  const skinChild = (node.children || []).find((gc) => gc.tag === 'Skin');
-  if (skinChild?.attrs?.name && mainState === '0' && state === 'up') {
-    return skinChild.attrs.name;
-  }
+  const { defaultSkin } = collectWidgetStateSkins(node);
   const preset = node.attrs?.preset || null;
+  const [, , fw, fh] = parseRect(node.attrs?.frame, [0, 0, 0, 0]);
+  const kind = String(node.attrs?.type || '').toLowerCase();
+  const preferPreset = shouldPreferPresetOverChildSkin(renderer, preset, defaultSkin, fw, fh, kind);
+
+  if (defaultSkin && !preferPreset && mainState === '0' && (state === 'up' || state === 'bg' || state === 'frame')) {
+    return defaultSkin;
+  }
   if (preset) {
-    const kind = String(node.attrs?.type || '').toLowerCase();
     const pref = (kind === 'gauge' || kind === 'flygauge')
       ? 'gauge'
       : (kind === 'itemview' ? 'slot' : state);
@@ -147,7 +236,7 @@ export function getWidgetBgSkin(renderer, node, state = 'up', mainState = '0') {
       || renderer._resolvePresetSkin(preset, 'bg', mainState)
       || renderer._resolvePresetSkin(preset, 'up', mainState);
   }
-  return skinChild?.attrs?.name || null;
+  return defaultSkin || null;
 }
 
 export function applySkinnedSurface(renderer, el, skinName, w, h) {
@@ -165,6 +254,7 @@ export function applySkinnedSurface(renderer, el, skinName, w, h) {
 export function wireDragHandle(handleEl, targetEl, excludeEl = null) {
   if (typeof window === 'undefined' || !handleEl || typeof handleEl.addEventListener !== 'function') return;
   const startDrag = (startX, startY, moveEvName, endEvName, getCoords) => {
+    if (targetEl?.classList?.contains?.('aion-mob-sheet')) return;
     const rect = targetEl.getBoundingClientRect?.();
     const baseLeft = rect ? rect.left : (parseFloat(targetEl.style.left) || 200);
     const baseTop = rect ? rect.top : (parseFloat(targetEl.style.top) || 100);

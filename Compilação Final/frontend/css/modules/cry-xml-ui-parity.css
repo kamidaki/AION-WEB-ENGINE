@@ -12,7 +12,7 @@
 
 /* ==================== GLOBAL UI VISUAL EFFECTS (VisualEffectsManager) ==================== */
 @keyframes aionVfxWindowOpen {
-  from { opacity: 0; transform: scale(0.975) translateY(4px); }
+  from { opacity: 0.92; transform: scale(0.988) translateY(2px); }
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
@@ -64,7 +64,12 @@
   align-items: flex-start;
   gap: 6px;
   pointer-events: none;
-  font-family: var(--aion-xml-typography-font-body, "AIONAtreia", "Inter", sans-serif);
+  font-family: "AionUiSans", var(--aion-xml-typography-font-body, "Segoe UI", "Inter", sans-serif);
+}
+
+.cry-xml-tooltip-card.cry-xml-tooltip-native-skin {
+  padding: 10px 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.78);
 }
 
 .cry-xml-tooltip-card {
@@ -414,14 +419,14 @@
   height: var(--aion-mob-joy-size, 104px);
 }
 
-#aion-mobile-hud-root.is-portrait .aion-mob-chat-box,
-#aion-mobile-hud-root.is-portrait .aion-mob-bottom-center {
-  bottom: calc(156px + var(--safe-area-bottom)) !important;
-  left: calc(10px + var(--safe-area-left)) !important;
-  right: auto !important;
+#aion-mobile-hud-root.is-portrait .aion-mob-chat-box:not([data-mob-moved="1"]),
+#aion-mobile-hud-root.is-portrait .aion-mob-bottom-center:not([data-mob-moved="1"]) {
+  bottom: calc(258px + var(--safe-area-bottom)) !important;
+  left: calc(64px + var(--safe-area-left)) !important;
+  right: calc(10px + var(--safe-area-right)) !important;
   transform: none !important;
-  width: min(44vw, 158px) !important;
-  max-height: 62px !important;
+  width: auto !important;
+  max-height: 54px !important;
 }
 
 #aion-mobile-hud-root.is-portrait .aion-mob-action-cluster,

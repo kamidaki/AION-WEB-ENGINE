@@ -1,8 +1,10 @@
 // frontend/js/ui/dialogs/WorldSystemDialogs.js
 // Authentic PAK XML windows for World Map, Transparent AlphaMap, System Menu, Options & Cutscene overlay.
 
-import { wireGraphicsColorAndBrightness, DEFAULT_COLOR_GRADING } from './OptionsColorPanel.js';
+import { wireGraphicsColorAndBrightness, populateOptionsKeymapAndPolish, DEFAULT_COLOR_GRADING } from './OptionsColorPanel.js';
 import { loadGameMenuFavourites, toggleGameMenuFavourite } from '../hud/DesktopHudReflowHelper.js';
+import { detectRecommendedGraphicsPreset } from '../../config/GraphicsProfileManager.js';
+import { applyDefaultAndSavedOptionCheckboxes, resolveEffectivePtLang, routeExtraSystemMenuItem } from './DefaultOptionsHelper.js';
 
 export const worldSystemDialogMethods = {
   toggleWorldMapWindow(open = null) {
@@ -18,7 +20,7 @@ export const worldSystemDialogMethods = {
     const zoneName = this._hudWidgets?.zoneName || this._currentZoneInfo?.zoneName || 'Atreia';
     const levelName = this.scene?.currentLevelName || '';
 
-    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+    const isPt = resolveEffectivePtLang(this);
     const mapTitleRaw = this._cleanDisplayText(this.tr('STR_NEW_MAP_DIALOG'));
     const mapTitle = (mapTitleRaw && !/^STR_/i.test(mapTitleRaw)) ? mapTitleRaw : (isPt ? `Mapa - ${zoneName}` : `World Map [ M ]`);
     const rec = this._createPakDialogWindow(
@@ -40,15 +42,10 @@ export const worldSystemDialogMethods = {
         onButtonClick: (item) => {
           if (item.name === 'btn_where') {
             radar.setContinentView(null);
-            radar.renderRadarFrame({
-              worldId,
-              levelName,
-              playerPos: this.scene?.charPos || [0, 0, 0],
-              playerYawDeg: this.scene?.charYawDeg ?? this.scene?.azimuth ?? 0,
-              entities: this.scene?._lastRemoteEntities || [],
-              nearbyQuests: this.protocol?.nearbyQuests,
-              activeQuests: this.protocol?.activeQuests
-            });
+            radar.toggleFullMap(true, { worldId, levelName, zoneName, protocol: this.protocol, hostEl: mapHost, infoEl: infoOverlay, width: hostW, height: hostH });
+            if (regSel && levelName) regSel.value = levelName;
+            if (rec.titleSpan) rec.titleSpan.textContent = `${isPt ? 'Mapa' : 'Map'} - ${zoneName}`;
+            radar.renderRadarFrame({ worldId, levelName, playerPos: this.scene?.charPos || [0, 0, 0], playerYawDeg: this.scene?.charYawDeg ?? this.scene?.azimuth ?? 0, entities: this.scene?._lastRemoteEntities || [], nearbyQuests: this.protocol?.nearbyQuests, activeQuests: this.protocol?.activeQuests });
           }
         },
         onAsyncHydrated: () => this.toggleWorldMapWindow(true)
@@ -68,7 +65,7 @@ export const worldSystemDialogMethods = {
     const contSel = rec.widgets.get('continent_selection');
     if (contSel && contSel.tagName === 'SELECT') {
       if (contSel.options?.length === 0) {
-        for (const [val, lbl] of [['zone', zoneName || 'Zona Atual'], ['light', 'Elysea'], ['dark', 'Asmodae'], ['abyss', 'Abyss'], ['dragon', 'Balaurea'], ['globe', 'Atreia']]) {
+        for (const [val, lbl] of [['zone', isPt ? 'Região Atual' : 'Current Region'], ['light', 'Elysea'], ['dark', 'Asmodae'], ['abyss', 'Abyss'], ['dragon', 'Balaurea'], ['globe', 'Atreia']]) {
           const opt = document.createElement('option');
           opt.value = val;
           opt.textContent = lbl;
@@ -77,6 +74,7 @@ export const worldSystemDialogMethods = {
       }
       contSel.addEventListener('change', () => {
         const v = contSel.value;
+        try { contSel.blur(); } catch { }
         radar.setContinentView(v === 'zone' ? null : v);
         radar.renderRadarFrame({
           worldId, levelName,
@@ -86,6 +84,41 @@ export const worldSystemDialogMethods = {
           nearbyQuests: this.protocol?.nearbyQuests,
           activeQuests: this.protocol?.activeQuests
         });
+      });
+    }
+    const regSel = rec.widgets.get('region_selection');
+    if (regSel && regSel.tagName === 'SELECT') {
+      regSel.innerHTML = '';
+      const isAsmo = Number(this.protocol?.selectedChar?.race || 0) === 1;
+      const catalogRegions = isAsmo
+        ? [['Pandaemonium', 'dc1', 120010000], ['Ishalgen', 'df1', 220010000], ['Altgard', 'df1a', 220030000], ['Morheim', 'df2', 220020000], ['Beluslan', 'df3', 220040000], ['Gelkmaros', 'df4', 220070000]]
+        : [['Sanctum', 'lc1', 110010000], ['Poeta', 'lf1', 210010000], ['Verteron', 'lf1a', 210030000], ['Eltnen', 'lf2', 210020000], ['Heiron', 'lf3', 210040000], ['Inggison', 'lf4', 210050000]];
+      const defaultCity = isAsmo ? 'Pandaemonium' : 'Sanctum';
+      const byLvl = new Map();
+      const lvlKey = (l, n) => String(l || n || '').toLowerCase().replace(/^([ld]c1)a$/, '$1');
+      if (zoneName) byLvl.set(lvlKey(levelName, zoneName), { name: zoneName, level: levelName, worldId });
+      for (const [nm, lvl, wid] of catalogRegions) {
+        const k = lvlKey(lvl, nm);
+        if (!byLvl.has(k)) byLvl.set(k, { name: nm, level: lvl, worldId: wid });
+      }
+      if (!byLvl.has(isAsmo ? 'dc1' : 'lc1')) byLvl.set(isAsmo ? 'dc1' : 'lc1', { name: defaultCity, level: isAsmo ? 'dc1' : 'lc1', worldId: isAsmo ? 120010000 : 110010000 });
+      for (const entry of byLvl.values()) {
+        const opt = document.createElement('option');
+        opt.value = entry.level || entry.name;
+        opt.dataset.worldId = String(entry.worldId || 0);
+        opt.textContent = entry.name;
+        regSel.appendChild(opt);
+      }
+      regSel.addEventListener('change', () => {
+        const selOpt = regSel.options[regSel.selectedIndex];
+        try { regSel.blur(); } catch { }
+        const nextLevel = selOpt?.value || levelName;
+        const nextWid = Number(selOpt?.dataset?.worldId || worldId);
+        const nextLabel = selOpt?.textContent || zoneName;
+        if (rec.titleSpan) rec.titleSpan.textContent = `${isPt ? 'Mapa' : 'Map'} - ${nextLabel}`;
+        radar.setContinentView(null);
+        radar.toggleFullMap(true, { worldId: nextWid, levelName: nextLevel, zoneName: nextLabel, protocol: this.protocol, hostEl: mapHost, infoEl: infoOverlay, width: hostW, height: hostH });
+        radar.renderRadarFrame({ worldId, levelName, playerPos: this.scene?.charPos || [0, 0, 0], playerYawDeg: this.scene?.charYawDeg ?? this.scene?.azimuth ?? 0, entities: this.scene?._lastRemoteEntities || [], nearbyQuests: this.protocol?.nearbyQuests, activeQuests: this.protocol?.activeQuests });
       });
     }
 
@@ -111,45 +144,131 @@ export const worldSystemDialogMethods = {
         : ['Owner / Faction', 'General', 'Quests', 'Function NPCs'];
       const optScroll = rec.widgets.get('option_scroll');
       if (optScroll) {
+        optScroll.style.overflowY = 'auto';
+        optScroll.style.overflowX = 'hidden';
         const scale = rec.dialogRect?.scale || 1;
-        const rowH = Math.max(20, Math.round(24 * scale));
+        const headerH = Math.max(20, Math.round(24 * scale));
+        const expanded = [true, true, true, true];
+        const extEls = [];
+
+        const reflowFilterTree = () => {
+          const rowStep = Math.max(20, Math.round(22 * scale));
+          let curY = 2;
+          for (let gi = 0; gi < 4; gi++) {
+            const extEl = extEls[gi];
+            if (!extEl) continue;
+            const isOpen = expanded[gi];
+            let childIdx = 0;
+            for (const ch of (extEl.children || [])) {
+              const nm = ch.dataset?.xmlWidget || '';
+              if (nm === 'cb_show_7') {
+                ch.style.display = 'none';
+                continue;
+              }
+              const isHeader = nm === 'extend' || nm === `cb_show_group_${gi}`;
+              if (isHeader) {
+                ch.style.display = '';
+                if (nm === 'extend') ch._setExpanded?.(isOpen);
+                continue;
+              }
+              ch.style.display = isOpen ? '' : 'none';
+              if (isOpen) {
+                ch.style.top = `${headerH + childIdx * rowStep}px`;
+                ch.style.height = `${rowStep}px`;
+                childIdx++;
+              }
+            }
+            const h = isOpen ? Math.round(headerH + childIdx * rowStep + 4) : headerH;
+            extEl.style.top = `${Math.round(curY)}px`;
+            extEl.style.height = `${h}px`;
+            extEl.style.overflow = 'hidden';
+            curY += h + 2;
+          }
+        };
+
+        const syncMapMarkerFilters = () => {
+          const filters = {};
+          for (let g = 0; g < extEls.length; g++) {
+            const gCb = rec.widgets.get(`cb_show_group_${g}`);
+            filters[`group_${g}`] = !gCb || gCb.dataset?.checked !== 'false';
+            for (const ch of (extEls[g]?.children || [])) {
+              const wNm = ch.dataset?.xmlWidget || '';
+              if (/^cb_show_\d+$/.test(wNm)) filters[wNm] = ch.dataset?.checked !== 'false';
+            }
+          }
+          radar.setMarkerFilters?.(filters);
+          radar.renderRadarFrame({ worldId, levelName, playerPos: this.scene?.charPos || [0, 0, 0], playerYawDeg: this.scene?.charYawDeg ?? this.scene?.azimuth ?? 0, entities: this.scene?._lastRemoteEntities || [], nearbyQuests: this.protocol?.nearbyQuests, activeQuests: this.protocol?.activeQuests });
+        };
         for (let gi = 0; gi < 4; gi++) {
           const extEl = rec.widgets.get(`show_ext_${gi}`);
           const grpCb = rec.widgets.get(`cb_show_group_${gi}`);
+          extEls.push(extEl || null);
           if (extEl) {
-            extEl.style.top = `${gi * rowH}px`;
-            extEl.style.height = `${rowH}px`;
             for (const ch of (extEl.children || [])) {
               const nm = ch.dataset?.xmlWidget || '';
-              if (/^cb_show_\d+$/.test(nm)) ch.style.display = 'none';
+              if (/^cb_show_\d+$/.test(nm)) {
+                ch._setChecked?.(radar.markerFilters?.[nm] !== false);
+                ch.addEventListener('click', syncMapMarkerFilters);
+              }
+              if (nm === 'extend') {
+                ch.style.pointerEvents = 'auto';
+                ch.style.cursor = 'pointer';
+                ch.addEventListener('click', (e) => {
+                  e.stopPropagation();
+                  expanded[gi] = !expanded[gi];
+                  reflowFilterTree();
+                });
+              }
             }
           }
           if (grpCb) {
             grpCb.style.display = '';
-            grpCb._setChecked?.(true);
+            grpCb._setChecked?.(radar.markerFilters?.[`group_${gi}`] !== false);
+            grpCb.addEventListener('click', () => {
+              const nextChecked = grpCb.dataset.checked === 'true';
+              for (const ch of (extEl?.children || [])) {
+                if (/^cb_show_\d+$/.test(ch.dataset?.xmlWidget || '')) ch._setChecked?.(nextChecked);
+              }
+              syncMapMarkerFilters();
+            });
             const lbl = grpCb.querySelector?.('.cry-pak-checkbox-label');
             if (lbl && !lbl.textContent?.trim()) lbl.textContent = groupFallbacks[gi];
             else if (!lbl && !grpCb.textContent?.trim()) grpCb.textContent = groupFallbacks[gi];
           }
         }
+        syncMapMarkerFilters();
+        reflowFilterTree();
       }
     }
     const bindHost = rec.widgets.get('return_world_grid') || rec.widgets.get('teleport_list') || rec.widgets.get('bind_list') || null;
     if (bindHost) {
       bindHost.innerHTML = '';
-      const defaultCity = Number(this.protocol?.selectedChar?.race || 0) === 1 ? 'Pandaemonium' : 'Sanctum';
-      const points = [
-        `${zoneName || defaultCity}  ·  ${isPt ? 'Obelisco' : 'Obelisk'}`,
-        `${defaultCity}  ·  ${isPt ? 'Capital' : 'Capital City'}`
-      ];
-      const seen = new Set();
-      for (const ptLabel of points) {
-        if (seen.has(ptLabel)) continue;
-        seen.add(ptLabel);
-        const bp = document.createElement('div');
-        bp.className = 'cry-pak-list-row';
-        bp.textContent = ptLabel;
-        bindHost.appendChild(bp);
+      const bp = this.protocol?.bindPoint || null;
+      const kisk = this.protocol?.kiskBindPoint || null;
+      const rows = [];
+      const fmtBpZone = (l, id) => (/^lc1a?$/i.test(l) ? (isPt ? 'Santuário' : 'Sanctum') : /^dc1a?$/i.test(l) ? 'Pandaemonium' : /^lf1$/i.test(l) ? 'Poeta' : /^df1$/i.test(l) ? 'Ishalgen' : (l || `Map #${id}`));
+      if (bp && bp.mapId > 0) {
+        const bpLvl = this.wasm?.resolveWorldLevelNameSync?.(bp.mapId) || '';
+        rows.push({ label: `${fmtBpZone(bpLvl, bp.mapId)} (${Math.round(bp.x)}, ${Math.round(bp.y)})  ·  ${isPt ? 'Obelisco' : 'Obelisk'}`, mapId: bp.mapId, level: bpLvl });
+      }
+      if (kisk && kisk.mapId > 0) {
+        const kLvl = this.wasm?.resolveWorldLevelNameSync?.(kisk.mapId) || '';
+        rows.push({ label: `${fmtBpZone(kLvl, kisk.mapId)} (${Math.round(kisk.x)}, ${Math.round(kisk.y)})  ·  Kisk`, mapId: kisk.mapId, level: kLvl });
+      }
+      if (rows.length === 0) {
+        rows.push({ label: isPt ? 'Nenhum ponto de retorno registrado.' : 'No bind point registered.', mapId: 0, level: '' });
+      }
+      for (const rInfo of rows) {
+        const bpEl = document.createElement('div');
+        bpEl.className = 'cry-pak-list-row';
+        bpEl.textContent = rInfo.label;
+        if (rInfo.mapId > 0) {
+          bpEl.style.cursor = 'pointer';
+          bpEl.addEventListener('click', () => {
+            radar.toggleFullMap(true, { worldId: rInfo.mapId, levelName: rInfo.level, zoneName: rInfo.level, protocol: this.protocol, hostEl: mapHost, infoEl: infoOverlay, width: hostW, height: hostH });
+          });
+        }
+        bindHost.appendChild(bpEl);
       }
     }
     const retCdEl = rec.widgets.get('txt_return_cooltime');
@@ -230,7 +349,7 @@ export const worldSystemDialogMethods = {
       this.closeGameplayWindow('cry-ui-system-menu-window');
       return false;
     }
-    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+    const isPt = resolveEffectivePtLang(this);
     const rec = this._createPakDialogWindow(
       'cry-ui-system-menu-window',
       'systemMenuDialog',
@@ -248,22 +367,32 @@ export const worldSystemDialogMethods = {
           if (nm === 'cha_info') runAndClose(() => this.toggleProfileWindow(0));
           else if (nm === 'cha_stigma') runAndClose(() => this.toggleProfileWindow(1));
           else if (nm === 'cha_title') runAndClose(() => this.toggleProfileWindow(3));
-          else if (nm === 'cha_rank') runAndClose(() => this.toggleSiegeWindow());
-          else if (nm === 'cha_inven') runAndClose(() => this.toggleInventoryWindow());
-          else if (nm === 'cha_skill') runAndClose(() => this.toggleSkillbookWindow('active'));
+          else if (nm === 'cha_rank' || nm === 'menu_abyss_rank' || nm === 'menu_ranking') runAndClose(() => this.toggleProfileWindow(2));
+          else if (nm === 'cha_inven' || nm === 'menu_cube') runAndClose(() => this.toggleInventoryWindow());
+          else if (nm === 'cha_skill' || nm === 'menu_skill') runAndClose(() => this.toggleSkillbookWindow('active'));
+          else if (nm === 'menu_craft' || nm === 'menu_gather') runAndClose(() => this.toggleSkillbookWindow('craft'));
+          else if (nm === 'menu_emote' || nm === 'menu_action') runAndClose(() => this.toggleSkillbookWindow('emote'));
           else if (nm === 'cha_motion') runAndClose(() => this.toggleProfileWindow(4));
-          else if (nm === 'menu_mission') runAndClose(() => this.toggleQuestWindow());
+          else if (nm === 'menu_mission' || nm === 'menu_quest') runAndClose(() => this.toggleQuestWindow());
           else if (nm === 'menu_map') runAndClose(() => this.toggleWorldMapWindow());
-          else if (nm === 'menu_personal_shop' || nm === 'menu_exchange' || nm === 'menu_highcraft') runAndClose(() => this.toggleBrokerWindow());
-          else if (nm === 'menu_devapass') runAndClose(() => this.toggleQuestWindow());
-          else if (nm === 'menu_aionlook') runAndClose(() => this.toggleProfileWindow(0));
-          else if (nm === 'menu_party' || nm === 'menu_indun') runAndClose(() => this.toggleLfgWindow());
-          else if (nm === 'menu_friend') runAndClose(() => this.toggleFriendsWindow());
-          else if (nm === 'menu_region') runAndClose(() => this.toggleLegionWindow());
-          else if (nm === 'menu_region_search') runAndClose(() => this.toggleSearchLegionWindow());
-          else if (nm === 'menu_force' || nm === 'menu_force_union') runAndClose(() => this.toggleAllianceWindow());
-          else if (nm === 'menu_macro') runAndClose(() => this.toggleMacroWindow());
-          else if (nm === 'menu_setting') runAndClose(() => this.toggleOptionsWindow({ lobby: false }));
+          else if (nm === 'menu_alphamap' || nm === 'menu_trans_map') runAndClose(() => this.toggleTransparentMapWindow());
+          else if (nm === 'menu_siege' || nm === 'menu_fortress' || nm === 'menu_abyss') runAndClose(() => this.toggleSiegeWindow());
+          else if (nm === 'menu_mail' || nm === 'menu_post' || nm === 'menu_express') runAndClose(() => this.toggleMailWindow());
+          else if (nm === 'menu_warehouse' || nm === 'menu_storage') runAndClose(() => this.toggleWarehouseWindow?.());
+          else if (nm === 'menu_exchange' || nm === 'menu_broker') runAndClose(() => this.toggleBrokerWindow());
+          else if (nm === 'menu_highcraft' || nm === 'menu_anvil') runAndClose(() => this.toggleHighcraftWindow?.());
+          else if (nm === 'menu_devapass' || nm === 'menu_daevapass') runAndClose(() => this.toggleDaevaPassWindow?.());
+          else if (nm === 'menu_aionlook' || nm === 'menu_wardrobe' || nm === 'menu_shop') runAndClose(() => this.toggleAionLookShopWindow?.());
+          else if (nm === 'menu_party' || nm === 'menu_indun' || nm === 'menu_lfg' || nm === 'menu_battlefield') runAndClose(() => this.toggleLfgWindow());
+          else if (nm === 'menu_friend' || nm === 'menu_who' || nm === 'menu_block') runAndClose(() => this.toggleFriendsWindow());
+          else if (nm === 'menu_region' || nm === 'menu_legion') runAndClose(() => this.toggleLegionWindow());
+          else if (nm === 'menu_region_search' || nm === 'menu_legion_search') runAndClose(() => this.toggleSearchLegionWindow());
+          else if (nm === 'menu_force' || nm === 'menu_force_union' || nm === 'menu_alliance') runAndClose(() => this.toggleAllianceWindow());
+          else if (nm === 'menu_macro' || nm === 'menu_memo') runAndClose(() => this.toggleMacroWindow());
+          else if (nm === 'menu_setting' || nm === 'menu_option') runAndClose(() => this.toggleOptionsWindow({ lobby: false }));
+          else if (nm === 'menu_key_setting') runAndClose(() => this.toggleOptionsWindow({ lobby: false }));
+          else if (nm === 'menu_channel') runAndClose(() => this.appendChatMessage?.({ message: isPt ? 'Use /channel no chat para trocar de canal.' : 'Use /channel in chat to switch channel.' }));
+          else if (nm === 'menu_screenshot') runAndClose(() => this.captureCanvasScreenshot?.());
           else if (nm === 'menu_cha_select') {
             this.closeAllGameplayWindows();
             this.dismissReviveDialog?.();
@@ -289,13 +418,17 @@ export const worldSystemDialogMethods = {
             this.protocol?.disconnect?.();
             this.onReturnToLogin?.();
             if (this._lastScreenTree) this._mountLoginDom(this._lastScreenTree, true);
-          }
+          } else if (nm && !/^close|cancel|tab|fav/.test(nm) && routeExtraSystemMenuItem(this, nm, isPt, runAndClose) === false) runAndClose(() => this.appendChatMessage?.({ message: isPt ? `Recurso "${nm}" indisponível neste servidor.` : `Feature "${nm}" is unavailable on this server.` }));
         },
         onAsyncHydrated: () => this.toggleSystemMenuWindow(true)
       }
     );
     if (!rec) return false;
-    // Game.dll populates system_menu_dialog hotkeys dynamically & BRA stringtable_dialog.xml shifts menu labels
+    // Keep Game Menu centered above quickbar on 720p while clearing top status strip
+    if (rec.el && !rec.el.classList?.contains?.('aion-mob-sheet')) {
+      rec.el.style.top = `${Math.max(14, Math.min(36, parseFloat(rec.el.style.top) || 20))}px`;
+      rec.el.style.maxHeight = 'calc(100vh - 102px)';
+    }
     if (rec.isPakXml) {
       const hotkeyMap = {
         cha_info_hotkey: 'P', cha_title_hotkey: 'P', cha_rank_hotkey: 'P',
@@ -314,6 +447,7 @@ export const worldSystemDialogMethods = {
         cha_pet_txt: 'Mascotes', cha_motion_txt: 'Movimentos', item_skill_enchant_txt: 'Reatribuir',
         menu_mission_txt: 'Missões', menu_moros_txt: 'Moreth', menu_map_txt: 'Mapa Mundi',
         menu_storybook_txt: 'Livro de Lendas', menu_artifact_cal_txt: 'Avaliador',
+        menu_personal_shop_txt: 'Loja Privada',
         menu_indun_txt: 'Fila de Instância', menu_highcraft_txt: 'Bigorna de Siel',
         menu_option_clear_txt: 'Remover Pedras', menu_item_compose_txt: 'Altar',
         menu_party_txt: 'Buscar Grupo', menu_friend_txt: 'Amigos',
@@ -487,23 +621,20 @@ export const worldSystemDialogMethods = {
       {
         fallbackWidth: 600,
         fallbackHeight: isLobby ? 612 : 700,
-        onClose: () => {
-          if (!committedChanges) colorPanelCtrl?.revertPreview?.();
-        },
+        onClose: () => { if (!committedChanges) { colorPanelCtrl?.revertPreview?.(); rec?._optCbCtrl?.revert?.(); } },
         onButtonClick: (item) => {
           if (item.name === 'apply') {
-            committedChanges = true;
-            applyPending();
+            committedChanges = false;
+            applyPending(); colorPanelCtrl?.commitPreview?.(); rec?._optCbCtrl?.commit?.();
           } else if (item.name === 'ok') {
             committedChanges = true;
-            applyPending();
+            applyPending(); rec?._optCbCtrl?.commit?.();
             this.closeGameplayWindow('cry-ui-options-window');
           } else if (item.name === 'cancel') {
             committedChanges = false;
-            colorPanelCtrl?.revertPreview?.();
             this.closeGameplayWindow('cry-ui-options-window');
           } else if (item.name === 'default') {
-            committedChanges = true;
+            committedChanges = true; rec?._optCbCtrl?.resetDefaults?.();
             Object.assign(pending, {
               graphics: 'HIGH', renderer: 'AUTO', renderScale: 1.0, fogEnabled: true,
               ...DEFAULT_COLOR_GRADING,
@@ -513,9 +644,11 @@ export const worldSystemDialogMethods = {
             applyPending();
             this.toggleOptionsWindow({ lobby: isLobby, forceOpen: true });
           } else if (item.name === 'detect') {
-            pending.graphics = 'HIGH';
+            const caps = this.scene?.backend?.capabilities || {};
+            const recTier = detectRecommendedGraphicsPreset({ backendType: this.scene?.backend?.type || caps.backend, maxTextureSize: caps.maxTextureSize, isMobile: Boolean(this.isMobileMode) });
+            pending.graphics = recTier;
             pending.renderer = 'AUTO';
-            if (qualSlider) qualSlider.value = '3';
+            if (qualSlider) qualSlider.value = String(Math.max(0, ['LOW', 'MEDIUM', 'HIGH', 'ULTRA'].indexOf(recTier)));
             applyPending();
           } else if (item.name === 'showdetail') {
             detailExpanded = Boolean(item.checked);
@@ -524,9 +657,14 @@ export const worldSystemDialogMethods = {
             const tel = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
             if (tel) tel.style.display = item.checked ? 'block' : 'none';
           } else if (item.name === 'cb_weather' || item.name === 'mrt_cb_weatherlayer') {
-            pending.fogEnabled = Boolean(item.checked);
-          } else if (item.name === 'cb_modelshader' || item.name === 'cb_shadow' || item.name === 'mrt_cb_shadow') {
+            pending.weatherEffects = Boolean(item.checked);
+          } else if (item.name === 'cb_modelshader') {
+            pending.normalMapping = Boolean(item.checked);
+            pending.specularMapping = Boolean(item.checked);
+          } else if (item.name === 'cb_shadow' || item.name === 'mrt_cb_shadow') {
             pending.shadows = Boolean(item.checked);
+          } else if (item.name === 'cb_ao' || item.name === 'mrt_cb_ao' || item.name === 'mrt_cb_ssao') {
+            pending.ambientOcclusion = Boolean(item.checked);
           } else if (item.name === 'cb_glow' || item.name === 'mrt_cb_glow' || item.name === 'cb_bloom') {
             pending.postProcess = item.checked ? 'aces' : 'standard';
           } else if (item.name === 'cb_mute_master') {
@@ -567,7 +705,7 @@ export const worldSystemDialogMethods = {
       if (!inner && typeof document !== 'undefined') {
         inner = document.createElement('div');
         inner.className = 'cry-ui-widget-text';
-        inner.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+        inner.style.fontFamily = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`;
         inner.style.fontSize = '11px';
         inner.style.color = '#e6edf4';
         inner.style.justifyContent = 'center';
@@ -579,7 +717,7 @@ export const worldSystemDialogMethods = {
     };
 
     // Screen Settings dropdowns & Brightness readout (Etapa 8 OPT-03: strictly Janela / Tela Cheia synced with F11)
-    const isPtLang = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const isPtLang = resolveEffectivePtLang(this);
     const isFsNow = Boolean(typeof window !== 'undefined' && (window.aionApp || window.app)?.isFullscreen?.());
     const winModeSel = fillSelect('cb_window_mode', [
       ['0', isPtLang ? 'Janela' : 'Windowed'],
@@ -599,7 +737,15 @@ export const worldSystemDialogMethods = {
     const curW = typeof window !== 'undefined' ? (window.screen?.width || window.innerWidth || 1920) : 1920;
     const curH = typeof window !== 'undefined' ? (window.screen?.height || window.innerHeight || 1080) : 1080;
     const resList = [...new Set([`${curW}x${curH}`, '1920x1080', '1600x900', '1280x720'])];
-    fillSelect('cb_resolution', resList.map((r) => [r, r]), resList[0]);
+    const resSel = fillSelect('cb_resolution', resList.map((r) => [r, r]), resList[0]);
+    if (resSel) {
+      resSel.addEventListener('change', () => {
+        const [rw, rh] = String(resSel.value || '').split('x').map(Number);
+        const baseW = Math.max(1, typeof window !== 'undefined' ? (window.innerWidth || curW) : curW);
+        const baseH = Math.max(1, typeof window !== 'undefined' ? (window.innerHeight || curH) : curH);
+        if (rw > 0 && rh > 0) pending.renderScale = Math.max(0.5, Math.min(2.0, Math.round(Math.min(rw / baseW, rh / baseH) * 100) / 100));
+      });
+    }
 
     // Real GPU Color Profile (cb_color), Brightness (slide_brightness) & extended Color/Filter Calibration panel (QA-02)
     colorPanelCtrl = wireGraphicsColorAndBrightness({
@@ -607,7 +753,7 @@ export const worldSystemDialogMethods = {
       scene: this.scene,
       pending,
       isPtLang,
-      fontFamilyName: this.fontFamilyName,
+      uiFontStack: this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`,
       fillSelect,
       setReadout
     });
@@ -684,12 +830,13 @@ export const worldSystemDialogMethods = {
 
     // con_render defaults & real WebGPU/WebGL2 controls (Etapa 8 OPT-02 — zero fake toggles)
     const gpSnap = this.scene?.graphicsProfile || {};
-    rec.widgets.get('cb_modelshader')?._setChecked?.(this.scene?.shadowsEnabled !== false);
+    rec.widgets.get('cb_modelshader')?._setChecked?.(this.scene?.normalMappingEnabled !== false && this.scene?.specularMappingEnabled !== false);
     rec.widgets.get('cb_shadow')?._setChecked?.(this.scene?.shadowsEnabled !== false);
     rec.widgets.get('mrt_cb_shadow')?._setChecked?.(this.scene?.shadowsEnabled !== false);
     rec.widgets.get('cb_glow')?._setChecked?.(this.scene?.postProcessEnabled !== false);
     rec.widgets.get('mrt_cb_glow')?._setChecked?.(this.scene?.postProcessEnabled !== false);
-    rec.widgets.get('cb_weather')?._setChecked?.(gpSnap.fogEnabled !== false);
+    rec.widgets.get('cb_weather')?._setChecked?.(this.scene?.weatherEffectsEnabled !== false && gpSnap.weatherEffects !== false);
+    for (const aoKey of ['cb_ao', 'mrt_cb_ao', 'mrt_cb_ssao']) rec.widgets.get(aoKey)?._setChecked?.(this.scene?.ambientOcclusionEnabled !== false);
     const telEl = typeof document !== 'undefined' ? document.getElementById('webport-telemetry-overlay') : null;
     rec.widgets.get('show_fps')?._setChecked?.(Boolean(telEl && telEl.style.display !== 'none'));
     const charHideSel = fillSelect('cb_charhide', [
@@ -749,6 +896,10 @@ export const worldSystemDialogMethods = {
     bindVol('slide_sound_npc', 'static_sound_npc', 'npcVolume', sb?.npcVolume ?? 0.90);
     bindVol('slide_sound_systemmsg', 'static_sound_systemmsg', 'sysVolume', sb?.sysVolume ?? 0.80);
     bindVol('slide_sound_master', 'static_sound_master', 'masterVolume', sb?.masterVolume ?? 1.00);
+    bindVol('slide_sound_my_pet', 'static_sound_my_pet', 'myPetVolume', 0.80);
+    bindVol('slide_sound_my_motion', 'static_sound_my_motion', 'myMotionVolume', 0.80);
+    bindVol('slide_sound_pet', 'static_sound_pet', 'otherPetVolume', 0.80);
+    bindVol('slide_sound_motion', 'static_sound_motion', 'otherMotionVolume', 0.80);
 
     fillSelect('cb_systemmsg_gender', [['female', 'Feminino'], ['male', 'Masculino']], 'female');
     fillSelect('cb_systemmsg_theme', [['voice1', 'Voz 1'], ['default', 'Padrão']], 'voice1');
@@ -759,52 +910,9 @@ export const worldSystemDialogMethods = {
     rec.widgets.get('cb_bgm_battle')?._setChecked?.(sb?.bgmBattle !== false);
     rec.widgets.get('cb_background_sound')?._setChecked?.(Boolean(sb?.backgroundSound));
 
-    // Keep left-column Graphics & Sound labels crisp without spilling over controls
-    const clipLabel = (widgetName, maxW, fSize = 11) => {
-      const el = rec.widgets.get(widgetName);
-      const txtEl = el?.querySelector?.('.cry-ui-widget-text');
-      if (!txtEl) return;
-      txtEl.style.fontSize = `${fSize}px`;
-      txtEl.style.maxWidth = `${maxW}px`;
-      txtEl.style.display = 'block';
-      txtEl.style.lineHeight = el.style.height || '16px';
-      txtEl.style.overflow = 'hidden';
-      txtEl.style.textOverflow = 'ellipsis';
-      el.title = txtEl.textContent || '';
-    };
-    clipLabel('st_oq_00', 88, 11);
-    clipLabel('st_charhide', 114, 10.5);
-
-    const vsyncEl = rec.widgets.get('cb_vsync');
-    if (vsyncEl) vsyncEl.style.width = `${Math.round(180 * (rec.dialogRect?.scale || 1))}px`;
-    const detectBtn = rec.widgets.get('detect');
-    if (detectBtn) {
-      const curW = parseFloat(detectBtn.style.width) || 100;
-      const curL = parseFloat(detectBtn.style.left) || 0;
-      detectBtn.style.width = `${Math.round(curW + 18)}px`;
-      if (curL > 18) detectBtn.style.left = `${Math.round(curL - 9)}px`;
-      detectBtn.style.fontSize = '9.5px';
-      detectBtn.style.lineHeight = '1.05';
-      detectBtn.style.whiteSpace = 'nowrap';
-      detectBtn.style.overflow = 'visible';
-      detectBtn.style.padding = '0 4px';
-    }
-
-    if (rec.isPakXml && typeof rec.el.querySelectorAll === 'function') {
-      for (const lbl of rec.el.querySelectorAll('.cry-pak-kind-static .cry-ui-widget-text')) {
-        const parentW = parseFloat(lbl.parentNode?.style?.width) || 0;
-        const parentLeft = parseFloat(lbl.parentNode?.style?.left) || 0;
-        if (parentLeft >= 24 && parentLeft <= 46 && parentW > 60 && parentW <= 110) {
-          lbl.style.fontSize = '11px';
-          lbl.style.maxWidth = '96px';
-          lbl.style.display = 'block';
-          lbl.style.lineHeight = lbl.parentNode?.style?.height || '16px';
-          lbl.style.overflow = 'hidden';
-          lbl.style.textOverflow = 'ellipsis';
-          if (lbl.parentNode) lbl.parentNode.title = lbl.textContent || '';
-        }
-      }
-    }
+    // Populate Key Mapping tab & polish Graphics/Sound label geometry cleanly without 96px truncation
+    populateOptionsKeymapAndPolish(rec, isPtLang, this.getUiFontStack?.());
+    rec._optCbCtrl = applyDefaultAndSavedOptionCheckboxes(this, rec);
 
     return true;
   },

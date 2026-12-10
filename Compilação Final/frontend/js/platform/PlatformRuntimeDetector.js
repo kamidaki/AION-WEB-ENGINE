@@ -40,7 +40,19 @@ export function detectPlatformRuntime(env = null) {
   const search = String(loc?.search || '');
   const params = new URLSearchParams(search);
 
-  const forcedRuntime = String(params.get('platform') || params.get('runtime') || '').trim().toLowerCase();
+  const rawForced = String(params.get('platform') || params.get('runtime') || '').trim().toLowerCase().replace(/_/g, '-');
+  const mobileFlag = String(params.get('mobile') || '').trim().toLowerCase();
+  const aliasMap = {
+    'desktop': PlatformRuntime.DESKTOP_WEB,
+    'desktop-web': PlatformRuntime.DESKTOP_WEB,
+    'discord': PlatformRuntime.DISCORD_ACTIVITY,
+    'discord-activity': PlatformRuntime.DISCORD_ACTIVITY,
+    'mobile': PlatformRuntime.MOBILE_WEB,
+    'mobile-web': PlatformRuntime.MOBILE_WEB,
+    'android': PlatformRuntime.ANDROID_WEBVIEW,
+    'android-webview': PlatformRuntime.ANDROID_WEBVIEW
+  };
+  const forcedRuntime = aliasMap[rawForced] || ((mobileFlag === '1' || mobileFlag === 'true') ? PlatformRuntime.MOBILE_WEB : '');
 
   const hasAndroidBridge = Boolean(
     win?.AionAndroidWebView ||

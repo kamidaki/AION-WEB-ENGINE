@@ -90,7 +90,7 @@ test('QA-07: Fullscreen Credits screen includes all 6 Lost Academy Group credits
     ['Aion Classic Emulator Developer', 'Lost Academy Group'],
     ['Revision & QA', 'Lost Academy Group'],
     ['Client Customization', 'Lost Academy Group'],
-    ['Translation for Brazillian Language', 'Lost Academy Group'],
+    ['Translation for Brazilian Language', 'Lost Academy Group'],
     ['Supervising Web Engine', 'Lost Academy Group']
   ];
   assert.equal(LOST_ACADEMY_TOP_CREDITS.length, 6);
@@ -128,9 +128,9 @@ test('QA-09: Class Selection defaults to Soul Reaper (25), covers all 14 classes
   assert.equal(resolveClassPresetFilenameToken(1, 16), 'battlemaster');
   assert.equal(resolveClassPresetFilenameToken(0, 20), 'wizard');
   assert.equal(resolveClassPresetFilenameToken(1, 20), 'lumines');
-  // Templar & Cleric have shield offhand (slot 2)
+  // Templar carries shield offhand (slot 2); Cleric matches official AAion0015 (fiery mace only, no shield)
   assert.ok(buildClassShowcaseVisibleItems(0, 1, 2).some((x) => x.slot === 2));
-  assert.ok(buildClassShowcaseVisibleItems(0, 1, 10).some((x) => x.slot === 2));
+  assert.equal(buildClassShowcaseVisibleItems(0, 1, 10).some((x) => x.slot === 2), false);
 });
 
 test('QA-10: Appearance colors use Windows COLORREF 0xAABBGGRR (blood-red stays red, never purple-blue), item dyes remain 0x00RRGGBB', () => {

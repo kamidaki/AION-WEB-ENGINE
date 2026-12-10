@@ -6,10 +6,14 @@ import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.VibrationEffect
+import java.lang.ref.WeakReference
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.net.Uri
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -53,7 +57,8 @@ class MainActivity : AppCompatActivity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
             mediaPlaybackRequiresUserGesture = false
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -61,32 +66,53 @@ class MainActivity : AppCompatActivity() {
             displayZoomControls = false
             setSupportZoom(false)
             cacheMode = WebSettings.LOAD_DEFAULT
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = "$userAgentString AionWebViewAPK/${BuildConfig.VERSION_NAME}"
         }
 
         webView.addJavascriptInterface(AionAndroidBridge(this), "AionAndroidWebView")
+
+        val allowedOrigin = Uri.parse(BuildConfig.AION_WEB_URL)
+        fun effectivePort(uri: Uri): Int = when {
+            uri.port > 0 -> uri.port
+            uri.scheme.equals("https", ignoreCase = true) -> 443
+            uri.scheme.equals("http", ignoreCase = true) -> 80
+            else -> -1
+        }
+        fun isAllowedOrigin(uri: Uri?): Boolean {
+            if (uri == null || uri.userInfo != null || uri.toString().contains('\\')) return false
+            val aScheme = allowedOrigin.scheme?.takeIf { it.isNotBlank() } ?: return false
+            val aHost = allowedOrigin.host?.takeIf { it.isNotBlank() } ?: return false
+            val uScheme = uri.scheme?.takeIf { it.isNotBlank() } ?: return false
+            val uHost = uri.host?.takeIf { it.isNotBlank() } ?: return false
+            if (!BuildConfig.DEBUG && !uScheme.equals("https", ignoreCase = true)) return false
+            return uScheme.equals(aScheme, ignoreCase = true) &&
+                uHost.equals(aHost, ignoreCase = true) &&
+                effectivePort(uri) == effectivePort(allowedOrigin) &&
+                effectivePort(uri) > 0
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
-                // Keep navigation strictly inside the embedded Aion Browser Port session
-                return false
+                // Only load same-origin navigations while AionAndroidWebView JS bridge is bound (minSdk = 26)
+                return !isAllowedOrigin(request?.url)
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
-                request?.grant(request.resources)
+                // Browser port requires no WebView camera, microphone, or protected-media grants
+                request?.deny()
             }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 webView.evaluateJavascript(
-                    "(function(){ return Boolean(window.__aionAndroidLifecycle && window.__aionAndroidLifecycle.onBackPressed()); })();"
+                    "(function(){ return Boolean(window.__aionAndroidLifecycle && typeof window.__aionAndroidLifecycle.onBackPressed === 'function' && window.__aionAndroidLifecycle.onBackPressed()); })();"
                 ) { handled ->
                     if (handled != "true") {
                         enterImmersiveModeInternal()
@@ -131,20 +157,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.removeJavascriptInterface("AionAndroidWebView")
         webView.destroy()
         super.onDestroy()
     }
 
-    private class AionAndroidBridge(private val activity: MainActivity) {
+    private class AionAndroidBridge(activity: MainActivity) {
+        private val activityRef = WeakReference(activity)
+        @Volatile private var lastVibrateAtMs: Long = 0L
+
+        private inline fun withActiveActivity(crossinline block: (MainActivity) -> Unit) {
+            val act = activityRef.get() ?: return
+            if (act.isFinishing || act.isDestroyed) return
+            act.runOnUiThread {
+                if (!act.isFinishing && !act.isDestroyed) block(act)
+            }
+        }
+
         @JavascriptInterface
         fun enterImmersiveMode() {
-            activity.runOnUiThread { activity.enterImmersiveModeInternal() }
+            withActiveActivity { it.enterImmersiveModeInternal() }
         }
 
         @JavascriptInterface
         fun setOrientation(mode: String?) {
-            activity.runOnUiThread {
-                activity.requestedOrientation = when (mode?.lowercase()) {
+            withActiveActivity { act ->
+                act.requestedOrientation = when (mode?.lowercase()) {
                     "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                     else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
@@ -153,30 +192,30 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun vibrate(durationMs: Int) {
+            val act = activityRef.get() ?: return
+            if (act.isFinishing || act.isDestroyed) return
             val ms = durationMs.coerceIn(5, 80).toLong()
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastVibrateAtMs < ms + 40L) return
+            lastVibrateAtMs = now
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val vm = activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                    val vm = act.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
                     vm.defaultVibrator.vibrate(
                         VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE)
                     )
                 } else {
                     @Suppress("DEPRECATION")
-                    val vib = activity.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        vib.vibrate(ms)
-                    }
+                    val vib = act.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                    vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
                 }
-            } catch (_: Throwable) {
+            } catch (_: RuntimeException) {
             }
         }
 
         @JavascriptInterface
         fun notifyGameReady() {
-            activity.runOnUiThread { activity.enterImmersiveModeInternal() }
+            withActiveActivity { it.enterImmersiveModeInternal() }
         }
     }
 }

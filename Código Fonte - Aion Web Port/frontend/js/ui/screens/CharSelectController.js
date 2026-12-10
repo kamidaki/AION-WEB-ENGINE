@@ -11,6 +11,9 @@ export const charSelectMethods = {
     this.dismissMessageBox?.();
     this.dismissCreditsScreen?.();
     // Clear previous stage DOM immediately so zero Server/Login/Create widgets remain (QA-04)
+    this._mobileHud?.destroy?.();
+    this._mobileHud = null;
+    this._resetInWorldHudState?.();
     this.rootEl.innerHTML = '';
     this._bindInWorldHotkeys();
     this._currentScreenMode = 'char_select';
@@ -40,7 +43,8 @@ export const charSelectMethods = {
     persistSelectedChar(this._selectedCharObjectId);
     const selChar = this._lastCharacters.find((c) => c.objectId === this._selectedCharObjectId) || null;
 
-    // Launch 3D stage + character transition in parallel with UI XML asset hydration and synchronize reveal (QA-04)
+    // Hold transition curtain opaque until the CharSelect 3D stage, camera, lighting & character are 100% mounted
+    const transToken = this.onStageTransitionBegin?.();
     const sceneReadyPromise = typeof this.onEnterCharSelect === 'function'
       ? Promise.resolve(this.onEnterCharSelect(this._lastCharacters, selChar || { _defaultEmpty: true, race: 0, gender: 1, classId: 1 }, { isInitialEntry: true })).catch(() => {})
       : Promise.resolve();
@@ -59,9 +63,12 @@ export const charSelectMethods = {
           worldName: world || String(ch.mapId ?? '')
         });
       }),
-      Promise.race([sceneReadyPromise, new Promise((r) => setTimeout(r, 1500))])
+      sceneReadyPromise
     ]);
-    if (renderGen !== this._charSelectRenderGen || this._currentScreenMode !== 'char_select') return;
+    if (renderGen !== this._charSelectRenderGen || this._currentScreenMode !== 'char_select') {
+      if (transToken != null) this.onStageTransitionReady?.(transToken, 140);
+      return;
+    }
 
     const maxSlots = Number(this.protocol?.maxCharacterSlots) || 12;
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
@@ -132,7 +139,22 @@ export const charSelectMethods = {
       const delBtn = widgets.get('select_delete');
       const restoreBtn = widgets.get('select_restore');
       const newTxtEl = widgets.get('select_new_txt');
-      if (startBtn) startBtn.id = 'cry-ui-btn-enter-world';
+      // Match native AAion0003.jpg: dark title ink over bright center cloud god-ray
+      for (const el of (wrap.querySelectorAll?.('*') || [])) {
+        if (el.children?.length > 1) continue;
+        const txt = String(el.textContent || '').trim();
+        if (/^(Personagens|Character Selection|Seleção de Personagens)$/i.test(txt)) {
+          el.style.color = '#10151c';
+          el.style.fontWeight = '600';
+          el.style.textShadow = '0 1px 4px rgba(255, 255, 255, 0.6)';
+        }
+      }
+
+      if (startBtn) {
+        startBtn.id = 'cry-ui-btn-enter-world';
+        startBtn.style.color = '#f2f7ff';
+        startBtn.style.textShadow = '0 1px 4px rgba(0, 0, 0, 0.92)';
+      }
       if (newTxtEl) {
         const curTop = parseFloat(newTxtEl.style.top) || 0;
         newTxtEl.style.top = `${Math.round(curTop + 5 * (dialogRect.scale || 0.7))}px`;
@@ -212,6 +234,7 @@ export const charSelectMethods = {
 
             if (!ch) {
               card.className = 'cry-ui-char-slot empty';
+              card.style.opacity = '1';
               const mainWrap = document.createElement('div');
               mainWrap.className = 'cry-ui-char-slot-plate';
               mainWrap.style.flex = '0 0 auto';
@@ -223,6 +246,8 @@ export const charSelectMethods = {
               }
               const emptyCol = document.createElement('div');
               emptyCol.className = 'cry-ui-char-slot-main cry-ui-char-slot-empty-text';
+              emptyCol.style.color = 'rgba(226, 234, 244, 0.88)';
+              emptyCol.style.textShadow = '0 1px 3px rgba(0, 0, 0, 0.96)';
               emptyCol.textContent = emptySlotText;
               mainWrap.appendChild(emptyCol);
               card.appendChild(mainWrap);
@@ -336,6 +361,7 @@ export const charSelectMethods = {
       this.rootEl.innerHTML = '';
       this.rootEl.style.display = 'block';
       this.rootEl.appendChild(wrap);
+      this.onStageTransitionReady?.(transToken, 240);
       return;
     }
 
@@ -374,6 +400,7 @@ export const charSelectMethods = {
     this.rootEl.innerHTML = '';
     this.rootEl.style.display = 'block';
     this.rootEl.appendChild(wrap);
+    this.onStageTransitionReady?.(transToken, 240);
   },
 
   /**
@@ -404,7 +431,7 @@ export const charSelectMethods = {
     box.className = 'cry-ui-msgbox cry-ui-delete-confirm-box';
     box.style.width = `${boxW}px`;
     box.style.minHeight = `${boxH}px`;
-    box.style.fontFamily = `"${this.fontFamilyName}", "Cinzel", "Inter", sans-serif`;
+    box.style.fontFamily = this.getUiFontStack?.() || `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", sans-serif`;
 
     const bgUrl = this.renderSkinDataUrl?.('v3_dialog02', boxW, boxH) || this.renderSkinDataUrl?.('lobby_dialog_frame', boxW, boxH);
     if (bgUrl) {

@@ -2,9 +2,94 @@
 // Skill list, castbar, cooldowns, abnormal buffs/debuffs, chain-skill procs, revive dialog, stats & chat stream.
 
 import { buildXmlDialogWindow, renderItemViewSlot } from '../CryPakDialogChrome.js';
-import { syncTargetTelemetryAndRing } from './TargetInfoEnhancer.js';
+import { resolveEffectivePtLang } from '../dialogs/DefaultOptionsHelper.js';
+import { syncTargetTelemetryAndRing, classifyTargetAttitude, classifyTargetGrade, renderTargetDiskEmblem } from './TargetInfoEnhancer.js';
+import { renderRichChainSkillPopup, updateGatherProgressUi, dismissGatherGaugeUi } from './GatherAndChainHudHelper.js';
 
 export const inWorldCombatHudMethods = {
+  saveQuickbarsToServer(immediate = false) {
+    if (!this.protocol?.sendUiSettings || !Array.isArray(this._quickbars)) return false;
+    const flush = () => {
+      this._qbSaveTimer = null;
+      try {
+        const compact = this._quickbars.slice(0, 12).map((row) =>
+          (Array.isArray(row) ? row.slice(0, 12) : []).map((s) => {
+            if (!s) return null;
+            if (s.type === 'skill') return { type: 'skill', skillId: Number(s.skillId) || 0, level: Number(s.level) || 1, label: s.label || '', shortLabel: s.shortLabel || '', iconName: s.iconName || '', range: Number(s.range) || 25, firstTargetDist: Number(s.firstTargetDist) || 0, firstTarget: s.firstTarget || '', subType: s.subType || '', targetType: Number(s.targetType) || 0 };
+            if (s.type === 'item') return { type: 'item', itemObjectId: Number(s.itemObjectId) || 0, templateId: Number(s.templateId) || 0, label: s.label || '', shortLabel: s.shortLabel || '', iconName: s.iconName || '' };
+            if (s.type === 'macro') return { type: 'macro', slot: Number(s.slot) || 1, label: s.label || '', shortLabel: s.shortLabel || '', commands: s.commands || '', iconName: s.iconName || 'icon_action_macro' };
+            return { type: s.type, label: s.label || '', shortLabel: s.shortLabel || '', iconName: s.iconName || '' };
+          })
+        );
+        const body = new TextEncoder().encode(`AWP1${JSON.stringify(compact)}`);
+        this._hasServerShortcuts = true;
+        this.protocol.sendUiSettings(1, body);
+      } catch { }
+    };
+    if (this._qbSaveTimer) clearTimeout(this._qbSaveTimer);
+    if (immediate) { flush(); return true; }
+    this._qbSaveTimer = setTimeout(flush, 350);
+    return true;
+  },
+
+  handleServerUiSettings(ev) {
+    if (!ev?.dataB64) return;
+    try {
+      const bin = atob(ev.dataB64);
+      let hasNonZero = false;
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+        if (bytes[i] !== 0) hasNonZero = true;
+      }
+      if (!hasNonZero) return;
+      const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+      const trimEnd = bytes.indexOf(0, 4);
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(4, trimEnd > 4 ? trimEnd : bytes.length));
+      if (Number(ev.settingsType) === 0 && magic === 'AWP0') {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === 'object') this._serverUiOptionPrefs = parsed;
+      } else if (Number(ev.settingsType) === 1 && magic === 'AWP1') {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed) && parsed.length >= 3) {
+          this._initQuickbarsState();
+          for (let r = 0; r < Math.min(12, parsed.length); r++) {
+            if (Array.isArray(parsed[r])) this._quickbars[r] = parsed[r].slice(0, 12);
+          }
+          this._hasServerShortcuts = true;
+          this._refreshQuickbarSlots?.();
+        }
+      }
+    } catch { }
+  },
+
+  seedStarterConsumablesOnQuickbar() {
+    this._initQuickbarsState();
+    if (this._hasServerShortcuts) return;
+    const inv = this.protocol?.inventoryItems;
+    if (!inv || typeof inv.values !== 'function') return;
+    const items = [...inv.values()];
+    const pick = (re) => items.find((it) => {
+      if (!it || Number(it.count || 0) <= 0) return false;
+      const tpl = this.wasm?.lookupItemById?.(it.templateId) || null;
+      const txt = `${tpl?.name || ''} ${tpl?.iconName || ''} ${it.name || ''}`.toLowerCase();
+      return re.test(txt) && !/scroll|pergaminho/.test(txt);
+    });
+    const toEntry = (it, fallbackLbl) => {
+      const tpl = this.wasm?.lookupItemById?.(it.templateId) || null;
+      const nm = (tpl?.desc && this.wasm?.lookupString?.(tpl.desc)) || tpl?.name || it.name || fallbackLbl;
+      return { type: 'item', itemObjectId: it.objectId, templateId: it.templateId, label: this._cleanDisplayText?.(nm) || nm, shortLabel: fallbackLbl, iconName: tpl?.iconName || '' };
+    };
+    if (!this._quickbars[2][6]) {
+      const hpPot = pick(/potion.*(?:life|hp|heal|recover|minor|lesser)|remedy|healing_potion|item_potion_r/);
+      if (hpPot) this._quickbars[2][6] = toEntry(hpPot, 'HP');
+    }
+    if (!this._quickbars[2][7]) {
+      const mpPot = pick(/potion.*(?:mana|mp|mental)|serum.*mana|item_potion_b/);
+      if (mpPot) this._quickbars[2][7] = toEntry(mpPot, 'MP');
+    }
+  },
+
   setSkillList(evOrSkills) {
     this._initQuickbarsState();
     const list = Array.isArray(evOrSkills) ? evOrSkills : (evOrSkills?.skills || []);
@@ -32,13 +117,25 @@ export const inWorldCombatHudMethods = {
         label: cleanLabel.replace(/\s+(?:eu|i)$/i, ' I'),
         shortLabel: cleanLabel.slice(0, 6),
         iconName: tpl?.iconName || '',
-        range: Number(tpl?.firstTargetValidDistance || 25) || 25,
+        range: Number(tpl?.firstTargetValidDistance || tpl?.firstTargetDist || 25) || 25,
+        firstTargetDist: Number(tpl?.firstTargetDist || tpl?.firstTargetValidDistance || 0),
         firstTarget: String(tpl?.firstTarget || ''),
         subType: String(tpl?.subType || ''),
         targetType: /point/i.test(String(tpl?.firstTarget || '')) ? 1 : 0,
         chainCategory: tpl?.chainCategory || ''
       };
-      while (nextIdx < 36) {
+      // Native starter layout (Aion0035.jpg): place Return strictly at C+= (row 2, slot 11), never in row 0 combat slots
+      const isReturn = /cbt_returnhome|returnhome/i.test(entry.iconName)
+        || /^(?:co_p_)?return$|^retornar$|^retorno$/i.test(`${tpl?.name || ''}`.trim())
+        || /^(?:return|retornar|retorno)$/i.test(entry.label.trim());
+      if (isReturn && !this._hasServerShortcuts && !this._quickbars[2][11]) {
+        entry.iconName = entry.iconName || 'cbt_returnhome1';
+        this._quickbars[2][11] = entry;
+        assigned.add(sid);
+        continue;
+      }
+      // Keep starter active skills inside Row 0 (1..=) and Row 1 (A+1..A+=), preserving Row 2 (C+) for consumables & actions
+      while (nextIdx < 24) {
         const b = Math.floor(nextIdx / 12);
         const s = nextIdx % 12;
         if (!this._quickbars[b][s]) {
@@ -49,6 +146,7 @@ export const inWorldCombatHudMethods = {
         nextIdx++;
       }
     }
+    this.seedStarterConsumablesOnQuickbar();
     this._refreshQuickbarSlots();
   },
 
@@ -172,13 +270,31 @@ export const inWorldCombatHudMethods = {
         slot.style.display = '';
         const tpl = this.wasm?.lookupSkillById?.(ef.skillId) || null;
         const sec = Math.max(0, Math.ceil((Number(ef.remainingMs) || 0) / 1000));
+        const buffName = (tpl?.desc && this.wasm?.lookupString?.(tpl.desc)) || tpl?.name || `#${ef.skillId}`;
         renderItemViewSlot(this, slot, {
-          label: tpl?.name || `#${ef.skillId}`,
+          label: `${this._cleanDisplayText?.(buffName) || buffName}${sec > 0 ? ` (${sec}s)` : ''}`,
           shortLabel: sec > 0 ? `${sec}s` : `#${ef.skillId}`,
           iconName: tpl?.iconName || '',
           preset: 'v4_buff_slot',
           filled: true
         });
+        slot.dataset.buffSkillId = String(ef.skillId || 0);
+        slot.dataset.buffRemSec = String(sec);
+        if (!slot.dataset.buffTooltipWired) {
+          slot.dataset.buffTooltipWired = '1';
+          slot.style.pointerEvents = 'auto';
+          slot.addEventListener('mouseenter', (evMouse) => {
+            const sid = Number(slot.dataset.buffSkillId || 0);
+            if (sid > 0) this.tooltipManager?.showSkillTooltip?.({ skillId: sid, level: 1, remainingSec: Number(slot.dataset.buffRemSec || 0) }, evMouse.clientX, evMouse.clientY);
+          });
+          slot.addEventListener('mouseleave', () => this.tooltipManager?.hide?.());
+          if (isSelf) {
+            slot.addEventListener('contextmenu', (evCtx) => {
+              evCtx.preventDefault();
+              this.protocol?.sendSkillCancel?.();
+            });
+          }
+        }
       }
       return;
     }
@@ -200,27 +316,18 @@ export const inWorldCombatHudMethods = {
     this._initQuickbarsState();
     this._activeChainProcs = Array.isArray(chains) ? chains : [];
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    this._chainProcExpiresAt = now + Math.max(1000, Number(timeWindowMs) || 5000);
-    const box = this._combatHud?.chainPopup;
-    if (box) {
-      box.innerHTML = '';
-      if (this._activeChainProcs.length > 0) {
-        box.style.display = 'flex';
-        this._activeChainProcs.slice(0, 3).forEach((ch, idx) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'cry-ui-chain-btn';
-          const lbl = ch.name || `Chain #${ch.skillId}`;
-          btn.textContent = idx === 0 ? `[Q] ${lbl}` : lbl;
-          btn.addEventListener('click', () => this.triggerChainProc(idx));
-          box.appendChild(btn);
-          this.xmlUi?.triggerUiEffect?.('chainReady', btn);
-        });
-      } else {
-        box.style.display = 'none';
-      }
-    }
+    const dur = Math.max(1000, Number(timeWindowMs) || 5000);
+    this._chainProcExpiresAt = now + dur;
+    renderRichChainSkillPopup(this, this._activeChainProcs, dur);
     this._refreshQuickbarSlots();
+  },
+
+  handleGatherUpdate(ev) {
+    return updateGatherProgressUi(this, ev);
+  },
+
+  dismissGatherGauge() {
+    dismissGatherGaugeUi(this);
   },
 
   clearChainSkillProc() {
@@ -321,14 +428,27 @@ export const inWorldCombatHudMethods = {
   updatePlayerStats(stats) {
     if (!stats) return;
     this._lastStats = stats;
+    this.hudStore?.patch?.({
+      playerStats: stats,
+      hp: Number(stats.hp ?? 0),
+      maxHp: Math.max(1, Number(stats.maxHp || 1)),
+      mp: Number(stats.mp ?? 0),
+      maxMp: Math.max(1, Number(stats.maxMp || 1)),
+      dp: Number(stats.dp ?? 0),
+      maxDp: Math.max(1, Number(stats.maxDp || 4000))
+    });
     if (!this._hudWidgets) return;
-    const { lvlEl, hpGaugeEl, mpGaugeEl, dpGauge1El, dpGauge2El, dpGauge3El, dpTextEl, expGaugeEl, flyGaugeEl } = this._hudWidgets;
+    const { lvlEl, hpGaugeEl, mpGaugeEl, dpGauge1El, dpGauge2El, dpGauge3El, dpTextEl, expGaugeEl, boostMarkerEl } = this._hudWidgets;
+    if (boostMarkerEl) {
+      const inCombat = Boolean(stats.inCombat || this.scene?.inCombat || this.protocol?.inCombat);
+      boostMarkerEl.style.display = inCombat ? '' : 'none';
+    }
     if (lvlEl && stats.level) {
       const txt = lvlEl.querySelector?.('.cry-ui-widget-text');
       if (txt) txt.textContent = String(stats.level);
       else lvlEl.textContent = String(stats.level);
     }
-    const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || 'bra');
+    const isPt = resolveEffectivePtLang(this);
     const numLoc = isPt ? 'pt-BR' : 'en-US';
     const maxHp = Math.max(1, Number(stats.maxHp || 1));
     const curHp = Math.max(0, Number(stats.hp ?? maxHp));
@@ -364,22 +484,25 @@ export const inWorldCombatHudMethods = {
     if (expGaugeEl && Number.isFinite(Number(stats.exp)) && Number(stats.maxExp) > 0) {
       this.setGaugeValue(expGaugeEl, Number(stats.exp) / Number(stats.maxExp), null);
     }
-    if (flyGaugeEl && Number(stats.maxFp) > 0) {
-      this.setGaugeValue(flyGaugeEl, Math.max(0, Math.min(1, Number(stats.fp ?? stats.maxFp) / Number(stats.maxFp))), null);
-    }
     this.refreshFlyGaugeHud?.();
     this._mobileHud?.syncStats?.(stats);
   },
 
   updateTargetFrame(target = null, ev = null) {
     if (!this._hudWidgets?.targetWrap) return;
-    const { targetWrap, targetNameEl, targetLvlEl, targetHpGaugeEl, targetDistEl } = this._hudWidgets;
+    const {
+      targetWrap, targetNameEl, targetLvlEl, targetHpGaugeEl, targetDistEl,
+      targetBoostMarkerEl, targetExecMarkEl
+    } = this._hudWidgets;
     const objectId = Number(target?.objectId || ev?.targetObjectId || 0);
     if (!target && !objectId) {
       targetWrap.style.display = 'none';
+      this.hudStore?.patch?.({ target: null, targetObjectId: 0 });
       syncTargetTelemetryAndRing(this, null, null, { isSelf: false, objectId: 0 });
+      this._mobileHud?.syncTarget?.(null);
       return;
     }
+    this.hudStore?.patch?.({ target: target || { objectId }, targetObjectId: objectId });
     targetWrap.style.display = 'block';
     const selfId = Number(this.protocol?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
     const isSelf = Boolean(selfId && objectId === selfId);
@@ -387,6 +510,32 @@ export const inWorldCombatHudMethods = {
       ? (this.scene?._lastRemoteEntities || this.wasm?.getWorldEntities?.()?.entities || []).find((e) => Number(e?.objectId) === objectId) || null
       : null;
     const mergedTgt = remoteEnt ? { ...remoteEnt, ...target } : (target || {});
+    const npcTpl = (mergedTgt.isNpc && mergedTgt.templateId) ? (this.wasm?.lookupNpcById?.(mergedTgt.templateId) || null) : null;
+    const attitude = classifyTargetAttitude(mergedTgt, isSelf);
+    const grade = classifyTargetGrade(mergedTgt, npcTpl);
+    const containers = this._targetContainers || null;
+    let activeNameEl = targetNameEl;
+    let activeLvlEl = targetLvlEl;
+    let activeHpEl = targetHpGaugeEl;
+    let activeBoostEl = targetBoostMarkerEl;
+    let activeExecEl = targetExecMarkEl;
+    let activeEmblemEl = this._hudWidgets?.targetEmblemEl || null;
+    if (containers) {
+      const picked = containers[grade] || containers.normal;
+      for (const cRec of Object.values(containers)) {
+        if (cRec?.root) cRec.root.style.display = (cRec === picked) ? 'block' : 'none';
+      }
+      if (picked) {
+        activeNameEl = picked.nameEl || activeNameEl;
+        activeLvlEl = picked.levelEl || activeLvlEl;
+        activeHpEl = picked.hpGaugeEl || activeHpEl;
+        activeBoostEl = picked.boostMarkerEl || activeBoostEl;
+        activeExecEl = picked.execMarkEl || activeExecEl;
+        activeEmblemEl = picked.emblemEl || activeEmblemEl;
+      }
+    }
+    targetWrap.dataset.targetGrade = grade;
+    renderTargetDiskEmblem(this, activeEmblemEl, mergedTgt, npcTpl, { isSelf, attitude, grade });
     let rawName = mergedTgt.name || '';
     if ((!rawName || /^#\d+$/.test(rawName)) && isSelf) rawName = this.protocol?.selectedChar?.name || '';
     if ((!rawName || /^#\d+$/.test(rawName)) && mergedTgt.templateId) {
@@ -395,44 +544,40 @@ export const inWorldCombatHudMethods = {
     const nameStr = (rawName && !/^#\d+$/.test(rawName))
       ? (this._cleanDisplayText?.(rawName) || rawName)
       : (objectId ? `#${objectId}` : '');
-    if (targetNameEl) {
-      const lbl = targetNameEl.querySelector?.('.cry-ui-widget-text');
-      if (lbl) {
-        lbl.textContent = nameStr;
-        lbl.style.whiteSpace = 'nowrap';
-        lbl.style.overflow = 'hidden';
-        lbl.style.textOverflow = 'ellipsis';
-        lbl.style.fontSize = nameStr.length > 20 ? '9.5px' : '11.5px';
-      } else {
-        targetNameEl.textContent = nameStr;
-        targetNameEl.style.color = '#f4f0e0';
-        targetNameEl.style.fontSize = nameStr.length > 20 ? '9.5px' : '11.5px';
-        targetNameEl.style.whiteSpace = 'nowrap';
-        targetNameEl.style.overflow = 'hidden';
-        targetNameEl.style.textOverflow = 'ellipsis';
-        targetNameEl.style.display = 'flex';
-        targetNameEl.style.alignItems = 'center';
+    const nameColor = attitude === 'hostile' ? '#ff9d94' : (attitude === 'neutral' ? '#ffeaa0' : '#f4f0e0');
+    if (activeNameEl) {
+      const lbl = activeNameEl.querySelector?.('.cry-ui-widget-text') || activeNameEl;
+      lbl.textContent = nameStr;
+      lbl.style.color = nameColor;
+      lbl.style.fontWeight = '700';
+      lbl.style.textShadow = '0 1px 2px rgba(0,0,0,0.98), 0 0 4px rgba(0,0,0,0.92)';
+      lbl.style.fontSize = nameStr.length > 20 ? '9.5px' : '11.5px';
+      lbl.style.whiteSpace = 'nowrap';
+      lbl.style.overflow = 'hidden';
+      lbl.style.textOverflow = 'ellipsis';
+      if (lbl === activeNameEl) {
+        activeNameEl.style.display = 'flex';
+        activeNameEl.style.alignItems = 'center';
       }
     }
-    if (targetLvlEl) {
+    if (activeLvlEl) {
       const lvVal = mergedTgt.level || (isSelf ? (this.protocol?.playerStats?.level || this.protocol?.selectedChar?.level) : 0);
       const lvStr = lvVal ? String(lvVal) : '';
-      const lbl = targetLvlEl.querySelector?.('.cry-ui-widget-text');
+      const lbl = activeLvlEl.querySelector?.('.cry-ui-widget-text');
       if (lbl) lbl.textContent = lvStr;
       else {
-        targetLvlEl.textContent = lvStr;
-        targetLvlEl.style.color = '#f2cf72';
-        targetLvlEl.style.fontSize = '11px';
-        targetLvlEl.style.display = 'flex';
-        targetLvlEl.style.alignItems = 'center';
-        targetLvlEl.style.justifyContent = 'center';
+        activeLvlEl.textContent = lvStr;
+        activeLvlEl.style.color = '#f2cf72';
+        activeLvlEl.style.fontSize = '11px';
+        activeLvlEl.style.display = 'flex';
+        activeLvlEl.style.alignItems = 'center';
+        activeLvlEl.style.justifyContent = 'center';
       }
     }
-    if (targetHpGaugeEl) {
-      const hpPct = Number.isFinite(Number(ev?.hpPercent))
-        ? Math.max(0, Math.min(1, Number(ev.hpPercent) / 100))
-        : (Number.isFinite(Number(mergedTgt.hpPercent)) ? Math.max(0, Math.min(1, Number(mergedTgt.hpPercent) / 100)) : 1.0);
-      this.setGaugeValue(targetHpGaugeEl, hpPct, null);
+    if (activeHpEl) {
+      const rawPct = ev?.hpPercent ?? mergedTgt.hpPercent ?? mergedTgt.hpPct;
+      const hpPct = Number.isFinite(Number(rawPct)) ? Math.max(0, Math.min(1, Number(rawPct) / 100)) : 1.0;
+      this.setGaugeValue(activeHpEl, hpPct, null);
     }
     if (targetDistEl && this.scene?.charPos) {
       let dist = 0;
@@ -444,9 +589,19 @@ export const inWorldCombatHudMethods = {
         const ty = snap ? -snap.wz : (Number(mergedTgt.y) || 0);
         dist = Math.hypot(tx - px, ty - py);
       }
-      targetDistEl.textContent = `${dist.toFixed(1)}m`;
+      const distLabel = dist < 10 ? `${dist.toFixed(1)}m` : `${Math.round(dist)}m`;
+      targetDistEl.textContent = distLabel;
       targetDistEl.style.color = '#d9e7ef';
-      targetDistEl.style.fontSize = '10px';
+      targetDistEl.style.fontSize = '10.5px';
+      targetDistEl.style.display = 'flex';
+      targetDistEl.style.alignItems = 'center';
+      targetDistEl.style.justifyContent = 'center';
+    }
+    if (activeBoostEl) {
+      activeBoostEl.style.display = mergedTgt.inCombat ? '' : 'none';
+    }
+    if (activeExecEl) {
+      activeExecEl.style.display = mergedTgt.isExecutable ? '' : 'none';
     }
     syncTargetTelemetryAndRing(this, targetWrap, mergedTgt, { isSelf, objectId });
     this._mobileHud?.syncTarget?.(mergedTgt, ev);
@@ -470,7 +625,17 @@ export const inWorldCombatHudMethods = {
       this._hudWidgets.timeTextEl.textContent = `${String(hr).padStart(2, '0')}:${String(mn).padStart(2, '0')}`;
       this._hudWidgets.timeTextEl.title = `X: ${Math.round(x)}, Y: ${Math.round(y)}, Z: ${Math.round(Number(z) || 0)}`;
       this._hudWidgets.timeTextEl.style.color = '#dde9f0';
-      this._hudWidgets.timeTextEl.style.fontSize = '10.5px';
+      this._hudWidgets.timeTextEl.style.fontSize = '11px';
+
+      // Authentic game_hud_s2 radar_dialog time_notice: state 0 = v3_hud_map_sun (06:00-18:59), state 1 = v3_hud_map_moon (19:00-05:59)
+      const timeNoticeEl = this._hudWidgets.timeNoticeEl;
+      if (timeNoticeEl) {
+        const isNight = hr < 6 || hr >= 19;
+        const noticeState = isNight ? '1' : '0';
+        this.setWidgetSkinState?.(timeNoticeEl, noticeState, {
+          fallbackSkin: isNight ? 'v3_hud_map_moon' : 'v3_hud_map_sun'
+        });
+      }
 
       const timeSlotEl = this._hudWidgets.timeSlotEl;
       if (timeSlotEl && typeof this.renderSkinDataUrl === 'function') {
@@ -499,7 +664,16 @@ export const inWorldCombatHudMethods = {
     const userClassLabel = this._lastStats?.className
       || this.protocol?.selectedChar?.className
       || 'Daeva';
-    const cleanBody = rawClean.replace(/\[%userclass\]/gi, userClassLabel);
+    let cleanBody = rawClean.replace(/\[%userclass\]/gi, userClassLabel);
+    if (!ev.senderName) {
+      if (resolveEffectivePtLang(this)) {
+        cleanBody = cleanBody
+          .replace(/^You have joined the LFG Channel\.?$/i, 'Você entrou no canal Procurando Grupo.')
+          .replace(/^You have joined the (.+?) trade channel\.?$/i, 'Você entrou no canal de comércio de $1.')
+          .replace(/^You have joined the (.+?) region channel\.?$/i, 'Você entrou no canal regional de $1.')
+          .replace(/^You have joined the (.+?) channel\.?$/i, 'Você entrou no canal $1.');
+      }
+    }
     if (!cleanBody) return;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (!ev.senderName && this._lastSysChatBody === cleanBody && (nowMs - (this._lastSysChatAtMs || 0)) < 1500) {

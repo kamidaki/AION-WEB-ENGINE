@@ -21,19 +21,23 @@ export const AnimState = {
   FLY_IDLE: 'FLY_IDLE',
   FLY_RUN: 'FLY_RUN',
   GLIDE: 'GLIDE',
+  SWIM: 'SWIM',
   TELEPORT: 'TELEPORT',
   INTERACT: 'INTERACT',
+  REST: 'REST',
   DIE: 'DIE'
 };
 
 export const ANIM_STATE_PRIORITY = Object.freeze({
   IDLE: 10,
+  REST: 12,
   LOBBY_IDLE: 10,
   CREATE_IDLE: 10,
   CLASS_SHOWCASE: 10,
   COMBAT_IDLE: 15,
   WALK: 20,
   RUN: 25,
+  SWIM: 28,
   LAND: 30,
   JUMP: 35,
   FALL: 36,
@@ -155,7 +159,15 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
   }
   if (st === AnimState.CLASS_SHOWCASE) {
     const exactTok = CLASS_EXACT_CREATE_TOKEN[Number(classId)] || clsGroup;
+    const gCh = c.endsWith('m') ? 'm' : 'f';
+    // Official dm.cal / df.cal / lm.cal / lf.cal cross-race mapping:
+    // Bard uses DM/DF_Nidle_bard_create_001_loop.caf for BOTH races; all other 13 Classic 5.0 classes
+    // use LM/LF_Nidle_<Class>_create_001_loop.caf for BOTH races so Male (+X) and Female (-X) stand back-to-back!
+    const calPrimary = exactTok === 'bard'
+      ? `objects/pc/d${gCh}/animation/d${gCh}_nidle_bard_create_001_loop.caf`
+      : `objects/pc/l${gCh}/animation/l${gCh}_nidle_${exactTok}_create_001_loop.caf`;
     return [
+      calPrimary,
       `${baseDir}/${c}_nidle_${exactTok}_create_001_loop.caf`,
       `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`,
       `${baseDir}/${c}_cidle_1hand_001_loop.caf`,
@@ -183,6 +195,15 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
       `${baseDir}/${c}_nidle_${clsGroup}_create_001_loop.caf`
     ];
   }
+  if (st === AnimState.SWIM) {
+    const gCh = c.endsWith('m') ? 'm' : 'f';
+    return [
+      `${baseDir}/${c}_nidle_water_001_loop.caf`,
+      `objects/pc/l${gCh}/animation/l${gCh}_nidle_water_001_loop.caf`,
+      `${baseDir}/${c}_nwalk_001_loop.caf`,
+      ...peacefulIdle
+    ];
+  }
   if (st === AnimState.WALK) {
     return [
       `${baseDir}/${c}_nwalk_001_loop.caf`,
@@ -198,6 +219,16 @@ export function resolvePcCafCandidates(code = 'lf', animState = AnimState.IDLE, 
       `${baseDir}/${c}_nrun_fast_001_loop.caf`,
       `${baseDir}/${c}_crun_1hand_001_loop.caf`,
       `${baseDir}/${c}_crun_hth_001_loop.caf`,
+      ...peacefulIdle
+    ];
+  }
+  if (st === AnimState.REST) {
+    const gCh = c.endsWith('m') ? 'm' : 'f';
+    return [
+      `${baseDir}/${c}_ridle_001_loop.caf`,
+      `objects/pc/l${gCh}/animation/l${gCh}_ridle_001_loop.caf`,
+      `${baseDir}/${c}_nquest_actsitting_001_loop.caf`,
+      `objects/pc/l${gCh}/animation/l${gCh}_nquest_actsitting_001_loop.caf`,
       ...peacefulIdle
     ];
   }
@@ -364,6 +395,7 @@ export class AnimationController {
     if (!this.canInterrupt(target, { force })) return false;
     this.state = target;
     this.loop = !ONE_SHOT_ANIM_STATES.has(target);
+    if (target === AnimState.IDLE || target === AnimState.COMBAT_IDLE || target === AnimState.REST) this.baseLoopState = target;
     this.timeSec = 0;
 
     if (!this.wasmClient || typeof this.wasmClient.switchAnimationClipAsync !== 'function') {
@@ -401,6 +433,37 @@ export class AnimationController {
     }
   }
 
+  async playUpperBodyCandidates(candidates = [], fallbackState = AnimState.ATTACK, blendSec = 0.09, loop = false) {
+    if (!this.wasmClient || typeof this.wasmClient.switchAnimationClipAsync !== 'function') return false;
+    const expanded = [];
+    const baseDir = `objects/pc/${this.code}/animation`;
+    for (const raw of (Array.isArray(candidates) ? candidates : [])) {
+      if (!raw) continue;
+      if (!raw.endsWith('.caf') && typeof this.wasmClient.resolveCalClip === 'function') {
+        const mapped = this.wasmClient.resolveCalClip(this.instanceHandle, raw);
+        if (mapped) {
+          const norm = String(mapped).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+          expanded.push(norm.startsWith('objects/') ? norm : `objects/${norm}`);
+          expanded.push(`${baseDir}/${norm.split('/').pop()}`);
+        }
+      } else if (raw.endsWith('.caf')) {
+        expanded.push(raw);
+      }
+    }
+    const unique = [...new Set(expanded)];
+    if (unique.length > 0) {
+      await this.wasmClient.locateAndMountMissingPaks?.(unique.slice(0, 12)).catch(() => {});
+      const res = await this.wasmClient.switchAnimationClipAsync(unique, {
+        instanceHandle: this.instanceHandle,
+        layer: 1,
+        blendSec: Number(blendSec) || 0.09,
+        loop: Boolean(loop)
+      });
+      if (res && res.ok) return true;
+    }
+    return this.playUpperBodyAction(fallbackState, blendSec);
+  }
+
   async playUpperBodyAction(actionState = AnimState.ATTACK, blendSec = 0.12) {
     if (!this.wasmClient || typeof this.wasmClient.switchAnimationClipAsync !== 'function') return false;
     const candidates = resolvePcCafCandidates(this.code, String(actionState || AnimState.ATTACK).toUpperCase(), this.classId, this.weaponType);
@@ -421,7 +484,7 @@ export class AnimationController {
    * Resolves and downloads the clips of the given states ahead of time so later setState() calls only
    * parse an already-cached .caf (a few ms) instead of locating/listing/fetching it on the first switch.
    */
-  async prewarm(states = [AnimState.IDLE, AnimState.RUN, AnimState.COMBAT_IDLE]) {
+  async prewarm(states = [AnimState.IDLE, AnimState.RUN, AnimState.COMBAT_IDLE, AnimState.REST]) {
     if (!this.wasmClient || typeof this.wasmClient.resolveAnimationClipAsync !== 'function') return;
     for (const st of states) {
       try {

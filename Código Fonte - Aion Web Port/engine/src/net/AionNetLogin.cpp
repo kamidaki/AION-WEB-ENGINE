@@ -3,6 +3,7 @@
 #include "AionNetInternal.h"
 #include "WebSystemPal.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -238,6 +239,9 @@ const char* WorldGetEntityMetaJson(uint32_t objectId) {
   if (it == g_worldEntities.end()) return "";
   const auto& e = it->second;
   std::string out = "{\"objectId\":" + std::to_string(e.serverObjId) +
+    ",\"titleId\":" + std::to_string(e.titleId) +
+    ",\"creatureType\":" + std::to_string(e.creatureType) +
+    ",\"state\":" + std::to_string(e.entityState) +
     ",\"customDisplay\":" + std::to_string(e.customDisplay) +
     ",\"customDeny\":" + std::to_string(e.customDeny) + ",\"name\":";
   AppendJsonStr(out, e.name);
@@ -258,15 +262,20 @@ const char* WorldGetEntitiesJson() {
     const auto& e = it->second;
     if (!first) out.push_back(',');
     first = false;
-    char buf[384];
-    std::snprintf(
+    auto safeF = [](float v) -> float { return (std::isfinite(v) && v > -1e7f && v < 1e7f) ? v : 0.0f; };
+    char buf[512];
+    const int n = std::snprintf(
       buf, sizeof(buf),
-      "{\"objectId\":%u,\"entityId\":%d,\"isNpc\":%s,\"templateId\":%u,\"l10nId\":%u,\"race\":%u,\"classId\":%u,\"gender\":%u,\"hpPct\":%u,\"level\":%u,\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"destX\":%.3f,\"destY\":%.3f,\"destZ\":%.3f,\"vx\":%.3f,\"vy\":%.3f,\"vz\":%.3f,\"heading\":%u,\"mask\":%u,\"glideFlag\":%u,\"name\":",
-      e.serverObjId, e.localEntityId, e.isNpc ? "true" : "false", e.templateId, e.l10nId,
+      "{\"objectId\":%u,\"entityId\":%d,\"isNpc\":%s,\"templateId\":%u,\"l10nId\":%u,\"titleId\":%u,\"creatureType\":%u,\"state\":%u,\"race\":%u,\"classId\":%u,\"gender\":%u,\"hpPct\":%u,\"level\":%u,\"x\":%.3f,\"y\":%.3f,\"z\":%.3f,\"destX\":%.3f,\"destY\":%.3f,\"destZ\":%.3f,\"vx\":%.3f,\"vy\":%.3f,\"vz\":%.3f,\"heading\":%u,\"mask\":%u,\"glideFlag\":%u,\"name\":",
+      e.serverObjId, e.localEntityId, e.isNpc ? "true" : "false", e.templateId, e.l10nId, e.titleId, e.creatureType, e.entityState,
       e.race, e.playerClass, e.gender, e.hpPct, e.level,
-      e.x, e.y, e.z, e.destX, e.destY, e.destZ, e.vx, e.vy, e.vz, e.heading, e.moveTypeMask, e.glideFlag
+      safeF(e.x), safeF(e.y), safeF(e.z), safeF(e.destX), safeF(e.destY), safeF(e.destZ), safeF(e.vx), safeF(e.vy), safeF(e.vz), e.heading, e.moveTypeMask, e.glideFlag
     );
-    out += buf;
+    if (n <= 0 || static_cast<size_t>(n) >= sizeof(buf)) {
+      if (out.size() > 1 && out.back() == ',') out.pop_back();
+      continue;
+    }
+    out.append(buf, static_cast<size_t>(n));
     AppendJsonStr(out, e.name);
     AppendEntityAppearanceJson(out, e.appearance);
     AppendVisibleItemsJson(out, e.visibleItems);

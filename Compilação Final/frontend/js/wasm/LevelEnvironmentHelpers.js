@@ -16,11 +16,11 @@ function readAsciiZ(bytes, offset, maxLen) {
 
 /**
  * Parses CryEngine AION levels/<lvl>/staticdeferredlights.lst binary file.
- * Header (16 bytes): "AION", uint32 v1 (=1), uint32 v2 (=3), uint32 count.
- * Record (220 bytes / 0xDC):
- *   0x00 name[64], 0x40 uint32 flags, 0x44 float pos[3] (Cry X,Y,Z),
- *   0x50 float color[4] (RGBA), 0x60 float innerRadius, 0x64 float radius,
- *   0x68 float intensity, 0x6C projectorTex[64].
+ * Verified via Ghidra Cry3DEngine.dll C3DEngine::LoadStaticDeferredLightSources (0x180142330):
+ * Header (16 bytes): "AION", uint32 v1 (=1), uint32 v2 (1 | 2 | 3), uint32 count.
+ *   v2 == 1 -> 128B (0x80): radius @ +0x60, intensity @ +0x64
+ *   v2 == 2 -> 216B (0xD8): radius @ +0x60, intensity @ +0x64, projectorTex[64] @ +0x68
+ *   v2 == 3 -> 220B (0xDC): innerRadius @ +0x60, radius @ +0x64, intensity @ +0x68, projectorTex[64] @ +0x6C
  */
 export function parseStaticDeferredLightsLst(rawBytes) {
   if (!(rawBytes instanceof Uint8Array) || rawBytes.byteLength < 16) return [];
@@ -28,8 +28,22 @@ export function parseStaticDeferredLightsLst(rawBytes) {
     return [];
   }
   const dv = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  const v2 = dv.getUint32(8, true);
   const count = dv.getUint32(12, true);
-  const RECORD_SIZE = 220;
+  let RECORD_SIZE = 220;
+  let radiusOff = 0x64;
+  let intensityOff = 0x68;
+  if (v2 === 1) {
+    RECORD_SIZE = 128;
+    radiusOff = 0x60;
+    intensityOff = 0x64;
+  } else if (v2 === 2) {
+    RECORD_SIZE = 216;
+    radiusOff = 0x60;
+    intensityOff = 0x64;
+  } else if (v2 !== 3) {
+    return [];
+  }
   const maxCount = Math.min(count, Math.floor((rawBytes.byteLength - 16) / RECORD_SIZE));
   const lights = [];
 
@@ -41,8 +55,8 @@ export function parseStaticDeferredLightsLst(rawBytes) {
     const r = dv.getFloat32(base + 0x50, true);
     const g = dv.getFloat32(base + 0x54, true);
     const b = dv.getFloat32(base + 0x58, true);
-    const radius = dv.getFloat32(base + 0x64, true);
-    const intensity = dv.getFloat32(base + 0x68, true);
+    const radius = dv.getFloat32(base + radiusOff, true);
+    const intensity = dv.getFloat32(base + intensityOff, true);
 
     if (!Number.isFinite(cryX) || !Number.isFinite(cryY) || !Number.isFinite(cryZ)) continue;
     if (!Number.isFinite(radius) || radius < 0.25 || radius > 300.0) continue;
@@ -264,11 +278,74 @@ export function buildWaterVolumePropsFromMissionXml(missionXmlText, focusPos = n
     const shaderName = isLoginMirror ? 'Login.login_watervolume' : 'Aion_System_WaterVolume';
     const opacity = isLoginMirror ? 0.92 : (matDef?.opacity ?? 0.86);
     const tileScale = matDef ? Math.max(0.05, Math.min(0.65, matDef.tileX * 0.04)) : 0.08;
-    const triIndices = triangulatePolygonXZ(pts);
-    const verts = [];
-    for (const p of pts) {
-      verts.push(p[0], p[1], p[2], 0, 1, 0, p[0] * tileScale, p[2] * tileScale);
+    const minDistToEdgeXZ = (px, pz) => {
+      let best = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const vx = b[0] - a[0], vz = b[2] - a[2];
+        const len2 = vx * vx + vz * vz;
+        const u = len2 > 1e-6 ? Math.max(0, Math.min(1, ((px - a[0]) * vx + (pz - a[2]) * vz) / len2)) : 0;
+        const dx = px - (a[0] + u * vx), dz = pz - (a[2] + u * vz);
+        const d = Math.hypot(dx, dz);
+        if (d < best) best = d;
+      }
+      return best;
+    };
+    const polyPts = pts.slice();
+    const baseTris = triangulatePolygonXZ(pts);
+    // Insert per-triangle centroids when large enough so shoreline rings (depthNorm ~0.06) smoothly blend to deeper water interior (up to 1.0)
+    const triIndices = [];
+    const edgeFadeMeters = 14.0;
+    const depths = pts.map(() => 0.06);
+    if (!isLoginMirror) {
+      for (let ti = 0; ti + 2 < baseTris.length; ti += 3) {
+        const i0 = baseTris[ti], i1 = baseTris[ti + 1], i2 = baseTris[ti + 2];
+        const p0 = pts[i0], p1 = pts[i1], p2 = pts[i2];
+        const mx = (p0[0] + p1[0] + p2[0]) / 3;
+        const my = (p0[1] + p1[1] + p2[1]) / 3;
+        const mz = (p0[2] + p1[2] + p2[2]) / 3;
+        const edgeD = minDistToEdgeXZ(mx, mz);
+        if (edgeD > 0.75) {
+          const ci = polyPts.length;
+          polyPts.push([mx, my, mz]);
+          depths.push(Math.max(0.14, Math.min(1.0, edgeD / edgeFadeMeters)));
+          triIndices.push(i0, i1, ci, i1, i2, ci, i2, i0, ci);
+        } else {
+          triIndices.push(i0, i1, i2);
+        }
+      }
+    } else {
+      triIndices.push(...baseTris);
     }
+    const verts = new Float32Array(polyPts.length * 8);
+    const v48Buf = new ArrayBuffer(polyPts.length * 48);
+    const v48F = new Float32Array(v48Buf);
+    const v48S = new Int16Array(v48Buf);
+    const v48U = new Uint8Array(v48Buf);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let vi = 0; vi < polyPts.length; vi++) {
+      const p = polyPts[vi];
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[2] < minZ) minZ = p[2];
+      if (p[2] > maxZ) maxZ = p[2];
+      const u = p[0] * tileScale, v = p[2] * tileScale;
+      const o8 = vi * 8;
+      verts[o8] = p[0]; verts[o8 + 1] = p[1]; verts[o8 + 2] = p[2];
+      verts[o8 + 3] = 0; verts[o8 + 4] = 1; verts[o8 + 5] = 0;
+      verts[o8 + 6] = u; verts[o8 + 7] = v;
+      const o12 = vi * 12;
+      v48F[o12] = p[0]; v48F[o12 + 1] = p[1]; v48F[o12 + 2] = p[2];
+      v48F[o12 + 3] = 0; v48F[o12 + 4] = 1; v48F[o12 + 5] = 0;
+      v48F[o12 + 6] = u; v48F[o12 + 7] = v;
+      const o24 = vi * 24;
+      v48S[o24 + 16] = 32767; v48S[o24 + 17] = 0; v48S[o24 + 18] = 0; v48S[o24 + 19] = 32767;
+      const o48 = vi * 48;
+      v48U[o48 + 40] = 255; v48U[o48 + 41] = 255; v48U[o48 + 42] = 255;
+      v48U[o48 + 43] = Math.max(8, Math.min(255, Math.round((depths[vi] ?? 0.68) * 255)));
+    }
+    const vertices48 = new Uint8Array(v48Buf);
     const identityMat = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     const matBundle = {
       shaderName,
@@ -280,15 +357,24 @@ export function buildWaterVolumePropsFromMissionXml(missionXmlText, focusPos = n
       specularGain: isLoginMirror ? 1.8 : Math.max(1.2, (matDef?.reflAmount ?? 0.75) * 2.2),
       detailArrayScales: [Math.max(0.12, tileScale * 2.5), Math.max(0.12, tileScale * 2.5)]
     };
+    const waterVolume = isLoginMirror ? null : {
+      name: attrs.Name || `water_${volIdx}`,
+      waterY: cy,
+      bounds: [minX, cy - 60, minZ, maxX, cy, maxZ],
+      polygonXZ: pts.map((p) => [p[0], p[2]])
+    };
     out.push({
       id: `water_volume_${volIdx++}_${attrs.Name || 'wv'}`,
       name: attrs.Name || 'WaterVolume',
       label: attrs.Name || 'WaterVolume',
       mesh: {
-        vertices: new Float32Array(verts),
+        vertices: verts,
+        vertices48: isLoginMirror ? null : vertices48,
         indices: new Uint32Array(triIndices),
         material: { shaderName, opacity, twoSided: true }
       },
+      vertices48: isLoginMirror ? null : vertices48,
+      waterVolume,
       materialBundle: matBundle,
       modelMatrix: identityMat,
       unlit: false,
@@ -350,4 +436,128 @@ export function parseVisAreasFromMissionXml(missionXmlText) {
     });
   }
   return out;
+}
+
+/**
+ * Converts CryEngine Z-up entity Pos/Angles/Scale into Web Y-up column-major 4x4 matrix
+ * via similarity transform C * (Rz * Ry * Rx * S) * C^T where C(x,y,z) = (x,z,-y).
+ */
+export function buildCryEntityWorldMatrix(posWeb, anglesDeg = [0, 0, 0], scaleCry = [1, 1, 1]) {
+  const rx = ((Number(anglesDeg?.[0]) || 0) * Math.PI) / 180.0;
+  const ry = ((Number(anglesDeg?.[1]) || 0) * Math.PI) / 180.0;
+  const rz = ((Number(anglesDeg?.[2]) || 0) * Math.PI) / 180.0;
+  const sx = Number.isFinite(Number(scaleCry?.[0])) && Number(scaleCry[0]) > 0 ? Number(scaleCry[0]) : 1.0;
+  const sy = Number.isFinite(Number(scaleCry?.[1])) && Number(scaleCry[1]) > 0 ? Number(scaleCry[1]) : 1.0;
+  const sz = Number.isFinite(Number(scaleCry?.[2])) && Number(scaleCry[2]) > 0 ? Number(scaleCry[2]) : 1.0;
+
+  const cx = Math.cos(rx), sxR = Math.sin(rx);
+  const cy = Math.cos(ry), syR = Math.sin(ry);
+  const cz = Math.cos(rz), szR = Math.sin(rz);
+
+  // R_cry = Rz * Ry * Rx (row-major elements r[row][col]) multiplied by diag(sx, sy, sz)
+  const r00 = (cz * cy) * sx;
+  const r01 = (cz * syR * sxR - szR * cx) * sy;
+  const r02 = (cz * syR * cx + szR * sxR) * sz;
+  const r10 = (szR * cy) * sx;
+  const r11 = (szR * syR * sxR + cz * cx) * sy;
+  const r12 = (szR * syR * cx - cz * sxR) * sz;
+  const r20 = (-syR) * sx;
+  const r21 = (cy * sxR) * sy;
+  const r22 = (cy * cx) * sz;
+
+  // Similarity transform W = C * R_cry * C^T (row-major -> column-major WebGL/WebGPU Mat4)
+  // C = [[1,0,0],[0,0,1],[0,-1,0]] => W = [[r00, r02, -r01], [r20, r22, -r21], [-r10, -r12, r11]]
+  return new Float32Array([
+    r00, r20, -r10, 0,
+    r02, r22, -r12, 0,
+    -r01, -r21, r11, 0,
+    Number(posWeb?.[0]) || 0, Number(posWeb?.[1]) || 0, Number(posWeb?.[2]) || 0, 1
+  ]);
+}
+
+/**
+ * Extracts permanent animated .cga BasicEntity/AnimObject world props from mission_mission0.xml,
+ * filtering out seasonal EventType balloons and hidden editor markers.
+ */
+export function parseAnimatedBasicEntitiesFromMissionXml(missionXmlText, focusPos = null, maxDist = 420, maxCount = 24) {
+  if (!missionXmlText || typeof missionXmlText !== 'string') return [];
+  const out = [];
+  for (const m of missionXmlText.matchAll(/<Entity\b([^>]*EntityClass="(?:BasicEntity|AnimObject)"[^>]*)>([\s\S]*?)<\/Entity>/gi)) {
+    const ea = parseXmlAttrs(m[1]);
+    if (ea.HiddenInGame === '1') continue;
+    if (ea.EventType && String(ea.EventType).trim() !== '') continue;
+    const pMatch = m[2].match(/<Properties\s+([^>]*?)\/?>/i);
+    const pa = pMatch ? parseXmlAttrs(pMatch[1]) : {};
+    const rawModel = String(pa.object_Model || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+    if (!rawModel || !/\.cga$/i.test(rawModel) || /event_object/i.test(rawModel)) continue;
+    const p = (ea.Pos || '').split(',').map(Number);
+    if (p.length < 3 || !p.every(Number.isFinite)) continue;
+    const webPos = [p[0], p[2], -p[1]];
+    let dist = 0;
+    if (Array.isArray(focusPos) && focusPos.length >= 3) {
+      dist = Math.hypot(webPos[0] - focusPos[0], webPos[1] - focusPos[1], webPos[2] - focusPos[2]);
+      if (dist > maxDist) continue;
+    }
+    const ang = (ea.Angles || '0,0,0').split(',').map((v) => Number(v) || 0);
+    const sc = (ea.Scale || '1,1,1').split(',').map((v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : 1.0;
+    });
+    out.push({
+      name: ea.Name || 'BasicEntity',
+      modelPath: rawModel.toLowerCase(),
+      pos: webPos,
+      anglesDeg: [ang[0] || 0, ang[1] || 0, ang[2] || 0],
+      scaleCry: [sc[0] || 1, sc[1] || 1, sc[2] || 1],
+      dist
+    });
+  }
+  out.sort((a, b) => a.dist - b.dist);
+  return out.slice(0, maxCount);
+}
+
+export async function hydrateAnimatedWorldPropsAsync(wasmClient, missionXmlText, focusPos = null, maxDist = 420) {
+  if (!wasmClient || typeof wasmClient.loadCgaFromPakAsync !== 'function' || !missionXmlText) return [];
+  const specs = parseAnimatedBasicEntitiesFromMissionXml(missionXmlText, focusPos, maxDist, 24);
+  if (specs.length === 0) return [];
+  const uniquePaths = [...new Set(specs.map((s) => s.modelPath))];
+  try {
+    await wasmClient.locateAndMountMissingPaks?.(uniquePaths, null);
+  } catch { }
+  const loadedByPath = new Map();
+  for (const mp of uniquePaths) {
+    try {
+      const cga = await wasmClient.loadCgaFromPakAsync(mp, 0.01);
+      if (cga && cga.ok && cga.vertexCount > 0) loadedByPath.set(mp, cga);
+    } catch { }
+  }
+  const props = [];
+  for (let i = 0; i < specs.length; i++) {
+    const sp = specs[i];
+    const cga = loadedByPath.get(sp.modelPath);
+    if (!cga) continue;
+    const mb = cga.materialBundle || {};
+    const shader = String(mb.shaderName || cga.material?.shaderName || '');
+    const opacity = mb.opacity ?? cga.material?.opacity ?? 1.0;
+    const isTransparent = opacity < 0.999 || /deform|flicker|transparent|cloud|glass/i.test(shader);
+    props.push({
+      id: `world_cga_${i}_${sp.name}`,
+      name: sp.modelPath,
+      label: sp.modelPath.split('/').pop(),
+      mesh: cga,
+      materialBundle: mb,
+      modelMatrix: buildCryEntityWorldMatrix(sp.pos, sp.anglesDeg, sp.scaleCry),
+      isCga: true,
+      animHandle: cga.instanceHandle >>> 0,
+      animDuration: cga.duration || 1.0,
+      bonePalette: cga.bonePalette || null,
+      unlit: /nolight/i.test(shader),
+      ignoreFog: 0.0,
+      isTransparent,
+      depthWrite: !isTransparent,
+      alphaTest: mb.alphaTest || cga.material?.alphaTest || 0.0,
+      opacity
+    });
+  }
+  return props;
 }

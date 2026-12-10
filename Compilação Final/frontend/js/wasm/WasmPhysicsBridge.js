@@ -232,6 +232,8 @@ export const wasmPhysicsMethods = {
       active: Boolean(flags & 1),
       bFlying: Boolean(flags & 2),
       bOnStairs: Boolean(flags & 4),
+      bInWater: Boolean(flags & 8),
+      moveMode: (flags >> 4) & 3,
       entityId: m._aion_phys_get_living_entity_id(),
       pos: [m._aion_phys_get_living_vec(0), m._aion_phys_get_living_vec(1), m._aion_phys_get_living_vec(2)],
       vel: [m._aion_phys_get_living_vec(3), m._aion_phys_get_living_vec(4), m._aion_phys_get_living_vec(5)],

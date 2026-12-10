@@ -6,15 +6,18 @@
 //   additional slot's chains in a horizontal row directly above the semi-arc (slide-release OR tap-cast)
 // - Jump, Bar Swap, Wings/Flight, Quick Potion (live inventory stack), Target Lock & Context Interact.
 
-const ARC_SVGS = {
-  attack: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.5 4L20 9.5 9.5 20H4v-5.5L14.5 4z"/><path d="M12 6.5l5.5 5.5"/><path d="M5 19l3.5-3.5"/></svg>',
-  jump: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5"/><path d="M6.5 10.5L12 5l5.5 5.5"/></svg>',
-  wings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12c3.2-5 7-6 10-1.8C15 6 18.8 7 22 12c-3.2 2-6.2 4.2-10 7.2C8.2 16.2 5.2 14 2 12z"/></svg>',
-  swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12l-3-3"/><path d="M18 16H6l3 3"/></svg>',
-  target: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
-  potion: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 3h6M10 3v4l-4.5 7.5A4 4 0 0 0 9 20h6a4 4 0 0 0 3.5-5.5L14 7V3"/><path d="M7.5 14.5h9"/></svg>',
-  interact: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 12V6a1.5 1.5 0 1 1 3 0v4.5M10 9V5a1.5 1.5 0 1 1 3 0v5M13 9.5V6a1.5 1.5 0 1 1 3 0v6.5a6.5 6.5 0 0 1-6.5 6.5H9a4.5 4.5 0 0 1-4.5-4.5V11a1.5 1.5 0 1 1 3 0"/></svg>'
-};
+import { hydrateMobileGameIcon } from './MobileHudEditController.js';
+
+export function isExcludedFromMainMobileArc(entry) {
+  if (!entry) return true;
+  if (entry.type === 'item' || entry.type === 'rest' || entry.type === 'loot') return true;
+  const hay = `${entry.iconName || ''} ${entry.label || ''} ${entry.shortLabel || ''} ${entry.skillName || ''}`.toLowerCase();
+  if (/cbt_returnhome|returnhome/.test(hay)) return true;
+  if (/^(?:co_p_)?return$|^retornar$|^retorno$|^recall$/.test(String(entry.label || '').trim().toLowerCase())
+    || /^(?:co_p_)?return$|^recall$/.test(String(entry.skillName || '').trim().toLowerCase())) return true;
+  if (/potion|elixir|serum|scroll|food|drink|bandage|remedy|recovery_crystal|po[cç][aã]o|pergaminho/.test(hay)) return true;
+  return false;
+}
 
 export function findXmlTagNode(tree, tagName) {
   if (!tree) return null;
@@ -101,17 +104,27 @@ export class MobileSkillArcController {
     wrap.appendChild(addSlot);
     this.additionalSlotEl = addSlot;
 
-    // Ornate Primary Attack Button (bottom-right focal anchor)
+    // Ornate Primary Attack Button (bottom-right focal anchor — real game .dds icon)
     const attackBtn = document.createElement('button');
     attackBtn.type = 'button';
     attackBtn.id = 'aion-mob-btn-attack';
     attackBtn.className = 'aion-mob-attack-btn';
     attackBtn.title = 'Atacar';
-    attackBtn.innerHTML = `<span class="aion-mob-attack-inner">${ARC_SVGS.attack}</span>`;
+    const atkInner = document.createElement('span');
+    atkInner.className = 'aion-mob-attack-inner aion-mob-dds-icon';
+    hydrateMobileGameIcon(this.cryUi, atkInner, 'attack');
+    attackBtn.appendChild(atkInner);
     attackBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (this.cryUi?._mobileHud?.editCtrl?.isEditing) return;
       globalThis.window?.aionApp?.androidBridge?.vibrate?.(18);
-      this.cryUi?.triggerQuickbarSlot?.(this.activeBarPage, 0);
+      const prevPage = this.cryUi?._quickbarPage;
+      try {
+        if (this.cryUi) this.cryUi._quickbarPage = 1;
+        this.cryUi?.triggerQuickbarSlot?.(0, 0);
+      } finally {
+        if (this.cryUi) this.cryUi._quickbarPage = prevPage;
+      }
     });
     wrap.appendChild(attackBtn);
 
@@ -164,16 +177,21 @@ export class MobileSkillArcController {
       this.skillBtns.push(rec);
     });
 
-    // Secondary Tactical Controls (all >= 44px hit targets)
-    const makeAction = (id, cls, html, title, onClick) => {
+    // Secondary Tactical Controls hydrated strictly with real Aion client .dds icons
+    const makeAction = (id, cls, iconKey, title, onClick) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.id = id;
       b.className = `aion-mob-action-btn ${cls}`;
       b.title = title;
-      b.innerHTML = html;
+      const ico = document.createElement('span');
+      ico.className = 'aion-mob-dds-icon';
+      hydrateMobileGameIcon(this.cryUi, ico, iconKey);
+      b.appendChild(ico);
+      b._icoEl = ico;
       b.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (this.cryUi?._mobileHud?.editCtrl?.isEditing) return;
         globalThis.window?.aionApp?.androidBridge?.vibrate?.(12);
         onClick(b);
       });
@@ -181,54 +199,60 @@ export class MobileSkillArcController {
       return b;
     };
 
-    makeAction('aion-mob-btn-jump', 'aion-mob-pos-jump', ARC_SVGS.jump, 'Pular', () => {
+    makeAction('aion-mob-btn-jump', 'aion-mob-pos-jump', 'jump', 'Pular', () => {
       this._onPulseKey?.('Space', 120);
     });
-    const swapBtn = makeAction(
-      'aion-mob-btn-swap',
-      'aion-mob-pos-swap',
-      `${ARC_SVGS.swap}<span class="aion-mob-page-tag">1</span>`,
-      'Trocar Barra de Habilidades',
-      () => {
-        this.dismissLongPress();
-        this.activeBarPage = (this.activeBarPage + 1) % 3;
-        if (this.pageTagEl) this.pageTagEl.textContent = String(this.activeBarPage + 1);
-        this.syncQuickbar();
-      }
-    );
-    this.pageTagEl = swapBtn.querySelector?.('.aion-mob-page-tag') || null;
+    const swapBtn = makeAction('aion-mob-btn-swap', 'aion-mob-pos-swap', 'swap', 'Trocar Barra de Habilidades', () => {
+      this.dismissLongPress();
+      this.activeBarPage = (this.activeBarPage + 1) % 3;
+      if (this.pageTagEl) this.pageTagEl.textContent = String(this.activeBarPage + 1);
+      this.syncQuickbar();
+    });
+    const pageTag = document.createElement('span');
+    pageTag.className = 'aion-mob-page-tag';
+    pageTag.textContent = '1';
+    swapBtn.appendChild(pageTag);
+    this.pageTagEl = pageTag;
 
-    this.wingsBtn = makeAction('aion-mob-btn-wings', 'aion-mob-pos-wings', ARC_SVGS.wings, 'Voar / Planar', () => {
-      this.cryUi?.scene?.toggleFlightMode?.();
+    this.wingsBtn = makeAction('aion-mob-btn-wings', 'aion-mob-pos-wings', 'wings', 'Voar / Planar', () => {
+      const sc = this.cryUi?.scene;
+      if (!sc) return;
+      const evalFly = this.cryUi?.refreshFlyGaugeHud?.();
+      if (!sc._flyMode && evalFly && evalFly.canFly === false) return;
+      sc.toggleFlightMode?.();
     });
 
-    makeAction('aion-mob-btn-target', 'aion-mob-pos-target', ARC_SVGS.target, 'Próximo Alvo', () => {
+    makeAction('aion-mob-btn-target', 'aion-mob-pos-target', 'target', 'Próximo Alvo', () => {
       this.cryUi?.onNextTargetRequested?.();
     });
 
-    // Quick Potion slot (bottom-left of arc) connected to real inventory recovery potion
-    const potionBtn = makeAction(
-      'aion-mob-btn-potion',
-      'aion-mob-pos-potion',
-      `<span class="aion-mob-potion-icon">${ARC_SVGS.potion}</span><span class="aion-mob-potion-count"></span>`,
-      'Poção Rápida',
-      () => this._useBoundPotion()
-    );
-    this.potionBtn = potionBtn;
-    this.potionIconEl = potionBtn.querySelector?.('.aion-mob-potion-icon') || null;
-    this.potionCountEl = potionBtn.querySelector?.('.aion-mob-potion-count') || null;
+    // Vertical middle slot (between Target & Swap): strictly bound to the Return skill (real cbt_returnhome1.dds)
+    const returnBtn = makeAction('aion-mob-btn-potion', 'aion-mob-pos-potion', 'returnHome', 'Retornar (Obelisco)', () => {
+      this._castReturnSkill();
+    });
+    returnBtn.dataset.mobRole = 'return';
+    returnBtn._icoEl.classList.add('aion-mob-potion-icon');
+    const returnCd = document.createElement('span');
+    returnCd.className = 'aion-mob-skill-cd';
+    returnCd.style.display = 'none';
+    const legacyCnt = document.createElement('span');
+    legacyCnt.className = 'aion-mob-potion-count';
+    returnBtn.appendChild(returnCd);
+    returnBtn.appendChild(legacyCnt);
+    this.potionBtn = returnBtn;
+    this.potionIconEl = returnBtn._icoEl;
+    this.potionCountEl = legacyCnt;
+    this.returnCdEl = returnCd;
 
     // Context Interact Button (shown when targeting NPC, corpse or gatherable)
-    this.interactBtn = makeAction(
-      'aion-mob-btn-interact',
-      'aion-mob-pos-interact',
-      `${ARC_SVGS.interact}<span class="aion-mob-interact-lbl">Interagir</span>`,
-      'Interagir com Alvo',
-      () => {
-        const tgt = this.cryUi?.protocol?.selectedTarget || (this.cryUi?.scene?.selectedTargetObjectId ? { objectId: this.cryUi.scene.selectedTargetObjectId } : null);
-        if (tgt) this.cryUi?._interactWithTarget?.(tgt);
-      }
-    );
+    this.interactBtn = makeAction('aion-mob-btn-interact', 'aion-mob-pos-interact', 'interact', 'Interagir com Alvo', () => {
+      const tgt = this.cryUi?.protocol?.selectedTarget || (this.cryUi?.scene?.selectedTargetObjectId ? { objectId: this.cryUi.scene.selectedTargetObjectId } : null);
+      if (tgt) this.cryUi?._interactWithTarget?.(tgt);
+    });
+    const intLbl = document.createElement('span');
+    intLbl.className = 'aion-mob-interact-lbl';
+    intLbl.textContent = 'Interagir';
+    this.interactBtn.appendChild(intLbl);
     this.interactBtn.style.display = 'none';
 
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -329,17 +353,39 @@ export class MobileSkillArcController {
     });
   }
 
+  _resolveCombatArcEntries() {
+    const qbs = this.cryUi?._quickbars;
+    if (!Array.isArray(qbs)) return [];
+    const baseRow = Math.max(0, Number(this.activeBarPage) || 0);
+    const row = qbs[baseRow] || [];
+    const out = [];
+    for (let si = 1; si < row.length && out.length < this.mainSlotCount; si++) {
+      const entry = row[si];
+      if (entry && !isExcludedFromMainMobileArc(entry)) {
+        out.push({ bankIdx: baseRow, slotIdx: si, entry });
+      }
+    }
+    return out;
+  }
+
   _triggerMainSlotOrActiveProc(slotIdx) {
-    const bar = this.cryUi?._quickbars?.[this.activeBarPage] || [];
-    const entry = bar[slotIdx] || null;
+    if (this.cryUi?._mobileHud?.editCtrl?.isEditing) return false;
+    const rec = this.skillBtns.find((s) => s.slotIdx === slotIdx);
+    const bound = rec?._boundRef || null;
+    const entry = bound?.entry || null;
     if (!entry) return false;
-    // If this skill's chain just procced, tapping casts the chain proc directly; otherwise casts the slot
     const procs = this.cryUi?._activeChainProcs || [];
     const procIdx = entry.skillId ? procs.findIndex((p) => Number(p.skillId) === Number(entry.skillId)) : -1;
     if (procIdx >= 0 && typeof this.cryUi?.triggerChainProc === 'function') {
       return this.cryUi.triggerChainProc(procIdx);
     }
-    return this.cryUi?.triggerQuickbarSlot?.(this.activeBarPage, slotIdx) ?? false;
+    const prevPage = this.cryUi._quickbarPage;
+    try {
+      this.cryUi._quickbarPage = Math.floor(bound.bankIdx / 3) + 1;
+      return this.cryUi?.triggerQuickbarSlot?.(bound.bankIdx % 3, bound.slotIdx) ?? false;
+    } finally {
+      this.cryUi._quickbarPage = prevPage;
+    }
   }
 
   resolveAdditionalSkill(slotIdx) {
@@ -428,7 +474,7 @@ export class MobileSkillArcController {
         const row = bars[bIdx] || [];
         for (let si = 0; si < row.length && results.length < this.maxChainSlots; si++) {
           const cand = row[si];
-          if (cand?.type === 'skill' && cand.skillId && cand.skillId !== excludeSid && cand.skillId !== Number(fallbackMainEntry?.skillId || 0)) {
+          if (cand?.type === 'skill' && cand.skillId && !isExcludedFromMainMobileArc(cand) && cand.skillId !== excludeSid && cand.skillId !== Number(fallbackMainEntry?.skillId || 0)) {
             pushChain(cand, false, -1);
           }
         }
@@ -442,7 +488,7 @@ export class MobileSkillArcController {
     if (!rec) return null;
     this.dismissLongPress();
 
-    const mainEntry = this.cryUi?._quickbars?.[this.activeBarPage]?.[slotIdx] || null;
+    const mainEntry = rec._boundRef?.entry || this.cryUi?._quickbars?.[this.activeBarPage]?.[slotIdx] || null;
     const addInfo = this.resolveAdditionalSkill(slotIdx);
     const chains = this.resolveChainsForSkill(addInfo?.entry || null, mainEntry);
 
@@ -571,7 +617,14 @@ export class MobileSkillArcController {
     const addInfo = this._longPressState?.additionalInfo;
     if (!addInfo) return false;
     globalThis.window?.aionApp?.androidBridge?.vibrate?.(16);
-    const ok = this.cryUi?.triggerQuickbarSlot?.(addInfo.barIdx, addInfo.slotIdx) ?? false;
+    const prevPage = this.cryUi?._quickbarPage;
+    let ok = false;
+    try {
+      if (this.cryUi) this.cryUi._quickbarPage = 1;
+      ok = this.cryUi?.triggerQuickbarSlot?.(addInfo.barIdx, addInfo.slotIdx) ?? false;
+    } finally {
+      if (this.cryUi) this.cryUi._quickbarPage = prevPage;
+    }
     this.dismissLongPress();
     return ok;
   }
@@ -656,14 +709,27 @@ export class MobileSkillArcController {
       return;
     }
     const iconNm = entry.iconName || '';
-    if (iconNm && iconEl.dataset.icon !== iconNm && typeof this.cryUi?.resolveIconDataUrlAsync === 'function') {
+    const retryDue = iconNm && !iconEl.style.backgroundImage && iconEl.dataset.icon === iconNm && (Number(iconEl.dataset.iconRetryAt) || 0) > 0 && now >= Number(iconEl.dataset.iconRetryAt);
+    if (iconEl.dataset.icon !== iconNm || retryDue) {
       iconEl.dataset.icon = iconNm;
-      this.cryUi.resolveIconDataUrlAsync(iconNm).then((url) => {
-        if (url && iconEl.dataset.icon === iconNm) {
-          iconEl.style.backgroundImage = `url("${url}")`;
-          lblEl.style.display = 'none';
-        }
-      }).catch(() => {});
+      iconEl.dataset.iconRetryAt = '';
+      iconEl.style.backgroundImage = '';
+      if (iconNm && typeof this.cryUi?.resolveIconDataUrlAsync === 'function') {
+        this.cryUi.resolveIconDataUrlAsync(iconNm).then((url) => {
+          if (iconEl.dataset.icon !== iconNm) return;
+          if (url) {
+            iconEl.style.backgroundImage = `url("${url}")`;
+            iconEl.dataset.iconRetryAt = '';
+            lblEl.style.display = 'none';
+          } else {
+            iconEl.dataset.iconRetryAt = String((typeof performance !== 'undefined' ? performance.now() : Date.now()) + 3000);
+          }
+        }).catch(() => {
+          if (iconEl.dataset.icon === iconNm) {
+            iconEl.dataset.iconRetryAt = String((typeof performance !== 'undefined' ? performance.now() : Date.now()) + 3000);
+          }
+        });
+      }
     }
     if (!iconEl.style.backgroundImage) {
       lblEl.style.display = '';
@@ -684,15 +750,62 @@ export class MobileSkillArcController {
     }
   }
 
+  _resolveReturnSkill() {
+    const qbs = this.cryUi?._quickbars;
+    if (Array.isArray(qbs)) {
+      for (const row of qbs) {
+        for (const e of (row || [])) {
+          if (!e?.skillId) continue;
+          const hay = `${e.iconName || ''} ${e.label || ''} ${e.skillName || ''}`.toLowerCase();
+          if (/cbt_returnhome|returnhome/.test(hay)
+            || /^(?:co_p_)?return$|^retornar$|^retorno$|^recall$/.test(String(e.label || '').trim().toLowerCase())
+            || /^(?:co_p_)?return$|^recall$/.test(String(e.skillName || '').trim().toLowerCase())) {
+            return { skillId: Number(e.skillId), level: Number(e.level || 1), iconName: e.iconName || 'cbt_returnhome1', label: e.label || 'Retornar' };
+          }
+        }
+      }
+    }
+    const learned = this.cryUi?.protocol?.learnedSkills;
+    if (learned instanceof Map) {
+      for (const sk of learned.values()) {
+        const sid = Number(sk?.skillId || 0);
+        const tpl = sid ? this.cryUi?.wasm?.lookupSkillById?.(sid) : null;
+        if (!tpl) continue;
+        if (/cbt_returnhome|returnhome/i.test(tpl.iconName || '') || /^(?:co_p_)?return$/i.test(String(tpl.name || '').trim())) {
+          return { skillId: sid, level: Number(sk.level || 1), iconName: tpl.iconName || 'cbt_returnhome1', label: 'Retornar' };
+        }
+      }
+    }
+    const isAsmo = Number(this.cryUi?.protocol?.selectedChar?.race || 0) === 1;
+    return { skillId: isAsmo ? 244 : 243, level: 1, iconName: 'cbt_returnhome1', label: 'Retornar' };
+  }
+
+  _castReturnSkill() {
+    const ret = this._resolveReturnSkill();
+    const selfId = Number(this.cryUi?.protocol?.selectedChar?.objectId || this.cryUi?.scene?.localPlayerObjectId || 0);
+    if (!ret?.skillId || selfId <= 0) return false;
+    const cd = this.cryUi?._skillCooldowns?.get?.(Number(ret.skillId));
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (cd && cd.endMs > now) return false;
+    return this.cryUi?.protocol?.sendCastSpell?.({
+      spellId: ret.skillId,
+      level: ret.level || 1,
+      targetType: 0,
+      targetObjectId: selfId
+    }) ?? false;
+  }
+
   syncQuickbar() {
     if (!this.container || !this.cryUi?._quickbars) return;
-    const bar = this.cryUi._quickbars[this.activeBarPage] || [];
+    const combatEntries = this._resolveCombatArcEntries();
     const chainSkillIds = new Set((this.cryUi._activeChainProcs || []).map((c) => Number(c.skillId)));
     const tgt = this.cryUi.protocol?.selectedTarget || null;
     const targetDist = this._computeTargetDist(tgt);
 
-    for (const s of this.skillBtns) {
-      const entry = bar[s.slotIdx] || null;
+    this.skillBtns.forEach((s, idx) => {
+      const bound = combatEntries[idx] || null;
+      s._boundRef = bound;
+      const entry = bound?.entry || null;
       s.btn.classList?.toggle?.('has-skill', Boolean(entry));
       s.btn.title = entry?.label || `Habilidade ${s.slotIdx}`;
       this._renderSlotVisual(s.icon, s.lbl, s.cd, entry, '');
@@ -718,7 +831,7 @@ export class MobileSkillArcController {
           s.pill.style.display = 'none';
         }
       }
-    }
+    });
 
     this._syncLiveProcRow();
     this.syncInventoryPotion();
@@ -726,44 +839,24 @@ export class MobileSkillArcController {
 
   syncInventoryPotion() {
     if (!this.potionBtn) return;
-    const rawMap = this.cryUi?.protocol?.inventoryItems;
-    const inv = rawMap instanceof Map ? [...rawMap.values()] : (Array.isArray(this.cryUi?.protocol?.inventory) ? this.cryUi.protocol.inventory : []);
-    const potion = inv.find((it) => {
-      if (!it || Number(it.count || 0) <= 0) return false;
-      const tid = Number(it.templateId || it.itemId || 0);
-      if (!tid || tid === 182400001) return false;
-      const tpl = this.cryUi?.wasm?.lookupItemById?.(tid) || null;
-      const disp = (tpl?.desc && this.cryUi?.wasm?.lookupString?.(tpl.desc)) || tpl?.name || it.name || '';
-      return /potion|elixir|serum|recovery|remedy|po[cç][aã]o|vida|hp/i.test(`${tpl?.name || ''} ${disp}`);
-    }) || null;
-    this._boundPotionItem = potion;
-    if (this.potionCountEl) {
-      this.potionCountEl.textContent = potion ? String(potion.count || 1) : '';
-    }
-    this.potionBtn.classList?.toggle?.('has-potion', Boolean(potion));
-    if (potion && this.potionIconEl && typeof this.cryUi?.resolveIconDataUrlAsync === 'function') {
-      const tid = Number(potion.templateId || potion.itemId || 0);
-      const tpl = this.cryUi?.wasm?.lookupItemById?.(tid) || null;
-      const iconNm = tpl?.iconName || '';
-      if (iconNm && this.potionIconEl.dataset.icon !== iconNm) {
-        this.potionIconEl.dataset.icon = iconNm;
-        this.cryUi.resolveIconDataUrlAsync(iconNm).then((url) => {
-          if (url && this.potionIconEl.dataset.icon === iconNm) {
-            this.potionIconEl.innerHTML = '';
-            this.potionIconEl.style.backgroundImage = `url("${url}")`;
-          }
-        }).catch(() => {});
+    const ret = this._resolveReturnSkill();
+    this.potionBtn.title = ret.label || 'Retornar (Obelisco)';
+    if (this.potionIconEl) hydrateMobileGameIcon(this.cryUi, this.potionIconEl, [ret.iconName || 'cbt_returnhome1', 'cbt_returnhome1']);
+    if (this.returnCdEl) {
+      const cd = this.cryUi?._skillCooldowns?.get?.(ret.skillId);
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (cd && cd.endMs > now) {
+        const remSec = Math.ceil((cd.endMs - now) / 1000);
+        this.returnCdEl.style.display = 'flex';
+        this.returnCdEl.textContent = remSec >= 60 ? `${Math.ceil(remSec / 60)}m` : `${remSec}s`;
+      } else {
+        this.returnCdEl.style.display = 'none';
       }
     }
   }
 
   _useBoundPotion() {
-    const it = this._boundPotionItem;
-    if (!it) {
-      this.cryUi?.toggleInventoryWindow?.();
-      return false;
-    }
-    return this.cryUi?.protocol?.sendUseItem?.(it.objectId || it.itemObjId || it.templateId || it.itemId, 0, 0, 0) ?? false;
+    return this._castReturnSkill();
   }
 
   syncInteractState(target = null) {
@@ -817,6 +910,9 @@ export class MobileSkillArcController {
     this.chainRowEl = null;
     this.additionalSlotEl = null;
     this.potionBtn = null;
+    this.potionIconEl = null;
+    this.potionCountEl = null;
+    this.returnCdEl = null;
     this.interactBtn = null;
     this.wingsBtn = null;
   }

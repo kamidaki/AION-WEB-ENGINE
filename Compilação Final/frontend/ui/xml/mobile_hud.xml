@@ -24,7 +24,7 @@
           width="264" height="52" minWidth="220" maxWidth="332" minHeight="44" maxHeight="64"
           zLayer="${zLayers.hudTarget}" collisionGroup="mob-mid" avoidOverlap="mob_top_left,mob_top_right" optional="true" />
 
-        <Element id="mob_joystick_cluster" domId="aion-mob-joystick-wrap" component="hud_cluster"
+        <Element id="mob_joystick_cluster" domId="aion-mob-joystick" component="hud_cluster"
           anchor="bottom-left" offsetX="12" offsetY="16"
           width="116" height="116" minWidth="96" maxWidth="136" minHeight="96" maxHeight="136"
           zLayer="${zLayers.hudQuickbar}" collisionGroup="mob-bottom" />
@@ -67,7 +67,7 @@
           width="246" height="108" minWidth="198" maxWidth="296" minHeight="92" maxHeight="128"
           zLayer="${zLayers.hudRadar}" collisionGroup="mob-top" />
 
-        <Element id="mob_joystick_cluster" domId="aion-mob-joystick-wrap" component="hud_cluster"
+        <Element id="mob_joystick_cluster" domId="aion-mob-joystick" component="hud_cluster"
           anchor="bottom-left" offsetX="16" offsetY="12"
           width="124" height="124" minWidth="104" maxWidth="144" minHeight="104" maxHeight="144"
           zLayer="${zLayers.hudQuickbar}" collisionGroup="mob-bottom" />

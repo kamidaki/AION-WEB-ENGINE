@@ -353,8 +353,13 @@ export class GraphicsProfileManager {
     return this.getSnapshot();
   }
 
+  detectRecommendedPreset(hints = {}) {
+    return detectRecommendedGraphicsPreset(hints);
+  }
+
   applyToScene(scene, backend = null) {
     const s = this.webSettings;
+    const targetBackend = backend || scene?.backend || null;
     if (scene) {
       const compatTier = (this.activePreset === 'ULTRA' || this.activePreset === 'HIGH')
         ? 'HIGH'
@@ -362,15 +367,33 @@ export class GraphicsProfileManager {
       if (typeof scene.setGraphicsQuality === 'function') {
         scene.setGraphicsQuality(compatTier);
       }
-      if (Number.isFinite(Number(s.renderScale)) && typeof scene.setRenderScale === 'function') {
-        scene.setRenderScale(Number(s.renderScale));
-      } else if (Number.isFinite(Number(s.renderScale))) {
-        scene.renderScale = Math.max(0.5, Math.min(2.0, Number(s.renderScale)));
+      let effScale = Number(s.renderScale);
+      if (Number.isFinite(effScale)) {
+        const isWebGl2 = String(targetBackend?.type || '').toLowerCase().includes('webgl');
+        effScale = Math.max(0.5, Math.min(isWebGl2 ? 1.0 : 2.0, effScale));
+        if (typeof scene.setRenderScale === 'function') scene.setRenderScale(effScale);
+        else scene.renderScale = effScale;
+        scene._requestedRenderScale = Math.max(0.5, Math.min(2.0, Number(s.renderScale)));
       }
-      scene.graphicsProfile = { ...s, activePreset: this.activePreset };
+      scene.graphicsProfile = {
+        ...s,
+        renderScale: Number.isFinite(effScale) ? effScale : s.renderScale,
+        activePreset: this.activePreset
+      };
       scene.shadowsEnabled = s.shadows !== false;
+      scene.normalMappingEnabled = s.normalMapping !== false;
+      scene.specularMappingEnabled = s.specularMapping !== false;
+      scene.ambientOcclusionEnabled = s.ambientOcclusion !== false;
+      scene.weatherEffectsEnabled = s.weatherEffects !== false;
+      scene.fogEnabled = s.fogEnabled !== false;
+      scene.waterQuality = s.waterQuality !== undefined ? s.waterQuality : 'HIGH';
+      // Browser compositors pace requestAnimationFrame to display refresh (VSync); expose flag for scene frame pacing metadata.
+      scene.vsyncEnabled = s.vsync !== false;
       scene.postProcessMode = String(s.postProcess || 'aces');
       scene.postProcessEnabled = s.postProcess !== false && s.postProcess !== 'minimal' && s.postProcess !== 'standard';
+      if (typeof targetBackend?.setAmbientOcclusion === 'function') {
+        targetBackend.setAmbientOcclusion(scene.ambientOcclusionEnabled);
+      }
       const colorGrading = {
         brightness: Number.isFinite(Number(s.brightness)) ? Math.max(0.4, Math.min(2.0, Number(s.brightness))) : 1.0,
         contrast: Number.isFinite(Number(s.contrast)) ? Math.max(0.5, Math.min(1.8, Number(s.contrast))) : 1.0,
@@ -385,13 +408,19 @@ export class GraphicsProfileManager {
         scene.lighting.gamma = colorGrading.gamma;
         scene.lighting.colorGrading = colorGrading;
       }
-      if (backend && typeof backend.setColorGrading === 'function') {
-        backend.setColorGrading(colorGrading);
-      } else if (scene.backend && typeof scene.backend.setColorGrading === 'function') {
-        scene.backend.setColorGrading(colorGrading);
+      if (targetBackend && typeof targetBackend.setColorGrading === 'function') {
+        targetBackend.setColorGrading(colorGrading);
       }
-      if (Number.isFinite(Number(s.anisotropy)) && backend) {
-        backend.maxAnisotropy = Math.max(1, Math.min(16, Number(s.anisotropy)));
+      if (Number.isFinite(Number(s.anisotropy)) && targetBackend) {
+        const clampedAniso = Math.max(1, Math.min(16, Number(s.anisotropy)));
+        if (typeof targetBackend.setMaxAnisotropy === 'function') targetBackend.setMaxAnisotropy(clampedAniso);
+        else targetBackend.maxAnisotropy = clampedAniso;
+      }
+      if (Number.isFinite(Number(s.lodBias))) {
+        const bias = Math.max(0.25, Math.min(2.5, Number(s.lodBias)));
+        scene.lodBias = bias;
+        if (scene.worldStreamer) scene.worldStreamer.lodBias = bias;
+        if (scene.charLodManager) scene.charLodManager.lodBias = bias;
       }
       if (Number.isFinite(Number(s.vramBudgetMb)) && typeof scene.worldStreamer?.setVramBudgetBytes === 'function') {
         scene.worldStreamer.setVramBudgetBytes(Number(s.vramBudgetMb) * 1024 * 1024);
@@ -408,7 +437,12 @@ export class GraphicsProfileManager {
         }
       }
       if (scene.lighting) {
-        scene.lighting.fogDensity = s.fogEnabled === false ? 0.0 : scene.lighting.fogDensity;
+        if (s.fogEnabled === false) {
+          if (scene.lighting.fogDensity > 0) scene._savedFogDensity = scene.lighting.fogDensity;
+          scene.lighting.fogDensity = 0.0;
+        } else if (scene.lighting.fogDensity === 0 && Number.isFinite(scene._savedFogDensity) && scene._savedFogDensity > 0) {
+          scene.lighting.fogDensity = scene._savedFogDensity;
+        }
       }
       const cvars = this.nativeClientConfigs?.systemCfg?.cvars || {};
       const thirdPersonRange = Number(s.thirdPersonRange ?? cvars.g_ThirdPersonRange);
@@ -435,6 +469,29 @@ export class GraphicsProfileManager {
       systemOptionCount: Object.keys(this.nativeClientConfigs.systemOptionGraphics?.options || {}).length
     };
   }
+}
+
+export function detectRecommendedGraphicsPreset(hints = {}) {
+  const nav = typeof navigator !== 'undefined' ? navigator : {};
+  const backend = String(hints.backendType || '').toLowerCase();
+  const maxTex = Number(hints.maxTextureSize) || 4096;
+  const memGb = Number(hints.deviceMemory ?? nav.deviceMemory) || 4;
+  const cores = Number(hints.hardwareConcurrency ?? nav.hardwareConcurrency) || 4;
+  const mobile = Boolean(hints.isMobile);
+  let score = 0;
+  if (backend.includes('webgpu')) score += 3;
+  else if (backend.includes('webgl')) score += 1;
+  if (maxTex >= 16384) score += 2;
+  else if (maxTex >= 8192) score += 1;
+  if (memGb >= 8) score += 2;
+  else if (memGb >= 4) score += 1;
+  if (cores >= 8) score += 2;
+  else if (cores >= 4) score += 1;
+  if (mobile) score -= 3;
+  if (score >= 8) return 'ULTRA';
+  if (score >= 5) return 'HIGH';
+  if (score >= 3) return 'MEDIUM';
+  return 'LOW';
 }
 
 export default GraphicsProfileManager;

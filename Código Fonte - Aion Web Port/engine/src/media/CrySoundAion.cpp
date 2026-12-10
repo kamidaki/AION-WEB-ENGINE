@@ -5,6 +5,7 @@
 #include "WebSystemPal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace aion_wasm {
@@ -33,16 +34,26 @@ static int32_t ReadLEI32(const uint8_t* p) {
 
 } // namespace
 
+static std::vector<uint8_t> g_decodedWavPcm;
+
+static bool OverlapsDecodedBuffer(const uint8_t* data, size_t len) {
+  if (!data || len == 0 || g_decodedWavPcm.capacity() == 0) return false;
+  const uintptr_t s = reinterpret_cast<uintptr_t>(data);
+  const uintptr_t e = s + len;
+  const uintptr_t bs = reinterpret_cast<uintptr_t>(g_decodedWavPcm.data());
+  const uintptr_t be = bs + g_decodedWavPcm.capacity();
+  return (e < s) || (s < be && e > bs);
+}
+
 void SoundSystemReset() {
   g_cmdQueue.clear();
+  std::vector<uint8_t>().swap(g_decodedWavPcm);
   g_nextChannelId = 1;
   g_activeVoices = 0;
   g_activeMusic.clear();
 }
 
 namespace {
-
-static std::vector<uint8_t> g_decodedWavPcm;
 
 static uint16_t ReadLE16(const uint8_t* p) {
   return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
@@ -90,14 +101,15 @@ struct MsAdpcmChannelState {
 };
 
 static int16_t MsAdpcmDecodeNibble(uint8_t nibble, MsAdpcmChannelState& st) {
-  const int32_t predictor = ((st.sample1 * st.coef0) + (st.sample2 * st.coef1)) >> 8;
-  int32_t delta = static_cast<int32_t>(nibble);
+  const int64_t predictor = (static_cast<int64_t>(st.sample1) * st.coef0 + static_cast<int64_t>(st.sample2) * st.coef1) / 256;
+  int64_t delta = static_cast<int64_t>(nibble & 0x0Fu);
   if (delta & 8) delta -= 16;
-  const int32_t sample = ClampS16(predictor + delta * st.step);
+  const int64_t rawSample = predictor + delta * static_cast<int64_t>(st.step);
+  const int32_t sample = ClampS16(rawSample > 32767 ? 32767 : (rawSample < -32768 ? -32768 : static_cast<int32_t>(rawSample)));
   st.sample2 = st.sample1;
   st.sample1 = sample;
-  int32_t nextStep = (kMsAdpcmStepAdapt[nibble & 0x0F] * st.step) >> 8;
-  st.step = (nextStep < 16) ? 16 : nextStep;
+  const int64_t nextStep = (static_cast<int64_t>(kMsAdpcmStepAdapt[nibble & 0x0Fu]) * static_cast<int64_t>(st.step)) / 256;
+  st.step = static_cast<int32_t>(nextStep < 16 ? 16 : (nextStep > 32767 ? 32767 : nextStep));
   return static_cast<int16_t>(sample);
 }
 
@@ -128,12 +140,14 @@ static int16_t ImaDecodeNibble(uint8_t nibble, int32_t& predictor, int32_t& inde
   return static_cast<int16_t>(predictor);
 }
 
-static void BuildPcm16Wav(uint16_t channels, uint32_t sampleRate, const std::vector<int16_t>& pcm, std::vector<uint8_t>& outWav) {
+static bool BuildPcm16Wav(uint16_t channels, uint32_t sampleRate, const std::vector<int16_t>& pcm, std::vector<uint8_t>& outWav) {
   outWav.clear();
-  const uint32_t dataBytes = static_cast<uint32_t>(pcm.size() * 2);
+  if (channels == 0 || channels > 8 || sampleRate == 0 || pcm.size() > 0x3FFFFFD0u) return false;
+  const uint32_t clampedSr = std::max<uint32_t>(4000u, std::min<uint32_t>(192000u, sampleRate));
+  const uint32_t dataBytes = static_cast<uint32_t>(pcm.size() * 2u);
   outWav.reserve(44 + dataBytes);
-  const uint16_t blockAlign = static_cast<uint16_t>(channels * 2);
-  const uint32_t byteRate = sampleRate * blockAlign;
+  const uint16_t blockAlign = static_cast<uint16_t>(channels * 2u);
+  const uint32_t byteRate = clampedSr * blockAlign;
 
   outWav.insert(outWav.end(), { 'R', 'I', 'F', 'F' });
   WriteLE32(outWav, 36u + dataBytes);
@@ -141,7 +155,7 @@ static void BuildPcm16Wav(uint16_t channels, uint32_t sampleRate, const std::vec
   WriteLE32(outWav, 16u);
   WriteLE16(outWav, 1u); // PCM
   WriteLE16(outWav, channels);
-  WriteLE32(outWav, sampleRate);
+  WriteLE32(outWav, clampedSr);
   WriteLE32(outWav, byteRate);
   WriteLE16(outWav, blockAlign);
   WriteLE16(outWav, 16u);
@@ -152,13 +166,14 @@ static void BuildPcm16Wav(uint16_t channels, uint32_t sampleRate, const std::vec
   if (dataBytes > 0) {
     std::memcpy(outWav.data() + hdr, pcm.data(), dataBytes);
   }
+  return true;
 }
 
 } // namespace
 
 bool SoundDecodeWavAdpcmBytes(const uint8_t* data, size_t len) {
+  if (!data || len < 44 || OverlapsDecodedBuffer(data, len)) return false;
   g_decodedWavPcm.clear();
-  if (!data || len < 44) return false;
   if (std::memcmp(data, "RIFF", 4) != 0 || std::memcmp(data + 8, "WAVE", 4) != 0) {
     return false;
   }
@@ -173,7 +188,7 @@ bool SoundDecodeWavAdpcmBytes(const uint8_t* data, size_t len) {
   const uint8_t* audioData = nullptr;
   size_t audioSize = 0;
 
-  while (pos + 8 <= len) {
+  while (len - pos >= 8) {
     const uint8_t* cid = data + pos;
     const uint32_t csize = ReadLE32(data + pos + 4);
     pos += 8;
@@ -199,7 +214,9 @@ bool SoundDecodeWavAdpcmBytes(const uint8_t* data, size_t len) {
       audioSize = avail;
       break;
     }
-    pos += static_cast<size_t>(csize) + (csize & 1u);
+    const uint64_t nextPos = static_cast<uint64_t>(pos) + static_cast<uint64_t>(csize) + static_cast<uint64_t>(csize & 1u);
+    if (nextPos > static_cast<uint64_t>(len) || nextPos < static_cast<uint64_t>(pos)) break;
+    pos = static_cast<size_t>(nextPos);
   }
 
   if (!audioData || audioSize == 0 || channels == 0 || channels > 2 || sampleRate == 0) {
@@ -235,7 +252,8 @@ bool SoundDecodeWavAdpcmBytes(const uint8_t* data, size_t len) {
       }
       p += channels;
       for (uint16_t ch = 0; ch < channels; ++ch) {
-        st[ch].step = ReadLES16(p);
+        const int32_t rawStep = ReadLES16(p);
+        st[ch].step = std::max<int32_t>(16, std::min<int32_t>(32767, rawStep));
         p += 2;
       }
       for (uint16_t ch = 0; ch < channels; ++ch) {
@@ -250,20 +268,20 @@ bool SoundDecodeWavAdpcmBytes(const uint8_t* data, size_t len) {
       for (uint16_t ch = 0; ch < channels; ++ch) pcm.push_back(static_cast<int16_t>(st[ch].sample1));
 
       const size_t nibbleBytes = rem - hdrLen;
-      const uint32_t maxNibbles = (samplesPerBlock > 2)
-        ? (samplesPerBlock - 2) * channels
-        : static_cast<uint32_t>(nibbleBytes * 2);
-      uint32_t emitted = 0;
+      const uint64_t maxNibbles = (samplesPerBlock > 2)
+        ? static_cast<uint64_t>(samplesPerBlock - 2) * static_cast<uint64_t>(channels)
+        : static_cast<uint64_t>(nibbleBytes) * 2ull;
+      uint64_t emitted = 0;
       for (size_t bi = 0; bi < nibbleBytes && emitted < maxNibbles; ++bi) {
         const uint8_t byteVal = p[bi];
-        const uint16_t chHi = (channels == 2) ? 0 : 0;
-        pcm.push_back(MsAdpcmDecodeNibble(static_cast<uint8_t>((byteVal >> 4) & 0x0F), st[chHi]));
+        pcm.push_back(MsAdpcmDecodeNibble(static_cast<uint8_t>((byteVal >> 4) & 0x0F), st[0]));
         ++emitted;
         if (emitted >= maxNibbles) break;
         const uint16_t chLo = (channels == 2) ? 1 : 0;
         pcm.push_back(MsAdpcmDecodeNibble(static_cast<uint8_t>(byteVal & 0x0F), st[chLo]));
         ++emitted;
       }
+      if (blk > audioSize - off) break;
     }
   } else if (fmtTag == 0x0011) { // IMA ADPCM
     const size_t blk = (blockAlign >= channels * 4) ? blockAlign : audioSize;
@@ -303,14 +321,239 @@ bool SoundDecodeWavAdpcmBytes(const uint8_t* data, size_t len) {
           }
         }
       }
+      if (blk > audioSize - off) break;
     }
   } else {
     return false;
   }
 
   if (pcm.empty()) return false;
-  BuildPcm16Wav(channels, sampleRate, pcm, g_decodedWavPcm);
-  return true;
+  return BuildPcm16Wav(channels, sampleRate, pcm, g_decodedWavPcm);
+}
+
+bool SoundDecodeFsbSubsoundBytes(const uint8_t* data, size_t len, int32_t subsoundIndex) {
+  if (!data || len < 24 || OverlapsDecodedBuffer(data, len)) return false;
+  g_decodedWavPcm.clear();
+  if (data[0] != 'F' || data[1] != 'S' || data[2] != 'B') return false;
+  const char verChar = static_cast<char>(data[3]);
+  if (verChar != '3' && verChar != '4' && verChar != '5') return false;
+  const uint64_t totalLen = static_cast<uint64_t>(len);
+  uint32_t sampleRate = 44100;
+  uint16_t channels = 1;
+  uint32_t codecKind = 0; // 1=pcm8, 2=pcm16, 3=pcm24, 4=pcm32, 5=float, 7=ima, 11=mpeg, 15=vorbis
+  bool pcm8Unsigned = true;
+  uint64_t subOff = 0, subLen = 0;
+  uint32_t expectedSamples = 0;
+  bool foundWant = false;
+
+  if (verChar == '3' || verChar == '4') {
+    const uint64_t hdrSize = (verChar == '4') ? 48ull : 24ull;
+    if (totalLen < hdrSize) return false;
+    const uint32_t numSamples = ReadLE32(data + 4);
+    const uint32_t shdrSize = ReadLE32(data + 8);
+    const uint32_t dataSize = ReadLE32(data + 12);
+    const uint32_t globalFlags = ReadLE32(data + 20);
+    // Reject encrypted, big-endian PCM, non-interleaved, or padded-MPEG banks we do not strip
+    if ((globalFlags & 0x7Cu) != 0u) return false;
+    const bool basicHeaders = (globalFlags & 0x02u) != 0u;
+    const uint64_t dataBase = hdrSize + static_cast<uint64_t>(shdrSize);
+    if (numSamples == 0 || numSamples > 4096 || dataBase > totalLen) return false;
+    const uint64_t dataEnd = std::min<uint64_t>(totalLen, dataBase + static_cast<uint64_t>(dataSize));
+    const uint32_t want = static_cast<uint32_t>(std::max<int32_t>(0, std::min<int32_t>(subsoundIndex, static_cast<int32_t>(numSamples) - 1)));
+    uint64_t cur = hdrSize, dCur = dataBase;
+    uint32_t baseMode = 0, baseSr = 44100u;
+    uint16_t baseCh = 1u;
+    for (uint32_t i = 0; i <= want; ++i) {
+      uint32_t nSamp = 0, compLen = 0, mode = baseMode, srU = baseSr;
+      uint16_t ch = baseCh;
+      if (i > 0 && basicHeaders) {
+        if (cur + 8ull > dataBase) return false;
+        nSamp = ReadLE32(data + cur);
+        compLen = ReadLE32(data + cur + 4);
+        cur += 8ull;
+      } else {
+        if (cur + 64ull > dataBase) return false;
+        const uint16_t entrySize = ReadLE16(data + cur);
+        if (entrySize < 64u || cur + static_cast<uint64_t>(entrySize) > dataBase) return false;
+        nSamp = ReadLE32(data + cur + 32);
+        compLen = ReadLE32(data + cur + 36);
+        mode = ReadLE32(data + cur + 48);
+        const int32_t sr = ReadLEI32(data + cur + 52);
+        srU = (sr > 0) ? static_cast<uint32_t>(sr) : 44100u;
+        const uint16_t rawCh = ReadLE16(data + cur + 62);
+        ch = (rawCh > 0) ? rawCh : ((mode & 0x40u) ? 2u : 1u);
+        if (i == 0) { baseMode = mode; baseSr = srU; baseCh = ch; }
+        cur += static_cast<uint64_t>(entrySize);
+      }
+      if (i == want) {
+        if ((mode & 0x03000000u) != 0u) return false; // reject hardware XMA / GCADPCM
+        if ((mode & 0x400000u) && (mode & 0x20000000u) && ch > 2u) return false; // reject multichannel stereo-pair IMA
+        expectedSamples = nSamp;
+        sampleRate = srU;
+        channels = ch;
+        codecKind = (mode & 0x200u) ? 11u : ((mode & 0x400000u) ? 7u : ((mode & 0x08u) ? 1u : 2u));
+        pcm8Unsigned = (mode & 0x80u) != 0u || (mode & 0x100u) == 0u;
+        subOff = dCur;
+        subLen = (dCur <= dataEnd) ? std::min<uint64_t>(compLen, dataEnd - dCur) : 0ull;
+        foundWant = true;
+      }
+      const uint64_t nextD = dCur + static_cast<uint64_t>(compLen);
+      dCur = (nextD < dCur || nextD > dataEnd) ? dataEnd : nextD;
+    }
+  } else {
+    static const uint32_t kFsb5Freq[11] = {0, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000};
+    static const uint16_t kFsb5Ch[4] = {1u, 2u, 6u, 8u};
+    if (totalLen < 60ull) return false;
+    const uint32_t version = ReadLE32(data + 4);
+    if (version > 1u) return false;
+    const uint32_t numSamples = ReadLE32(data + 8);
+    const uint32_t shdrSize = ReadLE32(data + 12);
+    const uint32_t nameSize = ReadLE32(data + 16);
+    const uint32_t dataSize = ReadLE32(data + 20);
+    codecKind = ReadLE32(data + 24);
+    const uint64_t hdrSize = (version == 0u) ? 64ull : 60ull;
+    if (totalLen < hdrSize) return false;
+    const uint64_t nameBase = hdrSize + static_cast<uint64_t>(shdrSize);
+    const uint64_t dataBase = nameBase + static_cast<uint64_t>(nameSize);
+    if (numSamples == 0 || numSamples > 4096 || nameBase > totalLen || dataBase > totalLen) return false;
+    const uint64_t dataEnd = std::min<uint64_t>(totalLen, dataBase + static_cast<uint64_t>(dataSize));
+    const uint32_t want = static_cast<uint32_t>(std::max<int32_t>(0, std::min<int32_t>(subsoundIndex, static_cast<int32_t>(numSamples) - 1)));
+    const bool needNext = (want + 1u) < numSamples;
+    bool foundNext = !needNext;
+    uint64_t cur = hdrSize;
+    uint64_t wantOff = dataBase;
+    uint64_t nextOff = dataEnd;
+    for (uint32_t i = 0; i < numSamples && cur + 8ull <= nameBase; ++i) {
+      const uint32_t lo = ReadLE32(data + cur);
+      const uint32_t hi = ReadLE32(data + cur + 4);
+      cur += 8ull;
+      bool hasMeta = (lo & 1u) != 0u;
+      const uint32_t fIdx = (lo >> 1) & 0x0Fu;
+      uint32_t sr = (fIdx < 11u && kFsb5Freq[fIdx] > 0u) ? kFsb5Freq[fIdx] : 44100u;
+      uint16_t ch = kFsb5Ch[(lo >> 5) & 0x03u];
+      const uint64_t relUnits = static_cast<uint64_t>((lo >> 7) | ((hi & 0x03u) << 25));
+      const uint64_t off = dataBase + relUnits * 32ull;
+      const uint32_t nSamp = (hi >> 2) & 0x3FFFFFFFu;
+      while (hasMeta && cur + 4ull <= nameBase) {
+        const uint32_t mh = ReadLE32(data + cur);
+        cur += 4ull;
+        hasMeta = (mh & 1u) != 0u;
+        const uint64_t cLen = static_cast<uint64_t>((mh >> 1) & 0x00FFFFFFu);
+        const uint32_t cType = (mh >> 25) & 0x7Fu;
+        if (cur + cLen > nameBase) return false;
+        if (cType == 1u && cLen >= 1ull && data[cur] > 0u) ch = data[cur];
+        else if (cType == 2u && cLen >= 4ull) { const uint32_t ov = ReadLE32(data + cur); if (ov > 0u) sr = ov; }
+        cur += cLen;
+      }
+      if (hasMeta) return false;
+      if (i == want) { wantOff = off; sampleRate = sr; channels = ch; expectedSamples = nSamp; foundWant = true; }
+      else if (i == want + 1u) { nextOff = std::min<uint64_t>(dataEnd, off); foundNext = true; break; }
+    }
+    if (!foundNext) return false;
+    subOff = wantOff;
+    subLen = (foundWant && nextOff > wantOff && wantOff < dataEnd) ? (nextOff - wantOff) : 0ull;
+  }
+
+  if (!foundWant || subLen == 0ull || subOff > totalLen || subLen > totalLen - subOff || channels == 0u || channels > 8u) return false;
+  const uint8_t* p = data + static_cast<size_t>(subOff);
+  const size_t sLen = static_cast<size_t>(subLen);
+  if (codecKind == 11u) { // MPEG (MP2/MP3); note FSB5 codec 10 is Xbox XMA (not browser-playable)
+    g_decodedWavPcm.assign(p, p + sLen);
+    return true;
+  }
+  if (codecKind == 15u) { // Vorbis passthrough only when wrapped in OggS framing
+    if (sLen >= 4u && std::memcmp(p, "OggS", 4) == 0) {
+      g_decodedWavPcm.assign(p, p + sLen);
+      return true;
+    }
+    return false;
+  }
+  const uint64_t capSamples = (expectedSamples > 0u)
+    ? static_cast<uint64_t>(expectedSamples) * static_cast<uint64_t>(channels)
+    : UINT64_MAX;
+  auto trimWholeFrames = [channels](uint64_t rawCnt, uint64_t cap) -> size_t {
+    uint64_t cnt = std::min<uint64_t>(rawCnt, cap);
+    cnt -= cnt % static_cast<uint64_t>(channels);
+    return (cnt > 0ull && cnt <= 0x10000000ull) ? static_cast<size_t>(cnt) : 0u;
+  };
+  std::vector<int16_t> pcm;
+  if (codecKind == 1u) {
+    const size_t cnt = trimWholeFrames(sLen, capSamples);
+    if (cnt == 0u) return false;
+    pcm.resize(cnt);
+    for (size_t i = 0; i < cnt; ++i) {
+      const int32_t s8 = pcm8Unsigned ? (static_cast<int32_t>(p[i]) - 128) : static_cast<int32_t>(static_cast<int8_t>(p[i]));
+      pcm[i] = static_cast<int16_t>(s8 * 256);
+    }
+  } else if (codecKind == 2u) {
+    const size_t cnt = trimWholeFrames(sLen / 2u, capSamples);
+    if (cnt == 0u) return false;
+    pcm.resize(cnt);
+    for (size_t i = 0; i < cnt; ++i) pcm[i] = ReadLES16(p + i * 2u);
+  } else if (codecKind == 3u) {
+    const size_t cnt = trimWholeFrames(sLen / 3u, capSamples);
+    if (cnt == 0u) return false;
+    pcm.resize(cnt);
+    for (size_t i = 0; i < cnt; ++i) pcm[i] = ReadLES16(p + i * 3u + 1u);
+  } else if (codecKind == 4u) {
+    const size_t cnt = trimWholeFrames(sLen / 4u, capSamples);
+    if (cnt == 0u) return false;
+    pcm.resize(cnt);
+    for (size_t i = 0; i < cnt; ++i) pcm[i] = static_cast<int16_t>(ReadLEI32(p + i * 4u) / 65536);
+  } else if (codecKind == 5u) {
+    const size_t cnt = trimWholeFrames(sLen / 4u, capSamples);
+    if (cnt == 0u) return false;
+    pcm.resize(cnt);
+    for (size_t i = 0; i < cnt; ++i) {
+      float f = 0.0f;
+      std::memcpy(&f, p + i * 4u, 4);
+      if (!std::isfinite(f)) f = 0.0f;
+      f = std::max(-1.0f, std::min(1.0f, f));
+      pcm[i] = ClampS16(static_cast<int32_t>(std::lround(f * 32767.0f)));
+    }
+  } else if (codecKind == 7u) {
+    const size_t blk = static_cast<size_t>(channels) * 36u;
+    const size_t nBlk = sLen / blk;
+    if (nBlk == 0u) return false;
+    const uint64_t totalBlkFrames = static_cast<uint64_t>(nBlk) * 65ull;
+    const uint64_t maxFrames64 = (expectedSamples > 0u) ? std::min<uint64_t>(expectedSamples, totalBlkFrames) : totalBlkFrames;
+    if (maxFrames64 * static_cast<uint64_t>(channels) > 0x10000000ull) return false;
+    const size_t maxFrames = static_cast<size_t>(maxFrames64);
+    pcm.reserve(maxFrames * channels);
+    int32_t pred[8] = {}, idx[8] = {};
+    size_t frames = 0;
+    const size_t bytesPerGrp = (channels == 2u) ? 4u : 2u; // Stereo uses 4B/ch (XBOX/FMOD IMA); multichannel uses 2B/ch
+    const size_t groups = 32u / bytesPerGrp;
+    const size_t samplesPerGrp = bytesPerGrp * 2u;
+    for (size_t b = 0; b < nBlk && frames < maxFrames; ++b) {
+      const uint8_t* bp = p + b * blk;
+      for (uint16_t c = 0; c < channels; ++c) {
+        pred[c] = ReadLES16(bp + c * 4u);
+        idx[c] = std::max<int32_t>(0, std::min<int32_t>(88, bp[c * 4u + 2u]));
+        pcm.push_back(static_cast<int16_t>(pred[c]));
+      }
+      ++frames;
+      const uint8_t* pay = bp + channels * 4u;
+      for (size_t grp = 0; grp < groups && frames < maxFrames; ++grp) {
+        int16_t chOut[8][8];
+        for (uint16_t c = 0; c < channels; ++c) {
+          const size_t baseOff = (grp * channels + c) * bytesPerGrp;
+          for (size_t bi = 0; bi < bytesPerGrp; ++bi) {
+            const uint8_t bv = pay[baseOff + bi];
+            chOut[c][bi * 2u] = ImaDecodeNibble(bv & 0x0Fu, pred[c], idx[c]);
+            chOut[c][bi * 2u + 1u] = ImaDecodeNibble((bv >> 4) & 0x0Fu, pred[c], idx[c]);
+          }
+        }
+        for (size_t s = 0; s < samplesPerGrp && frames < maxFrames; ++s, ++frames) {
+          for (uint16_t c = 0; c < channels; ++c) pcm.push_back(chOut[c][s]);
+        }
+      }
+    }
+  } else {
+    return false;
+  }
+  if (pcm.empty()) return false;
+  return BuildPcm16Wav(channels, sampleRate, pcm, g_decodedWavPcm);
 }
 
 bool SoundDecodeWavAdpcmFromPak(const char* virtualPath) {

@@ -767,8 +767,13 @@ test('Etapa 6: Combate, Skills/Chains, Atlas SCT GPU, Decals, ADPCM/Music, Voo/G
 
         cryUi.setSkillList({ skills: [{ skillId: activeSkillId, level: 2 }] });
         sentOps.length = 0;
-        assert.equal(cryUi.triggerQuickbarSlot(0, 0), true, 'Slot 1 triggers CM_ATTACK on selected target');
-        assert.equal(cryUi.triggerQuickbarSlot(0, 1), true, `Slot 2 casts learned active skill #${activeSkillId}`);
+        assert.equal(cryUi.triggerQuickbarSlot(0, 0), true, 'Out-of-range Slot 1 queues auto-approach intent');
+        assert.ok(scene._pendingCombatIntent && scene._pendingCombatIntent.targetId === 2002, 'Auto-approach intent points at selected target');
+        assert.deepEqual(sentOps, [], 'Out-of-range melee click does not emit premature CM_ATTACK');
+        scene.clearPendingCombatIntent();
+        scene.charPos = [3.5, 0, 0];
+        assert.equal(cryUi.triggerQuickbarSlot(0, 0), true, 'In-range Slot 1 triggers CM_ATTACK on selected target');
+        assert.equal(cryUi.triggerQuickbarSlot(0, 1), true, `In-range Slot 2 casts learned active skill #${activeSkillId}`);
         assert.deepEqual(sentOps, [0x00D2, 0x00D3]);
 
         // Cooldown gate blocks immediate recast until cooldown expires

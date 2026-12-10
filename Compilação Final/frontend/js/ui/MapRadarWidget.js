@@ -3,6 +3,28 @@
 // World Map canvas painter (inside CryUiRenderer's v3_map_dialog.xml host),
 // and Transparent Map canvas painter (inside transparent_map_dialog.xml host).
 
+import { getOrFetchZoneAnnotations, drawWorldMapAnnotations } from './MapAnnotationsHelper.js';
+import { resolveEffectivePtLang } from './dialogs/DefaultOptionsHelper.js';
+import { resolveNpcQuestMarker } from '../scene/QuestMarkerResolver.js';
+
+// playerYawDeg follows scene.azimuth convention (0 deg = world -Z, decreasing clockwise).
+export function computeRadarHeadingRad(playerYawDeg, uv = null) {
+  const azRad = ((Number(playerYawDeg) || 0) * Math.PI) / 180;
+  // ScenePhysicsMovement: forwardX = -sin(az), forwardZ = -cos(az) -> dCryX = -sin(az), dCryY = +cos(az).
+  const dCryX = -Math.sin(azRad);
+  const dCryY = Math.cos(azRad);
+  let du = dCryX;
+  let dv = -dCryY;
+  if (uv?.croppedCity) {
+    du = -dCryY;
+    dv = -dCryX;
+  } else if (uv?.croppedZone) {
+    du = dCryY;
+    dv = dCryX;
+  }
+  return Math.atan2(du, -dv);
+}
+
 export function computeZoneMapUv(cryX, cryY, zoneInfo = null, mapWorldSize = 3072) {
   const worldW = Number(zoneInfo?.worldWidth) > 0 ? Number(zoneInfo.worldWidth) : Math.max(1, Number(mapWorldSize) || 3072);
   const worldH = Number(zoneInfo?.worldHeight) > 0 ? Number(zoneInfo.worldHeight) : Math.max(1, Number(mapWorldSize) || 3072);
@@ -16,6 +38,13 @@ export function computeZoneMapUv(cryX, cryY, zoneInfo = null, mapWorldSize = 307
     const u = Math.max(0, Math.min(1, (worldH - oy - Number(cryY)) / mapH));
     const v = Math.max(0, Math.min(1, (worldW - ox - Number(cryX)) / mapW));
     return { u, v, worldWidth: mapW, worldHeight: mapH, croppedCity: true };
+  }
+  // Cropped outdoor zone NewMap textures (e.g. LF1 Poeta 1540m ox=697, DF1 Ishalgen 2300m ox=740, DF1A Altgard 2790m)
+  // place offset_x along CryEngine +Y (horizontal U) and offset_y along CryEngine +X (vertical V).
+  if (mapW > 0 && mapH > 0 && mapW < worldW && mapH < worldH && ox >= 0 && oy >= 0 && (ox > 0 || oy > 0)) {
+    const u = Math.max(0, Math.min(1, (Number(cryY) - ox) / mapW));
+    const v = Math.max(0, Math.min(1, (Number(cryX) - oy) / mapH));
+    return { u, v, worldWidth: mapW, worldHeight: mapH, croppedCity: false, croppedZone: true };
   }
   const u = Math.max(0, Math.min(1, (Number(cryX) - ox) / worldW));
   const v = Math.max(0, Math.min(1, 1.0 - ((Number(cryY) - oy) / worldH)));
@@ -48,16 +77,26 @@ export class MapRadarWidget {
     this.isFullMapOpen = false;
     this.isTransparentMapOpen = false;
     this.fullMapZoom = 1.0;
+    this.radarZoom = 1.0;
     this.activeContinent = null; // null = current zone map, or 'light' | 'dark' | 'abyss' | 'dragon' | 'globe'
     this.currentWorldId = 0;
     this.currentZoneName = '';
     this.currentLevelName = '';
+    this.fullMapZoneName = '';
+    this._repaintScheduled = false;
     this._skinRenderer = options.skinRenderer || null;
     this._radarSpriteImages = new Map();
   }
 
   setSkinRenderer(renderer) {
     this._skinRenderer = renderer || null;
+  }
+
+  cycleRadarZoom() {
+    const steps = [1.0, 1.4, 0.72];
+    const idx = steps.findIndex((v) => Math.abs(v - (this.radarZoom || 1.0)) < 0.08);
+    this.radarZoom = steps[(idx + 1) % steps.length];
+    return this.radarZoom;
   }
 
   _getRadarSpriteImage(skinName, size = 16) {
@@ -67,13 +106,45 @@ export class MapRadarWidget {
     if (existing !== undefined) return existing && existing.complete && existing.naturalWidth > 0 ? existing : null;
     const url = this._skinRenderer.renderSkinDataUrl(skinName, size, size);
     if (!url) {
-      this._radarSpriteImages.set(key, null);
+      // Do not permanently cache null so icons resolve as soon as DDS atlases finish hydrating
       return null;
     }
     const img = new Image();
     img.src = url;
     this._radarSpriteImages.set(key, img);
     return img.complete && img.naturalWidth > 0 ? img : null;
+  }
+
+  setMarkerFilters(filters = {}) {
+    this.markerFilters = { ...(this.markerFilters || {}), ...(filters || {}) };
+    return this.markerFilters;
+  }
+
+  _shouldShowMapMarker(ent, marker) {
+    const f = this.markerFilters;
+    if (!f || !ent) return true;
+    const skin = String(marker?.skin || '').toLowerCase();
+    if (!ent.isNpc) {
+      if ((ent.isHostile || ent.isEnemy) && f.group_3 === false) return false;
+      if (f.group_2 === false && !ent.isHostile && !ent.isEnemy) return false;
+      return true;
+    }
+    if (skin.includes('mission') || skin.includes('quest')) {
+      return f.group_0 !== false && f.cb_show_0 !== false;
+    }
+    if (skin.includes('teleport') || skin.includes('warehouse') || skin.includes('stigma') || skin.includes('postbox') || skin.includes('bindstone') || skin.includes('merchant')) {
+      if (f.group_1 === false) return false;
+      if (skin.includes('merchant') && f.cb_show_1 === false) return false;
+      if (skin.includes('warehouse') && f.cb_show_2 === false) return false;
+      if (skin.includes('teleport') && f.cb_show_3 === false) return false;
+      if (skin.includes('bindstone') && f.cb_show_4 === false) return false;
+      if (skin.includes('postbox') && f.cb_show_5 === false) return false;
+      if (skin.includes('stigma') && f.cb_show_6 === false) return false;
+      return true;
+    }
+    if (skin.includes('gather')) return f.group_2 !== false;
+    if (ent.isHostile) return f.group_3 !== false;
+    return f.group_1 !== false;
   }
 
   _classifyRadarEntityMarker(ent, nearbyQuests = null, activeQuests = null) {
@@ -83,16 +154,18 @@ export class MapRadarWidget {
       if (ent.isPartyMember) return { skin: 'v5_radar_party_icon1', fallbackColor: '#48d6ff', size: 9 };
       return { skin: 'v5_radar_party_icon1', fallbackColor: '#4ad4ff', size: 7 };
     }
-    // Check specific per-NPC quest indicator from SM_NEARBY_QUESTS (never smear globally across all NPCs!)
-    const objId = Number(ent.objectId || 0);
-    const npcId = Number(ent.npcId || ent.templateId || 0);
-    const qInfo = (nearbyQuests instanceof Map)
-      ? ((objId > 0 ? nearbyQuests.get(objId) : null) || (npcId > 0 ? nearbyQuests.get(npcId) : null))
-      : null;
-    if (qInfo) {
-      const st = Number(qInfo.state ?? qInfo.status ?? 0);
-      if (qInfo.isMission || st === 1) return { skin: 'v5_radar_mission_icon', fallbackColor: '#ffd54f', size: 13 };
-      if (st === 4 || st === 5) return { skin: 'v5_radar_important_quest_give_icon', fallbackColor: '#ffda47', size: 12 };
+    // Check authentic per-NPC quest indicator via QuestMarkerResolver (SM_NEARBY_QUESTS + SM_QUEST_LIST)
+    const qMarker = resolveNpcQuestMarker(ent, { nearbyQuests, activeQuests, wasmClient: this.wasm });
+    if (qMarker) {
+      if (qMarker === 'mission' || qMarker === 'mission_reward' || qMarker === 'mission_progress') {
+        return { skin: 'v5_radar_mission_icon', fallbackColor: '#ffd54f', size: 13 };
+      }
+      if (qMarker === 'reward') {
+        return { skin: 'v5_radar_important_quest_give_icon', fallbackColor: '#ffda47', size: 12 };
+      }
+      if (qMarker === 'quest_upcoming' || qMarker === 'progress') {
+        return { skin: 'v5_radar_quest_give_icon', fallbackColor: '#b8c6d4', size: 11 };
+      }
       return { skin: 'v5_radar_quest_give_icon', fallbackColor: '#56c8ff', size: 12 };
     }
     const hintText = `${ent.title || ''} ${ent.npcType || ''} ${ent.uiType || ''} ${ent.name || ''}`.toLowerCase();
@@ -315,7 +388,8 @@ export class MapRadarWidget {
     const canvas = document.createElement('canvas');
     canvas.className = 'cry-ui-radar-canvas';
     const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-    const res = Math.round(160 * dpr);
+    const baseSize = this._hasXmlFrame ? 238 : 160;
+    const res = Math.round(baseSize * dpr);
     canvas.width = res;
     canvas.height = res;
     host.appendChild(canvas);
@@ -358,23 +432,42 @@ export class MapRadarWidget {
     this.isTransparentMapOpen = false;
   }
 
+  _scheduleFullMapRepaint() {
+    if (this._repaintScheduled || (!this.isFullMapOpen && !this.isTransparentMapOpen) || !this._lastRadarArgs) return;
+    this._repaintScheduled = true;
+    const run = () => {
+      this._repaintScheduled = false;
+      if ((this.isFullMapOpen || this.isTransparentMapOpen) && this._lastRadarArgs) {
+        this.renderRadarFrame(this._lastRadarArgs);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else setTimeout(run, 0);
+  }
+
   setContinentView(regionKey = null) {
     this.activeContinent = regionKey ? String(regionKey).toLowerCase() : null;
     if (this.activeContinent) {
-      this.ensureContinentMapLoadedAsync(this.activeContinent).catch(() => {});
+      this.ensureContinentMapLoadedAsync(this.activeContinent).then((entry) => {
+        if (entry) this._scheduleFullMapRepaint();
+      }).catch(() => {});
     }
   }
 
   setZoneViewByLevel(levelName, zoneTitle = '') {
     this.activeContinent = null;
-    this.currentLevelName = String(levelName || '').toLowerCase();
-    if (zoneTitle) this.currentZoneName = zoneTitle;
-    if (this.currentLevelName) {
-      this.ensureZoneMapLoadedAsync(0, this.currentLevelName).catch(() => {});
+    this.fullMapWorldId = 0;
+    this.fullMapLevelName = String(levelName || '').toLowerCase();
+    if (zoneTitle) this.fullMapZoneName = zoneTitle;
+    if (this.fullMapLevelName) {
+      this.ensureZoneMapLoadedAsync(0, this.fullMapLevelName).then((entry) => {
+        if (entry) this._scheduleFullMapRepaint();
+      }).catch(() => {});
     }
   }
 
   renderRadarFrame({ worldId = 0, levelName = '', playerPos = [0, 0, 0], playerYawDeg = 0, entities = [], nearbyQuests = null, activeQuests = null, flyState = null } = {}) {
+    this._lastRadarArgs = { worldId, levelName, playerPos, playerYawDeg, entities, nearbyQuests, activeQuests, flyState };
     const wid = Number(worldId) || this.currentWorldId || 0;
     const lvl = String(levelName || this.currentLevelName || '').toLowerCase();
     const cached = (wid > 0 ? this._getZoneCache(wid) : null) || (lvl ? this._getZoneCache(lvl) : null);
@@ -403,7 +496,8 @@ export class MapRadarWidget {
 
         ctx.fillStyle = '#0c1622';
         ctx.fillRect(0, 0, w, h);
-        const zoomPixels = uv.croppedCity ? 184 : 190;
+        const zoomFactor = Math.max(0.5, Math.min(2.0, Number(this.radarZoom) || 1.0));
+        const zoomPixels = (uv.croppedCity ? 184 : 190) / zoomFactor;
         const mapWpx = cached?.width || 1024;
         const mapHpx = cached?.height || 1024;
         if (cached?.canvas && !cached.canvas._isVirtual) {
@@ -460,7 +554,8 @@ export class MapRadarWidget {
           }
         }
 
-        const rad = ((Number(playerYawDeg) || 0) * Math.PI) / 180;
+        const hasMapTex = Boolean(cached?.canvas && !cached.canvas._isVirtual);
+        const rad = computeRadarHeadingRad(playerYawDeg, hasMapTex ? uv : null);
         // Authentic CryEngine radar camera vision cone + native v5_radar_pc_icon directional pointer
         ctx.save();
         ctx.translate(cx, cy);
@@ -499,38 +594,38 @@ export class MapRadarWidget {
 
         ctx.restore();
 
-        // Authentic CryEngine subtle perimeter Flight Gauge arc (matches native thin green/cyan/amber/red v3_small_fly_gauge)
-        const fRatio = Number.isFinite(Number(flyState?.ratio)) ? Math.max(0, Math.min(1, Number(flyState.ratio))) : 1.0;
-        const canFlyNow = Boolean(flyState?.canFly || flyState?.isFlying || flyState?.isGliding);
-        const isActiveFly = Boolean(flyState?.isFlying || flyState?.isGliding);
-        const isLow = flyState?.severity === 'critical' || fRatio <= 0.20;
-        const isWarn = flyState?.severity === 'warning' || (fRatio > 0.20 && fRatio <= 0.40);
-
-        if (fRatio > 0.005) {
-          let arcColor = 'rgba(72, 168, 96, 0.72)';
-          if (canFlyNow || fRatio < 0.999) {
-            if (isLow) {
-              const pulse = 0.68 + 0.32 * Math.sin(Date.now() * 0.012);
-              arcColor = `rgba(255, 76, 76, ${pulse.toFixed(2)})`;
-            } else if (isWarn) {
-              arcColor = 'rgba(255, 186, 74, 0.94)';
-            } else {
-              arcColor = isActiveFly ? 'rgba(92, 236, 152, 0.96)' : 'rgba(64, 206, 118, 0.88)';
-            }
-          }
-          ctx.strokeStyle = arcColor;
-          ctx.lineWidth = (isActiveFly ? 2.4 : 1.9) * dprScale;
-          ctx.lineCap = 'round';
-          const startAng = -Math.PI * 0.5;
-          const endAng = startAng + Math.PI * 2 * fRatio;
-          ctx.beginPath();
-          ctx.arc(cx, cy, r - 0.5 * dprScale, startAng, endAng);
-          ctx.stroke();
-          ctx.lineCap = 'butt';
-        }
-
-        // Only draw synthetic fallback bezel + 'N' label if the native XML radar_dialog frame is absent
+        // Draw perimeter Flight Gauge arc + fallback bezel ONLY when native XML radar_dialog + fly_gauge01 is absent
+        // (e.g. Mobile HUD or headless mode). On Desktop, native fly_gauge01 (v3_fly_gauge_fly_time01) renders this ring!
         if (!this._hasXmlFrame) {
+          const fRatio = Number.isFinite(Number(flyState?.ratio)) ? Math.max(0, Math.min(1, Number(flyState.ratio))) : 1.0;
+          const canFlyNow = Boolean(flyState?.canFly || flyState?.isFlying || flyState?.isGliding);
+          const isActiveFly = Boolean(flyState?.isFlying || flyState?.isGliding);
+          const isLow = flyState?.severity === 'critical' || fRatio <= 0.20;
+          const isWarn = flyState?.severity === 'warning' || (fRatio > 0.20 && fRatio <= 0.40);
+
+          if (fRatio > 0.005) {
+            let arcColor = 'rgba(72, 168, 96, 0.72)';
+            if (canFlyNow || fRatio < 0.999) {
+              if (isLow) {
+                const pulse = 0.68 + 0.32 * Math.sin(Date.now() * 0.012);
+                arcColor = `rgba(255, 76, 76, ${pulse.toFixed(2)})`;
+              } else if (isWarn) {
+                arcColor = 'rgba(255, 186, 74, 0.94)';
+              } else {
+                arcColor = isActiveFly ? 'rgba(92, 236, 152, 0.96)' : 'rgba(64, 206, 118, 0.88)';
+              }
+            }
+            ctx.strokeStyle = arcColor;
+            ctx.lineWidth = (isActiveFly ? 2.4 : 1.9) * dprScale;
+            ctx.lineCap = 'round';
+            const startAng = -Math.PI * 0.5;
+            const endAng = startAng + Math.PI * 2 * fRatio;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r - 0.5 * dprScale, startAng, endAng);
+            ctx.stroke();
+            ctx.lineCap = 'butt';
+          }
+
           ctx.strokeStyle = 'rgba(222, 194, 128, 0.78)';
           ctx.lineWidth = 1.2 * dprScale;
           ctx.beginPath();
@@ -545,22 +640,36 @@ export class MapRadarWidget {
     }
 
     if (this.isFullMapOpen && this.fullMapCanvas) {
+      const fWid = this.fullMapWorldId || wid;
+      const fLvl = this.fullMapLevelName || lvl;
+      const sameZone = (!this.fullMapLevelName || this.fullMapLevelName.replace(/^([ld]c1)a$/, '$1') === lvl.replace(/^([ld]c1)a$/, '$1'));
+      const fullCached = (fWid > 0 ? this._getZoneCache(fWid) : null) || (fLvl ? this._getZoneCache(fLvl) : null);
+      const fullLoadTag = `zone:${fWid > 0 ? fWid : (fLvl || 'globe')}`;
+      if (!fullCached && (fWid > 0 || fLvl) && !this._loadingKeys.has(fullLoadTag)) {
+        this.ensureZoneMapLoadedAsync(fWid, fLvl).then((entry) => {
+          if (entry) this._scheduleFullMapRepaint();
+        }).catch(() => {});
+      }
       this._renderMapOntoCanvas(this.fullMapCanvas, {
-        wid, cryX, cryY, uv, cached, entities, activeQuests, nearbyQuests,
+        wid: fWid, cryX, cryY, uv, cached: fullCached,
+        targetLevelName: fLvl,
+        entities: sameZone ? entities : [],
+        activeQuests, nearbyQuests: sameZone ? nearbyQuests : null,
+        hidePlayerMarker: !sameZone,
         transparent: false,
         continent: this.activeContinent ? this._continentCache.get(this.activeContinent) : null
       });
     }
     if (this.isTransparentMapOpen && this.transparentMapCanvas) {
       this._renderMapOntoCanvas(this.transparentMapCanvas, {
-        wid, cryX, cryY, uv, cached, entities, activeQuests, nearbyQuests,
+        wid, cryX, cryY, uv, cached, targetLevelName: lvl, entities, activeQuests, nearbyQuests,
         transparent: true,
         continent: null
       });
     }
   }
 
-  _renderMapOntoCanvas(targetCanvas, { wid, cryX, cryY, uv, cached, entities, activeQuests, nearbyQuests, transparent = false, continent = null }) {
+  _renderMapOntoCanvas(targetCanvas, { wid, cryX, cryY, uv, cached, targetLevelName = '', entities, activeQuests, nearbyQuests, transparent = false, continent = null, hidePlayerMarker = false }) {
     if (!targetCanvas) return;
     const ctx = targetCanvas.getContext?.('2d');
     if (!ctx) return;
@@ -594,28 +703,49 @@ export class MapRadarWidget {
 
     ctx.globalAlpha = 1.0;
     if (!continent) {
+      const levelCode = String(cached?.levelName || targetLevelName || this.currentLevelName || '').toLowerCase();
+      const anno = levelCode ? getOrFetchZoneAnnotations(this.wasm, levelCode, () => this._scheduleFullMapRepaint()) : null;
+      if (anno) {
+        drawWorldMapAnnotations(ctx, {
+          w,
+          h,
+          anno,
+          transparent,
+          filters: this.mapFilters || null,
+          computeUv: (ax, ay) => computeZoneMapUv(ax, ay, cached?.zoneInfo, this.mapWorldSize)
+        });
+      }
       const list = Array.isArray(entities) ? entities : [];
       for (let i = 0; i < list.length; i++) {
         const ent = list[i];
         if (!ent) continue;
+        const marker = this._classifyRadarEntityMarker(ent, nearbyQuests, activeQuests);
+        if (!this._shouldShowMapMarker(ent, marker)) continue;
         const euv = computeZoneMapUv(ent.x, ent.y, cached?.zoneInfo, this.mapWorldSize);
         const ex = euv.u * w;
         const ey = euv.v * h;
-        ctx.beginPath();
-        ctx.fillStyle = ent.isNpc ? '#57ec7c' : '#58bdff';
-        ctx.arc(ex, ey, 3.5, 0, Math.PI * 2);
-        ctx.fill();
+        const spr = this._getRadarSpriteImage(marker.skin, marker.size);
+        if (spr) {
+          ctx.drawImage(spr, ex - marker.size * 0.5, ey - marker.size * 0.5, marker.size, marker.size);
+        } else {
+          ctx.beginPath();
+          ctx.fillStyle = marker.fallbackColor || (ent.isNpc ? '#57ec7c' : '#58bdff');
+          ctx.arc(ex, ey, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
-      const px = uv.u * w;
-      const py = uv.v * h;
-      ctx.beginPath();
-      ctx.fillStyle = '#ffe57f';
-      ctx.strokeStyle = '#000';
-      ctx.lineWidth = 2;
-      ctx.arc(px, py, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      if (!hidePlayerMarker) {
+        const px = uv.u * w;
+        const py = uv.v * h;
+        ctx.beginPath();
+        ctx.fillStyle = '#ffe57f';
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2;
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
     ctx.restore();
 
@@ -624,10 +754,10 @@ export class MapRadarWidget {
       const qNearCnt = nearbyQuests instanceof Map ? nearbyQuests.size : 0;
       const npcEntCnt = Array.isArray(entities) ? entities.length : 0;
       const nearbyTotal = Math.max(qNearCnt, npcEntCnt);
-      const isPt = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+      const isPt = resolveEffectivePtLang({ wasm: this.wasm });
       const zoneTitle = this.activeContinent
         ? `Atreia (${this.activeContinent.toUpperCase()})`
-        : (this.currentZoneName || cached?.zoneInfo?.name || `${isPt ? 'Mapa' : 'Map'} ${wid}`);
+        : (this.fullMapZoneName || this.currentZoneName || cached?.zoneInfo?.name || `${isPt ? 'Mapa' : 'Map'} ${wid}`);
       this.fullMapInfoEl.textContent = isPt
         ? `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Missões Ativas: ${qActiveCnt}  |  Próximos: ${nearbyTotal}`
         : `${zoneTitle}  |  X: ${Math.round(cryX)}  Y: ${Math.round(cryY)}  |  Active Quests: ${qActiveCnt}  |  Nearby: ${nearbyTotal}`;
@@ -643,21 +773,28 @@ export class MapRadarWidget {
     if (typeof document === 'undefined') return false;
     const nextState = open === null ? !this.isFullMapOpen : Boolean(open);
     this.isFullMapOpen = nextState;
-    if (worldId) this.currentWorldId = Number(worldId);
-    if (levelName) this.currentLevelName = String(levelName).toLowerCase();
-    if (zoneName) this.currentZoneName = zoneName;
+    if (worldId) this.fullMapWorldId = Number(worldId);
+    if (levelName) this.fullMapLevelName = String(levelName).toLowerCase();
+    if (zoneName) this.fullMapZoneName = zoneName;
 
     if (!nextState) {
       if (this.fullMapModalEl && !this._usesExternalHost) {
         this.fullMapModalEl.style.display = 'none';
       }
       this.fullMapCanvas = null;
+      this.fullMapWorldId = 0;
+      this.fullMapLevelName = '';
+      this.fullMapZoneName = '';
       return false;
     }
 
     if (protocol?.sendShowMap) protocol.sendShowMap();
-    if (this.currentWorldId > 0 || this.currentLevelName) {
-      this.ensureZoneMapLoadedAsync(this.currentWorldId, this.currentLevelName).catch(() => {});
+    const targetWid = this.fullMapWorldId || this.currentWorldId;
+    const targetLvl = this.fullMapLevelName || this.currentLevelName;
+    if (targetWid > 0 || targetLvl) {
+      this.ensureZoneMapLoadedAsync(targetWid, targetLvl).then((entry) => {
+        if (entry) this._scheduleFullMapRepaint();
+      }).catch(() => {});
     }
 
     if (hostEl) {
@@ -704,6 +841,7 @@ export class MapRadarWidget {
     this.isFullMapOpen = false;
     this.isTransparentMapOpen = false;
     this._loadingKeys?.clear?.();
+    this._radarSpriteImages?.clear?.();
     this._zoneImageCache.clear();
     this._continentCache.clear();
   }

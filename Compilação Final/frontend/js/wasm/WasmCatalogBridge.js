@@ -330,6 +330,12 @@ export const wasmCatalogMethods = {
     return map.get(idStr) || '';
   },
 
+  resolveWorldLevelNameSync(worldId) {
+    const idStr = String(worldId || '').trim();
+    if (!idStr) return '';
+    return this._worldIdMap?.get(idStr) || '';
+  },
+
   async resolveWorldDisplayName(worldId) {
     const code = await this.resolveWorldLevelName(worldId);
     if (!code) return String(worldId || '');
@@ -533,6 +539,9 @@ export const wasmCatalogMethods = {
 
   resolveClassDisplayNameSync(classId) {
     const id = Number(classId);
+    const rawLang = String(this.clientConfig?.activeLanguage || '');
+    const effLang = /^mob$/i.test(rawLang) ? String(this.clientConfig?.desktopBaseLanguage || 'bra') : rawLang;
+    if (id === 10 && /^(bra|pt(-br)?)$/i.test(effLang)) return 'Clérigo';
     if (this._classInfoMap?.has(id)) {
       return this._classInfoMap.get(id).displayName;
     }

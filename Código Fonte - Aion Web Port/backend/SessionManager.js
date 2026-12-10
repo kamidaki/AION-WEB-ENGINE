@@ -100,6 +100,37 @@ export class SessionManager {
     if (rawFp) {
       this.fingerprintToDevice.set(rawFp.trim(), resolvedId);
     }
+    const maxReg = this.maxDeviceRegistrySize || 4096;
+    if (this.deviceRegistry.size > maxReg) {
+      const activeDeviceIds = new Set();
+      for (const s of this.activeSessions.values()) {
+        if (s?.deviceId) activeDeviceIds.add(s.deviceId);
+      }
+      const entries = [...this.deviceRegistry.entries()].sort((a, b) => (a[1].lastSeen || 0) - (b[1].lastSeen || 0));
+      const evictedIds = new Set();
+      for (const [devId] of entries) {
+        if (this.deviceRegistry.size <= maxReg) break;
+        if (activeDeviceIds.has(devId)) continue;
+        this.deviceRegistry.delete(devId);
+        evictedIds.add(devId);
+      }
+      if (evictedIds.size > 0) {
+        for (const [fp, devId] of this.fingerprintToDevice.entries()) {
+          if (evictedIds.has(devId)) this.fingerprintToDevice.delete(fp);
+        }
+      }
+    }
+    const maxFp = maxReg * 2;
+    if (this.fingerprintToDevice.size > maxFp) {
+      for (const [fp, devId] of this.fingerprintToDevice.entries()) {
+        if (!this.deviceRegistry.has(devId)) this.fingerprintToDevice.delete(fp);
+      }
+      while (this.fingerprintToDevice.size > maxFp) {
+        const oldestFp = this.fingerprintToDevice.keys().next().value;
+        if (oldestFp === undefined) break;
+        this.fingerprintToDevice.delete(oldestFp);
+      }
+    }
     return resolvedId;
   }
 

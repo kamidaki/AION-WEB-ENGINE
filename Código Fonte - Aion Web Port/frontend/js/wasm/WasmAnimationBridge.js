@@ -37,7 +37,24 @@ export const wasmAnimationMethods = {
 
   async _extractAnimSlotBundlesAndGeometry(m, handle, loadedSpecSlots) {
     const h = handle >>> 0;
-    const loadedSlots = [];
+    const rawSlotRecords = [];
+    const allTexLookups = new Set();
+    const pushTexLookup = (tRef) => {
+      const clean = String(tRef || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (!clean) return;
+      allTexLookups.add(clean);
+      if (clean.includes('/mesh/')) allTexLookups.add(clean.replace('/mesh/', '/texture/'));
+    };
+    const pushWithCompanions = (rawTex) => {
+      pushTexLookup(rawTex);
+      const clean = String(rawTex || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (clean.endsWith('.dds') && !/_(?:ddn|sp|illum|ilum|glow|aura|mask|matid)\.dds$/i.test(clean)) {
+        const stem = clean.slice(0, -4);
+        for (const suf of ['_ddn.dds', '_sp.dds', '_illum.dds', '_glow.dds', '_mask.dds']) pushTexLookup(stem + suf);
+      }
+    };
+
+    // Pass 1 (synchronous C++ metadata & geometry copy): collect ALL texture references across ALL slots in one batch
     for (const s of loadedSpecSlots) {
       const vertexCount = m._aion_anim_inst_slot_get_vertex_count(h, s.slot);
       const indexCount = m._aion_anim_inst_slot_get_index_count(h, s.slot);
@@ -56,14 +73,9 @@ export const wasmAnimationMethods = {
       const specularTex = m.UTF8ToString(m._aion_anim_inst_slot_get_texture(h, s.slot, 2));
       const emissiveTex = m.UTF8ToString(m._aion_anim_inst_slot_get_texture(h, s.slot, 3));
       const shaderName = m.UTF8ToString(m._aion_anim_inst_slot_get_texture(h, s.slot, 4));
-      const texLookups = [];
-      const pushTexLookup = (tRef) => {
-        const clean = String(tRef || '').trim().replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-        if (!clean) return;
-        texLookups.push(clean);
-        if (clean.includes('/mesh/')) texLookups.push(clean.replace('/mesh/', '/texture/'));
-      };
-      for (const tRef of [diffuseTex, normalTex, specularTex, emissiveTex, s.diffuseOverride]) {
+      pushWithCompanions(diffuseTex);
+      pushWithCompanions(s.diffuseOverride);
+      for (const tRef of [normalTex, specularTex, emissiveTex]) {
         pushTexLookup(tRef);
       }
 
@@ -77,10 +89,12 @@ export const wasmAnimationMethods = {
         const ss = m.UTF8ToString(m._aion_anim_inst_slot_get_submesh_texture(h, s.slot, si, 2));
         const se = m.UTF8ToString(m._aion_anim_inst_slot_get_submesh_texture(h, s.slot, si, 3));
         const ssh = m.UTF8ToString(m._aion_anim_inst_slot_get_submesh_texture(h, s.slot, si, 4));
-        pushTexLookup(sd); pushTexLookup(sn); pushTexLookup(ss); pushTexLookup(se);
+        pushWithCompanions(sd); pushTexLookup(sn); pushTexLookup(ss); pushTexLookup(se);
+        const ic = m._aion_anim_inst_slot_get_submesh_index_count(h, s.slot, si) >>> 0;
+        if (ic === 0) continue;
         rawSubmeshes.push({
           firstIndex: m._aion_anim_inst_slot_get_submesh_first_index(h, s.slot, si) >>> 0,
-          indexCount: m._aion_anim_inst_slot_get_submesh_index_count(h, s.slot, si) >>> 0,
+          indexCount: ic,
           material: {
             shaderName: ssh,
             diffuseTex: sd,
@@ -98,55 +112,6 @@ export const wasmAnimationMethods = {
         });
       }
 
-      if (texLookups.length > 0) {
-        await this.locateAndMountMissingPaks?.([...new Set(texLookups)]);
-      }
-      const resolvedSlotDds = this.listEntries('.dds');
-      const materialBundle = await this.loadMaterialBundleForMesh(
-        {
-          name: s.path,
-          material: {
-            shaderName,
-            diffuseTex,
-            normalTex,
-            specularTex,
-            emissiveTex,
-            specLevel: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 0),
-            specShininess: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 1),
-            selfIllum: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 2)
-          }
-        },
-        s.diffuseOverride || null,
-        resolvedSlotDds,
-        true
-      );
-      materialBundle.twoSided = m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 3) > 0.5;
-      materialBundle.additive = m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 4) > 0.5;
-      const rootOp = m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 5);
-      if (Number.isFinite(rootOp) && rootOp > 0) materialBundle.opacity = rootOp;
-      const rootAt = m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 6);
-      if (Number.isFinite(rootAt) && rootAt > 0) materialBundle.alphaTest = rootAt;
-
-      const submeshes = [];
-      for (const rs of rawSubmeshes) {
-        if (rs.indexCount === 0) continue;
-        const smBundle = await this.loadMaterialBundleForMesh(
-          { name: s.path, material: rs.material },
-          s.diffuseOverride || null,
-          resolvedSlotDds,
-          true
-        );
-        smBundle.twoSided = rs.material.twoSided;
-        smBundle.additive = rs.material.additive;
-        smBundle.opacity = rs.material.opacity;
-        smBundle.alphaTest = rs.material.alphaTest;
-        submeshes.push({
-          firstIndex: rs.firstIndex,
-          indexCount: rs.indexCount,
-          materialBundle: smBundle
-        });
-      }
-
       const skinned64 = (s64Ptr && s64Bytes === vertexCount * 64)
         ? new Uint8Array(m.HEAPU8.buffer, s64Ptr, s64Bytes).slice()
         : null;
@@ -157,23 +122,87 @@ export const wasmAnimationMethods = {
         ? (m._aion_anim_inst_get_morph_count(h, s.slot) >>> 0)
         : 0;
 
-      loadedSlots.push({
-        slot: s.slot,
-        instanceHandle: h,
-        label: s.label || s.path,
-        name: s.path,
+      rawSlotRecords.push({
+        s,
         vertexCount,
         indexCount,
-        vertexStride: skinned64 ? 64 : 32,
         skinned64,
         vertices,
         indices: new Uint32Array(m.HEAPU32.buffer, idxPtr, indexCount).slice(),
         bounds: [0, 1, 2, 3, 4, 5].map((i) => m._aion_anim_inst_slot_get_bound(h, s.slot, i)),
         morphCount,
-        materialBundle,
-        submeshes: submeshes.length > 0 ? submeshes : null
+        rootMat: {
+          shaderName,
+          diffuseTex,
+          normalTex,
+          specularTex,
+          emissiveTex,
+          specLevel: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 0),
+          specShininess: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 1),
+          selfIllum: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 2),
+          twoSided: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 3) > 0.5,
+          additive: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 4) > 0.5,
+          opacity: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 5),
+          alphaTest: m._aion_anim_inst_slot_get_mtl_param(h, s.slot, 6)
+        },
+        rawSubmeshes
       });
     }
+
+    // Single batched PAK mount for EVERY texture across ALL slots (replaces 8 serial roundtrips)
+    if (allTexLookups.size > 0) {
+      await this.locateAndMountMissingPaks?.([...allTexLookups]);
+    }
+    const resolvedSlotDds = this.listEntries('.dds');
+
+    // Pass 2 (concurrent across all slots & submeshes): decode all DDS bundles in parallel!
+    const loadedSlots = await Promise.all(rawSlotRecords.map(async (rec) => {
+      const { s, rootMat, rawSubmeshes } = rec;
+      const [materialBundle, submeshes] = await Promise.all([
+        this.loadMaterialBundleForMesh(
+          { name: s.path, material: rootMat },
+          s.diffuseOverride || null,
+          resolvedSlotDds,
+          true
+        ),
+        rawSubmeshes.length > 0
+          ? Promise.all(rawSubmeshes.map(async (rs) => {
+              const smBundle = await this.loadMaterialBundleForMesh(
+                { name: s.path, material: rs.material },
+                s.diffuseOverride || null,
+                resolvedSlotDds,
+                true
+              );
+              smBundle.twoSided = Boolean(rs.material.twoSided || smBundle.twoSided);
+              smBundle.additive = Boolean(rs.material.additive || smBundle.additive);
+              if (!smBundle.additive) smBundle.opacity = rs.material.opacity;
+              smBundle.alphaTest = rs.material.alphaTest;
+              return { firstIndex: rs.firstIndex, indexCount: rs.indexCount, materialBundle: smBundle };
+            }))
+          : Promise.resolve([])
+      ]);
+      materialBundle.twoSided = Boolean(rootMat.twoSided || materialBundle.twoSided);
+      materialBundle.additive = Boolean(rootMat.additive || materialBundle.additive);
+      if (!materialBundle.additive && Number.isFinite(rootMat.opacity) && rootMat.opacity > 0) materialBundle.opacity = rootMat.opacity;
+      if (Number.isFinite(rootMat.alphaTest) && rootMat.alphaTest > 0) materialBundle.alphaTest = rootMat.alphaTest;
+
+      return {
+        slot: s.slot,
+        instanceHandle: h,
+        label: s.label || s.path,
+        name: s.path,
+        vertexCount: rec.vertexCount,
+        indexCount: rec.indexCount,
+        vertexStride: rec.skinned64 ? 64 : 32,
+        skinned64: rec.skinned64,
+        vertices: rec.vertices,
+        indices: rec.indices,
+        bounds: rec.bounds,
+        morphCount: rec.morphCount,
+        materialBundle,
+        submeshes: submeshes.length > 0 ? submeshes : null
+      };
+    }));
     return loadedSlots;
   },
 
@@ -210,8 +239,30 @@ export const wasmAnimationMethods = {
 
     let activeCafPath = cafPath;
     if ((!activeCafPath || !(await this.ensureEntryAvailable(activeCafPath))) && calCount > 0) {
-      const fromCal = this.resolveCalClip(h, 'nidle') || this.resolveCalClip(h, 'idle');
-      if (fromCal) activeCafPath = fromCal;
+      const skelDir = String(skeletonPath).replace(/\\/g, '/').replace(/\/[^/]+$/, '').toLowerCase();
+      const rawCalHit = this.resolveCalClip(h, 'nidle_001')
+        || this.resolveCalClip(h, 'nidle_002')
+        || this.resolveCalClip(h, 'nidle')
+        || this.resolveCalClip(h, 'idle_001')
+        || this.resolveCalClip(h, 'idle')
+        || this.resolveCalClip(h, 'stand')
+        || this.resolveCalClip(h, 'wait')
+        || this.resolveCalClip(h, 'cidle_001');
+      if (rawCalHit) {
+        const norm = String(rawCalHit).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+        const calCands = [...new Set([
+          norm.startsWith('objects/') ? norm : `objects/${norm}`,
+          `${skelDir}/${norm.split('/').pop()}`,
+          norm
+        ])];
+        await this.locateAndMountMissingPaks?.(calCands);
+        for (const c of calCands) {
+          if (await this.ensureEntryAvailable(c)) {
+            activeCafPath = c;
+            break;
+          }
+        }
+      }
     }
 
     let cafOk = false;
@@ -221,10 +272,12 @@ export const wasmAnimationMethods = {
       ));
     }
 
+    const validSlots = (Array.isArray(slots) ? slots : []).filter((s) => Boolean(s?.path));
+    const slotAvail = await Promise.all(validSlots.map((s) => this.ensureEntryAvailable(s.path)));
     const okSpecSlots = [];
-    for (const s of slots) {
-      if (!s?.path) continue;
-      if (!(await this.ensureEntryAvailable(s.path))) continue;
+    for (let si = 0; si < validSlots.length; si++) {
+      if (!slotAvail[si]) continue;
+      const s = validSlots[si];
       const ok = this._withCStr(s.path, (p) =>
         m._aion_anim_inst_load_skinned_slot_from_pak(h, s.slot, p, s.scale ?? 0.01, s.rootOffsetY ?? 0.0)
       );
@@ -344,7 +397,12 @@ export const wasmAnimationMethods = {
 
     let chosen = this._cafResolveCache.get(key);
     if (chosen === undefined) {
-      await this.locateAndMountMissingPaks?.(list);
+      let locateOk = true;
+      try {
+        await this.locateAndMountMissingPaks?.(list);
+      } catch {
+        locateOk = false;
+      }
       const allCafs = this.listEntries('.caf') || [];
       const byLower = new Map();
       const byBase = new Map();
@@ -355,11 +413,19 @@ export const wasmAnimationMethods = {
         if (base && !byBase.has(base)) byBase.set(base, c);
       }
       chosen = null;
-      for (const cand of list) {
-        chosen = byLower.get(cand) || byBase.get(cand.split('/').pop()) || null;
-        if (chosen) break;
+      let chosenIdx = -1;
+      for (let i = 0; i < list.length; i++) {
+        const cand = list[i];
+        const hit = byLower.get(cand) || byBase.get(cand.split('/').pop()) || null;
+        if (hit) {
+          chosen = hit;
+          chosenIdx = i;
+          break;
+        }
       }
-      this._cafResolveCache.set(key, chosen);
+      if (locateOk && (chosenIdx === 0 || (chosen && !/_nidle_001_loop\.caf$/i.test(chosen)))) {
+        this._cafResolveCache.set(key, chosen);
+      }
     }
     if (chosen && fetch) await this.ensureEntryAvailable(chosen);
     return chosen;
@@ -422,6 +488,48 @@ export const wasmAnimationMethods = {
     return Boolean(this._withCStr(String(morphName), (mp) =>
       this.module._aion_anim_inst_set_morph_weight(instanceHandle >>> 0, mp, Number(weight) || 0.0)
     ));
+  },
+
+  findAnimBoneIndex(instanceHandle = 0, boneName = '') {
+    if (!this.initialized || !boneName || typeof this.module?._aion_anim_inst_find_bone_index !== 'function') return -1;
+    return this._withCStr(String(boneName), (bp) =>
+      this.module._aion_anim_inst_find_bone_index(instanceHandle >>> 0, bp)
+    );
+  },
+
+  setAnimBoneCustom(instanceHandle = 0, boneNameOrIdx, skinScale = [1, 1, 1], hierScale = [1, 1, 1], posOffset = [0, 0, 0]) {
+    const m = this.module;
+    if (!this.initialized || typeof m?._aion_anim_inst_set_bone_custom !== 'function') return false;
+    const h = instanceHandle >>> 0;
+    const idx = typeof boneNameOrIdx === 'number' ? (boneNameOrIdx | 0) : this.findAnimBoneIndex(h, boneNameOrIdx);
+    if (idx < 0) return false;
+    return Boolean(m._aion_anim_inst_set_bone_custom(
+      h, idx,
+      Number(skinScale?.[0]) || 1.0, Number(skinScale?.[1]) || 1.0, Number(skinScale?.[2]) || 1.0,
+      Number(hierScale?.[0]) || 1.0, Number(hierScale?.[1]) || 1.0, Number(hierScale?.[2]) || 1.0,
+      Number(posOffset?.[0]) || 0.0, Number(posOffset?.[1]) || 0.0, Number(posOffset?.[2]) || 0.0
+    ));
+  },
+
+  clearAnimBoneCustoms(instanceHandle = 0) {
+    if (!this.initialized || typeof this.module?._aion_anim_inst_clear_bone_customs !== 'function') return false;
+    this.module._aion_anim_inst_clear_bone_customs(instanceHandle >>> 0);
+    return true;
+  },
+
+  async loadSingleAnimSlotAsync(instanceHandle, slotSpec) {
+    await this.init();
+    const m = this.module;
+    const h = instanceHandle >>> 0;
+    if (!slotSpec?.path) return null;
+    await this.locateAndMountMissingPaks?.([slotSpec.path]);
+    if (!(await this.ensureEntryAvailable(slotSpec.path))) return null;
+    const ok = this._withCStr(slotSpec.path, (p) =>
+      m._aion_anim_inst_load_skinned_slot_from_pak(h, slotSpec.slot, p, slotSpec.scale ?? 0.01, slotSpec.rootOffsetY ?? 0.0)
+    );
+    if (!ok) return null;
+    const slots = await this._extractAnimSlotBundlesAndGeometry(m, h, [slotSpec]);
+    return slots[0] || null;
   },
 
   getSlotVerticesView(slot, instanceHandle = 0) {

@@ -65,7 +65,7 @@ export const webgl2ResourceMethods = {
       'uDetailArrayScales', 'uPointLightCount',
       'uPointLightPos[0]', 'uPointLightPos[1]', 'uPointLightPos[2]', 'uPointLightPos[3]',
       'uPointLightColor[0]', 'uPointLightColor[1]', 'uPointLightColor[2]', 'uPointLightColor[3]',
-      'uTerrainDetail', 'uTintSkin', 'uTintHair', 'uTintDye',
+      'uTerrainDetail', 'uTintSkin', 'uTintHair', 'uTintEye', 'uTintLip', 'uTintDye',
       'uShadowMat0', 'uShadowMat1', 'uCascadeParams', 'uColorGradeA', 'uColorGradeB', 'uBoneTex'
     ];
     const map = {};
@@ -110,7 +110,7 @@ export const webgl2ResourceMethods = {
       prefilter: mkPost(FS_PREFILTER_GLSL, ['uSrc', 'uTexelSize', 'uThreshold']),
       down: mkPost(FS_KAWASE_DOWN_GLSL, ['uSrc', 'uTexelSize']),
       up: mkPost(FS_KAWASE_UP_GLSL, ['uSrc', 'uTexelSize']),
-      composite: mkPost(FS_COMPOSITE_GLSL, ['uSrc', 'uBloom', 'uTexelSize', 'uIntensity', 'uGamma', 'uColorGradeA', 'uColorGradeB'])
+      composite: mkPost(FS_COMPOSITE_GLSL, ['uSrc', 'uBloom', 'uDepthTex', 'uTexelSize', 'uIntensity', 'uGamma', 'uColorGradeA', 'uColorGradeB'])
     };
     this.shaderVariantManager.basePipelinesCompiled = 10;
 
@@ -208,22 +208,39 @@ export const webgl2ResourceMethods = {
     if (this.hdrColorRb) gl.deleteRenderbuffer(this.hdrColorRb);
     if (this.hdrDepthRb) gl.deleteRenderbuffer(this.hdrDepthRb);
     if (this.hdrResolveTex) gl.deleteTexture(this.hdrResolveTex);
+    if (this.hdrResolveDepthTex) gl.deleteTexture(this.hdrResolveDepthTex);
     for (const bt of this.bloomTargets) {
       if (bt.fbo) gl.deleteFramebuffer(bt.fbo);
       if (bt.tex) gl.deleteTexture(bt.tex);
     }
-    this.hdrMsaaFbo = this.hdrResolveFbo = this.hdrColorRb = this.hdrDepthRb = this.hdrResolveTex = null;
+    this.hdrMsaaFbo = this.hdrResolveFbo = this.hdrColorRb = this.hdrDepthRb = this.hdrResolveTex = this.hdrResolveDepthTex = null;
     this.bloomTargets = [];
+    this._hdrTargetSize = null;
+    this._depthBlitChecked = false;
   },
 
-  _createHdrBloomResources() {
+  _createHdrBloomResources(reqW = null, reqH = null) {
     const gl = this.gl;
     if (!gl.renderbufferStorageMultisample || !gl.blitFramebuffer || !gl.RGBA16F) return;
     try {
       this._destroyHdrBloomResources();
-      const w = Math.max(1, this.canvas.width || 1);
-      const h = Math.max(1, this.canvas.height || 1);
-      const maxSamples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 4);
+      const w = Math.max(1, Math.round(Number(reqW) || this.canvas.width || 1));
+      const h = Math.max(1, Math.round(Number(reqH) || this.canvas.height || 1));
+      let maxSamples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 4);
+      if (typeof gl.getInternalformatParameter === 'function' && gl.SAMPLES) {
+        try {
+          const supported = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES);
+          if (supported && typeof supported.length === 'number') {
+            let best = 0;
+            for (let i = 0; i < supported.length; i++) {
+              if (supported[i] <= 4 && supported[i] > best) best = supported[i];
+            }
+            maxSamples = best;
+          }
+        } catch { }
+      }
+      const isComplete = () => (typeof gl.checkFramebufferStatus !== 'function')
+        || gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
 
       this.hdrMsaaFbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.hdrMsaaFbo);
@@ -236,6 +253,11 @@ export const webgl2ResourceMethods = {
       gl.bindRenderbuffer(gl.RENDERBUFFER, this.hdrDepthRb);
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, maxSamples, gl.DEPTH24_STENCIL8, w, h);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.hdrDepthRb);
+      if (!isComplete()) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        this._destroyHdrBloomResources();
+        return;
+      }
 
       this.hdrResolveFbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.hdrResolveFbo);
@@ -247,6 +269,27 @@ export const webgl2ResourceMethods = {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.hdrResolveTex, 0);
+      if (gl.DEPTH24_STENCIL8 && gl.DEPTH_STENCIL && gl.UNSIGNED_INT_24_8) {
+        this.hdrResolveDepthTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.hdrResolveDepthTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH24_STENCIL8, w, h, 0, gl.DEPTH_STENCIL, gl.UNSIGNED_INT_24_8, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, this.hdrResolveDepthTex, 0);
+        if (typeof gl.checkFramebufferStatus === 'function' && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, null, 0);
+          gl.deleteTexture(this.hdrResolveDepthTex);
+          this.hdrResolveDepthTex = null;
+        }
+      }
+
+      if (!isComplete()) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        this._destroyHdrBloomResources();
+        return;
+      }
 
       for (const div of [2, 4, 8, 4, 2]) {
         const bw = Math.max(1, Math.floor(w / div));
@@ -262,6 +305,11 @@ export const webgl2ResourceMethods = {
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
         this.bloomTargets.push({ w: bw, h: bh, tex, fbo });
+        if (!isComplete()) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          this._destroyHdrBloomResources();
+          return;
+        }
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       this._hdrTargetSize = [w, h];
@@ -352,7 +400,11 @@ export const webgl2ResourceMethods = {
     if (uLocs.uOpacity) gl.uniform1f(uLocs.uOpacity, Number.isFinite(lighting.opacity) ? lighting.opacity : 1.0);
     if (uLocs.uIgnoreFog) gl.uniform1f(uLocs.uIgnoreFog, Number(lighting.ignoreFog || 0.0));
     if (uLocs.uCameraPos) gl.uniform3fv(uLocs.uCameraPos, lighting.cameraPos || [0.0, 25.0, 45.0]);
-    if (uLocs.uSpecularStrength) gl.uniform1f(uLocs.uSpecularStrength, lighting.specularStrength ?? 0.28);
+    const allowNorm = lighting.normalMapping !== false;
+    const allowSpec = lighting.specularMapping !== false;
+    const isWaterMat = /water/i.test(lighting.shaderName || texture?.shaderName || '');
+    const isLowWater = isWaterMat && (lighting.waterQuality === 'LOW' || Number(lighting.waterQuality) === 0);
+    if (uLocs.uSpecularStrength) gl.uniform1f(uLocs.uSpecularStrength, allowSpec ? (lighting.specularStrength ?? 0.28) : 0.0);
     if (uLocs.uShininess) gl.uniform1f(uLocs.uShininess, lighting.shininess ?? 36.0);
     const cg = lighting.colorGrading || this._colorGrade || null;
     this._lastGamma = cg?.gamma ?? lighting.gamma ?? 2.2;
@@ -395,18 +447,19 @@ export const webgl2ResourceMethods = {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, normalTex || this.dummyNormalTexture || this.dummyTexture);
       gl.uniform1i(uLocs.uNormalMap, 1);
-      gl.uniform1i(uLocs.uHasNormalMap, normalTex ? 1 : 0);
-      gl.uniform1f(uLocs.uNormalStrength, (isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85);
+      gl.uniform1i(uLocs.uHasNormalMap, (normalTex && allowNorm) ? 1 : 0);
+      gl.uniform1f(uLocs.uNormalStrength, allowNorm ? ((isMatBundle && Number.isFinite(texture.normalStrength)) ? texture.normalStrength : 0.85) : 0.0);
       if (uLocs.uNormalIsBc5) gl.uniform1f(uLocs.uNormalIsBc5, (normalTex && normalTex._isBc5) ? 1.0 : 0.0);
     }
     if (uLocs.uSpecularMap) {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, specularTex || this.dummyTexture);
       gl.uniform1i(uLocs.uSpecularMap, 2);
-      gl.uniform1i(uLocs.uHasSpecularMap, specularTex ? 1 : 0);
+      gl.uniform1i(uLocs.uHasSpecularMap, (specularTex && allowSpec) ? 1 : 0);
     }
     if (uLocs.uSpecularGain) {
-      gl.uniform1f(uLocs.uSpecularGain, (isMatBundle && Number.isFinite(texture.specularGain)) ? texture.specularGain : 1.8);
+      const rawSpecG = (isMatBundle && Number.isFinite(texture.specularGain)) ? texture.specularGain : 1.8;
+      gl.uniform1f(uLocs.uSpecularGain, allowSpec ? (isLowWater ? rawSpecG * 0.45 : rawSpecG) : 0.0);
     }
     if (uLocs.uDiffuseGain) {
       gl.uniform1f(uLocs.uDiffuseGain, Number.isFinite(lighting.diffuseGain) ? lighting.diffuseGain : 1.0);
@@ -416,7 +469,9 @@ export const webgl2ResourceMethods = {
       gl.bindTexture(gl.TEXTURE_2D, emissiveTex || this.dummyBlackTexture || this.dummyTexture);
       gl.uniform1i(uLocs.uEmissiveMap, 3);
       gl.uniform1i(uLocs.uHasEmissiveMap, (emissiveTex && !detailTex) ? 1 : 0);
-      gl.uniform1f(uLocs.uEmissiveStrength, (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.85);
+      const matEm = (isMatBundle && Number.isFinite(texture.emissiveStrength)) ? texture.emissiveStrength : 0.0;
+      const lightEm = Number.isFinite(lighting.emissiveStrength) ? lighting.emissiveStrength : 0.0;
+      gl.uniform1f(uLocs.uEmissiveStrength, matEm < 0.0 ? matEm : (lightEm < 0.0 ? lightEm : Math.max(matEm, lightEm)));
     }
     const tintMaskTex = isMatBundle ? (texture.tintMask || null) : null;
     const variant = this.shaderVariantManager.getOrCreateVariant({
@@ -442,7 +497,9 @@ export const webgl2ResourceMethods = {
       };
       setTint(uLocs.uTintSkin, isMatBundle ? texture.tintSkin : null, true);
       setTint(uLocs.uTintHair, isMatBundle ? texture.tintHair : null, true);
-      const waterTintRgb = (variant.shaderMode === 1)
+      setTint(uLocs.uTintEye, isMatBundle ? texture.tintEye : null, true);
+      setTint(uLocs.uTintLip, isMatBundle ? texture.tintLip : null, true);
+      const waterTintRgb = (variant.shaderMode === 1 || variant.shaderMode === 8)
         ? ((isMatBundle && Array.isArray(texture.waterTint)) ? texture.waterTint : (Array.isArray(lighting.waterTint) ? lighting.waterTint : null))
         : null;
       setTint(uLocs.uTintDye, waterTintRgb || (isMatBundle ? texture.tintDye : null), !waterTintRgb);

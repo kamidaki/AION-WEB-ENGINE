@@ -46,6 +46,10 @@ export class WorldStreamingManager {
     this.waterPlane = null;
 
     this.geomCache = new Map(); // geomPath -> { status, refCount, lastUsedAt, vramBytes, textureDescs, mesh, gpuMesh, ... }
+    this.collisionGeomCache = new Map(); // geomPath -> decoupled CPU collision geometry protected near lastPlayerPos
+    this.maxCollisionBytes = 96 * 1024 * 1024;
+    this.lastPlayerPos = null;
+    this.lodBias = 1.0;
     this._texRefMap = new Map(); // desc -> { gpuTex, refCount, bytes }
     this.gpuTexCache = this._texRefMap;
     this._geomRefCounts = new Map(); // geomPath -> number of retained chunks referencing this geometry
@@ -233,7 +237,9 @@ export class WorldStreamingManager {
                     sightBias = 0.25;
                   }
                 }
-                const baseScore = isMajorArch ? (distSq * 0.25) : (isSmallProp ? (distSq + 3.0) : (distSq + 0.5));
+                const baseScore = inst.isCollisionOnly
+                  ? (distSq * 0.10)
+                  : (isMajorArch ? (distSq * 0.25) : (isSmallProp ? (distSq + 3.0) : (distSq + 0.5)));
                 this._pendingGeomQueue.push({ geomPath: inst.geomPath, distSq: baseScore * sightBias });
                 addedNewGeom = true;
               }
@@ -395,6 +401,8 @@ export class WorldStreamingManager {
         this.backend.deleteBuffer(this.waterPlane.gpuMesh);
       }
     }
+    this.lastPlayerPos = null;
+    this.collisionGeomCache?.clear?.();
     for (const [gp, geom] of this.geomCache.entries()) {
       this._releaseGeomEntry(gp, geom);
     }

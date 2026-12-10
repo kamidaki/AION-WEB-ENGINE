@@ -6,15 +6,18 @@ import { CryUiRenderer } from '../ui/CryUiRenderer.js?v=etapa8';
 import { WorldStreamingManager } from '../scene/WorldStreamingManager.js?v=phase8';
 import { AnimState } from '../scene/AnimationController.js';
 import { renderAionNameplateRgba } from '../scene/NameplateCanvasRenderer.js';
+import { ensureQuestNpcIndexLoaded } from '../scene/QuestMarkerResolver.js';
+import { resolveSkillVfxStyle } from '../scene/EnvironmentWeatherController.js';
+import { spawnLevelUpPillar } from '../scene/EquipmentVfxHelper.js';
+import { resolveEffectivePtLang } from '../ui/dialogs/DefaultOptionsHelper.js';
+import { playResolvedUpperBodyAction, resolveCombatSfxCategory, resolvePlayerWeaponToken } from '../scene/SkillActionResolver.js';
 import {
-  LobbyStageCache,
-  CLASS_CAM_TOKEN,
-  resolveClassShowcaseArmorSets,
-  resolveClassShowcaseAppearance,
-  buildClassShowcaseVisibleItems,
-  buildClassPartnerWorldProps,
-  playCharSelectPresentation
-} from './LobbyStageCache.js';
+  toggleAionLookShopWindow,
+  toggleDaevaPassWindow,
+  renderBrLobbyHudBanner,
+  applyTemplateSyncOverrides,
+  showSielHammerFeedback
+} from '../ui/dialogs/VersionDllFeatureDialogs.js';
 
 export const stageTransitionMethods = {
   _initProtocolAndUi(mergedSceneData) {
@@ -35,20 +38,106 @@ export const stageTransitionMethods = {
         onCharacters: (chars) => this.cryUi?.renderCharSelectScreen?.(chars),
         onCharacterCreated: (ev) => this.cryUi?.handleCreateCharacterResult?.(ev),
         onCharacterDeleted: (ev) => this.cryUi?.handleDeleteCharacterResult?.(ev),
-        onPlayerStats: (stats) => this.cryUi?.updatePlayerStats?.(stats),
+        onPlayerStats: (stats) => {
+          const newLv = Number(stats?.level || 0);
+          const prevLv = Number(this._lastKnownPlayerLevel || 0);
+          if (newLv > 0) {
+            if (this.scene) this.scene.localPlayerLevel = newLv;
+            if (prevLv > 0 && newLv > prevLv && this.cryUi?._currentScreenMode === 'in_world') {
+              spawnLevelUpPillar(this.scene?.vfxSystem, this.scene?.charPos);
+              this.scene?.soundBridge?.playLevelUpFanfare?.();
+              this.scene?.spawnCombatText?.({ text: `LEVEL UP! (${newLv})`, objectId: this.scene?.localPlayerObjectId, kind: 'crit' });
+              const isPt = resolveEffectivePtLang({ wasm: this.wasmClient });
+              this.cryUi?.appendChatMessage?.({ message: isPt ? `Você alcançou o nível ${newLv}!` : `You have reached level ${newLv}!` });
+              this.scene?.refreshRemoteNameplates?.();
+            }
+            this._lastKnownPlayerLevel = newLv;
+          }
+          this.cryUi?.updatePlayerStats?.(stats);
+        },
         onTargetChanged: (tgt, ev) => {
+          const nextId = Number(tgt?.objectId || 0);
+          if (!tgt || nextId !== Number(this.scene?._pendingCombatIntent?.targetId || 0)) {
+            this.scene?.clearPendingCombatIntent?.();
+          }
+          if (!tgt || nextId !== Number(this.cryUi?._autoAttackTargetId || 0)) {
+            this.cryUi?.stopAutoAttack?.();
+          }
           this.cryUi?.updateTargetFrame?.(tgt, ev);
           this.scene?.setSelectedTargetDecal?.(tgt);
+          this.scene?.refreshRemoteNameplates?.();
         },
+        onUiSettings: (ev) => this.cryUi?.handleServerUiSettings?.(ev),
         onServerPositionCorrection: (ev) => this.scene?.setWasmWorldOrigin?.(ev),
         onChatMessage: (msg) => this.cryUi?.appendChatMessage?.(msg),
+        onAttackResponse: (ev) => {
+          const code = Number(ev?.code || 0);
+          const isPt = resolveEffectivePtLang({ wasm: this.wasmClient });
+          const msgs = {
+            1: isPt ? 'O alvo está em outra área.' : 'Target is in a different area.',
+            2: isPt ? 'Alvo inválido.' : 'Invalid target.',
+            4: isPt ? 'O alvo está muito longe.' : 'Target is too far away.',
+            5: isPt ? 'Há um obstáculo no caminho.' : 'An obstacle is in the way.',
+            6: isPt ? 'Você está muito perto do alvo.' : 'You are too close to attack.'
+          };
+          if (code === 1 || code === 2 || code === 5 || code === 6 || code === 7) {
+            this.scene?.clearPendingCombatIntent?.();
+            this.cryUi?.stopAutoAttack?.();
+          } else if (code === 4 && Number(this.cryUi?._autoAttackTargetId || 0) > 0) {
+            this.cryUi.handleAttackOutOfRange?.();
+          }
+          if (msgs[code]) this.cryUi?.appendChatMessage?.({ message: msgs[code] });
+        },
         onAttack: (ev) => {
           this.scene?.soundBridge?.triggerMood?.('combat', 12.0);
+          const selfId = Number(this.protocolClient?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
           const tgtSt = ev.targetId ? this.scene?._remoteSnapshotState?.get(Number(ev.targetId)) : null;
-          if (tgtSt) {
-            this.scene?.vfxSystem?.spawnSkillBurst?.([tgtSt.wx, tgtSt.wy, tgtSt.wz], { bucket: 'gold', count: 12, durationSec: 0.75, radius: 0.65, size: 0.7 });
+          if (ev.attackerId && selfId > 0 && Number(ev.attackerId) === selfId) {
+            if (this.cryUi) this.cryUi._outOfRangeStreak = 0;
+            if (tgtSt) this.scene?.faceWorldPoint?.(tgtSt.wx, tgtSt.wz);
+            const comboIdx = Number(ev.attackNo ?? this._localAttackComboIdx ?? 0);
+            this._localAttackComboIdx = (comboIdx + 1) % 3;
+            playResolvedUpperBodyAction(this.scene, this.protocolClient, { kind: 'attack', comboIdx, blendSec: 0.06, fallbackState: 'ATTACK' });
+            const wTok = resolvePlayerWeaponToken(this.scene, this.protocolClient);
+            const anySelfCrit = (ev.results || []).some((r) => Number(r.attackStatus) < 0);
+            this.scene?.soundBridge?.playCombatCue?.(resolveCombatSfxCategory(null, 'attack', wTok), wTok, anySelfCrit);
+          } else if (ev.attackerId && Number(ev.attackerId) !== selfId) {
+            this.scene?.triggerRemoteCombatAction?.(ev.attackerId, 'ATTACK', 0.65);
           }
-          const tgtName = this.protocolClient?.selectedTarget?.name || 'alvo';
+          if (tgtSt) {
+            if (!tgtSt.vfxState) tgtSt.vfxState = {};
+            const anyCrit = (ev.results || []).some((r) => Number(r.attackStatus) < 0);
+            this.scene?.visualEffects?.spawn?.('entity.combat.hit_flash', {
+              ownerId: ev.targetId,
+              entity: tgtSt,
+              durationMs: anyCrit ? 300 : 200,
+              color: anyCrit ? [1.0, 0.72, 0.35] : [1.0, 0.88, 0.68]
+            });
+            this.scene?.visualEffects?.spawn?.('entity.combat.skill_impact', {
+              ownerId: ev.targetId,
+              position: [tgtSt.wx, tgtSt.wy + 0.95, tgtSt.wz],
+              bucket: 'gold',
+              color: anyCrit ? [1.0, 0.48, 0.16] : [1.0, 0.80, 0.45],
+              motion: 'radial',
+              count: anyCrit ? 18 : 12,
+              radius: anyCrit ? 0.95 : 0.65,
+              size: anyCrit ? 0.85 : 0.65,
+              durationMs: 720
+            });
+            if ((ev.results || []).some((r) => Number(r.damage) > 0)) {
+              this.scene?.triggerRemoteCombatAction?.(ev.targetId, 'HIT_REACTION', 0.42);
+            }
+          }
+          const atkSelfId = Number(this.protocolClient?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+          const atkId = Number(ev.attackerId || 0);
+          const tgtId = Number(ev.targetId || 0);
+          const isSelfAtk = atkSelfId > 0 && atkId === atkSelfId;
+          const isSelfTgt = atkSelfId > 0 && tgtId === atkSelfId;
+          const tgtEnt = (Number(this.protocolClient?.selectedTarget?.objectId || 0) === tgtId ? this.protocolClient.selectedTarget : null)
+            || this.protocolClient?.knownEntities?.get?.(tgtId)
+            || this.scene?._lastRemoteEntities?.find?.((e) => Number(e?.objectId) === tgtId)
+            || null;
+          const tgtName = tgtEnt?.name || 'alvo';
           for (const r of (ev.results || [])) {
             const isCrit = Number(r.attackStatus) < 0;
             const isDodge = r.attackStatus === 0 || r.attackStatus === 1;
@@ -57,23 +146,31 @@ export const stageTransitionMethods = {
             const isResist = r.attackStatus === 6 || r.attackStatus === 7;
             const label = isDodge ? 'Desvio' : isParry ? 'Aparo' : isBlock ? 'Bloqueio' : isResist ? 'Resistiu' : String(r.damage || 0);
             const kind = (isDodge || isParry || isBlock || isResist) ? 'status' : (isCrit ? 'crit' : 'hit');
-            this.scene?.spawnCombatText?.({ text: label, objectId: ev.targetId, kind });
-            if (this.scene) this.scene._combatStanceUntilMs = performance.now() + 6000;
-            if (this.protocolClient?.selectedChar?.objectId && Number(ev.targetId) === Number(this.protocolClient.selectedChar.objectId) && Number(r.damage) > 0) {
+            if (isSelfAtk || isSelfTgt) {
+              this.scene?.spawnCombatText?.({ text: label, objectId: ev.targetId, kind });
+              if (this.scene) this.scene._combatStanceUntilMs = performance.now() + 6000;
+            }
+            if (isSelfTgt && Number(r.damage) > 0) {
               this.scene?.animationController?.playUpperBodyAction?.('HIT_REACTION', 0.08);
             }
-            if (Number(r.damage) > 0) {
+            if (Number(r.damage) > 0 && isSelfAtk) {
               this.cryUi?.appendChatMessage?.({
                 message: isCrit
                   ? `Acerto Crítico! Você causou ${r.damage} de dano crítico em ${tgtName}.`
                   : `Você causou ${r.damage} de dano em ${tgtName}.`
+              });
+            } else if (Number(r.damage) > 0 && isSelfTgt) {
+              this.cryUi?.appendChatMessage?.({
+                message: `Você recebeu ${r.damage} de dano.`
               });
             }
           }
         },
         onAttackStatus: (ev) => {
           const val = Number(ev.value || 0);
-          if (val !== 0) {
+          const selfId = Number(this.protocolClient?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+          const isSelf = selfId > 0 && Number(ev.objectId || 0) === selfId;
+          if (val !== 0 && isSelf) {
             const kind = ev.statusType === 21 || ev.statusType === 4
               ? 'mana'
               : (val > 0 ? 'heal' : 'recv');
@@ -90,42 +187,94 @@ export const stageTransitionMethods = {
         onCastSpell: (ev) => {
           this.cryUi?.handleCastSpell?.(ev);
           const tpl = this.wasmClient?.lookupSkillById?.(ev.spellId) || null;
-          const isHealOrHoly = /heal|buff/i.test(String(tpl?.subType || ''));
-          if (!this.protocolClient?.selectedChar?.objectId || ev.effectorId === this.protocolClient.selectedChar.objectId) {
-            this.scene?.animationController?.playUpperBodyAction?.('CAST', 0.14);
+          const style = resolveSkillVfxStyle(tpl, 'cast');
+          const selfId = Number(this.protocolClient?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+          const durMs = Math.max(600, Number(ev.castDurationMs) || 900);
+          if (selfId > 0 && Number(ev.effectorId) === selfId) {
+            const cTgtSt = ev.targetObjectId ? this.scene?._remoteSnapshotState?.get(Number(ev.targetObjectId)) : null;
+            if (cTgtSt) this.scene?.faceWorldPoint?.(cTgtSt.wx, cTgtSt.wz);
+            playResolvedUpperBodyAction(this.scene, this.protocolClient, { kind: 'skill', tpl, phase: 'cast', blendSec: 0.12, fallbackState: 'CAST' });
+            this.scene?.soundBridge?.playCombatCue?.(resolveCombatSfxCategory(tpl, 'cast'));
             if (this.scene?.charPos) {
-              this.scene.vfxSystem?.spawnSkillBurst?.(this.scene.charPos, {
-                bucket: isHealOrHoly ? 'gold' : 'magic',
+              this.scene.visualEffects?.spawn?.('entity.combat.skill_cast', {
+                ownerId: ev.effectorId || selfId,
+                position: [this.scene.charPos[0], this.scene.charPos[1] + 0.9, this.scene.charPos[2]],
+                bucket: style.bucket,
+                color: style.color,
+                motion: style.motion,
                 count: 14,
-                durationSec: Math.max(0.9, (Number(ev.castDurationMs) || 900) / 1000),
-                radius: 0.75,
-                size: 0.85
+                radius: style.radius,
+                durationMs: durMs
+              });
+            }
+          } else if (ev.effectorId) {
+            this.scene?.triggerRemoteCombatAction?.(ev.effectorId, 'CAST', durMs / 1000);
+            const effSt = this.scene?._remoteSnapshotState?.get(Number(ev.effectorId));
+            if (effSt) {
+              this.scene.visualEffects?.spawn?.('entity.combat.skill_cast', {
+                ownerId: ev.effectorId,
+                position: [effSt.wx, effSt.wy + 0.9, effSt.wz],
+                bucket: style.bucket,
+                color: style.color,
+                motion: style.motion,
+                count: 10,
+                radius: style.radius,
+                durationMs: durMs
               });
             }
           }
         },
         onCastSpellResult: (ev) => {
           this.cryUi?.handleCastSpellResult?.(ev);
-          this.scene?.soundBridge?.triggerMood?.('combat', 12.0);
+          const spellSelfId = Number(this.protocolClient?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+          if (spellSelfId > 0 && (Number(ev.effectorId) === spellSelfId || Number(ev.targetId) === spellSelfId)) {
+            this.scene?.soundBridge?.triggerMood?.('combat', 12.0);
+          }
           const tpl = this.wasmClient?.lookupSkillById?.(ev.spellId) || null;
-          const isHealOrBuff = /heal|buff/i.test(String(tpl?.subType || ''));
+          const style = resolveSkillVfxStyle(tpl, 'impact');
           const rawNm = (tpl?.desc && this.wasmClient?.lookupString?.(tpl.desc)) || tpl?.name || `Habilidade #${ev.spellId}`;
           const cleanNm = (this.cryUi?._cleanDisplayText?.(rawNm) || rawNm).replace(/\s+(?:eu|i)$/i, ' I');
           const tgtSt = ev.targetId ? this.scene?._remoteSnapshotState?.get(Number(ev.targetId)) : null;
-          const fxPos = tgtSt ? [tgtSt.wx, tgtSt.wy, tgtSt.wz] : (this.scene?.charPos || null);
+          const isSelfTargetSpell = spellSelfId > 0 && (!ev.targetId || Number(ev.targetId) === spellSelfId);
+          const fxPos = tgtSt
+            ? [tgtSt.wx, tgtSt.wy + 0.95, tgtSt.wz]
+            : (isSelfTargetSpell && this.scene?.charPos ? [this.scene.charPos[0], this.scene.charPos[1] + 0.95, this.scene.charPos[2]] : null);
           if (fxPos) {
-            this.scene?.vfxSystem?.spawnSkillBurst?.(fxPos, {
-              bucket: isHealOrBuff ? 'gold' : 'magic',
+            this.scene?.visualEffects?.spawn?.('entity.combat.skill_impact', {
+              ownerId: ev.targetId || ev.effectorId,
+              position: fxPos,
+              bucket: style.bucket,
+              color: style.color,
+              motion: style.motion,
               count: 22,
-              durationSec: 1.35,
-              radius: 0.95,
-              size: 1.05
+              radius: style.radius,
+              size: 0.95,
+              durationMs: 1200
             });
           }
-          if (!this.protocolClient?.selectedChar?.objectId || ev.effectorId === this.protocolClient.selectedChar.objectId) {
+          const isHelpfulSkill = Boolean(
+            style?.bucket === 'heal'
+            || /heal|buff|bless|cure|regen|shield|protect|revive|resurrect|cura|bênção|escudo/i.test(`${tpl?.subType || ''} ${tpl?.targetRelation || ''} ${cleanNm}`)
+          );
+          if (tgtSt && !isHelpfulSkill) {
+            if (!tgtSt.vfxState) tgtSt.vfxState = {};
+            this.scene?.visualEffects?.spawn?.('entity.combat.hit_flash', {
+              ownerId: ev.targetId,
+              entity: tgtSt,
+              durationMs: 260,
+              color: style.color
+            });
+            this.scene?.triggerRemoteCombatAction?.(ev.targetId, 'HIT_REACTION', 0.45);
+          }
+          const selfId = spellSelfId;
+          if (selfId > 0 && Number(ev.effectorId) === selfId) {
             if (this.scene) this.scene._combatStanceUntilMs = performance.now() + 6000;
-            this.scene?.animationController?.playUpperBodyAction?.('SKILL_IMPACT', 0.10);
+            if (tgtSt) this.scene?.faceWorldPoint?.(tgtSt.wx, tgtSt.wz);
+            playResolvedUpperBodyAction(this.scene, this.protocolClient, { kind: 'skill', tpl, phase: 'fire', blendSec: 0.08, fallbackState: 'SKILL_IMPACT' });
+            this.scene?.soundBridge?.playCombatCue?.(resolveCombatSfxCategory(tpl, 'impact'));
             this.cryUi?.appendChatMessage?.({ message: `Você usou ${cleanNm}.` });
+          } else if (ev.effectorId) {
+            this.scene?.triggerRemoteCombatAction?.(ev.effectorId, 'ATTACK', 0.65);
           }
         },
         onSkillList: (ev) => this.cryUi?.setSkillList?.(ev),
@@ -137,12 +286,99 @@ export const stageTransitionMethods = {
         onWindstream: (ev) => {
           if (ev?.streamId) this.scene?.startWindstreamFromLoaded?.(ev.streamId);
         },
+        onEmotion: (ev) => {
+          const selfId = Number(this.protocolClient?.selectedChar?.objectId || this.scene?.localPlayerObjectId || 0);
+          const emo = Number(ev?.emotionType ?? ev?.emotion ?? -1);
+          const objId = Number(ev?.senderObjectId ?? ev?.objectId ?? ev?.playerId ?? 0);
+          if (selfId > 0 && objId === selfId && this.cryUi) {
+            const srvSpd = Number(ev?.speed);
+            if (this.scene && Number.isFinite(srvSpd) && srvSpd > 0.5 && srvSpd < 22.0) {
+              this.scene.serverMoveSpeed = srvSpd;
+            }
+            if (emo === 13 && this.scene) {
+              this.scene._flyMode = 1; this.scene.isFlying = true; this.scene.isGliding = false;
+              this.cryUi.refreshFlyGaugeHud?.();
+            } else if (emo === 14 && this.scene) {
+              this.scene._flyMode = 0; this.scene.isFlying = false; this.scene.isGliding = false;
+              this.cryUi.refreshFlyGaugeHud?.();
+            } else if (emo === 38 || emo === 24) {
+              this.cryUi._combatStanceActive = true;
+              this.cryUi._restingStanceActive = false;
+              if (this.scene) {
+                this.scene._restingStanceActive = false;
+                this.scene._combatStanceUntilMs = performance.now() + 60000;
+                if (!this.scene._wasMovingLocally) this.scene.animationController?.setState?.(AnimState.COMBAT_IDLE, { force: true });
+              }
+            } else if (emo === 39 || emo === 25) {
+              this.cryUi._combatStanceActive = false;
+              if (this.scene) {
+                this.scene._combatStanceUntilMs = 0;
+                if (!this.scene._wasMovingLocally && !this.scene._restingStanceActive) this.scene.animationController?.setState?.(AnimState.IDLE, { force: true });
+              }
+            } else if (emo === 2 || emo === 4) {
+              this.cryUi._restingStanceActive = true;
+              if (this.scene) {
+                this.scene._restingStanceActive = true;
+                this.scene._combatStanceUntilMs = 0;
+                this.scene.animationController?.setState?.(AnimState.REST, { force: true });
+              }
+            } else if (emo === 3 || emo === 5) {
+              this.cryUi._restingStanceActive = false;
+              if (this.scene) {
+                this.scene._restingStanceActive = false;
+                this.scene.animationController?.setState?.(AnimState.IDLE, { force: true });
+              }
+            }
+          } else if (objId > 0 && objId !== selfId) {
+            if (emo === 18) this.scene?.triggerRemoteCombatAction?.(objId, 'DIE', 999);
+            else if (emo === 19) this.scene?.triggerRemoteCombatAction?.(objId, 'REVIVE', 0);
+            else if (emo === 17) this.scene?.triggerRemoteCombatAction?.(objId, 'ATTACK', 0.65);
+          }
+        },
+        onWeatherChange: (ev) => {
+          const code = Number(ev?.primaryCode || 0);
+          if (this.scene) this.scene.weatherCode = code;
+          this.cryUi?.hudStore?.patch?.({ weatherCode: code });
+        },
+        onAbyssRankUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('profile'),
+        onTitlesUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('profile'),
+        onMotionsUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('profile'),
+        onBindPointUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('worldmap'),
+        onAionLookShop: () => {
+          if (this.cryUi?._gameplayWindows?.has('cry-ui-aionlook-shop-window')) {
+            toggleAionLookShopWindow(this.cryUi, true);
+          }
+        },
+        onTemplateSync: (ev) => applyTemplateSyncOverrides(this.cryUi, ev),
+        onBrLobbyHud: (hud) => renderBrLobbyHudBanner(this.cryUi, hud),
+        onDaevaPassSync: () => {
+          if (this.cryUi?._gameplayWindows?.has('cry-ui-daevapass-window')) {
+            toggleDaevaPassWindow(this.cryUi, true);
+          }
+          if (this.cryUi?._gameplayWindows?.has('cry-ui-inventory-devapass-window')) {
+            this.cryUi.closeGameplayWindow('cry-ui-inventory-devapass-window');
+            this.cryUi.refreshOpenGameplayWindows?.('inventory');
+          }
+        },
+        onSielHammerResult: (ev) => showSielHammerFeedback(this.cryUi, ev),
         onDie: (ev) => {
+          const selfId = Number(this.protocolClient?.selectedChar?.objectId || 0);
+          const deadId = Number(ev?.objectId ?? 0);
+          if (deadId > 0 && selfId > 0 && deadId !== selfId) {
+            if (deadId === Number(this.cryUi?._autoAttackTargetId || 0)) {
+              this.cryUi.stopAutoAttack?.();
+            }
+            this.scene?.triggerRemoteCombatAction?.(deadId, 'DIE', 999);
+            return;
+          }
+          this.cryUi?.stopAutoAttack?.();
           this.scene?.soundBridge?.triggerMood?.('death', 10.0);
           this.scene?.animationController?.setState?.('DIE');
           this.cryUi?.handleDieEvent?.(ev);
         },
         onInventoryUpdate: () => {
+          this.cryUi?.seedStarterConsumablesOnQuickbar?.();
+          this.cryUi?._refreshQuickbarSlots?.();
           this.cryUi?.refreshOpenGameplayWindows?.('inventory');
           this.cryUi?.refreshOpenGameplayWindows?.('profile');
         },
@@ -154,17 +390,47 @@ export const stageTransitionMethods = {
           }
         },
         onDialogWindow: (dlg) => this.cryUi?.handleDialogWindow?.(dlg),
-        onQuestUpdate: () => {
+        onQuestUpdate: (qEv) => {
+          if (this.scene) this.scene._activeQuestsMap = this.protocolClient?.activeQuests || null;
+          if (qEv?.type === 'SM_QUEST_ACTION') {
+            if (Number(qEv.action) === 1) this.scene?.soundBridge?.playUiSfx?.('quest_accept', 0.44);
+            else if (Number(qEv.action) === 2 && Number(qEv.status) === 4) this.scene?.soundBridge?.playUiSfx?.('quest_complete', 0.50);
+          }
+          this.scene?.refreshRemoteNameplates?.();
           this.cryUi?.refreshQuestTracker?.();
           this.cryUi?.refreshOpenGameplayWindows?.('quests');
         },
         onNearbyQuests: () => {
-          if (this.scene) this.scene._nearbyQuestsMap = this.protocolClient?.nearbyQuests || null;
+          if (this.scene) {
+            this.scene._nearbyQuestsMap = this.protocolClient?.nearbyQuests || null;
+            this.scene._activeQuestsMap = this.protocolClient?.activeQuests || null;
+          }
+          this.scene?.refreshRemoteNameplates?.();
           this.cryUi?.refreshQuestTracker?.();
           this.cryUi?.refreshOpenGameplayWindows?.('quests');
         },
-        onLootUpdate: (loot) => this.cryUi?.handleLootUpdate?.(loot),
+        onLootUpdate: (loot, ev) => {
+          if (ev?.type === 'SM_LOOT_STATUS' && Number(ev.status) === 0 && Number(ev.targetObjectId) > 0) {
+            const st = this.scene?._remoteSnapshotState?.get?.(Number(ev.targetObjectId));
+            if (st) {
+              this.scene?.visualEffects?.spawn?.('entity.combat.skill_impact', {
+                ownerId: Number(ev.targetObjectId),
+                position: [st.wx, st.wy + 0.55, st.wz],
+                bucket: 'gold',
+                color: [1.0, 0.86, 0.34],
+                motion: 'swirl',
+                count: 16,
+                radius: 0.72,
+                size: 0.65,
+                durationMs: 12000
+              });
+            }
+          }
+          this.cryUi?.handleLootUpdate?.(loot);
+        },
         onTradeList: (shop) => this.cryUi?.handleTradeList?.(shop),
+        onGatherUpdate: (ev) => this.cryUi?.handleGatherUpdate?.(ev),
+        onMacroListUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('macros'),
         onPlayMovie: (mv) => this.scene?.startCryMovieCutscene?.(mv),
         onQuestionWindow: (q) => this.cryUi?.showQuestionModal?.(q),
         onCloseQuestionWindow: () => this.cryUi?.dismissQuestionModal?.(),
@@ -172,18 +438,60 @@ export const stageTransitionMethods = {
         onAllianceUpdate: (aln) => this.cryUi?.updateAlliancePanel?.(aln),
         onLegionUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('legion'),
         onFriendUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('friends'),
-        onMailUpdate: () => { this.cryUi?.refreshOpenGameplayWindows?.('mail'); this.cryUi?.refreshStartBarConditions?.(); },
+        onMailUpdate: () => {
+          const unread = Number(this.protocolClient?.mailboxState?.unreadCount || 0);
+          if (unread > (this._lastUnreadMailCount || 0)) this.scene?.soundBridge?.playUiSfx?.('mail', 0.42);
+          this._lastUnreadMailCount = unread;
+          this.cryUi?.refreshOpenGameplayWindows?.('mail');
+          this.cryUi?.refreshStartBarConditions?.();
+        },
         onFlyTime: () => this.cryUi?.refreshFlyGaugeHud?.(),
         onVersionDllState: () => { this.cryUi?.refreshStartBarConditions?.(); this.cryUi?.refreshFlyGaugeHud?.(); },
         onBrokerUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('broker'),
         onSiegeUpdate: () => this.cryUi?.refreshOpenGameplayWindows?.('siege'),
+        onSameMapRelocate: (ev) => {
+          if (!ev || !this.scene?.worldStreamer || this._worldTransitionInProgress) return;
+          const dist = Math.hypot((Number(ev.x) || 0) - (this.scene.charPos?.[0] || 0), -(Number(ev.y) || 0) - (this.scene.charPos?.[2] || 0));
+          if (dist > 1.5) {
+            this.scene.relocateWithinCurrentWorld?.(ev, this.protocolClient?.selectedChar?.objectId);
+            this.cryUi?.updateWorldCoords?.(ev.x, ev.y, ev.z);
+          }
+        },
         onPlayerSpawn: (spawnEv) => {
-          const sameMap = Boolean(spawnEv?.worldId && Number(spawnEv.worldId) === Number(this._activeWorldId) && this.scene?.worldStreamer && !this._worldTransitionInProgress);
-          if (sameMap) {
+          const wId = Number(spawnEv?.worldId) || 0;
+          const curLvl = String(this.scene?.currentLevelName || '').toLowerCase();
+          const tgtLvl = wId ? String(this.wasmClient?.resolveWorldLevelNameSync?.(wId) || '').toLowerCase() : '';
+          const sameLvl = Boolean(curLvl && tgtLvl && tgtLvl === curLvl);
+          const sameMap = Boolean(wId && this.scene?.worldStreamer && (wId === Number(this._activeWorldId) || sameLvl));
+          if (this._worldTransitionInProgress) {
+            if (sameMap || (tgtLvl && tgtLvl === this._pendingTransitionLevel) || wId === this._pendingTransitionWorldId) {
+              this._pendingSameMapSpawn = spawnEv;
+              return;
+            }
+          }
+          if (sameMap && !this._worldTransitionInProgress) {
+            this._activeWorldId = wId;
+            if (this.scene) {
+              this.scene._nearbyQuestsMap = this.protocolClient?.nearbyQuests || this.scene._nearbyQuestsMap || null;
+              this.scene._activeQuestsMap = this.protocolClient?.activeQuests || this.scene._activeQuestsMap || null;
+            }
             this.scene.relocateWithinCurrentWorld?.(spawnEv, this.protocolClient?.selectedChar?.objectId);
+            this.cryUi?.updateWorldCoords?.(spawnEv.x, spawnEv.y, spawnEv.z);
+            this.scene?.refreshRemoteNameplates?.();
             return;
           }
           this.scene?.setWasmWorldOrigin?.(spawnEv, this.protocolClient?.selectedChar?.objectId);
+          if (this.scene) {
+            this.scene._nearbyQuestsMap = this.protocolClient?.nearbyQuests || null;
+            this.scene._activeQuestsMap = this.protocolClient?.activeQuests || null;
+          }
+          ensureQuestNpcIndexLoaded(this.wasmClient).then(() => {
+            if (this.scene) {
+              this.scene._nearbyQuestsMap = this.protocolClient?.nearbyQuests || this.scene._nearbyQuestsMap || null;
+              this.scene._activeQuestsMap = this.protocolClient?.activeQuests || this.scene._activeQuestsMap || null;
+            }
+            this.scene?.refreshRemoteNameplates?.();
+          }).catch(() => {});
           this.cryUi?.renderInWorldHud?.(spawnEv, this.protocolClient?.playerStats);
           this.protocolClient?.sendChatAuth?.();
           this._transitionToWorldLevel(spawnEv).catch((err) => {
@@ -195,12 +503,15 @@ export const stageTransitionMethods = {
           if (this.scene?.metrics) this.scene.metrics.networkRttMs = rttMs;
         },
         onGameTime: (gameTimeMin) => {
+          const mins = Number(gameTimeMin) || 0;
           if (this.scene) {
-            this.scene.serverGameTimeMinutes = gameTimeMin;
+            this.scene.serverGameTimeMinutes = mins;
+            this.scene.gameTimeMinutes = mins;
             this.scene.serverGameTimeReceivedAtMs = Date.now();
           }
+          this.cryUi?.hudStore?.patch?.({ gameTimeMinutes: mins });
         },
-        onQunaBalance: () => this.cryUi?.refreshOpenGameplayWindows?.('inventory')
+        onQunaBalance: () => { this.cryUi?.refreshOpenGameplayWindows?.('inventory'); if (this.cryUi?._gameplayWindows?.has('cry-ui-aionlook-shop-window')) this.cryUi.toggleAionLookShopWindow(true); }
       });
 
       Promise.resolve().then(() => Promise.all([
@@ -235,15 +546,19 @@ export const stageTransitionMethods = {
         if (objId > 0) this.protocolClient?.sendTargetSelect?.(objId, false);
       };
       this.scene.onWorldEntityInteract = (hit) => {
+        if (this.cryUi?.interactWithWorldEntity) {
+          this.cryUi.interactWithWorldEntity(hit);
+          return;
+        }
         const ent = hit?.entity || null;
         const objId = Number(ent?.objectId || ent?.serverObjId || 0);
         if (!objId || !this.protocolClient) return;
         this.protocolClient.sendTargetSelect?.(objId, false);
-        if (ent?.hpPercent !== undefined && Number(ent.hpPercent) <= 0) {
-          this.protocolClient.sendStartLoot?.(objId, 2);
-        } else {
-          this.protocolClient.sendShowDialog?.(objId);
-        }
+        if (ent?.hpPercent !== undefined && Number(ent.hpPercent) <= 0) this.protocolClient.sendStartLoot?.(objId, 0);
+        else this.protocolClient.sendShowDialog?.(objId);
+      };
+      this.scene.onManualMovementCancelCombat = () => {
+        this.scene?.clearPendingCombatIntent?.();
       };
     }
 
@@ -267,10 +582,12 @@ export const stageTransitionMethods = {
           this._applySettingsLive({ persist: true, overrides });
         },
         onReturnToLogin: () => {
+          this._lastKnownPlayerLevel = 0;
           this.loadingScreenManager?.playStageTransition?.(340);
           this._lastCharSelectCamKey = null;
           this._lastCharMeshKey = null;
           this._lastLobbyStage = null;
+          this._mountedLobbyHallKey = null;
           this._lobbyCamerasByName = null;
           this._lobbyCache?.disposeAll?.(this.wasmClient);
           if (this.scene?.animationController) this.scene.animationController.speed = 1.0;
@@ -280,17 +597,27 @@ export const stageTransitionMethods = {
           }
         }
       });
-      this.cryUi.onStageTransitionBegin = (ms = 240) => {
-        this.loadingScreenManager?.playStageTransition?.(ms);
+      this.cryUi.onStageTransitionBegin = () => {
+        return this.loadingScreenManager?.beginStageTransition?.();
+      };
+      this.cryUi.onStageTransitionReady = (token = null, ms = 240) => {
+        this.loadingScreenManager?.endStageTransition?.(token, ms);
       };
       this.cryUi.onReturnToCharSelect = () => {
-        this.loadingScreenManager?.playStageTransition?.(300);
+        this._lastKnownPlayerLevel = 0;
+        this.loadingScreenManager?.beginStageTransition?.();
         this._activeWorldId = 0;
         this._lastCharSelectCamKey = null;
         this._lastCharMeshKey = null;
         this._lastLobbyStage = null;
+        this._mountedLobbyHallKey = null;
         this.wasmClient?.module?._aion_phys_reset?.();
         if (this.scene) {
+          const prevHandle = Number(this.scene.wasmLocalAnimHandle) >>> 0;
+          if (prevHandle > 0 && !this._lobbyCache?.isHandleCached?.(prevHandle)) {
+            try { this.wasmClient?.destroyAnimInstance?.(prevHandle); } catch {}
+            this.scene.wasmLocalAnimHandle = 0;
+          }
           this.scene.freeCameraEnabled = false;
           this.scene.wasmWorldOrigin = null;
           this.scene.moveDestination = null;
@@ -300,9 +627,6 @@ export const stageTransitionMethods = {
         }
       };
       this.cryUi.onEnterCharSelect = (chars, selChar, opts = null) => {
-        if (!opts?.switchOnly) {
-          this.loadingScreenManager?.playStageTransition?.(240);
-        }
         return this._transitionToCharSelectScene(chars, selChar, opts).catch((err) => {
           console.warn('[AION WEB PORT] Char select 3D notice:', err?.message || err);
         });
@@ -315,7 +639,7 @@ export const stageTransitionMethods = {
       this.cryUi.onEnterWorldRequested = (ch) => {
         this.scene?.captureFrontPortraitSnapshot?.();
         const wid = Number(ch?.mapId || 0);
-        const isPt = /^bra$/i.test(this.wasmClient?.clientConfig?.activeLanguage || '');
+        const isPt = resolveEffectivePtLang({ wasm: this.wasmClient });
         const startSplash = (lvlName, dispName) => {
           const zoneLabel = String(dispName || lvlName || (isPt ? 'MUNDO' : 'WORLD')).toUpperCase();
           this.loadingScreenManager?.showForLevel?.(this.wasmClient, lvlName || 'ci', `${isPt ? 'CARREGANDO' : 'LOADING'} ${zoneLabel}...`);
@@ -338,388 +662,20 @@ export const stageTransitionMethods = {
     return Promise.resolve();
   },
 
-  _buildCryEntityMatrix(pos, anglesDeg = [0, 0, 0]) {
-    const px = Number(pos?.[0]) || 0;
-    const py = Number(pos?.[1]) || 0;
-    const pz = Number(pos?.[2]) || 0;
-    const pitch = ((Number(anglesDeg?.[0]) || 0) * Math.PI) / 180.0;
-    const roll = ((Number(anglesDeg?.[1]) || 0) * Math.PI) / 180.0;
-    const yaw = ((Number(anglesDeg?.[2]) || 0) * Math.PI) / 180.0;
-    const cy = Math.cos(yaw), sy = Math.sin(yaw);
-    const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const cr = Math.cos(roll), sr = Math.sin(roll);
-    // CryEngine Z-Y-X rotation mapped to Web coords (x_web = x_cry, y_web = z_cry, z_web = -y_cry)
-    // Yaw around +Y_web, Pitch around +X_web, Roll around -Z_web
-    const m00 = cy * cr + sy * sp * sr;
-    const m01 = cp * sr;
-    const m02 = -sy * cr + cy * sp * sr;
-    const m10 = -cy * sr + sy * sp * cr;
-    const m11 = cp * cr;
-    const m12 = sy * sr + cy * sp * cr;
-    const m20 = sy * cp;
-    const m21 = -sp;
-    const m22 = cy * cp;
-    return new Float32Array([
-      m00, m01, m02, 0,
-      m10, m11, m12, 0,
-      m20, m21, m22, 0,
-      px,  py,  pz,  1
-    ]);
-  },
-
-  async _loadAnimatedShowcaseNpcAsync({ cgfPath, cafPath, calPath, pos, anglesDeg, label = 'showcase' }) {
-    if (!this.wasmClient || !cgfPath) return [];
-    const locateList = [cgfPath, cafPath, calPath].filter(Boolean);
-    await this.wasmClient.locateAndMountMissingPaks?.(locateList);
-    try {
-      const animRes = await this.wasmClient.initAnimationSystem({
-        skeletonPath: cgfPath,
-        cafPath: cafPath || cgfPath.replace(/\.cgf$/i, '_nidle_001_loop.caf'),
-        calPath: calPath || cgfPath.replace(/\.cgf$/i, '.cal'),
-        slots: [{ slot: 0, path: cgfPath, scale: 0.01 }],
-        useNewInstance: true,
-        cpuSkin: false
-      });
-      if (animRes?.slots?.length > 0) {
-        const modelMatrix = this._buildCryEntityMatrix(pos, anglesDeg);
-        return animRes.slots.map((sl, idx) => {
-          if (sl.materialBundle) sl.materialBundle.twoSided = true;
-          if (Array.isArray(sl.submeshes)) {
-            for (const sm of sl.submeshes) {
-              if (sm?.materialBundle) sm.materialBundle.twoSided = true;
-            }
-          }
-          return {
-            id: `showcase_${label}_${idx}`,
-            name: cgfPath,
-            label,
-            mesh: {
-              vertices: sl.vertices || new Float32Array(0),
-              skinned64: sl.skinned64 || null,
-              indices: sl.indices,
-              submeshes: sl.submeshes || null,
-              material: sl.materialBundle || {}
-            },
-            materialBundle: sl.materialBundle,
-            modelMatrix,
-            isCga: true,
-            animHandle: animRes.instanceHandle >>> 0,
-            animDuration: animRes.duration || 4.0,
-            bonePalette: animRes.bonePalette || null,
-            unlit: false,
-            alphaTest: sl.materialBundle?.alphaTest || 0.0,
-            opacity: 1.0
-          };
-        });
-      }
-    } catch (err) {
-      console.warn(`[AION WEB PORT] Showcase NPC anim fallback (${label}):`, err?.message || err);
-    }
-    return [];
-  },
-
-  async _transitionToCharSelectScene(_chars, selChar, opts = null) {
-    if (!this.wasmClient || !this.scene) return;
-    this._lobbyCache ||= new LobbyStageCache();
-    this._resetAfkTimer?.();
-    this.scene.setWorldStreamer?.(null);
-    const isDark = Number(selChar?.race) === 1;
-    const isCreate = Boolean(selChar?._isCreate);
-    const createStep = isCreate ? Number(selChar?._createStep || 3) : 0;
-
-    const getCachedStageScene = async (camName, envName) => {
-      const cached = this._lobbyCache.getStageScene(camName, envName);
-      if (cached) return cached;
-      const loaded = await this.wasmClient.loadLevelSceneAssets('login', () => {}, {
-        cameraName: camName,
-        timeEnvName: envName
-      });
-      if (loaded) this._lobbyCache.setStageScene(camName, envName, loaded);
-      return loaded;
-    };
-
-    // Stage 4A: Select Faction (Race_New — shattered Tower of Eternity + animated winged LFLT_Login01 & DMRB_Login01)
-    if (isCreate && createStep === 1) {
-      const raceChosen = Boolean(selChar?._raceChosen);
-      const camName = !raceChosen
-        ? 'Camera_Race_Center'
-        : (isDark ? 'Camera_Race_Dark_New' : 'Camera_Race_Light_New');
-      const camLower = camName.toLowerCase();
-      if (this._lastLobbyStage === 'race' && this._lobbyCamerasByName?.[camLower]) {
-        this._lastCharSelectCamKey = `race:${camName}`;
-        this.scene.setCameraPresetSmooth?.(this._lobbyCamerasByName[camLower], 0.45);
-        return;
-      }
-      const transitionGen = (this._charSelectTransitionGen = (this._charSelectTransitionGen || 0) + 1);
-      this._lastCharSelectCamKey = `race:${camName}`;
-      this._lastCharMeshKey = `race:${camName}`;
-      this._lastLobbyStage = 'race';
-      const raceScene = await getCachedStageScene(camName, 'Race_New');
-      if (transitionGen !== this._charSelectTransitionGen) return;
-      if (this.cryUi?._currentScreenMode !== 'char_create') return;
-      this._lobbyCamerasByName = raceScene?.camerasByName || {};
-      if (!this._lobbyCache.raceShowcaseProps && this._lobbyCache._racePrewarmPromise) {
-        await this._lobbyCache._racePrewarmPromise;
-      }
-      let flatShowcase = this._lobbyCache.raceShowcaseProps;
-      if (!flatShowcase) {
-        const showcaseDefs = (raceScene?.raceShowcaseEntities?.length > 0)
-          ? raceScene.raceShowcaseEntities
-          : [
-              { side: 'light', pos: [1238.9103, 267.78354, -1102.6149], anglesDeg: [8.517, -2.919, -71.217], modelPath: 'objects/npc/login_object/lflt_login01.cgf' },
-              { side: 'dark', pos: [1239.6874, 268.56662, -1100.0267], anglesDeg: [0, 0, -94], modelPath: 'objects/npc/login_object/dmrb_login01.cgf' }
-            ];
-        const loadedShowcase = await Promise.all(showcaseDefs.map((sd) => this._loadAnimatedShowcaseNpcAsync({
-          cgfPath: sd.modelPath,
-          cafPath: sd.modelPath.replace(/\.cgf$/i, '_nidle_001_loop.caf'),
-          calPath: sd.modelPath.replace(/\.cgf$/i, '.cal'),
-          pos: sd.pos,
-          anglesDeg: sd.anglesDeg,
-          label: `race_${sd.side}`
-        })));
-        flatShowcase = loadedShowcase.flat();
-        this._lobbyCache.raceShowcaseProps = flatShowcase;
-      }
-      if (transitionGen !== this._charSelectTransitionGen || this.cryUi?._currentScreenMode !== 'char_create') return;
-      const worldProps = [...(raceScene?.worldProps || []), ...flatShowcase];
-      if (raceScene?.cameraPreset) {
-        this.scene.setWasmSceneData({
-          ...raceScene,
-          worldProps,
-          animationSystem: null,
-          preserveAnimInstances: true
-        });
-      }
-      return;
-    }
-
-    let camName = isDark ? 'Camera_Select_Dark' : 'Camera_Select_Light';
-    let envName = 'CH_CL_Select_LF';
-    let stageTag = 'select';
-    if (isCreate && createStep === 2) {
-      const clsToken = CLASS_CAM_TOKEN[Number(selChar?.classId)] || 'Fighter';
-      const gTok = Number(selChar?.gender) === 0 ? 'M' : 'F';
-      const raceTok = isDark ? 'Dark' : 'Light';
-      const effGender = (clsToken === 'Lumines') ? 'F' : gTok;
-      camName = `Camera_${raceTok}_${clsToken}_${effGender}`;
-      envName = 'CH_CL_Select_LF';
-      stageTag = 'class';
-    } else if (isCreate && createStep === 3) {
-      camName = isDark ? 'Camera_Custom_Dark' : 'Camera_Custom_Light';
-      envName = 'Custom_c27';
-      stageTag = 'custom';
-    }
-
-    const animMode = stageTag === 'class'
-      ? AnimState.CLASS_SHOWCASE
-      : (isCreate ? AnimState.CREATE_IDLE : AnimState.LOBBY_IDLE);
-    const visSig = Array.isArray(selChar?.visibleItems)
-      ? selChar.visibleItems.map((v) => Number(v?.itemId) || 0).filter(Boolean).join(',')
-      : '';
-    const appObj = selChar?.appearance || {};
-    const meshKey = `${stageTag}:${camName}:${animMode}:${selChar?.objectId ?? 'preview'}:${selChar?._defaultEmpty ? 'empty' : 'char'}:${selChar?.race ?? 0}:${selChar?.gender ?? 1}:${selChar?.classId ?? 1}:${appObj.face || 1}:${appObj.hair || 1}:${selChar?._armorMode || 'default'}:${visSig}`;
-    if (this._lastCharMeshKey === meshKey && this._lastCharSelectCamKey && this._lastLobbyStage === stageTag) {
-      this.scene.updateLocalCharacterAppearance?.(appObj);
-      if (stageTag === 'select' && (opts?.isInitialEntry || opts?.switchOnly)) {
-        playCharSelectPresentation(this.scene, this.wasmClient, selChar).catch(() => {});
-      }
-      return;
-    }
-    const key = `${meshKey}:${appObj.skinRGB || 0}:${appObj.hairRGB || 0}:${appObj.height || 1}`;
-    const transitionGen = (this._charSelectTransitionGen = (this._charSelectTransitionGen || 0) + 1);
-    this._lastCharSelectCamKey = key;
-    this._lastCharMeshKey = meshKey;
-    this._lastLobbyStage = stageTag;
-
-    const loadPcModelForLobby = async (raceVal, genderVal, classVal, baseApp, visItems, isPartner = false) => {
-      if (!isPartner && (!selChar || selChar._defaultEmpty)) return null;
-      if (stageTag === 'select' && !isPartner) {
-        const cKey = this._lobbyCache.buildCharCacheKey(selChar);
-        const cachedPc = this._lobbyCache.getCharModel(cKey);
-        if (cachedPc) return cachedPc;
-      } else if (stageTag === 'class') {
-        const cachedCls = this._lobbyCache.getClassShowcaseModel(raceVal, genderVal, classVal);
-        if (cachedCls) return cachedCls;
-      }
-      try {
-        const effAppearance = await resolveClassShowcaseAppearance(this.wasmClient, stageTag, raceVal, genderVal, classVal, baseApp);
-        const armorSetOverride = stageTag === 'class' ? resolveClassShowcaseArmorSets(raceVal, genderVal, classVal) : null;
-        const effVisibleItems = stageTag === 'class'
-          ? buildClassShowcaseVisibleItems(raceVal, genderVal, classVal)
-          : (visItems || []);
-        const skinned = await this.wasmClient.loadSkinnedCharacterAsync?.({
-          race: raceVal,
-          gender: genderVal,
-          classId: classVal,
-          visibleItems: effVisibleItems,
-          animState: animMode,
-          scale: 0.01,
-          appearance: effAppearance,
-          armorMode: isPartner ? null : (selChar._armorMode || null),
-          armorSetOverride,
-          useNewInstance: true,
-          useGpuSkinning: true
-        });
-        if (skinned?.ok && skinned.slots?.length > 0) {
-          const hVal = Number(effAppearance?.height ?? baseApp?.height);
-          skinned.heightScale = (Number.isFinite(hVal) && hVal >= 0.7 && hVal <= 1.3) ? hVal : 1.0;
-          const out = { skinned };
-          if (stageTag === 'select' && !isPartner) {
-            this._lobbyCache.setCharModel(this._lobbyCache.buildCharCacheKey(selChar), out, this.wasmClient);
-          } else if (stageTag === 'class') {
-            this._lobbyCache.setClassShowcaseModel(raceVal, genderVal, classVal, out, this.wasmClient);
-          }
-          return out;
-        }
-      } catch {}
-      if (isPartner) return null;
-      const fallback = await this.wasmClient.resolveEntityMeshAsync?.({
-        isNpc: false,
-        race: raceVal,
-        gender: genderVal,
-        visibleItems: visItems || []
-      });
-      return fallback ? { staticModel: fallback } : null;
-    };
-
-    const effRace = selChar?.race ?? 0;
-    const effGender = selChar?.gender ?? 1;
-    const effClass = selChar?.classId ?? 1;
-    const wantPartner = stageTag === 'class' && Number(effClass) !== 19;
-    const oppGender = Number(effGender) === 0 ? 1 : 0;
-
-    // Load stage scene, primary hero, and opposite-gender partner concurrently (eliminates 30s sequential stall!)
-    const [selectScene, pcResult, oppResult] = await Promise.all([
-      getCachedStageScene(camName, envName),
-      loadPcModelForLobby(effRace, effGender, effClass, selChar?.appearance, selChar?.visibleItems || [], false),
-      wantPartner ? loadPcModelForLobby(effRace, oppGender, effClass, null, selChar?.visibleItems || [], true) : Promise.resolve(null)
-    ]);
-    if (transitionGen !== this._charSelectTransitionGen) return;
-    if (this.cryUi?._currentScreenMode !== 'char_select' && this.cryUi?._currentScreenMode !== 'char_create') return;
-    this._lobbyCamerasByName = selectScene?.camerasByName || {};
-
-    let anchor = selectScene?.charSelectAnchors?.[isDark ? 'dark' : 'light'] || null;
-    if (stageTag === 'custom') {
-      anchor = selectScene?.customAnchors?.[isDark ? 'dark' : 'light'] || anchor;
-    } else if (stageTag === 'class' && selectScene?.cameraPreset?.pos && selectScene?.classAnchors) {
-      if (Number(effClass) === 20) {
-        const bardKey = isDark
-          ? (Number(effGender) === 0 ? 'CLASS_POSITION_D26' : 'CLASS_POSITION_D27')
-          : (Number(effGender) === 0 ? 'CLASS_POSITION_L26' : 'CLASS_POSITION_L27');
-        if (selectScene.classAnchors[bardKey]) anchor = selectScene.classAnchors[bardKey];
-      }
-      if (!anchor || Number(effClass) !== 20) {
-        const cp = selectScene.cameraPreset.pos;
-        let best = null;
-        let bestD = Infinity;
-        const prefix = isDark ? 'CLASS_POSITION_D' : 'CLASS_POSITION_L';
-        for (const [k, cand] of Object.entries(selectScene.classAnchors)) {
-          if (!k.startsWith(prefix)) continue;
-          const d = Math.hypot(cand.pos[0] - cp[0], cand.pos[1] - cp[1], cand.pos[2] - cp[2]);
-          if (d < bestD) { bestD = d; best = cand; }
-        }
-        if (best) anchor = best;
-      }
-    }
-
-    if (stageTag === 'custom' && selectScene?.camerasByName) {
-      const fullKey = (isDark ? 'camera_custom_dark' : 'camera_custom_light');
-      const zoomKey = (isDark ? 'camera_custom_zoomin_dark' : 'camera_custom_zoomin_light');
-      this.scene._customCameraPair = {
-        full: selectScene.camerasByName[fullKey] || selectScene.cameraPreset,
-        zoom: selectScene.camerasByName[zoomKey] || selectScene.cameraPreset,
-        zoomT: 0
-      };
-    } else {
-      this.scene._customCameraPair = null;
-    }
-
-    const worldProps = [...(selectScene?.worldProps || [])];
-    let animationSystem = null;
-    let effectiveAnchorYaw = anchor?.yawRad ?? Math.PI;
-    if (stageTag === 'class' && anchor && selectScene?.cameraPreset?.pos) {
-      const dxC = selectScene.cameraPreset.pos[0] - anchor.pos[0];
-      const dzC = selectScene.cameraPreset.pos[2] - anchor.pos[2];
-      effectiveAnchorYaw = Math.atan2(dxC, dzC);
-      const oppSkinned = oppResult?.skinned || null;
-      if (oppSkinned?.ok && oppSkinned.slots?.length > 0) {
-        const distC = Math.hypot(dxC, dzC) || 1.0;
-        let backPos = [
-          anchor.pos[0] - (dxC / distC) * 0.48 + (dzC / distC) * 0.18,
-          anchor.pos[1],
-          anchor.pos[2] - (dzC / distC) * 0.48 - (dxC / distC) * 0.18
-        ];
-        if (Number(effClass) === 20 && selectScene?.classAnchors) {
-          const oppKey = isDark
-            ? (Number(oppGender) === 0 ? 'CLASS_POSITION_D26' : 'CLASS_POSITION_D27')
-            : (Number(oppGender) === 0 ? 'CLASS_POSITION_L26' : 'CLASS_POSITION_L27');
-          if (selectScene.classAnchors[oppKey]?.pos) backPos = selectScene.classAnchors[oppKey].pos;
-        }
-        const partnerYawDeg = ((effectiveAnchorYaw + Math.PI * 0.85) * 180) / Math.PI;
-        const partnerMat = this._buildCryEntityMatrix(backPos, [0, 0, partnerYawDeg]);
-        worldProps.push(...buildClassPartnerWorldProps(oppSkinned, partnerMat));
-      }
-    }
-    if (anchor && pcResult?.skinned) {
-      animationSystem = pcResult.skinned;
-    } else if (anchor && pcResult?.staticModel) {
-      const charMat = this._buildCryEntityMatrix(anchor.pos, [0, 0, (effectiveAnchorYaw * 180) / Math.PI]);
-      const parts = Array.isArray(pcResult.staticModel.parts)
-        ? pcResult.staticModel.parts
-        : (pcResult.staticModel.mesh ? [pcResult.staticModel] : []);
-      parts.forEach((part, idx) => {
-        if (!part?.mesh) return;
-        worldProps.push({
-          id: `char_select_pc_${idx}`,
-          name: part.path || 'pc.cgf',
-          label: selChar.name || 'Character',
-          mesh: part.mesh,
-          materialBundle: part.materialBundle,
-          modelMatrix: charMat,
-          unlit: false,
-          alphaTest: part.mesh.material?.alphaTest || 0.0,
-          opacity: 1.0
-        });
-      });
-    }
-    if (selectScene?.cameraPreset) {
-      this.scene.setWasmSceneData({
-        ...selectScene,
-        worldProps,
-        animationSystem,
-        charAnchorPos: anchor?.pos || null,
-        charAnchorYaw: effectiveAnchorYaw,
-        animRace: effRace,
-        animGender: effGender,
-        animClassId: effClass,
-        animState: animMode,
-        preserveAnimInstances: true
-      });
-      if (stageTag === 'class') {
-        // Class Selection uses fixed static combat-ready poses with zero looped presentation sound (Item 2E)
-        this.scene.soundBridge?.stopAmbientSpots?.();
-        if (this.scene.animationController) this.scene.animationController.speed = 0.0;
-      } else if (stageTag === 'select') {
-        if (this.scene.animationController) this.scene.animationController.speed = 1.0;
-        playCharSelectPresentation(this.scene, this.wasmClient, selChar).catch(() => {});
-        // Silently prewarm Race_New + Elyos/Asmodian showcase NPCs so clicking Create transitions instantaneously (QA-04)
-        this._lobbyCache.prewarmRaceStageInBackground(this.wasmClient, (d) => this._loadAnimatedShowcaseNpcAsync(d));
-      } else if (this.scene.animationController) {
-        this.scene.animationController.speed = 1.0;
-      }
-    }
-  },
-
   async _transitionToWorldLevel(spawnEv) {
     if (!spawnEv || !this.wasmClient || !this.scene) return;
     const zoneLoadStartMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     this._worldTransitionInProgress = true;
+    this._pendingTransitionWorldId = Number(spawnEv.worldId) || 0;
+    this._pendingTransitionLevel = String(this.wasmClient.resolveWorldLevelNameSync?.(spawnEv.worldId) || '').toLowerCase();
+    this._pendingSameMapSpawn = null;
     this.scene._suspendLivingPhysics = true;
     this._resetAfkTimer?.();
     try {
       this._lastCharSelectCamKey = null;
       this._lastCharMeshKey = null;
       this._lastLobbyStage = null;
+      this._mountedLobbyHallKey = null;
       this.scene._customCameraPair = null;
       this._lobbyCache?.disposeAll?.(this.wasmClient);
       if (this.scene.animationController) this.scene.animationController.speed = 1.0;
@@ -729,7 +685,7 @@ export const stageTransitionMethods = {
       this.wasmClient.module?._aion_phys_reset?.();
       const worldId = spawnEv.worldId || 0;
       const levelName = await this.wasmClient.resolveWorldLevelName(worldId);
-      const isPt = /^bra$/i.test(this.wasmClient?.clientConfig?.activeLanguage || '');
+      const isPt = resolveEffectivePtLang({ wasm: this.wasmClient });
       const worldDisplay = (typeof this.wasmClient.resolveWorldDisplayName === 'function')
         ? (await this.wasmClient.resolveWorldDisplayName(worldId).catch(() => ''))
         : '';
@@ -929,9 +885,16 @@ export const stageTransitionMethods = {
       if (typeof window !== 'undefined') window.__aionWorldTransitionDone = true;
     } finally {
       this._worldTransitionInProgress = false;
+      this._pendingTransitionWorldId = 0;
+      this._pendingTransitionLevel = '';
       if (this.scene) {
         this.scene._suspendLivingPhysics = false;
         this.scene._drainRemoteModelQueue?.();
+      }
+      const queuedSame = this._pendingSameMapSpawn;
+      this._pendingSameMapSpawn = null;
+      if (queuedSame && this.scene?.worldStreamer) {
+        this.scene.relocateWithinCurrentWorld?.(queuedSame, this.protocolClient?.selectedChar?.objectId);
       }
       this.loadingScreenManager?.hide?.();
       this._resetAfkTimer?.();
@@ -947,10 +910,15 @@ export const stageTransitionMethods = {
 
   _fadeLoadingScreen() {
     if (this.loadingScreen) {
+      // Immediately clear bottom loading bar & status text so they never cross-fade over Login footer buttons
+      const barNodes = this.loadingScreen.querySelectorAll?.('.loading-progress-container, #loading-bar-container, #loading-status, .loading-status, .aion-loading-bar-wrap');
+      barNodes?.forEach?.((n) => { n.style.visibility = 'hidden'; });
+      if (this.loadingStatusText) this.loadingStatusText.style.visibility = 'hidden';
       this.loadingScreen.classList.add('fading');
-      setTimeout(() => {
-        this.loadingScreen.style.display = 'none';
-      }, 1200);
+      const hideTmr = setTimeout(() => {
+        if (this.loadingScreen) this.loadingScreen.style.display = 'none';
+      }, 260);
+      hideTmr?.unref?.();
     }
   },
 

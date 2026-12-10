@@ -2,6 +2,7 @@
 // LRU caches, PAK skin/atlas indexing, DDS icon hydration, font loading, L10N string lookup & UI click SFX.
 
 import { parseRect, parseColorRgba, renderTiledNineSlice } from '../pak/PakStylePrimitives.js';
+import { resolveBraStringtableFixup } from '../l10n/BraStringtableFixups.js';
 
 export const cryUiAssetCatalogMethods = {
   _lruGet(map, key) {
@@ -148,6 +149,12 @@ export const cryUiAssetCatalogMethods = {
     const raw = String(keyOrText || '').trim();
     if (!raw) return '';
     if (this.wasm?.lookupString && /^STR_[A-Z0-9_]+$/i.test(raw)) {
+      const activeLang = this.wasm?.clientConfig?.activeLanguage || '';
+      const braFix = resolveBraStringtableFixup(raw, activeLang);
+      if (braFix !== null) return braFix;
+      if (/^STR_CHAT_DIALOG__CHAT_TABFRAME_CH_TAB_[1-5]$/i.test(raw)) {
+        return '';
+      }
       const serverNewMatch = /^STR_SERVER_(FREE|NORMAL|CROWDED|FULL|DOWN)(?:_NEW)?$/i.exec(raw);
       if (serverNewMatch) {
         const direct = this.wasm.lookupString(raw);
@@ -168,15 +175,17 @@ export const cryUiAssetCatalogMethods = {
       }
       const key = raw === 'STR_LOBBY_CHARACTER__TITLE' ? 'STR_LOBBY_SELECT__TITLE' : raw;
       const resolved = this.wasm.lookupString(key);
-      if (resolved && resolved !== key) return resolved;
-      const isBra = /^bra$/i.test(this.wasm?.clientConfig?.activeLanguage || '');
+      if (resolved && resolved !== key) {
+        return resolved.replace(/\bbate\s+-papo\b/gi, 'bate-papo').replace(/\bpalavra\s+-chave\b/gi, 'palavra-chave');
+      }
+      const isBra = /^bra$/i.test(activeLang);
       const CREATE_DESC_FALLBACKS = isBra ? {
-        STR_LOBBY_CREATE_DESCRIPTION_PRESET_01: 'Recomendado',
+        STR_LOBBY_CREATE_DESCRIPTION_PRESET_01: 'Recomendados',
         STR_LOBBY_CREATE_DESCRIPTION_PRESET_02: 'Avançado',
-        STR_LOBBY_CREATE_DESCRIPTION_PRESET_BODY: 'Predefinição física',
+        STR_LOBBY_CREATE_DESCRIPTION_PRESET_BODY: 'Predefinição Física',
         STR_LOBBY_CREATE_DESCRIPTION_DRESSUP: 'Prévia',
         STR_LOBBY_CREATE_DESCRIPTION_ROTATION: 'Girar',
-        STR_LOBBY_CREATE_DESCRIPTION_MOUSE: 'Roda: Aproximar/Afastar'
+        STR_LOBBY_CREATE_DESCRIPTION_MOUSE: 'Roda: Zoom +/-'
       } : {
         STR_LOBBY_CREATE_DESCRIPTION_PRESET_01: 'Recommended',
         STR_LOBBY_CREATE_DESCRIPTION_PRESET_02: 'Advanced',
@@ -204,13 +213,57 @@ export const cryUiAssetCatalogMethods = {
       .replace(/NÚmero/g, 'Número')
       .replace(/VariÁvel/g, 'Variável')
       .replace(/MissÕes/g, 'Missões')
+      .replace(/OpçÕes/g, 'Opções')
       .replace(/InformaçÕes/g, 'Informações')
       .replace(/ProprietÁrio/g, 'Proprietário')
       .replace(/ConteÚdo/g, 'Conteúdo')
+      .replace(/LeilÃo/g, 'Leilão')
+      .replace(/BÁsico/g, 'Básico')
+      .replace(/PrÓprio/g, 'Próprio')
+      .replace(/PrÓximos/g, 'Próximos')
+      .replace(/AnimaçÃo/g, 'Animação')
       .replace(/\bTtulo\b/g, 'Título')
       .replace(/\s+/g, ' ')
       .trim();
     return clean;
+  },
+
+  _collectFontShaders(node) {
+    if (!node || typeof node !== 'object') return;
+    if (!this.fontShaders) this.fontShaders = new Map();
+    if (/^fontshader$/i.test(node.tag || '') && node.attrs?.name) {
+      const fNode = (node.children || []).find((c) => /^font$/i.test(c.tag || ''));
+      if (fNode?.attrs) {
+        const fa = fNode.attrs;
+        this.fontShaders.set(String(node.attrs.name).trim().toLowerCase(), {
+          name: String(node.attrs.name).trim(),
+          fontName: String(fa.name || 'Vera').trim(),
+          logicalSize: Math.abs(Number(fa.logical_size) || 12),
+          color: fa.color ? parseColorRgba(fa.color, null, null, true) : null,
+          over: fa.over ? parseColorRgba(fa.over, null, null, true) : null,
+          selected: fa.selected ? parseColorRgba(fa.selected, null, null, true) : null,
+          disabled: fa.disabled ? parseColorRgba(fa.disabled, null, null, true) : null,
+          shadow: String(fa.shadow || '').toLowerCase() === 'true'
+        });
+      }
+    }
+    if (Array.isArray(node.children)) {
+      for (const ch of node.children) this._collectFontShaders(ch);
+    }
+  },
+
+  getFontShader(shaderName) {
+    if (!shaderName || !this.fontShaders) return null;
+    return this.fontShaders.get(String(shaderName).trim().toLowerCase()) || null;
+  },
+
+  getUiFontStack(shaderName = '') {
+    const sh = this.getFontShader(shaderName);
+    const fn = String(sh?.fontName || '').toLowerCase();
+    if (fn.includes('hansrf')) {
+      return '"AionHanSrf", "AionUiSans", "DejaVu Sans", "Segoe UI", sans-serif';
+    }
+    return `"${this.uiFontFamilyName || 'AionUiSans'}", "DejaVu Sans", "Segoe UI", "Inter", sans-serif`;
   },
 
   _collectColorTable(node) {
@@ -228,12 +281,20 @@ export const cryUiAssetCatalogMethods = {
     if (!this.wasm?.initialized) return { skinCount: 0, presetCount: 0 };
     const xmlEntries = this.wasm.listEntries('.xml') || [];
 
-    // 1. Parse official ui_colortable.xml if mounted
+    // 1. Parse official ui_colortable.xml & fonts/fontshader.xml if mounted
     const colorEntry = xmlEntries.find((e) => /(?:^|\/)ui_colortable\.xml$/i.test(e));
     if (colorEntry) {
       const colorDec = await this.wasm.decodeXmlFromPakAsync(colorEntry);
       if (colorDec?.ok && colorDec.tree) {
         this._collectColorTable(colorDec.tree);
+      }
+    }
+    const fontShaderEntry = xmlEntries.find((e) => /(?:^|\/)fonts\/fontshader\.xml$/i.test(e))
+      || xmlEntries.find((e) => /(?:^|\/)fonts\/fontshader_notosans\.xml$/i.test(e));
+    if (fontShaderEntry) {
+      const fsDec = await this.wasm.decodeXmlFromPakAsync(fontShaderEntry);
+      if (fsDec?.ok && fsDec.tree) {
+        this._collectFontShaders(fsDec.tree);
       }
     }
 
@@ -327,27 +388,43 @@ export const cryUiAssetCatalogMethods = {
       const ttfEntries = this.wasm.listEntries('.ttf') || [];
       const otfEntries = this.wasm.listEntries('.otf') || [];
       const allFonts = [...ttfEntries, ...otfEntries];
-      const primary = allFonts.find((e) => /aionatreia\.ttf$/i.test(e))
-        || allFonts.find((e) => /(?:^|\/)font\/.+\.(?:ttf|otf)$/i.test(e))
+      const loadFace = async (familyName, entryPath, weight = '400') => {
+        if (!entryPath) return false;
+        const bytes = await this.wasm.readEntryBytesAsync(entryPath);
+        if (!bytes || bytes.byteLength < 1024) return false;
+        const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        const face = new FontFace(familyName, buf, { weight, style: 'normal' });
+        await face.load();
+        if (face.status === 'loaded') {
+          document.fonts.add(face);
+          return true;
+        }
+        return false;
+      };
+
+      // Native fonts/fontshader.xml maps UI body fonts to Vera / DejaVuSans (full crisp PT-BR diacritics!)
+      const uiSansRegular = allFonts.find((e) => /(?:^|\/)dejavusans\.ttf$/i.test(e))
+        || allFonts.find((e) => /(?:^|\/)vera\.ttf$/i.test(e))
+        || allFonts.find((e) => /(?:^|\/)notosanskr-medium\.ttf$/i.test(e))
         || allFonts[0];
-      if (!primary) return false;
-      const bytes = await this.wasm.readEntryBytesAsync(primary);
-      if (!bytes || bytes.byteLength < 1024) return false;
-      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      const regularFace = new FontFace(this.fontFamilyName, buf.slice(0), { weight: '400', style: 'normal' });
-      await regularFace.load();
-      document.fonts.add(regularFace);
-      // Register bold weight alias from PAK font (or bold companion TTF if present) for crisp headers
-      const boldEntry = allFonts.find((e) => /(?:bold|bd)\.(?:ttf|otf)$/i.test(e));
-      const boldBytes = boldEntry ? await this.wasm.readEntryBytesAsync(boldEntry) : null;
-      const boldBuf = (boldBytes && boldBytes.byteLength >= 1024)
-        ? boldBytes.buffer.slice(boldBytes.byteOffset, boldBytes.byteOffset + boldBytes.byteLength)
-        : buf;
-      const boldFace = new FontFace(this.fontFamilyName, boldBuf, { weight: '700', style: 'normal' });
-      await boldFace.load().catch(() => {});
-      if (boldFace.status === 'loaded') document.fonts.add(boldFace);
-      this.fontLoaded = true;
-      return true;
+      const uiSansBold = allFonts.find((e) => /(?:^|\/)notosanskr-bold\.ttf$/i.test(e))
+        || allFonts.find((e) => /(?:bold|bd)\.(?:ttf|otf)$/i.test(e))
+        || uiSansRegular;
+      const hanSrfEntry = allFonts.find((e) => /(?:^|\/)hansrf\.ttf$/i.test(e));
+      const atreiaEntry = allFonts.find((e) => /aionatreia\.ttf$/i.test(e)) || uiSansRegular;
+
+      const uiFamily = this.uiFontFamilyName || 'AionUiSans';
+      const loadedUiReg = await loadFace(uiFamily, uiSansRegular, '400').catch(() => false);
+      await loadFace(uiFamily, uiSansBold, '700').catch(() => false);
+      if (hanSrfEntry) {
+        await loadFace('AionHanSrf', hanSrfEntry, '400').catch(() => false);
+      }
+      const loadedAtreia = await loadFace(this.fontFamilyName, atreiaEntry, '400').catch(() => false);
+      if (loadedAtreia) {
+        await loadFace(this.fontFamilyName, atreiaEntry, '700').catch(() => false);
+      }
+      this.fontLoaded = Boolean(loadedUiReg || loadedAtreia);
+      return this.fontLoaded;
     } catch {
       return false;
     }
@@ -387,10 +464,6 @@ export const cryUiAssetCatalogMethods = {
 
   _collectRequiredTexturesFromTree(node, texSet = new Set()) {
     if (!node || typeof node !== 'object') return texSet;
-    const flags = String(node.attrs?.flag || '').toLowerCase();
-    // Top-level <Dialog> / <Screen> nodes in UI_Create.xml & UI_Game.xml carry flag="not_visible"
-    // because they start hidden until opened; never skip them when collecting textures.
-    if (flags.includes('not_visible') && node.tag !== 'Dialog' && node.tag !== 'Screen') return texSet;
 
     const addSkinTex = (skinName) => {
       const sk = this.skins.get(skinName);
@@ -455,6 +528,45 @@ export const cryUiAssetCatalogMethods = {
     return url;
   },
 
+  renderTintedSkinDataUrl(skinName, targetW, targetH, tintCss = '#56d136') {
+    if (!skinName || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const sk = this.skins.get(skinName);
+    if (!sk) return null;
+    const a = sk.attrs;
+    const w = Math.max(1, Math.round(targetW));
+    const h = Math.max(1, Math.round(targetH));
+    const tintKey = String(tintCss || '').trim().toLowerCase();
+    const cacheKey = `${skinName}:${w}x${h}:tint:${tintKey}`;
+    const cachedUrl = this._lruGet(this.spriteDataUrls, cacheKey);
+    if (cachedUrl !== undefined) return cachedUrl;
+
+    const texKey = String(a.texture || '').trim().replace(/\\/g, '/').toLowerCase();
+    const normDds = texKey.endsWith('.dds') ? texKey : `${texKey}.dds`;
+    const atlas = this._lruGet(this.textureCanvases, normDds);
+    if (!atlas || typeof atlas.getContext !== 'function') return null;
+
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    if (a.type === 'tiled' || a.src_middle_middle || a.src_left_middle) {
+      renderTiledNineSlice(ctx, atlas, a, w, h);
+    } else if (a.src_image) {
+      const [sx, sy, sw, sh] = parseRect(a.src_image);
+      if (sw > 0 && sh > 0) ctx.drawImage(atlas, sx, sy, sw, sh, 0, 0, w, h);
+    }
+    if (tintCss) {
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillStyle = tintCss;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    const url = out.toDataURL('image/png');
+    this._lruSet(this.spriteDataUrls, cacheKey, url, this._maxSpriteDataUrls);
+    return url;
+  },
+
   async prepareUiAssets(screenTreeOrTrees) {
     if (this.skins.size === 0) await this.loadSkinCatalog();
     await this.ensureAtreiaFontLoaded();
@@ -465,8 +577,13 @@ export const cryUiAssetCatalogMethods = {
     }
     const coreSkins = [
       'lobby_dialog_frame', 'lobby_button_default_up', 'v3_hud_char', 'v4_hud_char_s1',
+      'v3_hud_radar', 'v3_hud_radar_wnd', 'v3_hud_radar_sight_back', 'v3_hud_dp',
+      'v3_fly_gauge_fly_time_bg', 'v3_fly_gauge_fly_time01', 'v3_fly_gauge_fly_time_warn',
+      'v3_hud_map_sun', 'v3_hud_map_moon', 'v3_target_dist_bg', 'v4_target_same',
+      'v3_chat_write_frame', 'v3_move_marker', 'v4_quest_ind_bullet', 'v4_tooltip',
       'v3_dialog02', 'v4_dialog', 'v3_msgbox', 'v3_close3_up', 'v3_tab01_button_up',
-      'v4_check_uncheck', 'v3_quickbar_slot_bg', 'v3_slot_bg'
+      'v4_check_uncheck', 'v3_quickbar_slot_bg', 'v3_slot_bg',
+      'inventory_lock_up', 'inventory_lock_disable', 'v5_paperdoll_bg'
     ];
     for (const skName of coreSkins) {
       const sk = this.skins.get(skName);

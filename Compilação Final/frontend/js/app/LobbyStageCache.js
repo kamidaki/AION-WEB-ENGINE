@@ -20,7 +20,10 @@ export const CLASS_CAM_TOKEN = Object.freeze({
 });
 
 export async function resolveClassShowcaseAppearance(wasmClient, stageTag, race, gender, classId, baseApp) {
-  if (stageTag !== 'class' || !wasmClient) return baseApp || null;
+  if (!wasmClient) return baseApp || null;
+  if (stageTag !== 'class' && !(stageTag === 'custom' && !baseApp?._userCustomized)) {
+    return baseApp || null;
+  }
   const c = `${Number(race) === 1 ? 'd' : 'l'}${Number(gender) === 0 ? 'm' : 'f'}`;
   const tok = resolveClassPresetFilenameToken(gender, classId);
   try {
@@ -67,14 +70,14 @@ export class LobbyStageCache {
     this._maxClassCache = 28;
   }
 
-  getStageScene(camName, envName) {
-    const key = `${String(camName || '').toLowerCase()}|${String(envName || '').toLowerCase()}`;
+  getStageScene(hallKey, envName = '') {
+    const key = `${String(hallKey || '').toLowerCase()}|${String(envName || '').toLowerCase()}`;
     return this.stageScenes.get(key) || null;
   }
 
-  setStageScene(camName, envName, sceneData) {
+  setStageScene(hallKey, envName, sceneData) {
     if (!sceneData) return;
-    const key = `${String(camName || '').toLowerCase()}|${String(envName || '').toLowerCase()}`;
+    const key = `${String(hallKey || '').toLowerCase()}|${String(envName || '').toLowerCase()}`;
     this.stageScenes.set(key, sceneData);
   }
 
@@ -96,17 +99,43 @@ export class LobbyStageCache {
     return hit;
   }
 
-  setCharModel(key, pcResult, wasmClient = null) {
-    if (!key || !pcResult) return;
-    if (this.charSelectModels.has(key)) {
-      this.charSelectModels.delete(key);
-    } else if (this.charSelectModels.size >= this._maxCharCache) {
-      const oldestKey = this.charSelectModels.keys().next().value;
-      const oldest = this.charSelectModels.get(oldestKey);
-      if (oldest?.skinned?.instanceHandle > 0) {
-        try { wasmClient?.destroyAnimInstance?.(oldest.skinned.instanceHandle); } catch {}
+  isHandleCached(handle) {
+    const h = Number(handle) >>> 0;
+    if (!h) return false;
+    for (const rec of this.charSelectModels.values()) {
+      if ((Number(rec?.skinned?.instanceHandle) >>> 0) === h) return true;
+    }
+    for (const rec of this.classShowcaseModels.values()) {
+      if ((Number(rec?.skinned?.instanceHandle) >>> 0) === h) return true;
+    }
+    return false;
+  }
+
+  _evictOldestUnprotected(map, maxEntries, wasmClient, protectedHandles = null) {
+    if (map.size < maxEntries) return;
+    const isProtected = (h) => protectedHandles && h > 0 && protectedHandles.has(h >>> 0);
+    for (const [k, rec] of map.entries()) {
+      const h = Number(rec?.skinned?.instanceHandle) >>> 0;
+      if (isProtected(h)) continue;
+      if (h > 0) {
+        try { wasmClient?.destroyAnimInstance?.(h); } catch {}
       }
-      this.charSelectModels.delete(oldestKey);
+      map.delete(k);
+      if (map.size < maxEntries) return;
+    }
+  }
+
+  setCharModel(key, pcResult, wasmClient = null, protectedHandles = null) {
+    if (!key || !pcResult) return;
+    const nextH = Number(pcResult?.skinned?.instanceHandle) >>> 0;
+    if (this.charSelectModels.has(key)) {
+      const prevH = Number(this.charSelectModels.get(key)?.skinned?.instanceHandle) >>> 0;
+      if (prevH > 0 && prevH !== nextH && !(protectedHandles && protectedHandles.has(prevH))) {
+        try { wasmClient?.destroyAnimInstance?.(prevH); } catch {}
+      }
+      this.charSelectModels.delete(key);
+    } else {
+      this._evictOldestUnprotected(this.charSelectModels, this._maxCharCache, wasmClient, protectedHandles);
     }
     this.charSelectModels.set(key, pcResult);
   }
@@ -120,18 +149,18 @@ export class LobbyStageCache {
     return hit;
   }
 
-  setClassShowcaseModel(race, gender, classId, pcResult, wasmClient = null) {
+  setClassShowcaseModel(race, gender, classId, pcResult, wasmClient = null, protectedHandles = null) {
     if (!pcResult) return;
     const key = `cls:${Number(race) || 0}:${Number(gender) || 0}:${Number(classId) || 1}`;
+    const nextH = Number(pcResult?.skinned?.instanceHandle) >>> 0;
     if (this.classShowcaseModels.has(key)) {
-      this.classShowcaseModels.delete(key);
-    } else if (this.classShowcaseModels.size >= this._maxClassCache) {
-      const oldestKey = this.classShowcaseModels.keys().next().value;
-      const oldest = this.classShowcaseModels.get(oldestKey);
-      if (oldest?.skinned?.instanceHandle > 0) {
-        try { wasmClient?.destroyAnimInstance?.(oldest.skinned.instanceHandle); } catch {}
+      const prevH = Number(this.classShowcaseModels.get(key)?.skinned?.instanceHandle) >>> 0;
+      if (prevH > 0 && prevH !== nextH && !(protectedHandles && protectedHandles.has(prevH))) {
+        try { wasmClient?.destroyAnimInstance?.(prevH); } catch {}
       }
-      this.classShowcaseModels.delete(oldestKey);
+      this.classShowcaseModels.delete(key);
+    } else {
+      this._evictOldestUnprotected(this.classShowcaseModels, this._maxClassCache, wasmClient, protectedHandles);
     }
     this.classShowcaseModels.set(key, pcResult);
   }
@@ -161,13 +190,13 @@ export class LobbyStageCache {
     if (!wasmClient || this._racePrewarmPromise || this.raceShowcaseProps) return this._racePrewarmPromise || null;
     this._racePrewarmPromise = (async () => {
       try {
-        let raceScene = this.getStageScene('Camera_Race_Center', 'Race_New');
+        let raceScene = this.getStageScene('race', 'Race_New');
         if (!raceScene) {
           raceScene = await wasmClient.loadLevelSceneAssets('login', () => {}, {
             cameraName: 'Camera_Race_Center',
             timeEnvName: 'Race_New'
           });
-          if (raceScene) this.setStageScene('Camera_Race_Center', 'Race_New', raceScene);
+          if (raceScene) this.setStageScene('race', 'Race_New', raceScene);
         }
         if (!this.raceShowcaseProps && typeof loadShowcaseNpcFn === 'function') {
           const showcaseDefs = (raceScene?.raceShowcaseEntities?.length > 0)
@@ -218,7 +247,8 @@ export function buildClassPartnerWorldProps(oppSkinned, partnerMat) {
       materialBundle: sl.materialBundle,
       modelMatrix: partnerMat,
       isCga: true,
-      freezePose: true,
+      freezePose: false,
+      isLobbyDynamic: true,
       animHandle: handle,
       animDuration: oppSkinned.duration || 4.0,
       bonePalette: oppSkinned.bonePalette || null,
@@ -237,9 +267,16 @@ export function buildClassPartnerWorldProps(oppSkinned, partnerMat) {
         label: 'class_partner_att',
         mesh: att.mesh,
         materialBundle: att.materialBundle,
+        submeshes: att.submeshes || null,
+        selfIllum: att.materialBundle?.selfIllum ?? 0.0,
+        additive: Boolean(att.materialBundle?.additive),
+        twoSided: att.materialBundle?.twoSided !== false,
+        fxName: att.fxName || '',
+        bladeFx: att.bladeFx || '',
         modelMatrix: new Float32Array(partnerMat),
         parentModelMatrix: partnerMat,
         isAttachment: true,
+        isLobbyDynamic: true,
         forceActiveBone: true,
         attachKind: att.kind || 'weapon',
         attachBone: att.activeBone || att.boneName || 'Rhand_bone',

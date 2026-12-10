@@ -22,6 +22,8 @@ export const dialogWindowHostMethods = {
   },
 
   _resolveItemDisplayName(itemId, fallbackName = '') {
+    const ov = itemId > 0 ? this.protocol?.templateOverrides?.get?.(Number(itemId)) : null;
+    if (ov?.name) return String(ov.name);
     const tpl = itemId > 0 ? this.wasm?.lookupItemById?.(itemId) : null;
     if (tpl?.desc) {
       const s = this.wasm?.lookupString?.(tpl.desc) || this.tr(tpl.desc);
@@ -86,7 +88,17 @@ export const dialogWindowHostMethods = {
     }
 
     const zIndex = ++this._zIndexCounter;
-    const rec = buildXmlDialogWindow(this, {
+    let rec = null;
+    let closedNotified = false;
+    const notifyCloseOnce = () => {
+      if (closedNotified || rec?._closedNotified) return;
+      closedNotified = true;
+      if (rec) rec._closedNotified = true;
+      if (typeof opts.onClose === 'function') {
+        try { opts.onClose(); } catch {}
+      }
+    };
+    rec = buildXmlDialogWindow(this, {
       id,
       dialogNode,
       titleText: fallbackTitle,
@@ -101,12 +113,14 @@ export const dialogWindowHostMethods = {
       extraClass: opts.extraClass || '',
       tabs: opts.tabs || null,
       activeTab: opts.activeTab || '',
-      onClose: opts.onClose || null,
+      onClose: opts.onClose ? notifyCloseOnce : null,
       onButtonClick: opts.onButtonClick || null,
       onTabChange: opts.onTabChange || null,
       onWidgetCreated: opts.onWidgetCreated || null
     });
     if (!rec) return null;
+    rec._onClose = opts.onClose || null;
+    rec._closedNotified = closedNotified;
 
     rec.el.addEventListener?.('mousedown', () => {
       rec.el.style.zIndex = String(++this._zIndexCounter);
@@ -115,7 +129,12 @@ export const dialogWindowHostMethods = {
     document.body.appendChild(rec.el);
     this._gameplayWindows.set(id, rec);
     adaptOpenedDialogForMobile(this, rec, screenKey);
-    this.xmlUi?.triggerUiEffect?.('windowOpen', rec.el);
+    if (!existing && !rec.el.classList?.contains?.('aion-mob-sheet')) {
+      this.xmlUi?.triggerUiEffect?.('windowOpen', rec.el);
+    }
+    if (!existing) {
+      this.scene?.soundBridge?.playUiSfx?.('window_open', 0.32);
+    }
     return rec;
   },
 
@@ -123,10 +142,15 @@ export const dialogWindowHostMethods = {
     this.tooltipManager?.hide?.();
     this.inventoryController?.closeContextMenu?.();
     const rec = this._gameplayWindows?.get(id);
+    this._gameplayWindows?.delete(id);
     if (rec?.el?.parentNode) {
       rec.el.parentNode.removeChild(rec.el);
+      this.scene?.soundBridge?.playUiSfx?.('window_close', 0.28);
     }
-    this._gameplayWindows?.delete(id);
+    if (rec && typeof rec._onClose === 'function' && !rec._closedNotified) {
+      rec._closedNotified = true;
+      try { rec._onClose(); } catch {}
+    }
     if (id === 'cry-ui-worldmap-modal') {
       this._mapRadar?.toggleFullMap?.(false);
     } else if (id === 'cry-ui-alphamap-window') {
@@ -189,6 +213,9 @@ export const dialogWindowHostMethods = {
     }
     if ((!kind || kind === 'alliance') && this._gameplayWindows.has('cry-ui-alliance-window')) {
       this.renderAllianceWindow();
+    }
+    if ((!kind || kind === 'macros') && this._gameplayWindows.has('cry-ui-macro-window')) {
+      this.toggleMacroWindow(true);
     }
   }
 

@@ -39,6 +39,8 @@ export class WebGL2Backend extends IRenderBackend {
     this.hdrDepthRb = null;
     this.hdrResolveFbo = null;
     this.hdrResolveTex = null;
+    this.hdrResolveDepthTex = null;
+    this._aoEnabled = true;
     this.bloomTargets = [];
     this.emptyVao = null;
     this.extAnisotropic = null;
@@ -59,6 +61,51 @@ export class WebGL2Backend extends IRenderBackend {
     this.extTimerQuery = null;
     this._timerQueries = [];
     this._activeTimerQuery = null;
+    this._contextLost = false;
+    this._depthBlitChecked = false;
+    this._onContextLost = null;
+    this._onContextRestored = null;
+  }
+
+  _isGlUnavailable() {
+    return this.disposed || this._contextLost || !this.gl || (typeof this.gl.isContextLost === 'function' && this.gl.isContextLost());
+  }
+
+  setMaxAnisotropy(val) {
+    const gl = this.gl;
+    if (!this.extAnisotropic) {
+      this.maxAnisotropy = 1;
+      if (this.capabilities) this.capabilities.maxAnisotropy = 1;
+      return 1;
+    }
+    const hwMax = (gl && typeof gl.getParameter === 'function')
+      ? (gl.getParameter(this.extAnisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 16)
+      : 16;
+    const next = Math.max(1, Math.min(16, hwMax, Math.round(Number(val) || 1)));
+    if (this.maxAnisotropy === next) return next;
+    this.maxAnisotropy = next;
+    if (this.capabilities) this.capabilities.maxAnisotropy = next;
+    if (!this._isGlUnavailable() && typeof gl.texParameterf === 'function') {
+      const prevUnit = typeof gl.getParameter === 'function' ? gl.getParameter(gl.ACTIVE_TEXTURE) : gl.TEXTURE0;
+      const prevTex2d = typeof gl.getParameter === 'function' ? gl.getParameter(gl.TEXTURE_BINDING_2D) : null;
+      const prevTexArr = (gl.TEXTURE_2D_ARRAY && typeof gl.getParameter === 'function') ? gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY) : null;
+      for (const tex of this.allocatedTextures) {
+        if (!tex || tex._isCubemap) continue;
+        const target = tex._isArray && gl.TEXTURE_2D_ARRAY ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D;
+        gl.bindTexture(target, tex);
+        gl.texParameterf(target, this.extAnisotropic.TEXTURE_MAX_ANISOTROPY_EXT, next);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, prevTex2d || null);
+      if (gl.TEXTURE_2D_ARRAY) gl.bindTexture(gl.TEXTURE_2D_ARRAY, prevTexArr || null);
+      if (prevUnit && typeof gl.activeTexture === 'function') gl.activeTexture(prevUnit);
+    }
+    return next;
+  }
+
+  setAmbientOcclusion(enabled) {
+    this._aoEnabled = Boolean(enabled);
+    if (this.capabilities) this.capabilities.ambientOcclusion = Boolean(this._aoEnabled && this.hdrResolveDepthTex);
+    return this._aoEnabled;
   }
 
   setColorGrading(cg = null) {
@@ -142,7 +189,7 @@ export class WebGL2Backend extends IRenderBackend {
       toneMapping: 'ACES Filmic',
       shadowMapping: true,
       shadowResolution: SHADOW_RES,
-      ambientOcclusion: true,
+      ambientOcclusion: false,
       normalMapping: true,
       specularMapping: true,
       mipmaps: true,
@@ -156,22 +203,46 @@ export class WebGL2Backend extends IRenderBackend {
     this._createShadowResources();
     if (extFloat) {
       this._createHdrBloomResources();
+      this.capabilities.ambientOcclusion = Boolean(this.hdrResolveDepthTex && this._aoEnabled !== false);
+    }
+    if (this.canvas && typeof this.canvas.addEventListener === 'function' && !this._onContextLost) {
+      this._onContextLost = (ev) => {
+        ev?.preventDefault?.();
+        this._contextLost = true;
+        this._inShadowPass = false;
+        this._activeTimerQuery = null;
+        this._timerQueries.length = 0;
+        console.warn('[WebGL2Backend] WebGL2 context lost.');
+      };
+      this._onContextRestored = () => {
+        if (this.disposed || !this.gl) return;
+        this._contextLost = false;
+        this._depthBlitChecked = false;
+        this.allocatedBuffers.clear();
+        this.allocatedTextures.clear();
+        this.initialize().then(() => {
+          try { this.onContextRestored?.(); } catch { }
+        }).catch((err) => console.error('[WebGL2Backend] Context restore failed:', err));
+      };
+      this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+      this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
     }
   }
 
   resize(width, height) {
-    if (this.gl && !this.disposed) {
+    if (!this._isGlUnavailable() && width > 0 && height > 0) {
       this.gl.viewport(0, 0, width, height);
-      if (this.capabilities.floatRenderTargets && width > 0 && height > 0) {
+      if (this.capabilities.floatRenderTargets) {
         if (!this._hdrTargetSize || this._hdrTargetSize[0] !== width || this._hdrTargetSize[1] !== height) {
-          this._createHdrBloomResources();
+          this._createHdrBloomResources(width, height);
+          this.capabilities.ambientOcclusion = Boolean(this.hdrResolveDepthTex && this._aoEnabled !== false);
         }
       }
     }
   }
 
   beginShadowPass(cascadeIdx, lightViewProjMatrix, splitDist = 28.0) {
-    if (this.disposed || !this.gl || !this.shadowFbo) return false;
+    if (this._isGlUnavailable() || !this.shadowFbo) return false;
     const gl = this.gl;
     if (cascadeIdx === 0) this._shadowsRenderedThisFrame = false;
     this._shadowCascadeMat[cascadeIdx] = new Float32Array(lightViewProjMatrix);
@@ -184,6 +255,10 @@ export class WebGL2Backend extends IRenderBackend {
     gl.scissor(0, cascadeIdx * SHADOW_RES, SHADOW_RES, SHADOW_RES);
     gl.colorMask(false, false, false, false);
     gl.depthMask(true);
+    if (typeof gl.polygonOffset === 'function' && gl.POLYGON_OFFSET_FILL) {
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1.2, 1.0);
+    }
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.shadowProgram);
     return true;
@@ -192,6 +267,7 @@ export class WebGL2Backend extends IRenderBackend {
   endShadowPass() {
     const gl = this.gl;
     if (gl && this._inShadowPass) {
+      if (gl.POLYGON_OFFSET_FILL) gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.disable(gl.SCISSOR_TEST);
       gl.colorMask(true, true, true, true);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -200,16 +276,15 @@ export class WebGL2Backend extends IRenderBackend {
   }
 
   beginFrame(clearColor = [0.05, 0.07, 0.12, 1.0], _depth = 1.0, frameOptions = null) {
-    if (this.disposed || !this.gl) return;
+    if (this._isGlUnavailable()) return;
     const gl = this.gl;
-    this._inShadowPass = false;
+    if (this._inShadowPass) this.endShadowPass();
     this.frameTriangles = 0;
     if (this.extTimerQuery && typeof gl.createQuery === 'function') {
-      // Poll oldest completed GPU timer query without blocking
+      const disjoint = this._timerQueries.length > 0 ? gl.getParameter(this.extTimerQuery.GPU_DISJOINT_EXT) : false;
       while (this._timerQueries.length > 0) {
         const q = this._timerQueries[0];
         const avail = gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE);
-        const disjoint = gl.getParameter(this.extTimerQuery.GPU_DISJOINT_EXT);
         if (avail && !disjoint) {
           const ns = Number(gl.getQueryParameter(q, gl.QUERY_RESULT));
           if (Number.isFinite(ns) && ns >= 0 && ns < 5e8) {
@@ -236,18 +311,19 @@ export class WebGL2Backend extends IRenderBackend {
     }
     const wantHdr = frameOptions?.postProcess !== false && Boolean(this.hdrMsaaFbo && this.hdrResolveFbo);
     if (wantHdr && (!this._hdrTargetSize || this._hdrTargetSize[0] !== this.canvas.width || this._hdrTargetSize[1] !== this.canvas.height)) {
-      this._createHdrBloomResources();
+      this._createHdrBloomResources(this.canvas.width, this.canvas.height);
     }
     this._hdrActiveThisFrame = wantHdr && Boolean(this.hdrMsaaFbo);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this._hdrActiveThisFrame ? this.hdrMsaaFbo : null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    if (typeof gl.depthMask === 'function') gl.depthMask(true);
     gl.clearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | (gl.STENCIL_BUFFER_BIT || 0));
     gl.useProgram(this.program);
   }
 
   drawIndexed(mesh, modelMatrix, viewProjMatrix, lighting, texture, submeshRange = null) {
-    if (this.disposed || !this.gl || !mesh?.gpuVertexBuffer || !mesh?.gpuIndexBuffer) return;
+    if (this._isGlUnavailable() || !mesh?.gpuVertexBuffer || !mesh?.gpuIndexBuffer) return;
     const gl = this.gl;
     const isSkinned = mesh.vertexStride === 64;
 
@@ -297,7 +373,7 @@ export class WebGL2Backend extends IRenderBackend {
 
   drawMeshInstanced(mesh, instanceMatrices, instanceCount, viewProjMatrix, lighting, texture, submeshRange = null) {
     const count = Math.max(0, instanceCount | 0);
-    if (this.disposed || !this.gl || count === 0 || !mesh?.gpuVertexBuffer || !mesh?.gpuIndexBuffer) return;
+    if (this._isGlUnavailable() || count === 0 || !mesh?.gpuVertexBuffer || !mesh?.gpuIndexBuffer) return;
     const gl = this.gl;
 
     if (this._inShadowPass) {
@@ -356,6 +432,19 @@ export class WebGL2Backend extends IRenderBackend {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.hdrMsaaFbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.hdrResolveFbo);
     gl.blitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    if (this.hdrResolveDepthTex && this._aoEnabled !== false) {
+      if (!this._depthBlitChecked && typeof gl.getError === 'function') gl.getError();
+      gl.blitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      if (!this._depthBlitChecked) {
+        this._depthBlitChecked = true;
+        if (typeof gl.getError === 'function' && gl.getError() !== gl.NO_ERROR) {
+          gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, null, 0);
+          gl.deleteTexture(this.hdrResolveDepthTex);
+          this.hdrResolveDepthTex = null;
+          if (this.capabilities) this.capabilities.ambientOcclusion = false;
+        }
+      }
+    }
 
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
@@ -378,11 +467,16 @@ export class WebGL2Backend extends IRenderBackend {
         gl.bindTexture(gl.TEXTURE_2D, extra.bloomTex);
         gl.uniform1i(progObj.locs.uBloom, 1);
       }
+      if (progObj.locs.uDepthTex && extra?.depthTex) {
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, extra.depthTex);
+        gl.uniform1i(progObj.locs.uDepthTex, 2);
+      }
       if (progObj.locs.uIntensity) gl.uniform1f(progObj.locs.uIntensity, 0.30);
       const cg = this._colorGrade || { brightness: 1.0, contrast: 1.0, saturation: 1.0, colorProfile: 0, colorTemp: 0.0, sharpness: 0.0, gamma: this._lastGamma || 2.2 };
       if (progObj.locs.uGamma) gl.uniform1f(progObj.locs.uGamma, cg.gamma ?? this._lastGamma ?? 2.2);
       if (progObj.locs.uColorGradeA) gl.uniform4f(progObj.locs.uColorGradeA, cg.brightness ?? 1.0, cg.contrast ?? 1.0, cg.saturation ?? 1.0, cg.colorProfile ?? 0);
-      if (progObj.locs.uColorGradeB) gl.uniform4f(progObj.locs.uColorGradeB, cg.colorTemp ?? 0.0, cg.sharpness ?? 0.0, 0.0, 0.0);
+      if (progObj.locs.uColorGradeB) gl.uniform4f(progObj.locs.uColorGradeB, cg.colorTemp ?? 0.0, cg.sharpness ?? 0.0, extra?.aoStrength || 0.0, 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
@@ -391,7 +485,8 @@ export class WebGL2Backend extends IRenderBackend {
     runPass(this.postPrograms.down, bt1.tex, bt2.fbo, bt2.w, bt2.h, { srcW: bt1.w, srcH: bt1.h });
     runPass(this.postPrograms.up, bt2.tex, btUp4.fbo, btUp4.w, btUp4.h, { srcW: bt2.w, srcH: bt2.h });
     runPass(this.postPrograms.up, btUp4.tex, btUp2.fbo, btUp2.w, btUp2.h, { srcW: btUp4.w, srcH: btUp4.h });
-    runPass(this.postPrograms.composite, this.hdrResolveTex, null, sw, sh, { bloomTex: btUp2.tex });
+    const aoStr = (this._aoEnabled !== false && this.hdrResolveDepthTex) ? 0.42 : 0.0;
+    runPass(this.postPrograms.composite, this.hdrResolveTex, null, sw, sh, { bloomTex: btUp2.tex, depthTex: this.hdrResolveDepthTex || this.dummyTexture, aoStrength: aoStr });
 
     if (this.emptyVao) gl.bindVertexArray(null);
     gl.enable(gl.DEPTH_TEST);
@@ -400,7 +495,7 @@ export class WebGL2Backend extends IRenderBackend {
   }
 
   endFrame() {
-    if (this.gl) {
+    if (!this._isGlUnavailable()) {
       if (this._hdrActiveThisFrame) {
         this._runBloomAndComposite();
       }
@@ -454,6 +549,12 @@ export class WebGL2Backend extends IRenderBackend {
     }
     this._timerQueries.length = 0;
 
+    if (this.canvas && typeof this.canvas.removeEventListener === 'function') {
+      if (this._onContextLost) this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
+      if (this._onContextRestored) this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);
+      this._onContextLost = null;
+      this._onContextRestored = null;
+    }
     this.allocatedBuffers.clear();
     this.allocatedTextures.clear();
     this.gl = null;

@@ -43,20 +43,50 @@ export const sceneWasmLoaderMethods = {
 
   relocateWithinCurrentWorld(spawnEv, localPlayerObjId = null) {
     if (!spawnEv) return false;
+    const prevX = Number(this.charPos?.[0]) || 0;
+    const prevZ = Number(this.charPos?.[2]) || 0;
     const wx = Number(spawnEv.x) || 0;
     const wy = Number(spawnEv.y) || 0;
     const wz = -wy;
     const rawZ = Number(spawnEv.z);
     let groundY = Number.isFinite(rawZ) ? rawZ : (this.charPos?.[1] || 0);
+    const movedDist = Math.hypot(wx - prevX, wz - prevZ);
+    this.moveDestination = null;
+    this.decalManager?.removeDecal?.('move_target');
+    const relocGen = (this._sameMapRelocGen = (this._sameMapRelocGen || 0) + 1);
+    this._suspendLivingPhysics = false;
     if (this.worldStreamer) {
-      this.worldStreamer.update([wx, groundY, wz]);
-      const h = this.worldStreamer.sampleHeight(wx, wz);
+      const streamer = this.worldStreamer;
+      streamer.update([wx, groundY, wz]);
+      const h = streamer.sampleHeight(wx, wz);
       if (Number.isFinite(h) && h > 0.1 && (!Number.isFinite(rawZ) || Math.abs(rawZ) < 0.01 || Math.abs(h - rawZ) <= 2.5)) {
         groundY = h;
       }
-      this.worldStreamer.updatePhysicsAround?.([wx, groundY, wz], { force: true, budgetMs: 120, radius: 48.0 });
+      streamer.updatePhysicsAround?.([wx, groundY, wz], { force: true, budgetMs: 120, radius: 64.0 });
+      if (movedDist > 45.0 && typeof streamer.preloadNear === 'function') {
+        this._suspendLivingPhysics = true;
+        streamer.preloadNear([wx, groundY, wz], 150, 96).then(() => {
+          if (relocGen !== this._sameMapRelocGen || this.worldStreamer !== streamer || !this.wasmWorldOrigin) return;
+          streamer.updatePhysicsAround?.([wx, groundY, wz], { force: true, budgetMs: 120, radius: 64.0 });
+          const hit = typeof this.wasmClient?.raycastWorld === 'function'
+            ? this.wasmClient.raycastWorld([wx, groundY + 1.2, wz], [0, -1, 0], 18.0)
+            : null;
+          if (hit?.hit && Array.isArray(hit.hitPos) && (Number(hit.hitNormal?.[1]) || 0) >= 0.45 && Math.abs(hit.hitPos[1] - groundY) <= 4.0) {
+            this.setWasmWorldOrigin?.({ ...spawnEv, z: hit.hitPos[1] }, localPlayerObjId);
+          }
+          this._suspendLivingPhysics = false;
+        }).catch(() => {
+          if (relocGen === this._sameMapRelocGen) this._suspendLivingPhysics = false;
+        });
+      }
     }
     this.setWasmWorldOrigin?.({ ...spawnEv, z: groundY }, localPlayerObjId);
+    if (Number.isFinite(Number(spawnEv.heading))) {
+      const aionHeadingRad = ((Number(spawnEv.heading) || 0) * (Math.PI * 2.0)) / 120.0;
+      const yawRad = aionHeadingRad + Math.PI * 0.5;
+      this.charRotY = yawRad;
+      this.azimuth = (((yawRad * 180.0) / Math.PI) + 180.0 + 360.0) % 360.0;
+    }
     this._springCamReset = true;
     this.animationController?.playUpperBodyAction?.('TELEPORT', 0.12);
     this._drainRemoteModelQueue?.();
@@ -131,6 +161,8 @@ export const sceneWasmLoaderMethods = {
     animState = null,
     preserveAnimInstances = false
   } = {}) {
+    this._sameMapRelocGen = (this._sameMapRelocGen || 0) + 1;
+    this._suspendLivingPhysics = false;
     this._disposeSceneItemsGpu([this.wasmSceneItems, this.wasmSkyboxItems, this.wasmSkydomeItems]);
     if (!preserveAnimInstances) {
       this._releaseAnimInstances();
@@ -191,7 +223,7 @@ export const sceneWasmLoaderMethods = {
           name: face.id || 'skybox_face',
           vertices: face.vertices,
           indices: face.indices,
-          materialDescs: face.texture ? { diffuse: face.texture } : null,
+          materialDescs: face.texture ? { diffuse: { ...face.texture, clamp: true } } : null,
           modelMatrix: Mat4.create(),
           unlit: true,
           depthWrite: false,
@@ -283,6 +315,7 @@ export const sceneWasmLoaderMethods = {
           opacity: Number.isFinite(prop.opacity) ? prop.opacity : 1.0,
           isLocalPlayer: Boolean(prop.isLocalPlayer),
           isLocalPlayerNameplate: Boolean(prop.isLocalPlayerNameplate),
+          isLobbyDynamic: Boolean(prop.isLobbyDynamic),
           isProp: true,
           isTerrain: false
         });
@@ -330,6 +363,7 @@ export const sceneWasmLoaderMethods = {
           bufferUsage: use64 ? 'static' : 'dynamic',
           isSkinned: true,
           isLocalSkinnedCharacter: true,
+          isLobbyDynamic: Boolean(cameraPreset),
           animHandle: this.wasmLocalAnimHandle,
           bonePalette: this.wasmLocalBonePalette,
           isTerrain: false
@@ -350,13 +384,21 @@ export const sceneWasmLoaderMethods = {
             materialDescs: att.materialBundle || null,
             submeshes: att.submeshes || att.mesh?.submeshes || null,
             twoSided: att.materialBundle?.twoSided !== false,
+            additive: Boolean(att.materialBundle?.additive),
+            isTransparent: Boolean(att.materialBundle?.isTransparent || att.materialBundle?.additive),
+            opacity: att.materialBundle?.opacity ?? 1.0,
             alphaTest: att.materialBundle?.alphaTest ?? 0.0,
+            shaderName: att.materialBundle?.shaderName || '',
             specLevel: att.materialBundle?.specLevel ?? 0.35,
             specShininess: att.materialBundle?.specShininess ?? 42.0,
             selfIllum: att.materialBundle?.selfIllum ?? 0.0,
+            fxName: att.fxName || '',
+            bladeFx: att.bladeFx || '',
+            enchantLevel: Number(att.enchantLevel || 0),
             modelMatrix: attM,
             isAttachment: true,
             isLocalAttachment: true,
+            isLobbyDynamic: Boolean(cameraPreset),
             attachKind: att.kind,
             attachBone: att.boneName,
             activeBone: att.activeBone,
@@ -397,16 +439,29 @@ export const sceneWasmLoaderMethods = {
       }
     }
 
+    this.waterVolumes = (Array.isArray(worldProps) ? worldProps : [])
+      .map((wp) => wp?.waterVolume)
+      .filter(Boolean);
+    this._baseEnvironmentLighting = (!cameraPreset && environmentLighting)
+      ? {
+          sunDir: Array.isArray(environmentLighting.sunDir) ? [...environmentLighting.sunDir] : [0.45, 0.78, 0.42],
+          sunColor: Array.isArray(environmentLighting.sunColor) ? [...environmentLighting.sunColor] : [1.0, 0.96, 0.9],
+          ambientColor: Array.isArray(environmentLighting.ambientColor) ? [...environmentLighting.ambientColor] : [0.55, 0.62, 0.75],
+          fogColor: Array.isArray(environmentLighting.fogColor) ? [...environmentLighting.fogColor] : [0.65, 0.78, 0.92],
+          fogDensity: Number(environmentLighting.fogDensity || 0)
+        }
+      : null;
     if (!this.vfxSystem) {
       this.vfxSystem = new VfxParticleSystem({ wasmClient: this.wasmClient, backend: this.backend });
     }
     this.vfxSystem.setSceneEffects({
       emitters: Array.isArray(particleEmitters) ? particleEmitters : [],
       deferredLights: Array.isArray(deferredLights) ? deferredLights : [],
-      particleDensity: this.graphicsProfile?.particleDensity ?? 1.0
+      particleDensity: this.graphicsProfile?.particleDensity ?? 1.0,
+      focusPos: cameraPreset?.pos || this.charPos || null
     });
     if (this.soundBridge && typeof this.soundBridge.setSceneAmbientSpots === 'function') {
-      this.soundBridge.setSceneAmbientSpots(Array.isArray(ambientSpots) ? ambientSpots : []).catch(() => {});
+      this.soundBridge.setSceneAmbientSpots(Array.isArray(ambientSpots) ? ambientSpots : [], cameraPreset?.pos || this.charPos || null).catch(() => {});
     }
     if (audioCatalog?.musicTrack && this.soundBridge && typeof this.soundBridge.setMusicTheme === 'function') {
       this.soundBridge.setMusicTheme(audioCatalog.musicTrack, 2.0);
@@ -580,7 +635,7 @@ export const sceneWasmLoaderMethods = {
             const specular = uploadTex(md.specular, mips);
             const emissive = uploadTex(md.emissive, mips);
             const tint = md.tint || null;
-            const tintMask = (tint && (tint.skin || tint.hair || tint.dye)) ? uploadTex(md.tintMask, mips) : null;
+            const tintMask = (tint && (tint.skin || tint.hair || tint.eye || tint.lip || tint.dye)) ? uploadTex(md.tintMask, mips) : null;
             const gpuMaterial = (diffuse || normal || specular || emissive || md.waterTint)
               ? {
                   diffuse,
@@ -590,13 +645,15 @@ export const sceneWasmLoaderMethods = {
                   tintMask,
                   tintSkin: tintMask ? tint.skin : null,
                   tintHair: tintMask ? tint.hair : null,
+                  tintEye: tintMask ? (tint.eye || null) : null,
+                  tintLip: tintMask ? (tint.lip || null) : null,
                   tintDye: tintMask ? tint.dye : null,
                   waterTint: Array.isArray(md.waterTint) ? md.waterTint : null,
                   specularGain: Number.isFinite(md.specularGain) ? md.specularGain : 1.8,
                   detailArrayScales: Array.isArray(md.detailArrayScales) ? md.detailArrayScales : undefined,
                   shaderName: md.shaderName || item.shaderName || '',
                   normalStrength: item.isTerrain ? 0.5 : 0.9,
-                  emissiveStrength: item.selfIllum > 0 ? item.selfIllum : 0.75
+                  emissiveStrength: (() => { const v = Number.isFinite(md.selfIllum) ? md.selfIllum : item.selfIllum; return Number.isFinite(v) && v !== 0 ? v : 0.0; })()
                 }
               : null;
             return { diffuse, gpuMaterial };

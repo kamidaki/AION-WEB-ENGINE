@@ -3,12 +3,62 @@
 
 import { resolvePcCode, resolvePcCafCandidates, AnimState } from '../scene/AnimationController.js';
 import { aionColorToRgb, aionDyeColorToRgb, rgbToAionColor, decodeCustomPresetDetailHex } from './WasmAppearanceCodec.js';
+import { resolveNpcIdleAnimationAsync } from './NpcAnimationResolver.js';
 
 function resolveItemMeshName(itemDef) {
   if (!itemDef) return '';
   const mc = String(itemDef.meshChange || '').trim();
   // In client_items.xml, mesh_change is often a boolean flag ("0"/"1") rather than a mesh filename
   return (mc && /[a-z_]/i.test(mc)) ? mc : String(itemDef.mesh || '').trim();
+}
+
+function parseDefaultItemDyeRgb(itemDef, gender = 1) {
+  if (!itemDef) return null;
+  const pref = Number(gender) === 0 ? itemDef.defaultColorM : itemDef.defaultColorF;
+  const raw = (pref !== undefined && pref !== null && String(pref).trim() !== '')
+    ? String(pref).trim()
+    : String((Number(gender) === 0 ? itemDef.defaultColorF : itemDef.defaultColorM) || '').trim();
+  // In client_items.xml: empty or single "0" = undyed base texture; "0,0,0" (3 components) = explicit jet black dye!
+  if (!raw || raw === '0') return null;
+  const parts = raw.split(',').map((s) => Number(s.trim()));
+  if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) {
+    const [r, g, b] = parts;
+    if (r === 0 && g === 0 && b === 0) {
+      return [4 / 255.0, 4 / 255.0, 8 / 255.0];
+    }
+    return [
+      Math.max(0, Math.min(255, r)) / 255.0,
+      Math.max(0, Math.min(255, g)) / 255.0,
+      Math.max(0, Math.min(255, b)) / 255.0
+    ];
+  }
+  return null;
+}
+
+function applyCharacterCutoutPolicy(bundle, slotIdx, nameHint = '') {
+  if (!bundle) return;
+  const curAlphaTest = Number(bundle.alphaTest) || 0;
+  const hint = `${bundle.shaderName || ''} ${nameHint || ''}`;
+  const isBc1Diffuse = Number(bundle.diffuse?.bcFormat) === 2;
+  const isExplicitCutout = (slotIdx === 6) || curAlphaTest > 0 || /hair|lash|feather|fringe|wing|leaf|alpha/i.test(hint);
+  bundle.alphaTest = isExplicitCutout ? Math.max(0.36, Math.min(0.46, curAlphaTest > 0 ? curAlphaTest : 0.40)) : (isBc1Diffuse ? 0.36 : 0.0);
+  bundle.twoSided = true;
+}
+
+function applySlotTintAndCutout(slotObj, slotIdx, tint, fallbackHint = '') {
+  if (!slotObj) return;
+  const slotHint = slotObj.name || fallbackHint || '';
+  if (slotObj.materialBundle) {
+    slotObj.materialBundle.tint = tint || null;
+    applyCharacterCutoutPolicy(slotObj.materialBundle, slotIdx, slotHint);
+  }
+  if (Array.isArray(slotObj.submeshes)) {
+    for (const sm of slotObj.submeshes) {
+      if (!sm?.materialBundle) continue;
+      sm.materialBundle.tint = tint || null;
+      applyCharacterCutoutPolicy(sm.materialBundle, slotIdx, `${slotHint} ${sm.name || sm.materialName || ''}`);
+    }
+  }
 }
 
 export const wasmCharacterEntityMethods = {
@@ -23,6 +73,9 @@ export const wasmCharacterEntityMethods = {
   } = {}) {
     await this.init();
     await this.ensureClientCatalogsAsync?.();
+    if (Array.isArray(visibleItems) && visibleItems.some((x) => Number(x?.itemId) > 0)) {
+      await this.ensureItemAndNpcCatalogsAsync?.();
+    }
     const visList = Array.isArray(visibleItems) ? visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
     const attachments = [];
     const racePrefix = Number(race) === 1 ? 'd' : 'l';
@@ -56,6 +109,8 @@ export const wasmCharacterEntityMethods = {
             await this.locateAndMountMissingPaks?.([mtl.diffuseTex, mtl.normalTex, mtl.specularTex, mtl.emissiveTex].filter(Boolean));
             const materialBundle = await this.loadMaterialBundleForMesh(wingMesh, null, this.listEntries('.dds'), true);
             materialBundle.twoSided = true;
+            const wingDye = aionDyeColorToRgb(vis.color) || parseDefaultItemDyeRgb(itemDef, gender);
+            if (wingDye) materialBundle.tint = { ...(materialBundle.tint || {}), dye: wingDye };
             attachments.push({
               kind: 'wing',
               boneName: 'Wing_bone',
@@ -97,7 +152,12 @@ export const wasmCharacterEntityMethods = {
         if (!wpnMesh || wpnMesh.vertexCount <= 0) return false;
         const mtl = wpnMesh.material || {};
         await this.locateAndMountMissingPaks?.([mtl.diffuseTex, mtl.normalTex, mtl.specularTex, mtl.emissiveTex].filter(Boolean));
-        const materialBundle = await this.loadMaterialBundleForMesh(wpnMesh, null, this.listEntries('.dds'), true);
+        const hasMultiSub = Array.isArray(wpnMesh.submeshes) && wpnMesh.submeshes.length > 1;
+        const subBundles = hasMultiSub ? await this.loadSubmeshMaterialsForMesh(wpnMesh) : null;
+        const materialBundle = subBundles?.[0] || await this.loadMaterialBundleForMesh(wpnMesh, null, null, false);
+        const attDye = aionDyeColorToRgb(vis.color) || parseDefaultItemDyeRgb(itemDef, gender);
+        if (attDye) materialBundle.tint = { ...(materialBundle.tint || {}), dye: attDye };
+        const submeshes = subBundles ? wpnMesh.submeshes.map((sm, si) => ({ ...sm, materialBundle: subBundles[si] || materialBundle })) : null;
         attachments.push({
           kind,
           weaponType: wType,
@@ -105,9 +165,13 @@ export const wasmCharacterEntityMethods = {
           activeBone,
           sheathedBone,
           itemId: vis.itemId,
+          fxName: itemDef?.fxName || '',
+          bladeFx: itemDef?.bladeFx || '',
+          enchantLevel: Number(vis.enchantLevel) || 0,
           meshPath: matched,
           mesh: wpnMesh,
           materialBundle,
+          submeshes,
           dyeColor: vis.color || 0
         });
         return true;
@@ -148,12 +212,10 @@ export const wasmCharacterEntityMethods = {
             : (isGunHip
                 ? (isOffhand ? 'Lhip_bone' : 'Rhip_bone')
                 : (isOffhand ? 'Lback_bone' : 'Rback_bone')));
-      await pushLoadedAttachment(
-        cleanM.includes('/') ? [`${cleanM}.cgf`] : [`objects/items/${cleanM}.cgf`, `${cleanM}.cgf`],
-        isShield ? 'shield' : 'weapon',
-        activeBone,
-        sheathedBone
-      );
+      const combatCands = !isShield && !/c$/i.test(cleanM)
+        ? (cleanM.includes('/') ? [`${cleanM}c.cgf`, `${cleanM}.cgf`] : [`objects/items/${cleanM}c.cgf`, `objects/items/${cleanM}.cgf`, `${cleanM}.cgf`])
+        : (cleanM.includes('/') ? [`${cleanM}.cgf`] : [`objects/items/${cleanM}.cgf`, `${cleanM}.cgf`]);
+      await pushLoadedAttachment(combatCands, isShield ? 'shield' : 'weapon', activeBone, sheathedBone);
     }
     return attachments;
   },
@@ -174,6 +236,9 @@ export const wasmCharacterEntityMethods = {
   } = {}) {
     await this.init();
     await this.ensureClientCatalogsAsync?.();
+    if (Array.isArray(visibleItems) && visibleItems.some((x) => Number(x?.itemId) > 0)) {
+      await this.ensureItemAndNpcCatalogsAsync?.();
+    }
     const code = resolvePcCode(race, gender);
     const meshDir = `objects/pc/${code}/mesh`;
     const skeletonPath = `${meshDir}/${code}.cgf`;
@@ -195,15 +260,16 @@ export const wasmCharacterEntityMethods = {
     const slotSpecs = [];
     const noMeshSlots = new Set();
     const visList = Array.isArray(visibleItems) ? visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
-    const addResolvedPart = (pathCandidate, slotIdx, dyeColor = 0) => {
+    const addResolvedPart = (pathCandidate, slotIdx, dyeColor = 0, defaultDyeRgb = null) => {
       if (!pathCandidate) return;
+      const effDye = aionDyeColorToRgb(dyeColor) || defaultDyeRgb || null;
       slotSpecs.push({
         slot: slotIdx,
         path: pathCandidate,
         scale: effScale,
         rootOffsetY: 0.0,
         diffuseOverride: null,
-        tint: { skin: skinTint, hair: hairTint, eye: eyeTint, lip: lipTint, dye: aionDyeColorToRgb(dyeColor) }
+        tint: { skin: skinTint, hair: hairTint, eye: eyeTint, lip: lipTint, dye: effDye }
       });
     };
 
@@ -233,7 +299,7 @@ export const wasmCharacterEntityMethods = {
       const fullPath = cleanM.includes('/')
         ? `${cleanM}.cgf`
         : `${meshDir}/${cleanM.startsWith(code) ? cleanM : code + cleanM}.cgf`;
-      addResolvedPart(fullPath, targetSlot, vis.color);
+      addResolvedPart(fullPath, targetSlot, vis.color, parseDefaultItemDyeRgb(itemDef, gender));
     }
 
     const armorTag = armorMode === 'light' ? 'rb' : (armorMode === 'heavy' ? 'pl' : 'ch');
@@ -295,68 +361,33 @@ export const wasmCharacterEntityMethods = {
     const allCafSet = new Set((this.listEntries('.caf') || []).map((e) => e.toLowerCase()));
     const matchedCaf = cafCandidates.find((c) => allCafSet.has(c.toLowerCase())) || cafCandidates[0];
 
-    const animRes = await this.initAnimationSystem({
-      skeletonPath,
-      cafPath: matchedCaf,
-      calPath,
-      slots: dedupSlots,
-      instanceHandle,
-      useNewInstance,
-      cpuSkin: !useGpuSkinning
-    });
+    const [animRes, attachments] = await Promise.all([
+      this.initAnimationSystem({
+        skeletonPath,
+        cafPath: matchedCaf,
+        calPath,
+        slots: dedupSlots,
+        instanceHandle,
+        useNewInstance,
+        cpuSkin: !useGpuSkinning
+      }),
+      this.resolveCharacterAttachmentsAsync({
+        code,
+        visibleItems: visList,
+        race,
+        gender,
+        classId,
+        scale: effScale,
+        animState
+      })
+    ]);
     if (!animRes || !animRes.slots?.length) {
       return { ok: false, code, slots: [] };
     }
-    const applyCharacterCutoutPolicy = (bundle, slotIdx, nameHint = '') => {
-      if (!bundle) return;
-      const curAlphaTest = Number(bundle.alphaTest) || 0;
-      const hint = `${bundle.shaderName || ''} ${nameHint || ''}`;
-      // BC1 (DXT1, bcFormat===2) opaque blocks always output alpha=1.0 and only output alpha=0.0 on
-      // explicit 1-bit punch-through cutouts (eyelashes, skirt hems, collars, hair strands).
-      // DXT5 (bcFormat===4) stores specular/tint masks in alpha, so only alpha-test when native aT > 0 or hair/cutout.
-      const isBc1Diffuse = Number(bundle.diffuse?.bcFormat) === 2;
-      const isExplicitCutout = (slotIdx === SLOT.hair)
-        || curAlphaTest > 0
-        || /hair|lash|feather|fringe|wing|leaf|alpha/i.test(hint);
-      if (isExplicitCutout) {
-        // Clamp BC1/hair cutout threshold to [0.36..0.46] so alpha=0 cutouts never punch Z-depth holes
-        // and mipmapped hair strands retain full volume instead of eroding at high aT=0.70.
-        bundle.alphaTest = Math.max(0.36, Math.min(0.46, curAlphaTest > 0 ? curAlphaTest : 0.40));
-      } else if (isBc1Diffuse) {
-        bundle.alphaTest = 0.36;
-      } else {
-        bundle.alphaTest = 0.0;
-      }
-      // Keep character clothes, armor skirts/sleeves/collars, helmets, hair & accessories double-sided globally
-      // (both WebGPU and WebGL2 flip normals on backfaces) so thin-sheet parts never appear hollow!
-      bundle.twoSided = true;
-    };
-
     for (const sl of animRes.slots) {
       const spec = dedupSlots.find((s) => s.slot === sl.slot);
-      const slotHint = sl.name || spec?.path || '';
-      if (sl.materialBundle) {
-        sl.materialBundle.tint = spec?.tint || null;
-        applyCharacterCutoutPolicy(sl.materialBundle, sl.slot, slotHint);
-      }
-      if (Array.isArray(sl.submeshes)) {
-        for (const sm of sl.submeshes) {
-          if (!sm?.materialBundle) continue;
-          sm.materialBundle.tint = spec?.tint || null;
-          applyCharacterCutoutPolicy(sm.materialBundle, sl.slot, `${slotHint} ${sm.name || sm.materialName || ''}`);
-        }
-      }
+      applySlotTintAndCutout(sl, sl.slot, spec?.tint, spec?.path);
     }
-
-    const attachments = await this.resolveCharacterAttachmentsAsync({
-      code,
-      visibleItems: visList,
-      race,
-      gender,
-      classId,
-      scale: effScale,
-      animState
-    });
 
     return {
       ok: true,
@@ -501,13 +532,13 @@ export const wasmCharacterEntityMethods = {
     const gCode = Number(gender) === 0 ? 'm' : 'f';
     const rCode = Number(race) === 1 ? 'd' : 'l';
     const letter = ['a', 'b', 'c', 'd'][Math.max(0, Math.min(3, Number(voiceIdx) || 0))] || 'a';
-    const clsFolder = Number(classId) === 2 || Number(classId) === 1 ? 'fighter'
-      : Number(classId) === 5 ? 'assassin'
-        : Number(classId) === 4 ? 'ranger'
-          : Number(classId) === 7 || Number(classId) === 8 ? 'mage'
-            : Number(classId) === 11 ? 'chanter'
-              : Number(classId) === 10 ? 'cleric'
-                : 'assassin';
+    const VOICE_CLS = {
+      1: 'warrior', 2: 'warrior', 4: 'assassin', 5: 'ranger',
+      7: 'wizard', 8: 'elementalist', 10: 'priest', 11: 'chanter',
+      13: 'monk', 16: 'striker', 19: 'lumines', 20: 'orchestrator',
+      22: 'gunner', 25: 'runeblade'
+    };
+    const clsFolder = VOICE_CLS[Number(classId)] || 'warrior';
     const cand = `sounds/voice/login/vlogin1_${clsFolder}_${gCode}${rCode}${letter}.ogg`;
     await this.locateAndMountMissingPaks?.([cand, 'sounds/voice/login/vlogin1_assassin_fla.ogg']);
     const oggs = (this.listEntries('.ogg') || []).filter((e) => /vlogin/i.test(e));
@@ -554,7 +585,7 @@ export const wasmCharacterEntityMethods = {
 
     const isNpc = Boolean(ent.isNpc);
     const visItems = Array.isArray(ent.visibleItems) ? ent.visibleItems.filter((x) => Number(x?.itemId) > 0) : [];
-    const equipSig = visItems.map((x) => `${x.slot}:${x.itemId}:${x.color || 0}`).sort().join(',');
+    const equipSig = visItems.map((x) => `${x.slot}:${x.itemId}:${x.color || 0}:${Number(x.enchantLevel) || 0}`).sort().join(',');
     const app = ent.appearance || null;
     const appSig = app ? `${app.skinRGB || 0}_${app.hairRGB || 0}_${app.face || 0}_${app.hair || 0}` : '';
     const cacheKey = isNpc
@@ -583,7 +614,7 @@ export const wasmCharacterEntityMethods = {
       const modelScale = 0.01 * ((Number(npc?.scale) || 100) / 100.0);
       if (npc && npc.dir && npc.mesh) {
         const cleanDir = npc.dir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
-        const meshLower = npc.mesh.toLowerCase();
+        const meshLower = npc.mesh.replace(/\.cgf$/i, '').toLowerCase();
         const leafDir = cleanDir.split('/').pop();
         const candidates = [
           `objects/${cleanDir}/${meshLower}.cgf`,
@@ -596,22 +627,11 @@ export const wasmCharacterEntityMethods = {
           const cgfEntries = new Set((this.listEntries('.cgf') || []).map((e) => e.toLowerCase()));
           const matchedCgf = candidates.find((c) => cgfEntries.has(c.toLowerCase()));
           if (matchedCgf) {
-            const baseDir = matchedCgf.replace(/\/[^/]+$/, '');
-            const calCand = matchedCgf.replace(/\.cgf$/i, '.cal');
-            const cafCands = [
-              `${baseDir}/${meshLower}_nidle_001_loop.caf`,
-              `${baseDir}/${meshLower}_nidle_001.caf`,
-              `${baseDir}/${meshLower}_nidle.caf`,
-              `${baseDir}/${meshLower}_cidle_001_loop.caf`,
-              `${baseDir}/${meshLower}_cidle.caf`,
-              `${meshLower}_nidle_001_loop.caf`,
-              `${meshLower}_nidle.caf`
-            ];
-            await this.locateAndMountMissingPaks?.([calCand, ...cafCands]);
+            const { baseDir, calCand, cafPath: resolvedIdleCaf, cafCandidates: cafCands, calClips } = await resolveNpcIdleAnimationAsync(this, matchedCgf, meshLower);
             const animRes = await this.initAnimationSystem({
               skeletonPath: matchedCgf,
               calPath: calCand,
-              cafPath: cafCands[0],
+              cafPath: resolvedIdleCaf,
               slots: [{ slot: 0, path: matchedCgf, scale: modelScale, rootOffsetY: 0.0 }],
               useNewInstance: true,
               cpuSkin: false
@@ -627,8 +647,9 @@ export const wasmCharacterEntityMethods = {
                 meshLower,
                 skeletonPath: matchedCgf,
                 calPath: calCand,
-                cafPath: animRes.activeCaf || cafCands[0],
+                cafPath: animRes.activeCaf || resolvedIdleCaf,
                 cafCandidates: cafCands,
+                calClips,
                 scale: modelScale
               };
               for (const sl of animRes.slots) {
@@ -918,6 +939,50 @@ export const wasmCharacterEntityMethods = {
     };
     this._entityMeshCache.set(cacheKey, result);
     return result;
+  },
+
+  async swapCharacterPartSlotAsync({
+    instanceHandle = 0,
+    race = 0,
+    gender = 1,
+    partKind = 'hair',
+    partNumber = 1,
+    appearance = null,
+    scale = 0.01
+  } = {}) {
+    await this.init();
+    const code = resolvePcCode(race, gender);
+    const meshDir = `objects/pc/${code}/mesh`;
+    const slotIdx = partKind === 'head' ? 1 : 6;
+    const suffix = partKind === 'head' ? 'head' : 'hair';
+    const pad3 = (n) => String(Math.max(1, Number(n) || 1)).padStart(3, '0');
+    const cands = [`${meshDir}/${code}${pad3(partNumber)}_${suffix}.cgf`, `${meshDir}/${code}001_${suffix}.cgf`];
+    await this.locateAndMountMissingPaks?.(cands);
+    const entries = new Map();
+    for (const e of (this.listEntries('.cgf') || [])) {
+      const low = e.toLowerCase();
+      if (!entries.has(low)) entries.set(low, e);
+    }
+    const exactPath = cands.map((c) => entries.get(c.toLowerCase())).find(Boolean);
+    if (!exactPath) return null;
+    const hVal = Number(appearance?.height);
+    const heightMul = (Number.isFinite(hVal) && hVal >= 0.7 && hVal <= 1.3) ? hVal : 1.0;
+    const tint = {
+      skin: aionColorToRgb(appearance?.skinRGB),
+      hair: aionColorToRgb(appearance?.hairRGB),
+      eye: aionColorToRgb(appearance?.eyeRGB),
+      lip: aionColorToRgb(appearance?.lipRGB),
+      dye: null
+    };
+    const slotData = await this.loadSingleAnimSlotAsync(instanceHandle, {
+      slot: slotIdx,
+      path: exactPath,
+      scale: scale * heightMul,
+      rootOffsetY: 0.0,
+      tint
+    });
+    if (slotData) applySlotTintAndCutout(slotData, slotIdx, tint, exactPath);
+    return slotData ? { slotIndex: slotIdx, slotData } : null;
   }
 
 };

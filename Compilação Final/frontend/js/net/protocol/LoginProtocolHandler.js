@@ -120,7 +120,10 @@ export const loginProtocolMethods = {
         forcePortOverride: Boolean(this.gamePortOverride)
       });
       this.selectedServer = target.raw;
-      this.connectGame({ host: target.host, port: target.port });
+      this.connectGame({ host: target.host, port: target.port }).catch((err) => {
+        this.onError?.(err?.message || 'Falha ao conectar ao GameServer.');
+        this.onPlayFail?.({ reason: err?.code || 'GAME_CONNECT_FAILED', message: err?.message || '' });
+      });
     }
   },
 
