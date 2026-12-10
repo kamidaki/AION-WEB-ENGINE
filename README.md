@@ -51,7 +51,13 @@ Versão em inglês: [English version](Documentos-Ferramentas-Utilidades/document
 **Evolução Atual do Aion Web Engine Dentro do Jogo:**
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/1592f1e8-e1b5-4d17-a22f-a0cd61374bfc" width="72%" />
+  <img src="https://github.com/user-attachments/assets/7aed773d-0038-4ea9-b064-baa8958865a4" width="49%" />
+  <img src="https://github.com/user-attachments/assets/cb8ab976-d4e5-469a-8ed1-32119d36f856" width="49%" />
+</p>
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/067d625c-153d-4df1-9a40-a035ef13bb42" width="49%" />
+  <img src="https://github.com/user-attachments/assets/e9811359-bee5-4efd-9ef1-d2ec6759e827" width="49%" />
 </p>
 
 ---
