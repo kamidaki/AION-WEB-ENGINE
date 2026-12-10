@@ -40,6 +40,7 @@ Portuguese version (canonical): [Versão em Português (PT-BR)](../../../CONTRIB
 Use Conventional Commits for code PRs (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`, `security`, `l10n`):
 
 - **Architectural Modularity:** Zero files > `1,000` lines across `backend/`, `frontend/`, and `engine/`, zero loose root files in `engine/src/`, and zero circular dependencies ([`architecture_modularity.test.js`](../../testes/architecture_modularity.test.js)).
-- **100% Test Pass Rate:** Validate locally with `npm --prefix "Código Fonte - Aion Web Port" test` (`280+` tests) and `cargo test --manifest-path "Código Fonte - Aion Web Port\launcher\Cargo.toml"` (`14+` tests).
-- **Zero Hardcoded Paths, Secrets, Emojis, or ASCII Art:** Enforced by `ConfigManager.runAutomatedAudit()` and `pr_analyzer.py`.
+- **100% Test Pass Rate:** Validate locally with `npm --prefix "Código Fonte - Aion Web Port" test` (`366+` tests) and `cargo test --manifest-path "Código Fonte - Aion Web Port\launcher\Cargo.toml"` (`14+` tests).
+- **Mandatory Pre-Commit Security Guard (AI Agents & Contributors):** Before every commit/push, follow [`AGENTS.md`](../../../AGENTS.md), review `git diff --cached --name-only`, and run `node "Documentos-Ferramentas-Utilidades/ferramentas/security/pre_commit_guard.mjs"`.
+- **Zero Hardcoded Paths, Secrets, Emojis, or ASCII Art:** Enforced by `ConfigManager.runAutomatedAudit()`, `pre_commit_guard.mjs`, and `pr_analyzer.py`.
 - **Standalone Build Verification:** Validate packaging with `cmd /c "Código Fonte - Aion Web Port\build and publish.bat"`.

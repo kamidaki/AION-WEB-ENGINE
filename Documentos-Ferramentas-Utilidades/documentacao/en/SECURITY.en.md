@@ -24,6 +24,16 @@ Portuguese version (canonical): [Versão em Português (PT-BR)](../../../SECURIT
 
 ---
 
-## 2. Responsible Vulnerability Disclosure
+## 2. Public Repository & AI Agent Pre-Commit Security Policy
+
+Because this repository is **public**, every AI coding agent and human contributor **must** follow [`AGENTS.md`](../../../AGENTS.md) before any `git commit` or `git push`:
+
+1. Never run blind `git add -A` without reviewing `git status --short` and `git diff --cached --name-only`.
+2. Run `node "Documentos-Ferramentas-Utilidades/ferramentas/security/pre_commit_guard.mjs"` before every commit to block forbidden files (`.env`, `.pem`, `.key`, `.pak`, `.dll`, `.sqlite`, `.db`) and hardcoded secrets (webhooks, tokens, private keys, JWTs, passwords).
+3. Never paste real credentials, private IPs, or personal machine paths into code, commit messages, PR descriptions, or documentation.
+
+---
+
+## 3. Responsible Vulnerability Disclosure
 
 Please do **NOT** report exploitable security vulnerabilities through public GitHub issues. Submit confidential reports exclusively through [**GitHub Private Security Advisories**](https://github.com/kamidaki/AION-WEB-ENGINE/security/advisories/new) with clear reproduction steps, affected component, and impact assessment.
